@@ -17,6 +17,7 @@
       "!!**/target",
       "!!**/dist",
       "!!**/out",
+      "!!**/electron.vite.config.*.mjs",
       "!!**/pnpm-lock.yaml",
       "!!**/Cargo.lock",
       "!!**/package-lock.json"

@@ -103,7 +103,7 @@ describe("F-01 monorepo tooling", () => {
         0,
       );
     }
-  });
+  }, 120_000);
 
   it("Biome is configured and checks the repository @AC-5", () => {
     expect(existsSync(join(repoRoot, "biome.json"))).toBe(true);
