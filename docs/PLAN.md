@@ -206,7 +206,7 @@ base_branch = "main"
 install   = "pnpm install --frozen-lockfile=false && cargo fetch"
 lint      = "pnpm lint && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings"
 typecheck = "pnpm typecheck"
-test      = "cargo test --workspace && pnpm test"
+test      = "cargo test --workspace && pnpm test && pnpm exec vitest run --dir tests --reporter=verbose --passWithNoTests"
 build     = "cargo build --workspace && pnpm build"
 
 [agents]
@@ -245,7 +245,11 @@ kern agents set reviewer cursor <otro-modelo>
 ### Reglas para que salga bien
 
 - **Una feature por vez y en orden.** Las dependencias están marcadas en cada bloque.
-- **Criterios con comandos.** Un criterio con `` verify: `comando` `` cuenta como verificado cuando Kern corre ese comando y pasa. Por eso casi todos los criterios del plan los tienen.
+- **Cómo cuenta Kern la evidencia de un criterio.** Hay dos caminos:
+  1. Un `` verify: `comando` `` cuenta **solo si el comando es idéntico** a uno de los comandos del workspace (`lint`, `typecheck`, `test`, `build` del TOML). Comandos como `` `cargo test -p store` `` **no** coinciden y no cuentan solos.
+  2. Un test cuyo título lleva `@AC-n` y que pasa dentro de la corrida de `test` de Kern. Es el camino normal: QA escribe tests en `tests/` (Vitest) que corren los comandos del criterio (por ejemplo `cargo test -p store`) o chequean archivos. Los tests de Rust no sirven para esto, porque `cargo test` no imprime `@AC-n` en sus nombres.
+
+  Por eso el comando `test` **del workspace de Kern** (no el script de `package.json`) termina con `pnpm exec vitest run --dir tests --reporter=verbose --passWithNoTests`: corre la suite de aceptación de `tests/` e imprime cada test con su `@AC-n`. El script `test` del repo queda como `pnpm -r --if-present test`. Los tests de aceptación **no** van dentro de crates de Rust (`crates/core` es puro). Los `verify:` de los criterios del plan sirven como guía para QA sobre qué comando correr.
 - **Dependencias declaradas de antemano.** Los agentes de Cursor escriben sin red. Kern reinstala cuando cambia un manifiesto (`package.json`, `Cargo.toml`), pero el agente no puede compilar con una dependencia nueva hasta ese momento. Por eso F-01 declara casi todas las dependencias del proyecto.
 - **Si una feature se complica, partirla.** Con `/reject` se puede pedir un alcance más chico, y la parte restante se carga como feature aparte.
 - **Medir:** `kern feature report F-xx` al terminar cada una; anotar el Execution Time en [Seguimiento](#seguimiento).
