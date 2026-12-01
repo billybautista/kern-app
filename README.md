@@ -13,10 +13,10 @@ through a workflow you control and ends in verified pull requests.
 
 ## Checks
 
+Install dependencies once (`pnpm install`), then run the full monorepo check:
+
 ```bash
-pnpm install
-pnpm lint && pnpm typecheck && pnpm test && pnpm build
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+scripts/check.sh
 ```
+
+That script runs Rust format/clippy/tests and the pnpm lint/typecheck/test/build scripts in order.

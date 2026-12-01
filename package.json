@@ -8,10 +8,16 @@
     "node": ">=24"
   },
   "scripts": {
-    "lint": "echo \"lint: nothing yet\"",
-    "typecheck": "echo \"typecheck: nothing yet\"",
-    "test": "echo \"test: nothing yet\"",
-    "build": "echo \"build: nothing yet\"",
-    "dev:web": "echo \"dev:web: nothing yet\""
+    "lint": "biome check . && pnpm -r --if-present lint",
+    "format": "biome format --write .",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "build": "pnpm -r --if-present build",
+    "dev:web": "pnpm -r --if-present dev:web"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
   }
 }
