@@ -9,6 +9,20 @@ export interface WindowBounds {
   height: number;
 }
 
+/** Minimal display shape needed for on-screen checks (injectable in tests). */
+export interface DisplayWorkArea {
+  workArea: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+}
+
+export interface LoadWindowBoundsOptions {
+  getDisplays?: () => ReadonlyArray<DisplayWorkArea>;
+}
+
 export const DEFAULT_BOUNDS: WindowBounds = {
   x: 120,
   y: 80,
@@ -46,9 +60,16 @@ function parseBounds(raw: unknown): WindowBounds | null {
   };
 }
 
-export function isBoundsOnScreen(bounds: WindowBounds): boolean {
-  const displays = screen.getAllDisplays();
-  return displays.some((display) => {
+function defaultDisplays(): ReadonlyArray<DisplayWorkArea> {
+  return screen.getAllDisplays();
+}
+
+export function isBoundsOnScreen(
+  bounds: WindowBounds,
+  displays?: ReadonlyArray<DisplayWorkArea>,
+): boolean {
+  const list = displays ?? defaultDisplays();
+  return list.some((display) => {
     const area = display.workArea;
     const centerX = bounds.x + bounds.width / 2;
     const centerY = bounds.y + bounds.height / 2;
@@ -74,7 +95,10 @@ export function windowStatePath(userDataPath: string): string {
   return join(userDataPath, STATE_FILE_NAME);
 }
 
-export function loadWindowBounds(userDataPath: string): WindowBounds {
+export function loadWindowBounds(
+  userDataPath: string,
+  options?: LoadWindowBoundsOptions,
+): WindowBounds {
   const filePath = windowStatePath(userDataPath);
   try {
     if (!existsSync(filePath)) {
@@ -86,7 +110,8 @@ export function loadWindowBounds(userDataPath: string): WindowBounds {
       return { ...DEFAULT_BOUNDS };
     }
     const normalized = normalizeBounds(bounds);
-    if (!isBoundsOnScreen(normalized)) {
+    const displays = options?.getDisplays?.() ?? defaultDisplays();
+    if (!isBoundsOnScreen(normalized, displays)) {
       return { ...DEFAULT_BOUNDS };
     }
     return normalized;
