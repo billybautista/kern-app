@@ -1,0 +1,94 @@
+# AGENTS.md
+
+Reglas para cualquier agente (o persona) que trabaje en este repo. El plan completo está en [docs/PLAN.md](docs/PLAN.md): leé la feature que te toca y su sección de arquitectura antes de empezar.
+
+## Qué es Kern App
+
+App de escritorio para macOS que trata a la IA como un equipo con roles. El usuario describe una feature; Kern la lleva por un **workflow** configurable (Setter → plan → desarrollo → tests → review → PRs) y termina en **pull requests verificados**.
+
+Principios que no se negocian:
+1. **El usuario decide en los puntos importantes** (brief, plan, entrega).
+2. **Kern verifica, no le cree al agente:** corre checks y tests, y lee los cambios de `git diff`.
+3. **Los agentes nunca ven secretos.**
+4. **El checkout del usuario no se toca:** cada repo trabaja en su propio worktree.
+5. **Rápido:** la lógica vive en Rust; la UI solo dibuja.
+
+## Arquitectura
+
+Dos programas en un instalador:
+- **`kernd`** (Rust): hace todo el trabajo: agentes, git, verificación, secretos, SQLite, terminales.
+- **Kern.app** (Electron + React): muestra y manda pedidos. Lanza y supervisa `kernd`.
+- Se hablan por **WebSocket** con la API del crate `protocol` (pedidos + avisos). Los tipos TypeScript se **generan**; no se editan a mano.
+
+### Reglas
+
+1. **Sin lógica de negocio en Node.** El main process de Electron solo maneja ventanas, menú, notificaciones, updater, el browser integrado y el ciclo de vida de `kernd`.
+2. **La UI nunca toca disco, git ni procesos.** Todo pasa por la API de `kernd`.
+3. **`crates/core` es puro:** sin IO, testeable sin procesos ni red.
+4. **Cada cambio de estado se persiste en una sola transacción:** evento + estado + intervalo de reloj.
+5. **Las decisiones son código:** transiciones, guardas y reintentos los decide `engine`. Los agentes solo proponen contenido.
+6. **Ningún secreto** en la base, los logs, los eventos, los prompts ni los PRs. Solo nombres de variables. Todo texto que sale de un proceso hijo pasa por el redactor.
+7. **El renderer también corre como web** (`pnpm dev:web`) contra un `kernd` real o falso, para poder testearlo con Playwright.
+8. **Código, comentarios y commits en inglés. Textos visibles por i18n, español primero.**
+
+## Estructura
+
+```
+crates/core       dominio puro
+crates/store      SQLite (migraciones, repositorios)
+crates/protocol   API app ↔ kernd (genera TS)
+crates/agents     contrato de agentes, transportes, adapters
+crates/git        worktrees, commits, push, PRs
+crates/verify     checks, servicios, Playwright, evidencia
+crates/engine     motor de workflows
+crates/kernd      binario del daemon
+apps/desktop      Electron (main, preload, renderer)
+packages/protocol-ts  tipos generados (no editar)
+packages/client   cliente WebSocket de kernd
+packages/ui       design system
+prompts/          instrucciones base de los agentes incorporados
+templates/        plantillas de workflow incorporadas
+```
+
+Los crates y paquetes se crean recién en la feature del plan que los necesita.
+
+## Convenciones
+
+### Rust
+- Edition 2024; versión fijada en `rust-toolchain.toml`.
+- Sin `unwrap()` ni `expect()` fuera de tests; `unsafe` prohibido (lints del workspace).
+- Errores tipados con `thiserror`; `anyhow` solo en binarios.
+- Async con tokio. Nada bloqueante en tareas async.
+- **Dependencias:** se declaran en `[workspace.dependencies]` del `Cargo.toml` raíz y los crates las usan con `workspace = true`.
+
+### TypeScript
+- `strict`, sin `any` ni `@ts-ignore`.
+- React 19: componentes chicos, estado del servidor con TanStack Query, estado de UI con Zustand.
+- Componentes y tokens de `packages/ui`; no inventar colores, tamaños ni sombras.
+- Listas largas virtualizadas.
+
+### General
+- Nombres de archivo concretos, que digan qué contienen. Nada de `utils`, `helpers`, `common` o `misc`.
+- Comentarios solo cuando el código no se explica solo: el porqué, no el cómo.
+- **Tests** para lógica donde un error silencioso cuesta caro: máquina de estados, reloj, parsers, protocolos, redacción de secretos, migraciones, git. No testear detalles visuales ni cableado trivial.
+- **Identidad propia:** no copiar nombres, textos, íconos ni estilos visuales de otros productos.
+- No agregar dependencias nuevas sin necesidad. Si hace falta una, declararla en el manifiesto raíz.
+
+## Verificación
+
+Antes de dar una tarea por terminada, todo esto tiene que pasar:
+
+```bash
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+## No hacer
+
+- Escribir fuera del worktree o del repo.
+- Leer, imprimir o commitear valores de `.env` o credenciales.
+- Matar procesos por nombre o patrón: solo los PIDs que se lanzaron.
+- Forzar push o reescribir historia de `main`.
+- Cambiar el alcance de la feature sin preguntar.

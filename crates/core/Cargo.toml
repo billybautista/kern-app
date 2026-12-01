@@ -1,0 +1,15 @@
+[package]
+name = "kern-core"
+description = "Kern domain model: features, workflows, state machine, clock, human tasks and redaction. Pure, no IO."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "kern_core"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
