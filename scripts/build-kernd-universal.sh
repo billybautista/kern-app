@@ -16,5 +16,16 @@ lipo -create -output "$OUTPUT" \
   "$TARGET_DIR/x86_64-apple-darwin/release/kernd"
 
 chmod +x "$OUTPUT"
-lipo -verify_arch x86_64 "$OUTPUT"
-lipo -verify_arch arm64 "$OUTPUT"
+
+# `lipo -verify_arch` parses its arguments differently across Xcode versions,
+# so check the reported architectures instead.
+archs="$(lipo -archs "$OUTPUT")"
+for arch in x86_64 arm64; do
+  case " $archs " in
+    *" $arch "*) ;;
+    *)
+      echo "kernd universal binary is missing $arch (got: $archs)" >&2
+      exit 1
+      ;;
+  esac
+done
