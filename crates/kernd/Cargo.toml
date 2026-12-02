@@ -16,6 +16,7 @@ name = "kernd"
 path = "src/main.rs"
 
 [dependencies]
+protocol = { workspace = true }
 tokio = { workspace = true }
 axum = { workspace = true }
 serde = { workspace = true }

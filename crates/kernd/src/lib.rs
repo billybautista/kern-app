@@ -1,4 +1,4 @@
-//! Kern daemon library: config, WebSocket server and message handling.
+//! Kern daemon library: config, WebSocket server and JSON-RPC handling.
 //! The `kernd` binary is a thin wrapper around [`run`].
 
 pub mod auth;
@@ -6,7 +6,7 @@ pub mod cli;
 pub mod config;
 pub mod error;
 pub mod logging;
-pub mod messages;
+pub mod rpc;
 pub mod server;
 pub mod shutdown;
 
@@ -54,9 +54,14 @@ pub async fn run(config: Config) -> Result<(), KerndError> {
     announce_ready(port)?;
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    // Absolute but not canonicalized, so it matches the `--data-dir` given
+    // (on macOS `/var` is a symlink to `/private/var`).
+    let data_dir = std::path::absolute(&config.data_dir)?;
+    let logs_dir = std::path::absolute(config.logs_dir())?;
     let state = server::AppState {
         token: Arc::new(config.token),
         shutdown_rx,
+        info: Arc::new(rpc::ServerInfo { data_dir, logs_dir }),
     };
 
     let (signal_tx, signal_rx) = tokio::sync::oneshot::channel::<()>();

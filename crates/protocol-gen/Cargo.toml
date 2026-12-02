@@ -1,0 +1,23 @@
+[package]
+name = "protocol-gen"
+description = "Generates the TypeScript types of the protocol crate into packages/protocol-ts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "protocol-gen"
+path = "src/main.rs"
+
+[dependencies]
+protocol = { workspace = true }
+specta = { workspace = true }
+specta-typescript = { workspace = true }
+specta-serde = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

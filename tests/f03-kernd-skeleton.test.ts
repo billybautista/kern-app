@@ -189,6 +189,18 @@ async function exchange(socket: WebSocket, text: string): Promise<unknown> {
   return reply;
 }
 
+const PING = '{"jsonrpc":"2.0","id":1,"method":"ping"}';
+
+// F-04: every connection must complete the protocol handshake first.
+async function handshake(socket: WebSocket): Promise<void> {
+  const reply = await exchange(
+    socket,
+    '{"jsonrpc":"2.0","id":0,"method":"handshake","params":{"protocolVersion":1}}',
+  );
+  expect(reply).toMatchObject({ jsonrpc: "2.0", id: 0 });
+  expect(reply).toHaveProperty("result.protocolVersion", 1);
+}
+
 type UpgradeOutcome =
   | { kind: "upgrade"; status: number }
   | { kind: "response"; status: number };
@@ -292,8 +304,9 @@ describe("F-03 kernd skeleton", () => {
       const socket = await openSocket(
         `ws://127.0.0.1:${kernd.port}/ws?token=${kernd.token}`,
       );
-      const reply = await exchange(socket, '{"id":1,"method":"ping"}');
-      expect(reply).toEqual({ id: 1, result: "pong" });
+      await handshake(socket);
+      const reply = await exchange(socket, PING);
+      expect(reply).toEqual({ jsonrpc: "2.0", id: 1, result: "pong" });
       socket.close();
 
       const health = await fetch(`http://127.0.0.1:${kernd.port}/health`);
@@ -329,8 +342,9 @@ describe("F-03 kernd skeleton", () => {
       const socket = await openSocket(
         `ws://127.0.0.1:${kernd.port}/ws?token=${kernd.token}`,
       );
-      const reply = await exchange(socket, '{"id":1,"method":"ping"}');
-      expect(reply).toEqual({ id: 1, result: "pong" });
+      await handshake(socket);
+      const reply = await exchange(socket, PING);
+      expect(reply).toEqual({ jsonrpc: "2.0", id: 1, result: "pong" });
       socket.close();
 
       const bearer = await rawUpgrade(kernd.port, "/ws", {
@@ -376,21 +390,30 @@ describe("F-03 kernd skeleton", () => {
       const socket = await openSocket(
         `ws://127.0.0.1:${kernd.port}/ws?token=${kernd.token}`,
       );
+      await handshake(socket);
 
-      const unknown = await exchange(socket, '{"id":2,"method":"nope"}');
+      const unknown = await exchange(
+        socket,
+        '{"jsonrpc":"2.0","id":2,"method":"nope"}',
+      );
       expect(unknown).toMatchObject({
+        jsonrpc: "2.0",
         id: 2,
-        error: { code: "method_not_found" },
+        error: { code: -32601 },
       });
 
       const invalid = await exchange(socket, "{not json");
       expect(invalid).toMatchObject({
+        jsonrpc: "2.0",
         id: null,
-        error: { code: "parse_error" },
+        error: { code: -32700 },
       });
 
-      const pong = await exchange(socket, '{"id":3,"method":"ping"}');
-      expect(pong).toEqual({ id: 3, result: "pong" });
+      const pong = await exchange(
+        socket,
+        '{"jsonrpc":"2.0","id":3,"method":"ping"}',
+      );
+      expect(pong).toEqual({ jsonrpc: "2.0", id: 3, result: "pong" });
       socket.close();
     },
     TEST_TIMEOUT,
@@ -456,8 +479,9 @@ describe("F-03 kernd skeleton", () => {
       const socket = await openSocket(
         `ws://127.0.0.1:${kernd.port}/ws?token=${token}`,
       );
-      const reply = await exchange(socket, '{"id":1,"method":"ping"}');
-      expect(reply).toEqual({ id: 1, result: "pong" });
+      await handshake(socket);
+      const reply = await exchange(socket, PING);
+      expect(reply).toEqual({ jsonrpc: "2.0", id: 1, result: "pong" });
       socket.close();
 
       const rejected = await rawUpgrade(

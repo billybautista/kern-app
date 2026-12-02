@@ -1,0 +1,408 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+//! Every envelope and message: Rust -> JSON equals a fixed expected JSON, and
+//! JSON -> Rust gives back the same value.
+
+use std::fmt::Debug;
+
+use protocol::envelope::{
+    ErrorResponse, JsonRpcVersion, Notification, Request, RequestId, SuccessResponse,
+};
+use protocol::error::{ErrorCode, RpcError};
+use protocol::methods::{
+    ClientInfo, EmptyParams, HandshakeParams, HandshakeResult, Method, Pong,
+    ProtocolVersionMismatchData, SubscriptionParams, SubscriptionResult, SystemInfoResult,
+};
+use protocol::notifications::{LogLevel, ServerNotification, SystemLogParams};
+use protocol::topic::{Topic, TopicError};
+use protocol::{PROTOCOL_VERSION, methods, notifications};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+fn roundtrip<T>(value: &T, expected: Value)
+where
+    T: Serialize + DeserializeOwned + PartialEq + Debug,
+{
+    let json = serde_json::to_value(value).unwrap();
+    assert_eq!(json, expected, "Rust -> JSON");
+    let back: T = serde_json::from_value(expected.clone()).unwrap();
+    assert_eq!(&back, value, "JSON -> Rust");
+    let text = serde_json::to_string(value).unwrap();
+    let from_text: T = serde_json::from_str(&text).unwrap();
+    assert_eq!(&from_text, value, "text round trip");
+}
+
+fn ids() -> Vec<(RequestId, Value)> {
+    vec![
+        (RequestId::Number(7), json!(7)),
+        (RequestId::Number(0), json!(0)),
+        (RequestId::Number(-3), json!(-3)),
+        (RequestId::String("abc".into()), json!("abc")),
+        (RequestId::String(String::new()), json!("")),
+    ]
+}
+
+#[test]
+fn protocol_version_starts_at_one() {
+    assert_eq!(PROTOCOL_VERSION, 1);
+}
+
+#[test]
+fn jsonrpc_version_is_exactly_2_0() {
+    roundtrip(&JsonRpcVersion::V2, json!("2.0"));
+    for bad in [json!("1.0"), json!(2.0), json!("2"), Value::Null] {
+        assert!(serde_json::from_value::<JsonRpcVersion>(bad).is_err());
+    }
+}
+
+#[test]
+fn request_ids_are_integers_or_strings_only() {
+    for (id, json) in ids() {
+        roundtrip(&id, json);
+    }
+    for bad in [
+        json!(1.5),
+        json!(1.0),
+        json!(true),
+        json!({}),
+        json!([1]),
+        Value::Null,
+    ] {
+        assert!(
+            serde_json::from_value::<RequestId>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn request_with_every_kind_of_id() {
+    for (id, id_json) in ids() {
+        roundtrip(
+            &Request {
+                jsonrpc: JsonRpcVersion::V2,
+                id,
+                method: "ping".into(),
+                params: None,
+            },
+            json!({"jsonrpc":"2.0","id":id_json,"method":"ping"}),
+        );
+    }
+    roundtrip(
+        &Request {
+            jsonrpc: JsonRpcVersion::V2,
+            id: RequestId::Number(1),
+            method: "subscribe".into(),
+            params: Some(json!({"topic":"system"})),
+        },
+        json!({"jsonrpc":"2.0","id":1,"method":"subscribe","params":{"topic":"system"}}),
+    );
+}
+
+#[test]
+fn success_response_with_every_kind_of_id() {
+    for (id, id_json) in ids() {
+        roundtrip(
+            &SuccessResponse::new(id, Pong::Pong),
+            json!({"jsonrpc":"2.0","id":id_json,"result":"pong"}),
+        );
+    }
+}
+
+#[test]
+fn error_response_never_carries_result() {
+    let mut cases: Vec<(Option<RequestId>, Value)> = ids()
+        .into_iter()
+        .map(|(id, json)| (Some(id), json))
+        .collect();
+    cases.push((None, Value::Null));
+    for (id, id_json) in cases {
+        let plain = ErrorResponse::new(id.clone(), RpcError::method_not_found("nope"));
+        roundtrip(
+            &plain,
+            json!({
+                "jsonrpc":"2.0",
+                "id":id_json,
+                "error":{"code":-32601,"message":"unknown method: nope"}
+            }),
+        );
+        assert!(
+            serde_json::to_value(&plain)
+                .unwrap()
+                .get("result")
+                .is_none()
+        );
+
+        let with_data = ErrorResponse::new(
+            id,
+            RpcError::new(ErrorCode::InvalidParams, "bad").with_data(json!({"field":"topic"})),
+        );
+        roundtrip(
+            &with_data,
+            json!({
+                "jsonrpc":"2.0",
+                "id":id_json,
+                "error":{"code":-32602,"message":"bad","data":{"field":"topic"}}
+            }),
+        );
+    }
+}
+
+#[test]
+fn error_codes_have_their_integer() {
+    let expected = [
+        (ErrorCode::ParseError, -32700),
+        (ErrorCode::InvalidRequest, -32600),
+        (ErrorCode::MethodNotFound, -32601),
+        (ErrorCode::InvalidParams, -32602),
+        (ErrorCode::InternalError, -32603),
+        (ErrorCode::HandshakeRequired, -32000),
+        (ErrorCode::ProtocolVersionMismatch, -32001),
+        (ErrorCode::HandshakeAlreadyCompleted, -32002),
+    ];
+    assert_eq!(expected.len(), ErrorCode::ALL.len());
+    for (code, number) in expected {
+        assert_eq!(code.code(), number);
+        assert_eq!(ErrorCode::from_code(number), Some(code));
+        assert!(ErrorCode::ALL.contains(&code));
+        let error = RpcError::new(code, "m");
+        roundtrip(&error, json!({"code":number,"message":"m"}));
+    }
+    assert_eq!(ErrorCode::from_code(1), None);
+    for code in ErrorCode::ALL {
+        let own = (-32099..=-32000).contains(&code.code());
+        let standard = [-32700, -32600, -32601, -32602, -32603].contains(&code.code());
+        assert!(own || standard);
+    }
+}
+
+#[test]
+fn error_constructors_use_the_right_codes() {
+    assert_eq!(RpcError::parse_error("x").code, -32700);
+    assert_eq!(RpcError::invalid_request("x").code, -32600);
+    assert_eq!(RpcError::method_not_found("x").code, -32601);
+    assert_eq!(RpcError::invalid_params("x").code, -32602);
+    assert_eq!(RpcError::internal_error("x").code, -32603);
+    assert_eq!(RpcError::handshake_required().code, -32000);
+    assert_eq!(RpcError::handshake_already_completed().code, -32002);
+    let mismatch = RpcError::protocol_version_mismatch(9);
+    assert_eq!(mismatch.code, -32001);
+    assert_eq!(
+        mismatch.data,
+        Some(json!({"supportedVersion":PROTOCOL_VERSION,"receivedVersion":9}))
+    );
+}
+
+#[test]
+fn version_mismatch_data() {
+    roundtrip(
+        &ProtocolVersionMismatchData {
+            supported_version: 1,
+            received_version: 2,
+        },
+        json!({"supportedVersion":1,"receivedVersion":2}),
+    );
+}
+
+#[test]
+fn handshake_messages() {
+    roundtrip(
+        &HandshakeParams {
+            protocol_version: 1,
+            client: None,
+        },
+        json!({"protocolVersion":1}),
+    );
+    roundtrip(
+        &HandshakeParams {
+            protocol_version: 1,
+            client: Some(ClientInfo {
+                name: "kern-app".into(),
+                version: "0.1.0".into(),
+            }),
+        },
+        json!({"protocolVersion":1,"client":{"name":"kern-app","version":"0.1.0"}}),
+    );
+    roundtrip(
+        &HandshakeResult {
+            protocol_version: 1,
+            server_version: "0.1.0".into(),
+        },
+        json!({"protocolVersion":1,"serverVersion":"0.1.0"}),
+    );
+    for bad in [
+        json!({}),
+        json!({"protocolVersion":"1"}),
+        json!({"protocolVersion":1.5}),
+        json!({"protocolVersion":-1}),
+        json!(null),
+    ] {
+        assert!(
+            serde_json::from_value::<HandshakeParams>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+    let envelope = SuccessResponse::new(
+        RequestId::Number(0),
+        HandshakeResult {
+            protocol_version: 1,
+            server_version: "0.1.0".into(),
+        },
+    );
+    roundtrip(
+        &envelope,
+        json!({"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"serverVersion":"0.1.0"}}),
+    );
+}
+
+#[test]
+fn ping_messages() {
+    roundtrip(&EmptyParams {}, json!({}));
+    for accepted in [json!({}), Value::Null] {
+        assert_eq!(
+            serde_json::from_value::<EmptyParams>(accepted).unwrap(),
+            EmptyParams {}
+        );
+    }
+    for rejected in [json!({"a":1}), json!([]), json!(1), json!("x")] {
+        assert!(
+            serde_json::from_value::<EmptyParams>(rejected.clone()).is_err(),
+            "{rejected}"
+        );
+    }
+    roundtrip(&Pong::Pong, json!("pong"));
+    assert!(serde_json::from_value::<Pong>(json!("ping")).is_err());
+}
+
+#[test]
+fn system_info_messages() {
+    for data_dir in ["/tmp/kern", "/Users/x/Library/Application Support/Kérn"] {
+        roundtrip(
+            &SystemInfoResult {
+                version: "0.1.0".into(),
+                protocol_version: 1,
+                data_dir: data_dir.into(),
+                logs_dir: format!("{data_dir}/logs"),
+            },
+            json!({
+                "version":"0.1.0",
+                "protocolVersion":1,
+                "dataDir":data_dir,
+                "logsDir":format!("{data_dir}/logs")
+            }),
+        );
+    }
+}
+
+#[test]
+fn subscription_messages() {
+    roundtrip(
+        &SubscriptionParams {
+            topic: Topic::System,
+        },
+        json!({"topic":"system"}),
+    );
+    roundtrip(
+        &SubscriptionParams {
+            topic: Topic::Feature("abc".into()),
+        },
+        json!({"topic":"feature:abc"}),
+    );
+    roundtrip(
+        &SubscriptionResult {
+            topics: vec![Topic::System, Topic::Feature("abc".into())],
+        },
+        json!({"topics":["system","feature:abc"]}),
+    );
+    for bad in ["", "feature:", "otro", "System", "feature"] {
+        assert!(
+            serde_json::from_value::<SubscriptionParams>(json!({"topic":bad})).is_err(),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn topics_parse_and_display() {
+    assert_eq!("system".parse::<Topic>(), Ok(Topic::System));
+    assert_eq!(
+        "feature:abc".parse::<Topic>(),
+        Ok(Topic::Feature("abc".into()))
+    );
+    assert_eq!(
+        "feature:a:b".parse::<Topic>(),
+        Ok(Topic::Feature("a:b".into()))
+    );
+    assert_eq!("".parse::<Topic>(), Err(TopicError::Empty));
+    assert_eq!("feature:".parse::<Topic>(), Err(TopicError::EmptyFeatureId));
+    assert_eq!("otro".parse::<Topic>(), Err(TopicError::Unknown));
+    assert_eq!(Topic::System.to_string(), "system");
+    assert_eq!(Topic::Feature("x".into()).to_string(), "feature:x");
+}
+
+#[test]
+fn system_log_notification_with_every_level() {
+    for (level, name) in [
+        (LogLevel::Trace, "trace"),
+        (LogLevel::Debug, "debug"),
+        (LogLevel::Info, "info"),
+        (LogLevel::Warn, "warn"),
+        (LogLevel::Error, "error"),
+    ] {
+        let params = SystemLogParams {
+            level,
+            message: "hello".into(),
+            target: "kernd::server".into(),
+            timestamp: "2026-12-02T16:38:00Z".into(),
+        };
+        let params_json = json!({
+            "level":name,
+            "message":"hello",
+            "target":"kernd::server",
+            "timestamp":"2026-12-02T16:38:00Z"
+        });
+        roundtrip(&params, params_json.clone());
+        roundtrip(
+            &ServerNotification::SystemLog(params.clone()),
+            json!({"method":"system.log","params":params_json}),
+        );
+        roundtrip(
+            &Notification {
+                jsonrpc: JsonRpcVersion::V2,
+                method: notifications::SYSTEM_LOG.into(),
+                params: params.clone(),
+            },
+            json!({"jsonrpc":"2.0","method":"system.log","params":params_json}),
+        );
+        let envelope = ServerNotification::SystemLog(params)
+            .into_envelope()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(envelope).unwrap(),
+            json!({"jsonrpc":"2.0","method":"system.log","params":params_json})
+        );
+    }
+}
+
+#[test]
+fn notification_has_no_id() {
+    let value = serde_json::to_value(Notification {
+        jsonrpc: JsonRpcVersion::V2,
+        method: "system.log".into(),
+        params: json!({}),
+    })
+    .unwrap();
+    assert!(value.get("id").is_none());
+}
+
+#[test]
+fn method_names_are_lowercase_with_dots() {
+    assert_eq!(methods::Handshake::NAME, "handshake");
+    assert_eq!(methods::Ping::NAME, "ping");
+    assert_eq!(methods::SystemInfo::NAME, "system.info");
+    assert_eq!(methods::Subscribe::NAME, "subscribe");
+    assert_eq!(methods::Unsubscribe::NAME, "unsubscribe");
+    assert_eq!(methods::ALL.len(), 5);
+    assert_eq!(notifications::SYSTEM_LOG, "system.log");
+}

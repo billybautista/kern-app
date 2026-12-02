@@ -20,7 +20,8 @@
       "!!**/electron.vite.config.*.mjs",
       "!!**/pnpm-lock.yaml",
       "!!**/Cargo.lock",
-      "!!**/package-lock.json"
+      "!!**/package-lock.json",
+      "!!**/packages/protocol-ts/src/generated.ts"
     ]
   },
   "formatter": {

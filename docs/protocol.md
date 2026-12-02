@@ -1,0 +1,128 @@
+# Protocolo app ↔ kernd
+
+La API entre Kern.app y `kernd` es **JSON-RPC 2.0 sobre WebSocket**. El contrato vive solo en `crates/protocol`; los tipos TypeScript de `packages/protocol-ts` se **generan** de ahí y no se editan a mano (`packages/protocol-ts/src/generated.ts` lleva el encabezado `@generated`).
+
+## Transporte
+
+- WebSocket en `ws://127.0.0.1:<puerto>/ws`, solo en loopback. El puerto lo informa la línea `ready` que `kernd` imprime en stdout.
+- La conexión se autentica **antes** del upgrade con el token, ya sea como `Authorization: Bearer <token>` o como `?token=<token>`. Sin token o con uno incorrecto la respuesta es HTTP 401 y no hay WebSocket. El token nunca viaja en mensajes del protocolo.
+- Solo se usan frames de texto con un objeto JSON por frame. Un frame binario responde `-32700` con `id: null`.
+- `GET /health` no pide autenticación y devuelve `{"status":"ok","version":"<kernd>"}`.
+- Ante SIGTERM/SIGINT `kernd` cierra los sockets con el código 1001 (`shutting down`) y sale con código 0.
+
+## Handshake y versión
+
+`PROTOCOL_VERSION` es una constante entera en `crates/protocol` (hoy `1`) y también se exporta a TypeScript. Cliente y servidor tienen que coincidir **exactamente**; no hay negociación de rangos.
+
+El primer pedido de cada conexión debe ser `handshake`:
+
+```json
+{"jsonrpc":"2.0","id":0,"method":"handshake","params":{"protocolVersion":1,"client":{"name":"kern-app","version":"0.1.0"}}}
+```
+
+`client` es opcional. Respuesta exitosa:
+
+```json
+{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"serverVersion":"0.1.0"}}
+```
+
+- Si la versión no coincide, `kernd` responde el error `-32001` con `data: {"supportedVersion":1,"receivedVersion":<n>}` y cierra el socket con el código 1008 (`protocol version mismatch`).
+- Cualquier otro pedido antes de un handshake exitoso recibe `-32000` y la conexión sigue abierta.
+- Un segundo `handshake` en la misma conexión recibe `-32002`.
+- Un `handshake` con `params` inválidos (falta `protocolVersion`, no es un entero ≥ 0) recibe `-32602` y **no** cuenta como handshake.
+
+## Sobres
+
+Todo mensaje lleva `"jsonrpc":"2.0"`.
+
+Pedido (cliente → servidor):
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"system.info","params":{}}
+```
+
+Respuesta exitosa (nunca lleva `error`):
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"version":"0.1.0","protocolVersion":1,"dataDir":"/…/Kern","logsDir":"/…/Kern/logs"}}
+```
+
+Respuesta de error (nunca lleva `result`; `data` es opcional):
+
+```json
+{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"unknown method: nope"}}
+```
+
+Aviso del servidor (sin `id`, nadie lo responde):
+
+```json
+{"jsonrpc":"2.0","method":"system.log","params":{"level":"info","message":"…","target":"kernd","timestamp":"2026-12-02T16:38:00Z"}}
+```
+
+Los campos JSON van en camelCase. Los nombres de método van en minúscula con punto (`system.info`). No hay pedidos por lotes (batch): un array recibe un único `-32600` con `id: null`.
+
+## Ids
+
+- El `id` es un **entero** o un **string** y `kernd` lo devuelve tal cual. `0` y `""` son ids válidos.
+- Los **floats** (incluido `1.0`), los booleanos, `null`, los objetos y los arrays **no** son ids válidos: el pedido se responde con `-32600` e `id: null`. Los enteros fuera del rango de `i64` tampoco.
+- Si el id no se puede determinar (JSON inválido, frame binario, estructura inválida) la respuesta de error lleva `id: null`.
+- En TypeScript el id es `number | string`.
+
+## Notificaciones del cliente
+
+Un mensaje del cliente **sin `id`** es una notificación JSON-RPC y `kernd` no lo responde, aunque el método no exista o todavía no haya handshake. Ningún método actual está pensado como notificación del cliente. Un mensaje sin `id` pero estructuralmente inválido (por ejemplo sin `jsonrpc`) sí recibe `-32600`.
+
+## Códigos de error
+
+El error común es `{code, message, data?}`. `code` es un entero, `message` es legible y va en inglés (no se muestra traducido al usuario), y ningún mensaje incluye el token, la URL ni los headers. Los códigos están en `crates/protocol/src/error.rs` (`ErrorCode`) y se exportan a TypeScript como la constante `ErrorCode`.
+
+| Código | Nombre | Cuándo |
+| --- | --- | --- |
+| -32700 | `ParseError` | JSON inválido o frame binario (`id: null`) |
+| -32600 | `InvalidRequest` | Estructura inválida, falta `jsonrpc:"2.0"`, `method` no es string, id inválido, batch |
+| -32601 | `MethodNotFound` | Método desconocido (después del handshake) |
+| -32602 | `InvalidParams` | Params de tipo incorrecto, o tema inválido |
+| -32603 | `InternalError` | Falló la serialización de la respuesta |
+| -32000 | `HandshakeRequired` | Pedido distinto de `handshake` antes del handshake |
+| -32001 | `ProtocolVersionMismatch` | La versión de protocolo no coincide (el socket se cierra con 1008) |
+| -32002 | `HandshakeAlreadyCompleted` | Segundo `handshake` en la misma conexión |
+
+Los códigos propios de Kern van en el rango de servidor `-32000..-32099`.
+
+## Temas
+
+`subscribe` y `unsubscribe` trabajan con temas. Los temas válidos son `system` y `feature:<id>` con `<id>` no vacío (`feature:abc`). Cualquier otro valor (`""`, `feature:`, `otro`) da `-32602`. En TypeScript un tema es un `string`.
+
+`kernd` registra los temas por conexión. Las dos operaciones son idempotentes: suscribirse dos veces o desuscribirse de un tema no suscripto no es un error. Hoy `kernd` solo acepta las suscripciones; todavía no publica avisos en ningún tema.
+
+## Mensajes
+
+Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y en TypeScript en `METHODS`, `MethodMap`, `NOTIFICATIONS` y `NotificationMap`.
+
+| Método | Params | Result |
+| --- | --- | --- |
+| `handshake` | `{protocolVersion, client?: {name, version}}` | `{protocolVersion, serverVersion}` |
+| `ping` | ausentes, `null` o `{}` | `"pong"` |
+| `system.info` | ausentes, `null` o `{}` | `{version, protocolVersion, dataDir, logsDir}` |
+| `subscribe` | `{topic}` | `{topics}` (los temas de la conexión, ordenados) |
+| `unsubscribe` | `{topic}` | `{topics}` |
+
+Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
+
+`system.info`: `version` es la versión de `kernd`; `dataDir` y `logsDir` son rutas absolutas y `logsDir` es `<dataDir>/logs`. Solo se sirve tras el token y el handshake.
+
+| Aviso | Tema | Params |
+| --- | --- | --- |
+| `system.log` | `system` | `{level: "trace"\|"debug"\|"info"\|"warn"\|"error", message, target, timestamp}` (`timestamp` en RFC 3339, UTC) |
+
+`system.log` está definido, tipado y testeado, pero `kernd` todavía no lo emite: eso requiere el redactor de secretos.
+
+## Agregar un mensaje nuevo
+
+1. **Definir los tipos en `crates/protocol`.** Para un pedido, agregá `XxxParams` y `XxxResult` en `src/methods.rs` (derivan `Serialize`, `Deserialize` y `specta::Type`, con `#[serde(rename_all = "camelCase")]`), la constante con el nombre, un tipo marcador que implemente `Method` y el nombre en `methods::ALL`. Para un aviso, hacelo en `src/notifications.rs` con `NotificationSpec`, la constante y `notifications::ALL`. Los campos de tipo "JSON cualquiera" llevan `#[specta(type = Unknown)]` y los enteros de 64 bits `#[specta(type = Number)]`, porque specta no exporta `bigint`.
+2. **Registrarlo en `crates/protocol-gen`.** En `collect()` agregá `method!(Marcador)` (o `notification_entry`) para que el tipo y su entrada en `MethodMap` / `NotificationMap` salgan en el TypeScript. Un test del generador falla si la lista registrada no coincide con `methods::ALL` / `notifications::ALL`; si hay tipos auxiliares que ningún método referencia, registralos con `.register::<Tipo>()`.
+3. **Escribir el test de ida y vuelta** en `crates/protocol/tests/roundtrip.rs`: Rust → JSON comparado con un JSON fijo, y JSON → Rust con igualdad. Corré `cargo test -p protocol`.
+4. **Regenerar los tipos TypeScript** con `pnpm gen:protocol`. Escribe `packages/protocol-ts/src/generated.ts`. Verificá con `pnpm --filter protocol-ts typecheck`. Nunca edites ese archivo a mano.
+5. **Manejarlo en kernd.** Agregá la rama en `crates/kernd/src/rpc.rs` (`Connection::run`, con `match` contra la constante de `protocol::methods`) y sus tests unitarios y de integración.
+6. **Decidir si sube `PROTOCOL_VERSION`.** Subila (`crates/protocol/src/lib.rs`) ante cualquier cambio **incompatible**: quitar o renombrar un mensaje o un campo, cambiar un tipo, hacer obligatorio un campo opcional o cambiar el significado de un valor. Agregar un método, un aviso o un campo opcional es compatible y no la sube. Actualizá los tests que mencionan la versión.
+7. **Commitear `packages/protocol-ts`.** Los tipos generados se commitean; el paso `Check generated protocol types` de CI corre `pnpm gen:protocol` y falla si hay cambios o archivos sin trackear en `packages/protocol-ts`.

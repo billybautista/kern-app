@@ -37,6 +37,13 @@ pub struct Config {
     pub token: AuthToken,
 }
 
+impl Config {
+    /// Where log files live: `<data_dir>/logs`.
+    pub fn logs_dir(&self) -> PathBuf {
+        self.data_dir.join("logs")
+    }
+}
+
 /// Default data dir: `~/Library/Application Support/Kern` on macOS.
 pub fn default_data_dir() -> Result<PathBuf, ConfigError> {
     let dirs = directories::BaseDirs::new().ok_or(ConfigError::NoHomeDir)?;

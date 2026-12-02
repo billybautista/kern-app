@@ -1,0 +1,22 @@
+[package]
+name = "protocol"
+description = "Kern app <-> kernd API: JSON-RPC 2.0 envelopes, errors, topics and messages."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "protocol"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+specta = { workspace = true }
+specta-typescript = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

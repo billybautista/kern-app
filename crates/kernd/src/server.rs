@@ -16,16 +16,20 @@ use crate::VERSION;
 use crate::auth::authorize;
 use crate::config::AuthToken;
 use crate::error::KerndError;
-use crate::messages::{handle_text, parse_error_response};
+use crate::rpc::{Connection, Outcome, ServerInfo};
 
 /// WebSocket close code 1001: the server is going away.
 const CLOSE_GOING_AWAY: u16 = 1001;
+/// WebSocket close code 1008: policy violation (incompatible protocol version).
+const CLOSE_POLICY_VIOLATION: u16 = 1008;
 
 #[derive(Clone)]
 pub struct AppState {
     pub token: Arc<AuthToken>,
     /// Flips to `true` when open sockets must close.
     pub shutdown_rx: watch::Receiver<bool>,
+    /// What `system.info` reports.
+    pub info: Arc<ServerInfo>,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -54,11 +58,16 @@ async fn require_token(State(state): State<AppState>, request: Request, next: Ne
 }
 
 async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
-    ws.on_upgrade(move |socket| handle_socket(socket, state.shutdown_rx))
+    ws.on_upgrade(move |socket| handle_socket(socket, state.shutdown_rx, state.info))
 }
 
-async fn handle_socket(mut socket: WebSocket, mut shutdown_rx: watch::Receiver<bool>) {
+async fn handle_socket(
+    mut socket: WebSocket,
+    mut shutdown_rx: watch::Receiver<bool>,
+    info: Arc<ServerInfo>,
+) {
     tracing::debug!("ws connection opened");
+    let mut connection = Connection::default();
     loop {
         tokio::select! {
             changed = shutdown_rx.changed() => {
@@ -74,9 +83,9 @@ async fn handle_socket(mut socket: WebSocket, mut shutdown_rx: watch::Receiver<b
                 break;
             }
             incoming = socket.recv() => {
-                let reply = match incoming {
-                    Some(Ok(Message::Text(text))) => handle_text(text.as_str()),
-                    Some(Ok(Message::Binary(_))) => parse_error_response(),
+                let outcome = match incoming {
+                    Some(Ok(Message::Text(text))) => connection.handle_text(text.as_str(), &info),
+                    Some(Ok(Message::Binary(_))) => connection.handle_binary(),
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                     Some(Ok(Message::Close(_))) | None => break,
                     Some(Err(err)) => {
@@ -84,9 +93,28 @@ async fn handle_socket(mut socket: WebSocket, mut shutdown_rx: watch::Receiver<b
                         break;
                     }
                 };
-                if let Err(err) = socket.send(Message::Text(reply.into())).await {
-                    tracing::debug!(error = %err, "ws send failed");
-                    break;
+                match outcome {
+                    Outcome::Silent => {}
+                    Outcome::Reply(reply) => {
+                        if let Err(err) = socket.send(Message::Text(reply.into())).await {
+                            tracing::debug!(error = %err, "ws send failed");
+                            break;
+                        }
+                    }
+                    Outcome::ReplyAndClose(reply) => {
+                        if let Err(err) = socket.send(Message::Text(reply.into())).await {
+                            tracing::debug!(error = %err, "ws send failed");
+                            break;
+                        }
+                        let frame = CloseFrame {
+                            code: CLOSE_POLICY_VIOLATION,
+                            reason: "protocol version mismatch".into(),
+                        };
+                        if let Err(err) = socket.send(Message::Close(Some(frame))).await {
+                            tracing::debug!(error = %err, "failed to send close frame");
+                        }
+                        break;
+                    }
                 }
             }
         }
