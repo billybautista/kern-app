@@ -22,6 +22,9 @@ export default defineConfig({
     define: appVersionDefine,
   },
   renderer: {
+    define: {
+      __KERND_WEB_ENDPOINT__: JSON.stringify(null),
+    },
     resolve: {
       alias: {
         "@renderer": resolve("src/renderer/src"),

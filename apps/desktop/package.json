@@ -13,6 +13,8 @@
     "lint": "biome check ."
   },
   "dependencies": {
+    "client": "workspace:*",
+    "protocol-ts": "workspace:*",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
