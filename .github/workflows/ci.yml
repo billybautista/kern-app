@@ -12,10 +12,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # rustup reads rust-toolchain.toml, so the version has a single source.
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          components: rustfmt, clippy
+        run: |
+          rustup toolchain install
+          rustup component add rustfmt clippy
+          rustup show active-toolchain
+          cargo --version
+          cargo fmt --version
+          cargo clippy --version
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -31,6 +36,16 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Check generated protocol types
+        run: |
+          pnpm gen:protocol
+          git diff --exit-code -- packages/protocol-ts
+          if [ -n "$(git status --porcelain -- packages/protocol-ts)" ]; then
+            echo "packages/protocol-ts has untracked or modified files: run 'pnpm gen:protocol' and commit." >&2
+            git status --porcelain -- packages/protocol-ts >&2
+            exit 1
+          fi
 
       - name: Run checks
         run: scripts/check.sh

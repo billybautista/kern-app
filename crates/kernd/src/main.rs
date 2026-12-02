@@ -10,7 +10,7 @@ async fn main() -> anyhow::Result<()> {
     // Fail on a missing token before touching the disk.
     let config = resolve_config(cli, env_token)?;
     std::fs::create_dir_all(&config.data_dir)?;
-    let _guard = kernd::logging::init(&config.data_dir.join("logs"))?;
+    let _guard = kernd::logging::init(&config.logs_dir())?;
     kernd::run(config).await?;
     Ok(())
 }

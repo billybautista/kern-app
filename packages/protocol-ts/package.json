@@ -1,0 +1,16 @@
+{
+  "name": "protocol-ts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "TypeScript types of the kernd protocol, generated from crates/protocol.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

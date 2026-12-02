@@ -13,7 +13,8 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
     "build": "pnpm -r --if-present build",
-    "dev:web": "pnpm -r --if-present dev:web"
+    "dev:web": "pnpm -r --if-present dev:web",
+    "gen:protocol": "cargo run --quiet --locked -p protocol-gen -- packages/protocol-ts/src/generated.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
