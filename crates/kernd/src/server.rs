@@ -1,0 +1,106 @@
+use std::future::Future;
+use std::sync::Arc;
+
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+
+use crate::VERSION;
+use crate::auth::authorize;
+use crate::config::AuthToken;
+use crate::error::KerndError;
+use crate::messages::{handle_text, parse_error_response};
+
+/// WebSocket close code 1001: the server is going away.
+const CLOSE_GOING_AWAY: u16 = 1001;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub token: Arc<AuthToken>,
+    /// Flips to `true` when open sockets must close.
+    pub shutdown_rx: watch::Receiver<bool>,
+}
+
+pub fn router(state: AppState) -> Router {
+    let ws = Router::new()
+        .route("/ws", get(ws_upgrade))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_token));
+    Router::new()
+        .route("/health", get(health))
+        .merge(ws)
+        .with_state(state)
+}
+
+async fn health() -> Json<Value> {
+    Json(json!({"status": "ok", "version": VERSION}))
+}
+
+/// Runs before the upgrade extractor, so a rejected client never gets a
+/// WebSocket. It must not log the URI or headers: they carry the token.
+async fn require_token(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    if authorize(request.headers(), request.uri().query(), &state.token) {
+        next.run(request).await
+    } else {
+        tracing::debug!("ws auth rejected");
+        StatusCode::UNAUTHORIZED.into_response()
+    }
+}
+
+async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+    ws.on_upgrade(move |socket| handle_socket(socket, state.shutdown_rx))
+}
+
+async fn handle_socket(mut socket: WebSocket, mut shutdown_rx: watch::Receiver<bool>) {
+    tracing::debug!("ws connection opened");
+    loop {
+        tokio::select! {
+            changed = shutdown_rx.changed() => {
+                // A closed channel also means the server is going away.
+                let _ = changed;
+                let frame = CloseFrame {
+                    code: CLOSE_GOING_AWAY,
+                    reason: "shutting down".into(),
+                };
+                if let Err(err) = socket.send(Message::Close(Some(frame))).await {
+                    tracing::debug!(error = %err, "failed to send close frame");
+                }
+                break;
+            }
+            incoming = socket.recv() => {
+                let reply = match incoming {
+                    Some(Ok(Message::Text(text))) => handle_text(text.as_str()),
+                    Some(Ok(Message::Binary(_))) => parse_error_response(),
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Err(err)) => {
+                        tracing::debug!(error = %err, "ws receive failed");
+                        break;
+                    }
+                };
+                if let Err(err) = socket.send(Message::Text(reply.into())).await {
+                    tracing::debug!(error = %err, "ws send failed");
+                    break;
+                }
+            }
+        }
+    }
+    tracing::debug!("ws connection closed");
+}
+
+pub async fn serve(
+    listener: TcpListener,
+    state: AppState,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), KerndError> {
+    axum::serve(listener, router(state))
+        .with_graceful_shutdown(shutdown)
+        .await?;
+    Ok(())
+}
