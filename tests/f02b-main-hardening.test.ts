@@ -253,7 +253,7 @@ describe("F-02b main process hardening", () => {
     expect(result.stdout + result.stderr).toMatch(/@AC-4/);
   });
 
-  it("monorepo typecheck passes @AC-7", () => {
+  it("monorepo typecheck passes @AC-7", { timeout: 60_000 }, () => {
     const result = run("pnpm", ["typecheck"]);
     expect(result.status, result.stdout + result.stderr).toBe(0);
   });

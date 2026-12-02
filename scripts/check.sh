@@ -31,6 +31,10 @@ step="pnpm test"
 echo "==> ${step}"
 pnpm test
 
+step="pnpm test:acceptance"
+echo "==> ${step}"
+pnpm test:acceptance
+
 step="pnpm build"
 echo "==> ${step}"
 pnpm build
