@@ -1,0 +1,200 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use kernd::VERSION;
+use nix::sys::signal::{Signal, kill};
+use nix::unistd::Pid;
+use serde_json::Value;
+
+const BIN: &str = env!("CARGO_BIN_EXE_kernd");
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+fn command(data_dir: &Path) -> Command {
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--data-dir")
+        .arg(data_dir)
+        .env_remove("KERND_TOKEN")
+        .env_remove("RUST_LOG")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    cmd
+}
+
+struct Running {
+    child: Child,
+    port: u16,
+    stdout: BufReader<std::process::ChildStdout>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn start(mut cmd: Command) -> Running {
+    let mut child = cmd.spawn().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    // Read the first line on a helper thread so a hung child cannot block the test.
+    let handle = std::thread::spawn(move || {
+        let _ = reader.read_line(&mut line);
+        let _ = tx.send(line);
+        reader
+    });
+    let line = match rx.recv_timeout(TIMEOUT) {
+        Ok(line) => line,
+        Err(_) => {
+            let _ = child.kill();
+            panic!("kernd did not print the ready line in time");
+        }
+    };
+    let stdout = handle.join().unwrap();
+    let ready: Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(ready["ready"], Value::Bool(true));
+    assert_eq!(ready["version"], Value::String(VERSION.to_owned()));
+    let port = u16::try_from(ready["port"].as_u64().unwrap()).unwrap();
+    assert!(port > 0);
+    Running {
+        child,
+        port,
+        stdout,
+    }
+}
+
+fn wait_exit(child: &mut Child) -> std::process::ExitStatus {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "kernd did not exit in time");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn version_flag_prints_version_and_exits_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = command(dir.path()).arg("--version").output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("kernd {VERSION}\n")
+    );
+}
+
+#[test]
+fn missing_token_fails_with_clear_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = command(dir.path()).output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("KERND_TOKEN")
+    );
+}
+
+#[test]
+fn blank_env_token_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = command(dir.path()).env("KERND_TOKEN", "").output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn env_token_starts_the_daemon_with_a_ready_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = command(dir.path());
+    cmd.env("KERND_TOKEN", "env-token");
+    let running = start(cmd);
+    assert!(running.port > 0);
+}
+
+fn shutdown_exits_zero(signal: Signal) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = command(dir.path());
+    cmd.args(["--token", "t"]);
+    let mut running = start(cmd);
+    kill(Pid::from_raw(running.child.id() as i32), signal).unwrap();
+    let status = wait_exit(&mut running.child);
+    assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn sigterm_exits_zero() {
+    shutdown_exits_zero(Signal::SIGTERM);
+}
+
+#[test]
+fn sigint_exits_zero() {
+    shutdown_exits_zero(Signal::SIGINT);
+}
+
+#[test]
+fn token_never_reaches_stdout_or_log_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = "distinctive-token-9f3a1c7e";
+    let mut cmd = command(dir.path());
+    cmd.args(["--token", token]).env("RUST_LOG", "debug");
+    let mut running = start(cmd);
+
+    // Touch the server with the token in the query string and with a bad one.
+    let port = running.port;
+    http_get(port, &format!("/ws?token={token}"));
+    http_get(port, "/ws?token=wrong");
+    http_get(port, "/health");
+
+    kill(Pid::from_raw(running.child.id() as i32), Signal::SIGTERM).unwrap();
+    assert!(wait_exit(&mut running.child).success());
+
+    let mut rest = String::new();
+    running.stdout.read_to_string(&mut rest).unwrap();
+    assert!(!rest.contains(token));
+
+    let mut stderr = String::new();
+    running
+        .child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(!stderr.contains(token));
+
+    let mut log_files = 0;
+    for entry in std::fs::read_dir(dir.path().join("logs")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name().to_string_lossy().starts_with("kernd.log") {
+            log_files += 1;
+            let content = std::fs::read_to_string(entry.path()).unwrap();
+            assert!(!content.contains(token));
+        }
+    }
+    assert!(log_files >= 1, "no kernd.log* file was written");
+}
+
+fn http_get(port: u16, path: &str) {
+    use std::io::Write;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response);
+}
