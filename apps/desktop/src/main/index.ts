@@ -8,6 +8,7 @@ import {
   isAllowedExternalUrl,
   isAllowedRendererNavigation,
 } from "./url-policy";
+import { resolveUserDataPath } from "./user-data-path";
 import {
   loadWindowBounds,
   MIN_HEIGHT,
@@ -128,6 +129,8 @@ function createMainWindow(): BrowserWindow {
 
   return window;
 }
+
+app.setPath("userData", resolveUserDataPath(app.getPath("appData")));
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {

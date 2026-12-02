@@ -9,7 +9,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use protocol::methods::{
-    Handshake, Method, Ping, ProtocolVersionMismatchData, Subscribe, SystemInfo, Unsubscribe,
+    Handshake, Method, Ping, ProtocolVersionMismatchData, RepoAdd, RepoRemove, Subscribe,
+    SystemInfo, Unsubscribe, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList,
+    WorkspaceUpdate,
 };
 use protocol::notifications::{NotificationSpec, SystemLog};
 use protocol::{
@@ -91,6 +93,13 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(SystemInfo);
     method!(Subscribe);
     method!(Unsubscribe);
+    method!(WorkspaceDetect);
+    method!(WorkspaceCreate);
+    method!(WorkspaceList);
+    method!(WorkspaceGet);
+    method!(WorkspaceUpdate);
+    method!(RepoAdd);
+    method!(RepoRemove);
 
     let mut notifications = Vec::new();
     let (next, entry) = notification_entry::<SystemLog>(types);
