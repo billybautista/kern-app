@@ -198,3 +198,45 @@ fn http_get(port: u16, path: &str) {
     let mut response = String::new();
     let _ = stream.read_to_string(&mut response);
 }
+
+#[tokio::test]
+async fn future_schema_database_prevents_kernd_startup_without_modifying_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("kern.db");
+
+    let store = store::Store::open(&db_path).await.unwrap();
+    sqlx::query("PRAGMA user_version = 99")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    store.close().await;
+
+    let wal_path = dir.path().join("kern.db-wal");
+    let shm_path = dir.path().join("kern.db-shm");
+    let _ = std::fs::remove_file(&wal_path);
+    let _ = std::fs::remove_file(&shm_path);
+
+    let before_bytes = std::fs::read(&db_path).unwrap();
+
+    let output = command(dir.path()).args(["--token", "t"]).output().unwrap();
+    assert!(!output.status.success(), "kernd must refuse future schema");
+    assert!(
+        output.stdout.is_empty(),
+        "kernd must not print ready line; got stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("99") && stderr.contains("schema version"),
+        "expected clear schema version error in stderr, got: {stderr}"
+    );
+
+    let after_bytes = std::fs::read(&db_path).unwrap();
+    assert_eq!(before_bytes, after_bytes, "kern.db bytes changed");
+    assert!(!wal_path.exists(), "-wal file was created");
+    assert!(!shm_path.exists(), "-shm file was created");
+}

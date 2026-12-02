@@ -6,6 +6,17 @@ export type ClientInfo = {
 	version: string,
 };
 
+export type DetectedRepository = {
+	name: string,
+	path: string,
+	stack: RepoStack,
+	packageManager?: PackageManager | null,
+	commands: RepoCommands,
+	port?: number | null,
+	/**  Filenames only (e.g. `.env`, `.env.local`); values are never read. */
+	envFiles: string[],
+};
+
 /**
  *  Params of methods that take none. Accepts `null` and `{}` (the caller
  *  treats absent params as `null`) and rejects anything else.
@@ -48,6 +59,8 @@ export type Notification<P> = {
 	params: P,
 };
 
+export type PackageManager = "pnpm" | "npm" | "yarn" | "bun" | "cargo" | "uv" | "poetry" | "pipenv" | "pip" | "go";
+
 /**  Result of `ping`: the literal `"pong"`. */
 export type Pong = "pong";
 
@@ -55,6 +68,73 @@ export type Pong = "pong";
 export type ProtocolVersionMismatchData = {
 	supportedVersion: number,
 	receivedVersion: number,
+};
+
+export type RepoAddParams = {
+	workspaceId: string,
+	path: string,
+	name?: string | null,
+	stack?: RepoStack | null,
+	packageManager?: PackageManager | null,
+	commands?: RepoCommands | null,
+	port?: number | null,
+	envFiles?: string[] | null,
+};
+
+export type RepoCommands = {
+	install?: string | null,
+	lint?: string | null,
+	typecheck?: string | null,
+	test?: string | null,
+	build?: string | null,
+	start?: string | null,
+};
+
+export type RepoRemoveParams = {
+	workspaceId: string,
+	repoId: string,
+};
+
+export type RepoRemoveResult = {
+	workspaceId: string,
+	repoId: string,
+	removed: boolean,
+};
+
+export type RepoStack = "node" | "rust" | "python" | "go" | "expo" | "other";
+
+export type RepositoryConfig = {
+	id: string,
+	workspaceId: string,
+	name: string,
+	path: string,
+	stack: RepoStack,
+	packageManager?: PackageManager | null,
+	commands: RepoCommands,
+	port?: number | null,
+	envFiles: string[],
+	createdAt: string,
+	updatedAt: string,
+};
+
+export type RepositoryInput = {
+	name: string,
+	path: string,
+	stack: RepoStack,
+	packageManager?: PackageManager | null,
+	commands?: RepoCommands,
+	port?: number | null,
+	envFiles?: string[],
+};
+
+export type RepositoryUpdate = {
+	id: string,
+	name?: string | null,
+	stack?: RepoStack | null,
+	packageManager?: PackageManager | null,
+	commands?: RepoCommands | null,
+	port?: number | null,
+	envFiles?: string[] | null,
 };
 
 /**  A client request (or, without `id` on the wire, a notification). */
@@ -125,6 +205,54 @@ export type SystemLogParams = {
  */
 export type Topic = string;
 
+export type WorkspaceCreateParams = {
+	name: string,
+	rootPath?: string | null,
+	repositories?: RepositoryInput[] | null,
+};
+
+export type WorkspaceDetail = {
+	id: string,
+	name: string,
+	rootPath?: string | null,
+	repositories: RepositoryConfig[],
+	createdAt: string,
+	updatedAt: string,
+};
+
+export type WorkspaceDetectParams = {
+	rootPath: string,
+};
+
+export type WorkspaceDetectResult = {
+	rootPath: string,
+	repositories: DetectedRepository[],
+};
+
+export type WorkspaceGetParams = {
+	id: string,
+};
+
+export type WorkspaceListResult = {
+	workspaces: WorkspaceSummary[],
+};
+
+export type WorkspaceSummary = {
+	id: string,
+	name: string,
+	rootPath?: string | null,
+	repositoryCount: number,
+	createdAt: string,
+	updatedAt: string,
+};
+
+export type WorkspaceUpdateParams = {
+	id: string,
+	name?: string | null,
+	rootPath?: string | null,
+	repositories?: RepositoryUpdate[] | null,
+};
+
 export const PROTOCOL_VERSION = 1 as const;
 
 export const ErrorCode = {
@@ -136,6 +264,9 @@ export const ErrorCode = {
 	HandshakeRequired: -32000,
 	ProtocolVersionMismatch: -32001,
 	HandshakeAlreadyCompleted: -32002,
+	NotFound: -32003,
+	AlreadyExists: -32004,
+	InvalidPath: -32005,
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -145,6 +276,13 @@ export const METHODS = {
 	"system.info": "system.info",
 	"subscribe": "subscribe",
 	"unsubscribe": "unsubscribe",
+	"workspace.detect": "workspace.detect",
+	"workspace.create": "workspace.create",
+	"workspace.list": "workspace.list",
+	"workspace.get": "workspace.get",
+	"workspace.update": "workspace.update",
+	"repo.add": "repo.add",
+	"repo.remove": "repo.remove",
 } as const;
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 
@@ -154,6 +292,13 @@ export type MethodMap = {
 	"system.info": { params: EmptyParams; result: SystemInfoResult };
 	"subscribe": { params: SubscriptionParams; result: SubscriptionResult };
 	"unsubscribe": { params: SubscriptionParams; result: SubscriptionResult };
+	"workspace.detect": { params: WorkspaceDetectParams; result: WorkspaceDetectResult };
+	"workspace.create": { params: WorkspaceCreateParams; result: WorkspaceDetail };
+	"workspace.list": { params: EmptyParams; result: WorkspaceListResult };
+	"workspace.get": { params: WorkspaceGetParams; result: WorkspaceDetail };
+	"workspace.update": { params: WorkspaceUpdateParams; result: WorkspaceDetail };
+	"repo.add": { params: RepoAddParams; result: RepositoryConfig };
+	"repo.remove": { params: RepoRemoveParams; result: RepoRemoveResult };
 };
 
 export const NOTIFICATIONS = {

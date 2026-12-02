@@ -16,7 +16,7 @@ use crate::VERSION;
 use crate::auth::authorize;
 use crate::config::AuthToken;
 use crate::error::KerndError;
-use crate::rpc::{Connection, Outcome, ServerInfo};
+use crate::rpc::{Connection, Outcome, RpcContext};
 
 /// WebSocket close code 1001: the server is going away.
 const CLOSE_GOING_AWAY: u16 = 1001;
@@ -28,8 +28,8 @@ pub struct AppState {
     pub token: Arc<AuthToken>,
     /// Flips to `true` when open sockets must close.
     pub shutdown_rx: watch::Receiver<bool>,
-    /// What `system.info` reports.
-    pub info: Arc<ServerInfo>,
+    /// Shared RPC context (`ServerInfo` and SQLite `Store`).
+    pub rpc: Arc<RpcContext>,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -58,13 +58,13 @@ async fn require_token(State(state): State<AppState>, request: Request, next: Ne
 }
 
 async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
-    ws.on_upgrade(move |socket| handle_socket(socket, state.shutdown_rx, state.info))
+    ws.on_upgrade(move |socket| handle_socket(socket, state.shutdown_rx, state.rpc))
 }
 
 async fn handle_socket(
     mut socket: WebSocket,
     mut shutdown_rx: watch::Receiver<bool>,
-    info: Arc<ServerInfo>,
+    rpc: Arc<RpcContext>,
 ) {
     tracing::debug!("ws connection opened");
     let mut connection = Connection::default();
@@ -84,7 +84,7 @@ async fn handle_socket(
             }
             incoming = socket.recv() => {
                 let outcome = match incoming {
-                    Some(Ok(Message::Text(text))) => connection.handle_text(text.as_str(), &info),
+                    Some(Ok(Message::Text(text))) => connection.handle_text(text.as_str(), &rpc).await,
                     Some(Ok(Message::Binary(_))) => connection.handle_binary(),
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                     Some(Ok(Message::Close(_))) | None => break,

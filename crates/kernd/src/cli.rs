@@ -13,7 +13,7 @@ pub struct Cli {
     #[arg(long, default_value_t = 0)]
     pub port: u16,
 
-    /// Data directory (default: the platform data dir plus `Kern`).
+    /// Data directory (default: the platform data dir plus `app.kern.desktop`).
     #[arg(long)]
     pub data_dir: Option<PathBuf>,
 

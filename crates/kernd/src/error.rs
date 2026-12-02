@@ -10,4 +10,6 @@ pub enum KerndError {
     Logging(String),
     #[error("failed to bind 127.0.0.1:{port}: {source}")]
     Bind { port: u16, source: std::io::Error },
+    #[error(transparent)]
+    Store(#[from] store::StoreError),
 }

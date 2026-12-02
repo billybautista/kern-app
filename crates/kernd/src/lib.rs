@@ -9,6 +9,7 @@ pub mod logging;
 pub mod rpc;
 pub mod server;
 pub mod shutdown;
+pub mod workspace_detect;
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -34,9 +35,11 @@ struct Ready {
     version: &'static str,
 }
 
-/// Bind on loopback, announce `ready` on stdout and serve until SIGTERM/SIGINT.
+/// Open the SQLite store, bind on loopback, announce `ready` on stdout and serve until SIGTERM/SIGINT.
 pub async fn run(config: Config) -> Result<(), KerndError> {
     std::fs::create_dir_all(&config.data_dir)?;
+    let store = store::Store::open(&config.db_path()).await?;
+
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port))
         .await
         .map_err(|source| KerndError::Bind {
@@ -61,7 +64,10 @@ pub async fn run(config: Config) -> Result<(), KerndError> {
     let state = server::AppState {
         token: Arc::new(config.token),
         shutdown_rx,
-        info: Arc::new(rpc::ServerInfo { data_dir, logs_dir }),
+        rpc: Arc::new(rpc::RpcContext {
+            info: rpc::ServerInfo { data_dir, logs_dir },
+            store: store.clone(),
+        }),
     };
 
     let (signal_tx, signal_rx) = tokio::sync::oneshot::channel::<()>();
@@ -73,6 +79,7 @@ pub async fn run(config: Config) -> Result<(), KerndError> {
     tokio::select! {
         () = signals.wait() => {}
         served = &mut serving => {
+            store.close().await;
             return served.map_err(|err| std::io::Error::other(err.to_string()))?;
         }
     }
@@ -80,13 +87,15 @@ pub async fn run(config: Config) -> Result<(), KerndError> {
     // Close open sockets first, then stop accepting.
     let _ = shutdown_tx.send(true);
     let _ = signal_tx.send(());
-    match tokio::time::timeout(SHUTDOWN_GRACE, serving).await {
+    let serve_result = match tokio::time::timeout(SHUTDOWN_GRACE, serving).await {
         Ok(joined) => joined.map_err(|err| std::io::Error::other(err.to_string()))?,
         Err(_) => {
             tracing::warn!("shutdown grace period expired, exiting");
             Ok(())
         }
-    }
+    };
+    store.close().await;
+    serve_result
 }
 
 fn announce_ready(port: u16) -> Result<(), KerndError> {

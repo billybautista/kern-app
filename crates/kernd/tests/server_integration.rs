@@ -9,7 +9,7 @@ use futures::{SinkExt, StreamExt};
 use kernd::VERSION;
 use kernd::cli::Cli;
 use kernd::config::resolve_config;
-use kernd::rpc::ServerInfo;
+use kernd::rpc::{RpcContext, ServerInfo};
 use kernd::server::{AppState, serve};
 use protocol::PROTOCOL_VERSION;
 use serde_json::{Value, json};
@@ -31,6 +31,7 @@ struct TestServer {
     stop: oneshot::Sender<()>,
     shutdown_tx: watch::Sender<bool>,
     handle: JoinHandle<Result<(), kernd::KerndError>>,
+    _data_dir: tempfile::TempDir,
 }
 
 impl TestServer {
@@ -48,13 +49,20 @@ async fn start_server() -> TestServer {
         None,
     )
     .unwrap();
+    let data_dir = tempfile::tempdir().unwrap();
+    let store = store::Store::open(&data_dir.path().join("kern.db"))
+        .await
+        .unwrap();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let state = AppState {
         token: Arc::new(config.token),
         shutdown_rx,
-        info: Arc::new(ServerInfo {
-            data_dir: "/tmp/unused/Application Support/Kérn".into(),
-            logs_dir: "/tmp/unused/Application Support/Kérn/logs".into(),
+        rpc: Arc::new(RpcContext {
+            info: ServerInfo {
+                data_dir: "/tmp/unused/Application Support/Kérn".into(),
+                logs_dir: "/tmp/unused/Application Support/Kérn/logs".into(),
+            },
+            store,
         }),
     };
     let (stop, stop_rx) = oneshot::channel::<()>();
@@ -66,6 +74,7 @@ async fn start_server() -> TestServer {
         stop,
         shutdown_tx,
         handle,
+        _data_dir: data_dir,
     }
 }
 
@@ -396,4 +405,238 @@ async fn shutdown_closes_sockets_that_never_did_the_handshake() {
     let server = start_server().await;
     let client = connect(&server.ws_url(""), Some(TOKEN)).await.unwrap();
     shutdown_closes_and_stops(server, client).await;
+}
+
+#[tokio::test]
+async fn workspace_rpc_full_flow_for_all_seven_methods() {
+    let server = start_server().await;
+    let mut client = connect(&server.ws_url(""), Some(TOKEN)).await.unwrap();
+    handshake(&mut client).await;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let web_dir = fixture.path().join("web");
+    std::fs::create_dir_all(web_dir.join(".git")).unwrap();
+    std::fs::write(web_dir.join("pnpm-lock.yaml"), "").unwrap();
+    std::fs::write(
+        web_dir.join("package.json"),
+        r#"{"name":"web","scripts":{"dev":"vite","test":"vitest run"},"devDependencies":{"vite":"^6.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(web_dir.join(".env.local"), "IGNORED=secret\n").unwrap();
+
+    let api_dir = fixture.path().join("api");
+    std::fs::create_dir_all(api_dir.join(".git")).unwrap();
+    std::fs::write(api_dir.join("Cargo.toml"), "[package]\nname = \"api\"\n").unwrap();
+
+    let standalone_dir = tempfile::tempdir().unwrap();
+    let go_dir = standalone_dir.path().join("worker");
+    std::fs::create_dir_all(go_dir.join(".git")).unwrap();
+    std::fs::write(go_dir.join("go.mod"), "module example.com/worker\n").unwrap();
+
+    // 1. workspace.detect previews without saving.
+    let detect_reply = request(
+        &mut client,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "workspace.detect",
+            "params": { "rootPath": fixture.path().to_string_lossy() }
+        })
+        .to_string(),
+    )
+    .await;
+    let detected = detect_reply["result"]["repositories"].as_array().unwrap();
+    assert_eq!(detected.len(), 2);
+
+    // Confirm workspace.list is still empty after workspace.detect.
+    let list_empty = request(
+        &mut client,
+        r#"{"jsonrpc":"2.0","id":11,"method":"workspace.list"}"#,
+    )
+    .await;
+    assert_eq!(list_empty["result"]["workspaces"], json!([]));
+
+    // 2. workspace.create auto-detects repositories from rootPath when omitted.
+    let create_reply = request(
+        &mut client,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "workspace.create",
+            "params": {
+                "name": "Demo Workspace",
+                "rootPath": fixture.path().to_string_lossy()
+            }
+        })
+        .to_string(),
+    )
+    .await;
+    let ws_id = create_reply["result"]["id"].as_str().unwrap().to_owned();
+    let created_repos = create_reply["result"]["repositories"].as_array().unwrap();
+    assert_eq!(created_repos.len(), 2);
+    let web_repo_id = created_repos.iter().find(|r| r["name"] == "web").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 3. workspace.list returns the created workspace summary.
+    let list_reply = request(
+        &mut client,
+        r#"{"jsonrpc":"2.0","id":13,"method":"workspace.list"}"#,
+    )
+    .await;
+    let workspaces = list_reply["result"]["workspaces"].as_array().unwrap();
+    assert_eq!(workspaces.len(), 1);
+    assert_eq!(workspaces[0]["id"], json!(ws_id));
+    assert_eq!(workspaces[0]["repositoryCount"], json!(2));
+
+    // 4. workspace.get returns full detail.
+    let get_reply = request(
+        &mut client,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "workspace.get",
+            "params": { "id": ws_id }
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(get_reply["result"]["name"], json!("Demo Workspace"));
+    assert_eq!(
+        get_reply["result"]["repositories"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // 5. workspace.update renames workspace and updates a repository.
+    let update_reply = request(
+        &mut client,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "workspace.update",
+            "params": {
+                "id": ws_id,
+                "name": "Renamed Workspace",
+                "repositories": [{
+                    "id": web_repo_id,
+                    "name": "frontend",
+                    "port": 4173
+                }]
+            }
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(update_reply["result"]["name"], json!("Renamed Workspace"));
+    let updated_web = update_reply["result"]["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == web_repo_id)
+        .unwrap();
+    assert_eq!(updated_web["name"], json!("frontend"));
+    assert_eq!(updated_web["port"], json!(4173));
+
+    // 6. repo.add adds a standalone repo with auto-detected stack and rejects duplicates.
+    let add_reply = request(
+        &mut client,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 16,
+            "method": "repo.add",
+            "params": {
+                "workspaceId": ws_id,
+                "path": go_dir.to_string_lossy()
+            }
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(add_reply["result"]["name"], json!("worker"));
+    assert_eq!(add_reply["result"]["stack"], json!("go"));
+    assert_eq!(add_reply["result"]["packageManager"], json!("go"));
+    let go_repo_id = add_reply["result"]["id"].as_str().unwrap().to_owned();
+
+    let dup_reply = request(
+        &mut client,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 17,
+            "method": "repo.add",
+            "params": {
+                "workspaceId": ws_id,
+                "path": go_dir.to_string_lossy()
+            }
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(dup_reply["error"]["code"], json!(-32004));
+
+    let bad_path_reply = request(
+        &mut client,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 18,
+            "method": "repo.add",
+            "params": {
+                "workspaceId": ws_id,
+                "path": "/definitely/does/not/exist/kern-test"
+            }
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(bad_path_reply["error"]["code"], json!(-32005));
+
+    // 7. repo.remove deletes the repo and returns -32003 when called again.
+    let remove_reply = request(
+        &mut client,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 19,
+            "method": "repo.remove",
+            "params": {
+                "workspaceId": ws_id,
+                "repoId": go_repo_id
+            }
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(
+        remove_reply["result"],
+        json!({
+            "workspaceId": ws_id,
+            "repoId": go_repo_id,
+            "removed": true
+        })
+    );
+
+    let remove_again = request(
+        &mut client,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 20,
+            "method": "repo.remove",
+            "params": {
+                "workspaceId": ws_id,
+                "repoId": go_repo_id
+            }
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(remove_again["error"]["code"], json!(-32003));
+
+    let missing_ws = request(
+        &mut client,
+        r#"{"jsonrpc":"2.0","id":21,"method":"workspace.get","params":{"id":"nonexistent"}}"#,
+    )
+    .await;
+    assert_eq!(missing_ws["error"]["code"], json!(-32003));
 }

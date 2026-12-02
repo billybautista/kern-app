@@ -42,12 +42,17 @@ impl Config {
     pub fn logs_dir(&self) -> PathBuf {
         self.data_dir.join("logs")
     }
+
+    /// Where the SQLite database lives: `<data_dir>/kern.db`.
+    pub fn db_path(&self) -> PathBuf {
+        self.data_dir.join("kern.db")
+    }
 }
 
-/// Default data dir: `~/Library/Application Support/Kern` on macOS.
+/// Default data dir: `~/Library/Application Support/app.kern.desktop` on macOS.
 pub fn default_data_dir() -> Result<PathBuf, ConfigError> {
     let dirs = directories::BaseDirs::new().ok_or(ConfigError::NoHomeDir)?;
-    Ok(dirs.data_dir().join("Kern"))
+    Ok(dirs.data_dir().join("app.kern.desktop"))
 }
 
 /// Empty or whitespace-only values count as absent: an all-blank token would
@@ -128,15 +133,14 @@ mod tests {
     }
 
     #[test]
-    fn data_dir_defaults_to_kern_and_flag_overrides() {
-        let config = resolve_config(cli(&["--token", "t"]), None).unwrap();
-        assert!(config.data_dir.ends_with("Kern"));
+    fn default_data_dir_uses_app_id_and_flag_overrides() {
+        let default = default_data_dir().unwrap();
+        assert!(default.ends_with("app.kern.desktop"));
         #[cfg(target_os = "macos")]
-        assert!(
-            config
-                .data_dir
-                .ends_with("Library/Application Support/Kern")
-        );
+        assert!(default.ends_with("Library/Application Support/app.kern.desktop"));
+
+        let config = resolve_config(cli(&["--token", "t"]), None).unwrap();
+        assert_eq!(config.data_dir, default);
 
         let config = resolve_config(cli(&["--token", "t", "--data-dir", "/tmp/x"]), None).unwrap();
         assert_eq!(config.data_dir, PathBuf::from("/tmp/x"));

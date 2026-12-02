@@ -44,7 +44,7 @@ Pedido (cliente → servidor):
 Respuesta exitosa (nunca lleva `error`):
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"version":"0.1.0","protocolVersion":1,"dataDir":"/…/Kern","logsDir":"/…/Kern/logs"}}
+{"jsonrpc":"2.0","id":1,"result":{"version":"0.1.0","protocolVersion":1,"dataDir":"/…/app.kern.desktop","logsDir":"/…/app.kern.desktop/logs"}}
 ```
 
 Respuesta de error (nunca lleva `result`; `data` es opcional):
@@ -86,6 +86,9 @@ El error común es `{code, message, data?}`. `code` es un entero, `message` es l
 | -32000 | `HandshakeRequired` | Pedido distinto de `handshake` antes del handshake |
 | -32001 | `ProtocolVersionMismatch` | La versión de protocolo no coincide (el socket se cierra con 1008) |
 | -32002 | `HandshakeAlreadyCompleted` | Segundo `handshake` en la misma conexión |
+| -32003 | `NotFound` | Workspace, repositorio o entidad inexistente |
+| -32004 | `AlreadyExists` | Ya existe una entidad con el mismo nombre o ruta |
+| -32005 | `InvalidPath` | Ruta ausente, inválida o que no es un directorio |
 
 Los códigos propios de Kern van en el rango de servidor `-32000..-32099`.
 
@@ -106,6 +109,13 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `system.info` | ausentes, `null` o `{}` | `{version, protocolVersion, dataDir, logsDir}` |
 | `subscribe` | `{topic}` | `{topics}` (los temas de la conexión, ordenados) |
 | `unsubscribe` | `{topic}` | `{topics}` |
+| `workspace.detect` | `{rootPath}` | `{rootPath, repositories: DetectedRepository[]}` (previsualiza sin persistir) |
+| `workspace.create` | `{name, rootPath?, repositories?}` | `WorkspaceDetail` |
+| `workspace.list` | ausentes, `null` o `{}` | `{workspaces: WorkspaceSummary[]}` |
+| `workspace.get` | `{id}` | `WorkspaceDetail` |
+| `workspace.update` | `{id, name?, rootPath?, repositories?}` | `WorkspaceDetail` |
+| `repo.add` | `{workspaceId, path, name?, stack?, packageManager?, commands?, port?, envFiles?}` | `RepositoryConfig` |
+| `repo.remove` | `{workspaceId, repoId}` | `{workspaceId, repoId, removed}` |
 
 Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 

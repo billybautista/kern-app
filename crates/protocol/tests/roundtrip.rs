@@ -15,6 +15,12 @@ use protocol::methods::{
 };
 use protocol::notifications::{LogLevel, ServerNotification, SystemLogParams};
 use protocol::topic::{Topic, TopicError};
+use protocol::workspaces::{
+    DetectedRepository, PackageManager, RepoAddParams, RepoCommands, RepoRemoveParams,
+    RepoRemoveResult, RepoStack, RepositoryConfig, RepositoryInput, RepositoryUpdate,
+    WorkspaceCreateParams, WorkspaceDetail, WorkspaceDetectParams, WorkspaceDetectResult,
+    WorkspaceGetParams, WorkspaceListResult, WorkspaceSummary, WorkspaceUpdateParams,
+};
 use protocol::{PROTOCOL_VERSION, methods, notifications};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -160,6 +166,9 @@ fn error_codes_have_their_integer() {
         (ErrorCode::HandshakeRequired, -32000),
         (ErrorCode::ProtocolVersionMismatch, -32001),
         (ErrorCode::HandshakeAlreadyCompleted, -32002),
+        (ErrorCode::NotFound, -32003),
+        (ErrorCode::AlreadyExists, -32004),
+        (ErrorCode::InvalidPath, -32005),
     ];
     assert_eq!(expected.len(), ErrorCode::ALL.len());
     for (code, number) in expected {
@@ -186,6 +195,9 @@ fn error_constructors_use_the_right_codes() {
     assert_eq!(RpcError::internal_error("x").code, -32603);
     assert_eq!(RpcError::handshake_required().code, -32000);
     assert_eq!(RpcError::handshake_already_completed().code, -32002);
+    assert_eq!(RpcError::not_found("x").code, -32003);
+    assert_eq!(RpcError::already_exists("x").code, -32004);
+    assert_eq!(RpcError::invalid_path("x").code, -32005);
     let mismatch = RpcError::protocol_version_mismatch(9);
     assert_eq!(mismatch.code, -32001);
     assert_eq!(
@@ -403,6 +415,266 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemInfo::NAME, "system.info");
     assert_eq!(methods::Subscribe::NAME, "subscribe");
     assert_eq!(methods::Unsubscribe::NAME, "unsubscribe");
-    assert_eq!(methods::ALL.len(), 5);
+    assert_eq!(methods::WorkspaceDetect::NAME, "workspace.detect");
+    assert_eq!(methods::WorkspaceCreate::NAME, "workspace.create");
+    assert_eq!(methods::WorkspaceList::NAME, "workspace.list");
+    assert_eq!(methods::WorkspaceGet::NAME, "workspace.get");
+    assert_eq!(methods::WorkspaceUpdate::NAME, "workspace.update");
+    assert_eq!(methods::RepoAdd::NAME, "repo.add");
+    assert_eq!(methods::RepoRemove::NAME, "repo.remove");
+    assert_eq!(methods::ALL.len(), 12);
     assert_eq!(notifications::SYSTEM_LOG, "system.log");
+}
+
+#[test]
+fn workspace_and_repo_messages() {
+    let commands = RepoCommands {
+        install: Some("pnpm install".into()),
+        lint: Some("pnpm lint".into()),
+        typecheck: Some("pnpm typecheck".into()),
+        test: Some("pnpm test".into()),
+        build: Some("pnpm build".into()),
+        start: Some("pnpm dev".into()),
+    };
+    let commands_json = json!({
+        "install":"pnpm install",
+        "lint":"pnpm lint",
+        "typecheck":"pnpm typecheck",
+        "test":"pnpm test",
+        "build":"pnpm build",
+        "start":"pnpm dev"
+    });
+    roundtrip(&commands, commands_json.clone());
+    roundtrip(&RepoCommands::default(), json!({}));
+
+    for (stack, name) in [
+        (RepoStack::Node, "node"),
+        (RepoStack::Rust, "rust"),
+        (RepoStack::Python, "python"),
+        (RepoStack::Go, "go"),
+        (RepoStack::Expo, "expo"),
+        (RepoStack::Other, "other"),
+    ] {
+        roundtrip(&stack, json!(name));
+    }
+
+    for (pm, name) in [
+        (PackageManager::Pnpm, "pnpm"),
+        (PackageManager::Npm, "npm"),
+        (PackageManager::Yarn, "yarn"),
+        (PackageManager::Bun, "bun"),
+        (PackageManager::Cargo, "cargo"),
+        (PackageManager::Uv, "uv"),
+        (PackageManager::Poetry, "poetry"),
+        (PackageManager::Pipenv, "pipenv"),
+        (PackageManager::Pip, "pip"),
+        (PackageManager::Go, "go"),
+    ] {
+        roundtrip(&pm, json!(name));
+    }
+
+    let detected = DetectedRepository {
+        name: "web".into(),
+        path: "/work/web".into(),
+        stack: RepoStack::Node,
+        package_manager: Some(PackageManager::Pnpm),
+        commands: commands.clone(),
+        port: Some(3000),
+        env_files: vec![".env".into(), ".env.local".into()],
+    };
+    let detected_json = json!({
+        "name":"web",
+        "path":"/work/web",
+        "stack":"node",
+        "packageManager":"pnpm",
+        "commands":commands_json,
+        "port":3000,
+        "envFiles":[".env",".env.local"]
+    });
+    roundtrip(
+        &WorkspaceDetectParams {
+            root_path: "/work".into(),
+        },
+        json!({"rootPath":"/work"}),
+    );
+    roundtrip(
+        &WorkspaceDetectResult {
+            root_path: "/work".into(),
+            repositories: vec![detected],
+        },
+        json!({"rootPath":"/work","repositories":[detected_json.clone()]}),
+    );
+
+    roundtrip(
+        &WorkspaceCreateParams {
+            name: "Main".into(),
+            root_path: Some("/work".into()),
+            repositories: Some(vec![RepositoryInput {
+                name: "web".into(),
+                path: "/work/web".into(),
+                stack: RepoStack::Node,
+                package_manager: Some(PackageManager::Pnpm),
+                commands: commands.clone(),
+                port: Some(3000),
+                env_files: vec![".env".into(), ".env.local".into()],
+            }]),
+        },
+        json!({
+            "name":"Main",
+            "rootPath":"/work",
+            "repositories":[detected_json]
+        }),
+    );
+
+    let repo_cfg = RepositoryConfig {
+        id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+        workspace_id: "01ARZ3NDEKTSV4RRFFQ69G5FAW".into(),
+        name: "web".into(),
+        path: "/work/web".into(),
+        stack: RepoStack::Node,
+        package_manager: Some(PackageManager::Pnpm),
+        commands: commands.clone(),
+        port: Some(3000),
+        env_files: vec![".env".into()],
+        created_at: "2026-12-02T16:38:00Z".into(),
+        updated_at: "2026-12-02T16:38:00Z".into(),
+    };
+    let repo_cfg_json = json!({
+        "id":"01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "workspaceId":"01ARZ3NDEKTSV4RRFFQ69G5FAW",
+        "name":"web",
+        "path":"/work/web",
+        "stack":"node",
+        "packageManager":"pnpm",
+        "commands":commands_json,
+        "port":3000,
+        "envFiles":[".env"],
+        "createdAt":"2026-12-02T16:38:00Z",
+        "updatedAt":"2026-12-02T16:38:00Z"
+    });
+    roundtrip(&repo_cfg, repo_cfg_json.clone());
+
+    roundtrip(
+        &WorkspaceListResult {
+            workspaces: vec![WorkspaceSummary {
+                id: "01ARZ3NDEKTSV4RRFFQ69G5FAW".into(),
+                name: "Main".into(),
+                root_path: Some("/work".into()),
+                repository_count: 1,
+                created_at: "2026-12-02T16:38:00Z".into(),
+                updated_at: "2026-12-02T16:38:00Z".into(),
+            }],
+        },
+        json!({
+            "workspaces":[{
+                "id":"01ARZ3NDEKTSV4RRFFQ69G5FAW",
+                "name":"Main",
+                "rootPath":"/work",
+                "repositoryCount":1,
+                "createdAt":"2026-12-02T16:38:00Z",
+                "updatedAt":"2026-12-02T16:38:00Z"
+            }]
+        }),
+    );
+
+    roundtrip(
+        &WorkspaceGetParams {
+            id: "01ARZ3NDEKTSV4RRFFQ69G5FAW".into(),
+        },
+        json!({"id":"01ARZ3NDEKTSV4RRFFQ69G5FAW"}),
+    );
+
+    roundtrip(
+        &WorkspaceDetail {
+            id: "01ARZ3NDEKTSV4RRFFQ69G5FAW".into(),
+            name: "Main".into(),
+            root_path: Some("/work".into()),
+            repositories: vec![repo_cfg],
+            created_at: "2026-12-02T16:38:00Z".into(),
+            updated_at: "2026-12-02T16:38:00Z".into(),
+        },
+        json!({
+            "id":"01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            "name":"Main",
+            "rootPath":"/work",
+            "repositories":[repo_cfg_json],
+            "createdAt":"2026-12-02T16:38:00Z",
+            "updatedAt":"2026-12-02T16:38:00Z"
+        }),
+    );
+
+    roundtrip(
+        &WorkspaceUpdateParams {
+            id: "01ARZ3NDEKTSV4RRFFQ69G5FAW".into(),
+            name: Some("Renamed".into()),
+            root_path: None,
+            repositories: Some(vec![RepositoryUpdate {
+                id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+                name: Some("frontend".into()),
+                stack: Some(RepoStack::Expo),
+                package_manager: Some(PackageManager::Yarn),
+                commands: Some(commands),
+                port: Some(8081),
+                env_files: Some(vec![".env".into()]),
+            }]),
+        },
+        json!({
+            "id":"01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            "name":"Renamed",
+            "repositories":[{
+                "id":"01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "name":"frontend",
+                "stack":"expo",
+                "packageManager":"yarn",
+                "commands":commands_json,
+                "port":8081,
+                "envFiles":[".env"]
+            }]
+        }),
+    );
+
+    roundtrip(
+        &RepoAddParams {
+            workspace_id: "01ARZ3NDEKTSV4RRFFQ69G5FAW".into(),
+            path: "/work/api".into(),
+            name: Some("api".into()),
+            stack: Some(RepoStack::Rust),
+            package_manager: Some(PackageManager::Cargo),
+            commands: None,
+            port: Some(8080),
+            env_files: None,
+        },
+        json!({
+            "workspaceId":"01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            "path":"/work/api",
+            "name":"api",
+            "stack":"rust",
+            "packageManager":"cargo",
+            "port":8080
+        }),
+    );
+
+    roundtrip(
+        &RepoRemoveParams {
+            workspace_id: "01ARZ3NDEKTSV4RRFFQ69G5FAW".into(),
+            repo_id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+        },
+        json!({
+            "workspaceId":"01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            "repoId":"01ARZ3NDEKTSV4RRFFQ69G5FAV"
+        }),
+    );
+
+    roundtrip(
+        &RepoRemoveResult {
+            workspace_id: "01ARZ3NDEKTSV4RRFFQ69G5FAW".into(),
+            repo_id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+            removed: true,
+        },
+        json!({
+            "workspaceId":"01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            "repoId":"01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "removed":true
+        }),
+    );
 }

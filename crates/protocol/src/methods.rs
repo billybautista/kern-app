@@ -5,15 +5,40 @@ use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
 use crate::topic::Topic;
+use crate::workspaces::{
+    RepoAddParams, RepoRemoveParams, RepoRemoveResult, RepositoryConfig, WorkspaceCreateParams,
+    WorkspaceDetail, WorkspaceDetectParams, WorkspaceDetectResult, WorkspaceGetParams,
+    WorkspaceListResult, WorkspaceUpdateParams,
+};
 
 pub const HANDSHAKE: &str = "handshake";
 pub const PING: &str = "ping";
 pub const SYSTEM_INFO: &str = "system.info";
 pub const SUBSCRIBE: &str = "subscribe";
 pub const UNSUBSCRIBE: &str = "unsubscribe";
+pub const WORKSPACE_DETECT: &str = "workspace.detect";
+pub const WORKSPACE_CREATE: &str = "workspace.create";
+pub const WORKSPACE_LIST: &str = "workspace.list";
+pub const WORKSPACE_GET: &str = "workspace.get";
+pub const WORKSPACE_UPDATE: &str = "workspace.update";
+pub const REPO_ADD: &str = "repo.add";
+pub const REPO_REMOVE: &str = "repo.remove";
 
 /// Every request method name.
-pub const ALL: [&str; 5] = [HANDSHAKE, PING, SYSTEM_INFO, SUBSCRIBE, UNSUBSCRIBE];
+pub const ALL: [&str; 12] = [
+    HANDSHAKE,
+    PING,
+    SYSTEM_INFO,
+    SUBSCRIBE,
+    UNSUBSCRIBE,
+    WORKSPACE_DETECT,
+    WORKSPACE_CREATE,
+    WORKSPACE_LIST,
+    WORKSPACE_GET,
+    WORKSPACE_UPDATE,
+    REPO_ADD,
+    REPO_REMOVE,
+];
 
 /// A request method: its wire name and its params/result types.
 pub trait Method {
@@ -27,6 +52,13 @@ pub struct Ping;
 pub struct SystemInfo;
 pub struct Subscribe;
 pub struct Unsubscribe;
+pub struct WorkspaceDetect;
+pub struct WorkspaceCreate;
+pub struct WorkspaceList;
+pub struct WorkspaceGet;
+pub struct WorkspaceUpdate;
+pub struct RepoAdd;
+pub struct RepoRemove;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -56,6 +88,48 @@ impl Method for Unsubscribe {
     const NAME: &'static str = UNSUBSCRIBE;
     type Params = SubscriptionParams;
     type Result = SubscriptionResult;
+}
+
+impl Method for WorkspaceDetect {
+    const NAME: &'static str = WORKSPACE_DETECT;
+    type Params = WorkspaceDetectParams;
+    type Result = WorkspaceDetectResult;
+}
+
+impl Method for WorkspaceCreate {
+    const NAME: &'static str = WORKSPACE_CREATE;
+    type Params = WorkspaceCreateParams;
+    type Result = WorkspaceDetail;
+}
+
+impl Method for WorkspaceList {
+    const NAME: &'static str = WORKSPACE_LIST;
+    type Params = EmptyParams;
+    type Result = WorkspaceListResult;
+}
+
+impl Method for WorkspaceGet {
+    const NAME: &'static str = WORKSPACE_GET;
+    type Params = WorkspaceGetParams;
+    type Result = WorkspaceDetail;
+}
+
+impl Method for WorkspaceUpdate {
+    const NAME: &'static str = WORKSPACE_UPDATE;
+    type Params = WorkspaceUpdateParams;
+    type Result = WorkspaceDetail;
+}
+
+impl Method for RepoAdd {
+    const NAME: &'static str = REPO_ADD;
+    type Params = RepoAddParams;
+    type Result = RepositoryConfig;
+}
+
+impl Method for RepoRemove {
+    const NAME: &'static str = REPO_REMOVE;
+    type Params = RepoRemoveParams;
+    type Result = RepoRemoveResult;
 }
 
 /// Optional identification of the client.

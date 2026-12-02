@@ -26,11 +26,17 @@ pub enum ErrorCode {
     ProtocolVersionMismatch = -32001,
     /// `handshake` was sent again after a successful one.
     HandshakeAlreadyCompleted = -32002,
+    /// The requested workspace, repository, or entity does not exist.
+    NotFound = -32003,
+    /// A conflicting entity already exists (e.g. duplicate repo path or name).
+    AlreadyExists = -32004,
+    /// A filesystem path parameter is missing, invalid, or not a directory.
+    InvalidPath = -32005,
 }
 
 impl ErrorCode {
     /// Every code, in a fixed order (used by the TypeScript generator).
-    pub const ALL: [ErrorCode; 8] = [
+    pub const ALL: [ErrorCode; 11] = [
         ErrorCode::ParseError,
         ErrorCode::InvalidRequest,
         ErrorCode::MethodNotFound,
@@ -39,6 +45,9 @@ impl ErrorCode {
         ErrorCode::HandshakeRequired,
         ErrorCode::ProtocolVersionMismatch,
         ErrorCode::HandshakeAlreadyCompleted,
+        ErrorCode::NotFound,
+        ErrorCode::AlreadyExists,
+        ErrorCode::InvalidPath,
     ];
 
     pub const fn code(self) -> i32 {
@@ -56,6 +65,9 @@ impl ErrorCode {
             ErrorCode::HandshakeRequired => "HandshakeRequired",
             ErrorCode::ProtocolVersionMismatch => "ProtocolVersionMismatch",
             ErrorCode::HandshakeAlreadyCompleted => "HandshakeAlreadyCompleted",
+            ErrorCode::NotFound => "NotFound",
+            ErrorCode::AlreadyExists => "AlreadyExists",
+            ErrorCode::InvalidPath => "InvalidPath",
         }
     }
 
@@ -144,5 +156,17 @@ impl RpcError {
             Ok(value) => error.with_data(value),
             Err(_) => error,
         }
+    }
+
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotFound, message)
+    }
+
+    pub fn already_exists(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::AlreadyExists, message)
+    }
+
+    pub fn invalid_path(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InvalidPath, message)
     }
 }
