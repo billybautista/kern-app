@@ -8,4 +8,7 @@ declare global {
   }
 
   const __KERN_APP_VERSION__: string;
+  const __KERND_WEB_ENDPOINT__:
+    | import("../../shared/kern-api").KerndEndpoint
+    | null;
 }

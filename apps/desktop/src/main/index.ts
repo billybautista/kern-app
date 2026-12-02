@@ -1,6 +1,9 @@
 import { join, resolve } from "node:path";
 import { app, BrowserWindow, Menu, shell, type WebContents } from "electron";
 import { buildAppMenu } from "./app-menu";
+import { resolveKerndBinaryPath } from "./kernd-binary-path";
+import { registerKerndIpc } from "./kernd-ipc";
+import { KerndSupervisor } from "./kernd-supervisor";
 import {
   isAllowedExternalUrl,
   isAllowedRendererNavigation,
@@ -18,6 +21,9 @@ const BACKGROUND_COLOR = "#0f1115";
 const allowedFileRoot = resolve(join(__dirname, "../renderer"));
 
 let mainWindow: BrowserWindow | null = null;
+let kerndSupervisor: KerndSupervisor | null = null;
+let unregisterKerndIpc: (() => void) | null = null;
+let isQuitting = false;
 
 function openExternalIfAllowed(url: string): void {
   if (!isAllowedExternalUrl(url)) {
@@ -139,6 +145,29 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     Menu.setApplicationMenu(buildAppMenu());
+
+    const binaryPath = resolveKerndBinaryPath({
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      appPath: app.getAppPath(),
+      cargoTargetDir: process.env.CARGO_TARGET_DIR ?? null,
+    });
+    kerndSupervisor = new KerndSupervisor({
+      binaryPath,
+      logger: {
+        info: (msg) => console.log(msg),
+        warn: (msg) => console.warn(msg),
+        error: (msg) => console.error(msg),
+      },
+    });
+    unregisterKerndIpc = registerKerndIpc({
+      supervisor: kerndSupervisor,
+      getWindows: () => BrowserWindow.getAllWindows(),
+      allowedFileRoot,
+      rendererDevUrl: process.env.ELECTRON_RENDERER_URL ?? null,
+    });
+    kerndSupervisor.start();
+
     mainWindow = createMainWindow();
 
     app.on("activate", () => {
@@ -154,5 +183,27 @@ if (!gotSingleInstanceLock) {
     if (process.platform !== "darwin") {
       app.quit();
     }
+  });
+
+  app.on("before-quit", (event) => {
+    if (isQuitting) {
+      return;
+    }
+    const supervisor = kerndSupervisor;
+    if (supervisor === null) {
+      return;
+    }
+    if (supervisor.getState().state === "stopped") {
+      return;
+    }
+    event.preventDefault();
+    void (async () => {
+      await supervisor.stop();
+      unregisterKerndIpc?.();
+      unregisterKerndIpc = null;
+      kerndSupervisor = null;
+      isQuitting = true;
+      app.quit();
+    })();
   });
 }

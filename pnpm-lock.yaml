@@ -11,15 +11,33 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.9
         version: 2.6.9
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.2
+      client:
+        specifier: workspace:*
+        version: link:packages/client
+      protocol-ts:
+        specifier: workspace:*
+        version: link:packages/protocol-ts
       typescript:
         specifier: 5.9.3
         version: 5.9.3
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.7)(jsdom@27.4.0)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0))
+      ws:
+        specifier: ^8.18.3
+        version: 8.23.1
 
   apps/desktop:
     dependencies:
+      client:
+        specifier: workspace:*
+        version: link:../../packages/client
+      protocol-ts:
+        specifier: workspace:*
+        version: link:../../packages/protocol-ts
       react:
         specifier: ^19.2.0
         version: 19.3.1
@@ -69,6 +87,25 @@ importers:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.7)(jsdom@27.4.0)(vite@6.4.6(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0))
+
+  packages/client:
+    dependencies:
+      protocol-ts:
+        specifier: workspace:*
+        version: link:../protocol-ts
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.2
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@22.20.7)(jsdom@27.4.0)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0))
+      ws:
+        specifier: ^8.18.3
+        version: 8.23.1
 
   packages/protocol-ts:
     devDependencies:
@@ -865,6 +902,9 @@ packages:
 
   '@types/responselike@1.0.3':
     resolution: {integrity: sha512-H/+L+UkTV33uf49PH5pCAUBVPNj2nDBXTN+qS1dOwyyg24l3CcicicCA7ca+HMvJBZcFgl5r8e+RR6elsb4Lyw==}
+
+  '@types/ws@8.18.2':
+    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
 
   '@types/yauzl@2.10.3':
     resolution: {integrity: sha512-oJoftv0LSuaDZE3Le4DbKX+KS9G36NzOeSap90UIK0yMA/NhKJhqlSGtNDORNRaIbQfzjXDrQa0ytJ6mNRGz/Q==}
@@ -2297,6 +2337,10 @@ snapshots:
       csstype: 3.2.4
 
   '@types/responselike@1.0.3':
+    dependencies:
+      '@types/node': 22.20.7
+
+  '@types/ws@8.18.2':
     dependencies:
       '@types/node': 22.20.7
 

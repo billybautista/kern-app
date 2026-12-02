@@ -39,6 +39,10 @@ describe("App layout", () => {
         node: "22.0.0",
         app: "0.0.0",
       },
+      kernd: {
+        getConnection: async () => null,
+        onStatus: () => () => {},
+      },
     });
 
     render(<App />);

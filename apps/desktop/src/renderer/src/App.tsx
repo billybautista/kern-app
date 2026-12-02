@@ -1,15 +1,18 @@
+import { ConnectionStatus } from "./ConnectionStatus";
+
 export function App() {
   const platform = window.kern?.platform;
   const appVersion = window.kern?.versions.app;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--kern-bg)] text-[var(--kern-text)]">
-      <header className="app-drag-region flex h-11 shrink-0 items-center border-b border-[var(--kern-border)] bg-[var(--kern-bg-elevated)] pl-20 pr-4">
+      <header className="app-drag-region flex h-11 shrink-0 items-center justify-between border-b border-[var(--kern-border)] bg-[var(--kern-bg-elevated)] pl-20 pr-4">
         <div className="app-no-drag text-xs text-[var(--kern-text-muted)]">
           {platform === undefined
             ? "Modo web"
             : `${platform}${appVersion === undefined ? "" : ` · v${appVersion}`}`}
         </div>
+        <ConnectionStatus />
       </header>
 
       <div className="flex min-h-0 flex-1">

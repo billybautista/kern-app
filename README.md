@@ -11,6 +11,26 @@ through a workflow you control and ends in verified pull requests.
 - Node 24 and pnpm 10
 - Rust (version pinned in `rust-toolchain.toml`)
 
+## Development
+
+Compile `kernd` and open the desktop shell (Electron):
+
+```bash
+pnpm dev
+```
+
+The header shows connection status to `kernd` and the daemon version when connected.
+
+### Web-only renderer (`dev:web`)
+
+Run `kernd` manually in another terminal, read the `ready` line for the port, then point the web dev server at it (token only in the dev server env, never in the production build):
+
+```bash
+KERND_TOKEN="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')" cargo run -p kernd
+# use the port from the ready line, for example:
+KERND_URL=ws://127.0.0.1:54321/ws KERND_TOKEN="$KERND_TOKEN" pnpm dev:web
+```
+
 ## Checks
 
 Install dependencies once (`pnpm install`), then run the full monorepo check:

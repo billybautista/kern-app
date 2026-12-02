@@ -5,6 +5,10 @@ import { sharedConfig } from "../../vitest.shared";
 export default mergeConfig(
   sharedConfig,
   defineConfig({
+    define: {
+      __KERN_APP_VERSION__: JSON.stringify("0.0.0"),
+      __KERND_WEB_ENDPOINT__: JSON.stringify(null),
+    },
     resolve: {
       alias: {
         "@renderer": resolve(__dirname, "src/renderer/src"),
