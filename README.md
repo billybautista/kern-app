@@ -5,6 +5,7 @@ through a workflow you control and ends in verified pull requests.
 
 - **Plan:** [docs/PLAN.md](docs/PLAN.md)
 - **Rules for agents and contributors:** [AGENTS.md](AGENTS.md)
+- **macOS release (DMG):** [docs/release.md](docs/release.md)
 
 ## Requirements
 
@@ -39,4 +40,4 @@ Install dependencies once (`pnpm install`), then run the full monorepo check:
 scripts/check.sh
 ```
 
-That script runs Rust format/clippy/tests and the pnpm lint/typecheck/test/build scripts in order.
+That script runs Rust format/clippy/tests, the pnpm lint/typecheck/test/build scripts, and the Vitest acceptance suite in `tests/` (including F-06 DMG checks on macOS).

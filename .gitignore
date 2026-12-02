@@ -6,6 +6,8 @@ node_modules/
 target/
 dist/
 out/
+*.dmg
+*.blockmap
 *.tsbuildinfo
 electron.vite.config.*.mjs
 

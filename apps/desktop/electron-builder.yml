@@ -1,0 +1,25 @@
+appId: app.kern.desktop
+productName: Kern
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: ../../target/universal-apple-darwin/release/kernd
+    to: kernd
+mac:
+  target:
+    - target: dmg
+      arch:
+        - universal
+  icon: build/icon.png
+  category: public.app-category.developer-tools
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  x64ArchFiles: Contents/Resources/kernd
+  notarize: false
+dmg:
+  artifactName: Kern-${version}-universal.${ext}

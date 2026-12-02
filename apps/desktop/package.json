@@ -27,6 +27,7 @@
     "@vitejs/plugin-react": "^4.7.0",
     "babel-plugin-react-compiler": "^1.0.0",
     "electron": "^39.2.3",
+    "electron-builder": "25.1.8",
     "electron-vite": "^4.0.1",
     "jsdom": "^27.2.0",
     "tailwindcss": "^4.1.17",

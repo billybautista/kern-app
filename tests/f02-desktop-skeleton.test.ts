@@ -59,7 +59,9 @@ describe("F-02 desktop skeleton", () => {
     expect(result.stdout + result.stderr).toMatch(/@AC-4/);
   });
 
-  it("typechecks the monorepo including desktop @AC-3", () => {
+  it("typechecks the monorepo including desktop @AC-3", {
+    timeout: 60_000,
+  }, () => {
     const result = run("pnpm", ["typecheck"]);
     expect(result.status, result.stdout + result.stderr).toBe(0);
   });
