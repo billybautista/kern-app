@@ -5,8 +5,8 @@
 //! and `feature:<id>`) receives the notification exactly once.
 
 use protocol::{
-    FeatureStatus, HumanTaskItem, ServerNotification, SystemLogParams, TaskCreatedParams,
-    TaskResolvedParams, Topic,
+    FeatureStatus, HumanTaskItem, ProviderInfo, ProvidersChangedParams, ServerNotification,
+    SystemLogParams, TaskCreatedParams, TaskResolvedParams, Topic,
 };
 use tokio::sync::broadcast;
 
@@ -75,6 +75,17 @@ impl EventBus {
                 task,
                 feature_status,
                 remaining_pending_tasks,
+            }),
+        );
+    }
+
+    /// Publishes `providers.changed` to the `system` topic.
+    pub fn publish_providers_changed(&self, providers: Vec<ProviderInfo>, checked_at: String) {
+        self.publish(
+            vec![Topic::System],
+            ServerNotification::ProvidersChanged(ProvidersChangedParams {
+                providers,
+                checked_at,
             }),
         );
     }

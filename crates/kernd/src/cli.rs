@@ -43,7 +43,7 @@ pub enum DebugPermissionMode {
 /// Arguments for `kernd debug-agent <provider> "<prompt>"`.
 #[derive(Debug, Args)]
 pub struct DebugAgentArgs {
-    /// Agent provider identifier (`cursor` or `fake`).
+    /// Agent provider identifier (`claude`, `codex`, `cursor`, or `fake`).
     pub provider: String,
 
     /// Prompt text to send to the agent.
@@ -65,7 +65,7 @@ pub struct DebugAgentArgs {
     #[arg(long, default_value_t = 300)]
     pub timeout_secs: u64,
 
-    /// Custom binary path for CLI-backed providers (such as `cursor`).
+    /// Custom binary path for CLI-backed providers (`claude`, `codex`, `cursor`).
     #[arg(long)]
     pub binary: Option<PathBuf>,
 

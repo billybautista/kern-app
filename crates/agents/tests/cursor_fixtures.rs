@@ -40,11 +40,9 @@ async fn cursor_fixtures_status_new_turn_and_resume_flow() {
     let provider = CursorProvider::with_binary(fake_cursor_binary());
     let status = provider.status().await.unwrap();
     assert!(status.installed);
-    assert_eq!(
-        status.version.as_deref(),
-        Some("cursor-agent 0.99.0-fixture")
-    );
+    assert_eq!(status.version.as_deref(), Some("0.99.0-fixture"));
     assert_eq!(status.authenticated, AuthState::Authenticated);
+    assert_eq!(status.status_note, None);
 
     let mut req = SessionRequest::new("developer", dir.path());
     req.env_policy = EnvPolicy::with_allowed(["FAKE_CURSOR_LOG_DIR"]);

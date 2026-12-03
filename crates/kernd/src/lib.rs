@@ -157,6 +157,7 @@ pub async fn run_with_runtime(
             store: store.clone(),
             events,
             secrets,
+            providers: agents::ProviderRegistry::default_providers(),
         }),
     };
 

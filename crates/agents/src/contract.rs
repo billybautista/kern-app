@@ -31,14 +31,39 @@ pub enum AuthState {
     Unknown,
 }
 
+/// Closed diagnostic note for [`ProviderStatus`]; never contains free-form CLI output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderStatusNote {
+    BinaryNotFound,
+    VersionCheckFailed,
+    AuthCheckFailed,
+    AuthCheckTimedOut,
+}
+
+/// Static model descriptor advertised by an [`AgentProvider`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderModel {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
 /// Passive status check for an agent provider (must never open a live session).
+///
+/// Raw CLI output from version or login checks is classified in memory and
+/// discarded so account details (email, name, organization, plan, account id)
+/// are never stored, logged or forwarded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderStatus {
     pub installed: bool,
+    /// Normalized version token (e.g. `1.2.3`), never arbitrary CLI text.
     pub version: Option<String>,
     pub authenticated: AuthState,
+    /// Internal-only resolved binary path; never exposed on the wire protocol.
     pub binary_path: Option<PathBuf>,
-    pub details: Option<String>,
+    /// Closed diagnostic note when detection or auth check did not complete cleanly.
+    pub status_note: Option<ProviderStatusNote>,
 }
 
 /// Honest capabilities advertised by an [`AgentProvider`].
@@ -178,8 +203,18 @@ impl Stream for TurnStream {
 
 /// Unified dyn-compatible contract implemented by every agent provider.
 pub trait AgentProvider: Send + Sync {
-    /// Stable provider identifier (e.g. `"cursor"`, `"fake"`).
+    /// Stable provider identifier (e.g. `"claude"`, `"codex"`, `"cursor"`, `"fake"`).
     fn id(&self) -> &str;
+
+    /// Human-readable display name for this provider.
+    fn display_name(&self) -> &str {
+        self.id()
+    }
+
+    /// Static catalog of models offered by this provider (must never spawn processes).
+    fn models(&self) -> Vec<ProviderModel> {
+        Vec::new()
+    }
 
     /// Passive installation/auth check; must never start a live agent session.
     fn status(&self) -> BoxFuture<'_, Result<ProviderStatus, AgentError>>;

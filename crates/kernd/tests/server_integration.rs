@@ -65,6 +65,7 @@ async fn start_server() -> TestServer {
         store,
         events: EventBus::new(),
         secrets: SecretRegistry::new(),
+        providers: agents::ProviderRegistry::new(vec![]),
     });
     let state = AppState {
         token: Arc::new(config.token),

@@ -8,7 +8,9 @@ use protocol::methods::{self, Method, Ping, Pong};
 use protocol::{
     DetectedRepository, ErrorResponse, FeatureStatus, HandshakeParams, HandshakeResult,
     HumanTaskItem, HumanTaskKind, HumanTaskOption, HumanTaskResponse, HumanTaskStatus,
-    InboxListParams, InboxListResult, Incoming, PROTOCOL_VERSION, PackageManager, RepoAddParams,
+    InboxListParams, InboxListResult, Incoming, PROTOCOL_VERSION, PackageManager,
+    ProviderAuthState, ProviderCapabilitiesInfo, ProviderInfo, ProviderModelInfo,
+    ProviderStatusNoteInfo, ProvidersListResult, ProvidersRefreshResult, RepoAddParams,
     RepoCommands, RepoRemoveParams, RepoRemoveResult, RepoStack, RepositoryConfig, RepositoryInput,
     RepositoryUpdate, RequestId, RpcError, SubscriptionParams, SubscriptionResult, SuccessResponse,
     SystemInfoResult, TaskGetParams, TaskRespondParams, TaskRespondResult, Topic,
@@ -41,6 +43,7 @@ pub struct RpcContext {
     pub store: store::Store,
     pub events: EventBus,
     pub secrets: SecretRegistry,
+    pub providers: agents::ProviderRegistry,
 }
 
 /// What the socket loop must do with a handled frame.
@@ -349,6 +352,57 @@ fn workspace_detail_from_store(detail: store::WorkspaceWithRepos) -> WorkspaceDe
     }
 }
 
+fn provider_auth_from_agents(state: agents::AuthState) -> ProviderAuthState {
+    match state {
+        agents::AuthState::Authenticated => ProviderAuthState::Authenticated,
+        agents::AuthState::Unauthenticated => ProviderAuthState::Unauthenticated,
+        agents::AuthState::Unknown => ProviderAuthState::Unknown,
+    }
+}
+
+fn provider_note_from_agents(note: agents::ProviderStatusNote) -> ProviderStatusNoteInfo {
+    match note {
+        agents::ProviderStatusNote::BinaryNotFound => ProviderStatusNoteInfo::BinaryNotFound,
+        agents::ProviderStatusNote::VersionCheckFailed => {
+            ProviderStatusNoteInfo::VersionCheckFailed
+        }
+        agents::ProviderStatusNote::AuthCheckFailed => ProviderStatusNoteInfo::AuthCheckFailed,
+        agents::ProviderStatusNote::AuthCheckTimedOut => ProviderStatusNoteInfo::AuthCheckTimedOut,
+    }
+}
+
+fn provider_info_from_entry(entry: agents::ProviderEntry) -> ProviderInfo {
+    // Deliberately excludes `entry.status.binary_path` and never exposes account data.
+    ProviderInfo {
+        id: entry.id,
+        name: entry.name,
+        installed: entry.status.installed,
+        version: entry.status.version,
+        authenticated: provider_auth_from_agents(entry.status.authenticated),
+        status_note: entry.status.status_note.map(provider_note_from_agents),
+        capabilities: ProviderCapabilitiesInfo {
+            live_session: entry.capabilities.live_session,
+            resume: entry.capabilities.resume,
+            structured_output: entry.capabilities.structured_output,
+            steer: entry.capabilities.steer,
+            interrupt: entry.capabilities.interrupt,
+            interactive_permissions: entry.capabilities.interactive_permissions,
+            token_usage: entry.capabilities.token_usage,
+            cost: entry.capabilities.cost,
+        },
+        models: entry
+            .models
+            .into_iter()
+            .map(|m| ProviderModelInfo {
+                id: m.id,
+                name: m.name,
+                is_default: m.is_default,
+            })
+            .collect(),
+        checked_at: entry.checked_at,
+    }
+}
+
 impl Connection {
     /// Returns true if this connection has completed handshake and is subscribed
     /// to at least one of `topics` (deduplicating multi-topic deliveries).
@@ -637,6 +691,40 @@ impl Connection {
                     remaining_pending_tasks: receipt.remaining_pending_tasks,
                 })?
             }
+            methods::PROVIDERS_LIST => {
+                parse_params::<<methods::ProvidersList as Method>::Params>(params)?;
+                let snapshot = ctx.providers.list().await;
+                let providers = snapshot
+                    .providers
+                    .into_iter()
+                    .map(provider_info_from_entry)
+                    .collect();
+                to_value(&ProvidersListResult {
+                    providers,
+                    cached: snapshot.cached,
+                    checked_at: snapshot.checked_at,
+                    expires_at: snapshot.expires_at,
+                })?
+            }
+            methods::PROVIDERS_REFRESH => {
+                parse_params::<<methods::ProvidersRefresh as Method>::Params>(params)?;
+                let snapshot = ctx.providers.refresh().await;
+                let providers: Vec<ProviderInfo> = snapshot
+                    .providers
+                    .into_iter()
+                    .map(provider_info_from_entry)
+                    .collect();
+                if snapshot.changed {
+                    ctx.events
+                        .publish_providers_changed(providers.clone(), snapshot.checked_at.clone());
+                }
+                to_value(&ProvidersRefreshResult {
+                    providers,
+                    changed: snapshot.changed,
+                    checked_at: snapshot.checked_at,
+                    expires_at: snapshot.expires_at,
+                })?
+            }
             other => return Err(RpcError::method_not_found(other)),
         };
         Ok(Dispatched::Ok(result))
@@ -668,6 +756,7 @@ mod tests {
             store,
             events: EventBus::new(),
             secrets: SecretRegistry::new(),
+            providers: agents::ProviderRegistry::new(vec![]),
         };
         (dir, ctx)
     }

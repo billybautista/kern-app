@@ -23,5 +23,8 @@ ulid = { workspace = true }
 nix = { workspace = true }
 tempfile = { workspace = true }
 
+[dev-dependencies]
+tracing-subscriber = { workspace = true }
+
 [lints]
 workspace = true
