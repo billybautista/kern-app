@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::Parser;
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 /// Kern daemon command line.
 ///
@@ -20,4 +20,56 @@ pub struct Cli {
     /// Authentication token (falls back to the KERND_TOKEN environment variable).
     #[arg(long)]
     pub token: Option<String>,
+
+    /// Optional one-shot utility subcommand (runs without starting the WebSocket daemon).
+    #[command(subcommand)]
+    pub command: Option<Command>,
+}
+
+/// Utility subcommands exposed by the `kernd` binary.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Execute a single agent turn and stream redacted normalized events as JSON lines to stdout.
+    DebugAgent(DebugAgentArgs),
+}
+
+/// Permission mode flag for `kernd debug-agent`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum DebugPermissionMode {
+    Read,
+    Write,
+}
+
+/// Arguments for `kernd debug-agent <provider> "<prompt>"`.
+#[derive(Debug, Args)]
+pub struct DebugAgentArgs {
+    /// Agent provider identifier (`cursor` or `fake`).
+    pub provider: String,
+
+    /// Prompt text to send to the agent.
+    pub prompt: String,
+
+    /// Working directory for the agent turn (defaults to current working directory).
+    #[arg(long)]
+    pub cwd: Option<PathBuf>,
+
+    /// Permission mode granted to the agent (`read` by default to avoid unintended writes).
+    #[arg(long, value_enum, default_value_t = DebugPermissionMode::Read)]
+    pub permission: DebugPermissionMode,
+
+    /// Optional model identifier passed to the provider.
+    #[arg(long)]
+    pub model: Option<String>,
+
+    /// Turn timeout in seconds.
+    #[arg(long, default_value_t = 300)]
+    pub timeout_secs: u64,
+
+    /// Custom binary path for CLI-backed providers (such as `cursor`).
+    #[arg(long)]
+    pub binary: Option<PathBuf>,
+
+    /// Path to a `.jsonl` recording file (required when provider is `fake`).
+    #[arg(long)]
+    pub fixture: Option<PathBuf>,
 }

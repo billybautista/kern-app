@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"cursor-sess-fixable","model":"sonnet-4"}
+{"type":"assistant","delta":true,"text":"{\"summary\":\"missing approved flag\"}"}
+{"type":"result","subtype":"success","is_error":false,"session_id":"cursor-sess-fixable","result":"{\"summary\":\"missing approved flag\"}"}

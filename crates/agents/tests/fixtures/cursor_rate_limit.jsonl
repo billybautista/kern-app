@@ -1,0 +1,1 @@
+{"type":"result","subtype":"error","is_error":true,"code":"rate_limit_exceeded","error":"Rate limit reached (429). Usage resets at 2026-12-03T06:30:00Z.","reset_at":"2026-12-03T06:30:00Z"}

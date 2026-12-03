@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"cursor-sess-001","model":"sonnet-4"}
+{"type":"assistant","delta":true,"text":"Continuing "}
+{"type":"assistant","delta":true,"text":"from resumed session."}
+{"type":"result","subtype":"success","is_error":false,"session_id":"cursor-sess-001","result":"Continuing from resumed session."}

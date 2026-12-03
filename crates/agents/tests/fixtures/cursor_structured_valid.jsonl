@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"cursor-sess-valid","model":"sonnet-4"}
+{"type":"assistant","delta":true,"text":"```json\n{\"summary\":\"All checks passed\",\"approved\":true}\n```"}
+{"type":"result","subtype":"success","is_error":false,"session_id":"cursor-sess-valid","result":"```json\n{\"summary\":\"All checks passed\",\"approved\":true}\n```"}
