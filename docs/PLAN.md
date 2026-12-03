@@ -14,13 +14,14 @@
 5. [Fase 1: fundaciones del monorepo](#fase-1-fundaciones-del-monorepo)
 6. [Fase 2: núcleo de dominio](#fase-2-núcleo-de-dominio)
 7. [Fase 3: agentes](#fase-3-agentes)
-8. [Fase 4: git, entrega, modo Chat y workflows](#fase-4-git-entrega-modo-chat-y-workflows)
-9. [Fase 5: equipo de agentes y verificación (Builder)](#fase-5-equipo-de-agentes-y-verificación-builder)
-10. [Fase 6: la app](#fase-6-la-app)
-11. [Fase 7: sistema, endurecimiento y release](#fase-7-sistema-endurecimiento-y-release)
-12. [Después del MVP](#después-del-mvp)
-13. [Riesgos y cómo cubrirlos](#riesgos-y-cómo-cubrirlos)
-14. [Seguimiento](#seguimiento)
+8. [Fase 4: trabajo en paralelo](#fase-4-trabajo-en-paralelo)
+9. [Ola 1: arranca ya](#ola-1-arranca-ya)
+10. [Ola 2](#ola-2)
+11. [Ola 3](#ola-3)
+12. [Ola 4](#ola-4)
+13. [Después del MVP](#después-del-mvp)
+14. [Riesgos y cómo cubrirlos](#riesgos-y-cómo-cubrirlos)
+15. [Seguimiento](#seguimiento)
 
 ---
 
@@ -199,7 +200,7 @@ name = "Kern App"
 [[repository]]
 name = "app"
 path = "~/Desktop/kern-app"
-kind = "other"          # pasa a "web" en la Fase 6 (ver abajo)
+kind = "other"
 base_branch = "main"
 
 [repository.commands]
@@ -217,12 +218,13 @@ qa        = { provider = "cursor" }
 reviewer  = { provider = "cursor" }   # conviene un modelo distinto al del developer
 
 [policy]
-max_fix_cycles = 5      # desde F-11 las features son más grandes
+max_fix_cycles = 5
+max_parallel_features = 4   # desde la Fase 4 corren varias features a la vez
 review_delivery = true
-browser_tests = false   # se prende en la Fase 6
+browser_tests = false   # queda apagado: ver las reglas de paralelo
 ```
 
-**Al empezar F-13** (no F-13a, que corre en paralelo con features de backend), cuando el renderer ya corre como web, cambiar el repo a `kind = "web"`, agregar `start = "pnpm dev:web"`, `port = 5173` y `health_path = "/"`, y poner `browser_tests = true`. Con `kind = "web"` y `browser_tests = true`, Kern corre tests de browser en **toda** feature, y en las fases 1 a 5 no hay UI web que probar. Como Kern App no tiene login, el usuario de prueba que pide Kern puede ser cualquier valor ficticio.
+`browser_tests` queda en `false` todo el proyecto: los tests de browser de la UI se lanzan desde la suite Vitest de `tests/` (ver [las reglas de paralelo](#reglas-para-trabajar-en-paralelo)). Así las features de backend que corren al mismo tiempo no tienen que pasar tests de browser.
 
 Para elegir modelos por rol:
 
@@ -240,11 +242,11 @@ kern agents set reviewer cursor <otro-modelo>
 5. Dejar que trabaje. Responder lo que pida en `kern inbox`.
 6. Revisar la entrega (`/delivery`) y aprobar.
 7. Hacer la verificación manual de la feature (si la tiene). Ajustes con `/change`.
-8. **Mergear el PR antes de arrancar la siguiente feature.** Kern trabaja una feature a la vez y cada una parte de `main`.
+8. **Mergear el PR antes de arrancar una feature que dependa de él.** Cada feature parte de `main`. Desde la Fase 4 varias features corren en paralelo (ver [las reglas](#reglas-para-trabajar-en-paralelo)).
 
 ### Reglas para que salga bien
 
-- **Una feature por vez y en orden.** Las dependencias están marcadas en cada bloque.
+- **Respetar las dependencias.** Hasta F-10 se hizo una feature por vez; desde la Fase 4 corren varias en paralelo por olas. Las dependencias están marcadas en cada bloque.
 - **Cómo cuenta Kern la evidencia de un criterio.** Hay dos caminos:
   1. Un `` verify: `comando` `` cuenta **solo si el comando es idéntico** a uno de los comandos del workspace (`lint`, `typecheck`, `test`, `build` del TOML). Comandos como `` `cargo test -p store` `` **no** coinciden y no cuentan solos.
   2. Un test cuyo título lleva `@AC-n` y que pasa dentro de la corrida de `test` de Kern. Es el camino normal: QA escribe tests en `tests/` (Vitest) que corren los comandos del criterio (por ejemplo `cargo test -p store`) o chequean archivos. Los tests de Rust no sirven para esto, porque `cargo test` no imprime `@AC-n` en sus nombres.
@@ -492,89 +494,105 @@ Objetivo: `kernd` puede abrir sesiones con Cursor, Claude Code y Codex, ver lo q
 
 ---
 
-## Fase 4: git, entrega, modo Chat y workflows
+## Fase 4: trabajo en paralelo
 
-Objetivo: `kernd` trabaja en worktrees propios, entrega commits y PRs, tiene el modo Chat por API y sabe ejecutar un workflow con el Setter, todavía sin UI.
+Objetivo: terminar `kernd` y la app corriendo varias features a la vez en Kern. Lo que quedaba (F-11 a F-14) se partió en features chicas agrupadas en **olas**: las de una misma ola no dependen entre sí y tocan zonas distintas del repo, así que Kern las trabaja al mismo tiempo. No se sacó nada: los 47 criterios siguen, renumerados dentro de cada feature.
 
-### F-11 · Git, entrega, modo Chat y motor de workflows
+| Ola | Features | Depende de |
+|---|---|---|
+| 1 | F-11a · Worktrees y entrega | F-10 |
+| 1 | F-11b · Modo Chat (backend) | F-10 |
+| 1 | F-11c · Modelo de workflow y plantillas | F-10 |
+| 1 | F-13a · Design system, shell y onboarding | F-10 |
+| 2 | F-11d · Ejecutor y Setter | F-11a, F-11c |
+| 2 | F-12a · Biblioteca de verificación: checks y servicios | F-10 |
+| 2 | F-13b · Composer y modo Chat (UI) | F-11b, F-13a |
+| 2 | F-14a · Terminal y sistema | F-13a |
+| 2 | F-14b · Actualizaciones y release | F-10 |
+| 3 | F-12b · Arquitecto, Developers y verificación en el ejecutor | F-11d, F-12a |
+| 3 | F-12c · Reviewer, verificación manual y reporte | F-11d |
+| 3 | F-13c · Builder en la app: composer, Setter y editor de workflow | F-11d, F-13b |
+| 3 | F-14c · Recuperación, diagnóstico y CLI | F-11d |
+| 4 | F-13d · Tablero, inbox, documentos, evidencia, entrega y performance | F-12b, F-12c, F-13c |
+| 4 | F-14d · Diff, archivos y navegador integrado | F-11a, F-12c, F-13a |
+
+### Reglas para trabajar en paralelo
+
+- **Una feature arranca solo cuando sus dependencias están mergeadas en `main`.** Kern crea cada worktree desde `main`; si arranca antes, el agente no encuentra lo que necesita y lo inventa.
+- **Cada feature toca su zona.** La línea **Toca** de cada feature dice qué carpetas le corresponden. Si una propuesta se sale de su zona, `/reject`.
+- **Protocolo sin choques:** cada feature agrega sus pedidos en un módulo propio de `crates/protocol` y sus handlers en un módulo propio de `crates/kernd`; los archivos compartidos (registro de métodos, `lib.rs`) solo suman una línea. Los tipos TS se regeneran con `pnpm gen:protocol` después de resolver un conflicto.
+- **Migraciones:** cada migración usa el siguiente número libre de `main`. Si dos features en paralelo agregan el mismo número, la segunda en mergearse renumera la suya antes del merge.
+- **Lockfiles:** si `Cargo.lock` o `pnpm-lock.yaml` chocan, se regeneran (`cargo fetch`, `pnpm install`), no se editan a mano.
+- **Mergear en el orden en que terminan.** Después de cada merge, los otros PRs abiertos se actualizan con `main` ("Update branch") y su CI vuelve a correr antes de mergearlos.
+- **Tests de browser:** `browser_tests` queda en `false` en el workspace, porque si se prende Kern exige tests de browser también a las features de backend. Los tests de browser de la UI son Playwright sobre `pnpm dev:web`, lanzados desde la suite Vitest de `tests/` con `@AC-n`, igual que los tests de Rust. F-13b agrega `@playwright/test`; Chromium se instala una vez a mano (`pnpm exec playwright install chromium`).
+- **Cuántas a la vez:** `max_parallel_features = 4` en el workspace. Si hay más cargadas, Kern las encola y las arranca solo cuando se libera un lugar.
+
+> **Para toda la UI:** usar los componentes y tokens de `packages/ui`; textos por i18n; navegable con teclado; listas largas virtualizadas; ningún acceso a disco o procesos desde el renderer.
+
+---
+
+## Ola 1: arranca ya
+
+Todo lo de esta ola depende solo de F-10, que ya está en `main`, y cada feature toca una zona distinta del repo.
+
+### F-11a · Worktrees y entrega
+
+**Toca:** `crates/git` (nuevo) y tests con repos temporales. No toca el protocolo.
 
 **Pedido para Kern:**
 > **Worktrees.** Crear `crates/git` sobre la CLI de `git`. Un worktree y una rama por repo y feature en `~/.kern/worktrees/<workspace>/<FEAT>/<repo>` (configurable), rama `kern/<feat-id>-<slug>`, partiendo de la rama base actualizada. Nunca modificar el checkout del usuario ni reescribir sus ramas. Correr `install` en el worktree. Detectar cambios con `git status` y `git diff` (no lo que dice el agente) y frenar la feature si algo se escribió fuera del worktree. Reinstalar cuando cambia un manifiesto. Al cancelar, borrar los worktrees limpios y conservar los que tienen cambios.
 >
 > **Entrega.** Un commit por repo con trailers `Kern-Feature` y `Kern-Step` para que un reintento nunca lo duplique; escaneo de secretos de lo staged antes de commitear (`.env` y claves nunca se commitean); push solo fast-forward; un PR por repo con `gh`, reutilizando uno existente para la rama; los PRs de una feature multi-repo se linkean entre sí. Antes de commitear, una Human Task `delivery_approval` con mensaje de commit, título y descripción del PR de cada repo, editables. Cada paso reconcilia con la realidad antes de actuar (trailer existente, `git ls-remote`, `gh pr list`).
->
-> **Modo Chat (backend).** Un hilo de conversación libre con un agente sobre un repo (o sin repo), con sesión viva. Pedidos: `chat.create` (repo, provider, modelo, permisos: solo lectura, o escritura en el checkout o en un worktree nuevo), `chat.send`, `chat.steer`, `chat.interrupt`, `chat.respond`, `chat.list`, `chat.get` (historial paginado), `chat.archive`. Avisos por suscripción `chat:<id>`. Mensajes y eventos persistidos redactados. Si el provider no soporta steer, `chat.steer` encola el mensaje para el próximo turno.
->
-> **Modelo de workflow.** Formato YAML (`.kern/workflows/<nombre>.yaml` en el repo, más plantillas incorporadas en `templates/`): nombre, descripción, repos (o "los que elija el Setter"), **agentes** (id, nombre visible, provider, modelo, permisos `read`/`write`, repos, **responsabilidad**, **reglas**, entregable: `brief`, `plan`, `code`, `tests`, `review`, `answer`), **pasos** en orden (`agent: <id>`, `approval: <brief|plan|delivery|custom>`, `kern: <checks|functional_tests|browser_tests|commit|pull_request|manual_verification>`) y reglas de fallo (`on_failure: { go_to: <paso>, max_cycles: N }`). Las garantías no son configurables: la validación rechaza workflows que las contradigan, con mensajes que indican línea y campo. Plantillas: **Completo**, **Solo back**, **Solo front**, **Hotfix** e **Investigar**. Pedidos: `workflow.templates`, `workflow.validate`, `workflow.save_template`. Documentar en `docs/workflows.md`.
->
-> **Ejecutor.** Crear `crates/engine`: ejecuta el workflow de una feature paso a paso sobre el estado persistido, con pasos idempotentes y checkpoint (si `kernd` se reinicia, retoma donde quedó). Pasos de agente: `SessionRequest` con el prompt base del rol (`prompts/<rol>.md`) + responsabilidad + reglas + contexto (brief, plan, hallazgos), sesión abierta o retomada por repo y eventos por la suscripción `feature:<id>`. Preguntas y permisos de los agentes → Human Tasks. Pasos de aprobación: Human Task y espera. Ciclos de fallo según `on_failure`, con `blocked` al superar el máximo. Varias features en paralelo (una tarea tokio por feature) sin estado mutable compartido. Pedidos: `feature.create`, `feature.apply_workflow`, `feature.start`, `feature.pause`, `feature.resume`, `feature.cancel`, `feature.get`, `feature.list`.
->
-> **Setter.** Agente incorporado de solo lectura que corre primero en todo workflow Builder. Recibe nombre, descripción y adjuntos, lee los repos y produce un **brief** estructurado: repos afectados con el motivo, qué toca en cada repo, explicación simple (un párrafo), casos de uso (incluidos casos borde), criterios `AC-n` derivados con método de verificación sugerido y como máximo dos preguntas esenciales. El usuario chatea con el Setter para ajustarlo (cada ajuste es una versión nueva) y lo aprueba. Prompt base en `prompts/setter.md`. Pedidos: `feature.brief`, `feature.brief_versions`, `feature.brief_message`, `feature.brief_approve`.
 
 **Criterios de aceptación:**
 - AC-1 Worktrees con repos git temporales: crear, detectar cambios, reinstalar al cambiar un manifiesto, cancelar conservando cambios (tests).
 - AC-2 El checkout original queda igual antes y después (test que compara `git status` y HEAD), y escribir fuera del worktree bloquea la feature (test).
 - AC-3 Entrega con un remoto local y un `gh` falso: commit idempotente, push ff-only, PR reutilizado, links entre PRs (tests).
 - AC-4 Un `.env` staged hace fallar la entrega con mensaje claro, y repetir la entrega tras un corte no duplica commits ni PRs (tests).
-- AC-5 Chat con el provider falso: crear, enviar, stream, permiso, interrupción, historial paginado (tests).
-- AC-6 Con un provider sin steer, el mensaje queda encolado y se envía al terminar el turno (test).
-- AC-7 Parseo y validación de workflows, incluidos errores con línea y campo; las cinco plantillas validan; un workflow que intenta apagar una garantía es rechazado (tests).
-- AC-8 Existe `docs/workflows.md` con el formato y un ejemplo comentado.
-- AC-9 Ejecutor de punta a punta con el provider falso: corre todos los pasos, espera aprobaciones y termina (test).
-- AC-10 Reinicio a mitad de un paso: retoma sin repetir efectos ya hechos (test).
-- AC-11 Ciclo de fallo: vuelve al paso indicado y bloquea al superar `max_cycles`; dos features en paralelo no se mezclan (tests).
-- AC-12 Setter con el provider falso: brief completo, brief con preguntas, ajuste que crea versión, aprobación; el schema rechaza salidas incompletas; corre con solo lectura (tests).
 
-**Nota:** los tests de git usan repos temporales creados por el propio test, nunca el repo de Kern App.
+**Nota:** Los tests usan repos temporales creados por el propio test (`git init` y un remoto local `--bare`), nunca el repo de Kern App ni la red. El `gh` falso es un script en fixtures, indicado por una ruta configurable. La Human Task `delivery_approval` usa las Human Tasks de F-08.
 
 **Depende de:** F-10.
 
 ---
 
-## Fase 5: equipo de agentes y verificación (Builder)
+### F-11b · Modo Chat (backend)
 
-Objetivo: `kernd` ejecuta el modo Builder completo de punta a punta, todavía sin UI de Builder (se prueba por API y tests).
-
-### F-12 · Equipo de agentes, verificación y reporte
+**Toca:** módulo de chat en `crates/kernd`, `crates/protocol` (pedidos `chat.*` en un módulo propio) y una migración de `crates/store`.
 
 **Pedido para Kern:**
-> **Sugerencia de workflow.** Con el brief aprobado, el Setter elige la plantilla más adecuada según repos y tipo de cambio, crea un agente Dev por repo afectado, propone IA y modelo por agente (solo providers instalados y logueados, según las preferencias del workspace) y explica en una línea por qué. Es un borrador editable por API antes de aplicarlo, y se valida antes de aplicarse. Pedidos: `feature.suggest_workflow`, `feature.update_workflow_draft`, `feature.apply_workflow`.
->
-> **Arquitecto y Developers.** **Arquitecto** (solo lectura): plan técnico estructurado por repo (pasos, archivos probables, variables de entorno necesarias por nombre, setup externo, riesgos). **Developer** (escritura en su worktree): implementa el plan de su repo con sesión viva, pregunta ante decisiones o cambios de alcance y retoma desde su checkpoint. Si necesita un comando con el entorno del proyecto (migración, levantar la app), lo pide a Kern: Human Task `permission` con el comando exacto, nombres de variables y host de la base; Kern lo corre con el `.env` solo si el usuario lo permite (esta vez o para el resto de la feature en ese repo) y devuelve la salida redactada. Los comandos que podrían filtrar valores (red, imprimir el entorno, `$VAR`) siempre piden permiso. Prompts en `prompts/architect.md` y `prompts/developer.md`.
->
-> **Checks.** Crear `crates/verify` con la acción `checks`: corre en cada worktree `lint`, `typecheck`, `test` y `build` del repo, solo con las variables que declaró el plan. Resultados `PASSED`, `FAILED`, `BLOCKED` (herramienta o dependencia faltante, con la línea que lo explica) o `NOT_RUN`, con cada log redactado como evidencia. Los fallos vuelven al Developer de ese repo con el log, según `on_failure`. Un criterio cuya verificación nombra comandos entre comillas invertidas cuenta como verificado cuando todos pasaron en la corrida de Kern.
->
-> **Tests funcionales y de browser.** En `crates/verify`: levantar los servicios de la feature (`start` + `port` desde los worktrees, cada uno con su entorno), esperar HTTP sano en `health_path` y negarse a usar puertos ocupados por otros procesos. Correr el `e2e` del repo si existe, con `BASE_URL`, `API_URL` y usuarios de prueba inyectados. Para repos web sin e2e propio, un agente **QA** escribe tests de Playwright por criterio (`@AC-n`), guardados fuera del repo, y Kern los corre en Chromium. Mapear resultados por `@AC-n`, guardar screenshots y detener todo servicio que Kern levantó. Antes de la primera corrida, Human Task `permission` para levantar las apps mostrando el host de la base. QA solo puede tocar archivos de test: cualquier otro cambio se revierte. Un criterio obligatorio sin evidencia no deja avanzar la feature. Pedidos: `browser.install` (Playwright + Chromium en el directorio de datos) y gestión de usuarios de prueba (`<workspace>.test.env`, modo 0600).
->
-> **Reviewer.** Sesión nueva y de solo lectura por repo y por ciclo que revisa brief, plan, diff real, checks, tests y reporte de QA. Hallazgos con severidad (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`), archivo y línea. Los bloqueantes (configurable; por defecto `CRITICAL` y `HIGH`) vuelven al Developer y se repiten checks, tests y review. Marca como `HIGH` los tests debilitados para que pasen. Prompt en `prompts/reviewer.md`.
->
-> **Verificación manual, cambios y reporte.** Después de los PRs, si hay criterios solo verificables a mano, Human Task `manual_verification` con checklist. Mientras no se confirme, cada PR empieza con un aviso de "no mergear" que nombra esos criterios; al confirmar se quita. Rechazar un criterio (`AC-n: qué falló`) vuelve a desarrollo. El usuario puede pedir un **cambio** (`feature.request_change`): sigue el camino de un fallo pero no cuenta como ciclo. Al completar, **reporte**: Execution Time, tiempo por paso, intervenciones humanas, ciclos, costo y tokens por agente, PRs y criterios con evidencia. Pedidos: `feature.confirm_manual`, `feature.reject_criterion`, `feature.request_change`, `feature.report`, `feature.complete_as_is`, `feature.reopen`.
+> **Modo Chat (backend).** Un hilo de conversación libre con un agente sobre un repo (o sin repo), con sesión viva. Pedidos: `chat.create` (repo, provider, modelo, permisos: solo lectura, o escritura en el checkout o en un worktree nuevo), `chat.send`, `chat.steer`, `chat.interrupt`, `chat.respond`, `chat.list`, `chat.get` (historial paginado), `chat.archive`. Avisos por suscripción `chat:<id>`. Mensajes y eventos persistidos redactados. Si el provider no soporta steer, `chat.steer` encola el mensaje para el próximo turno.
 
 **Criterios de aceptación:**
-- AC-1 Sugerencia: brief de un repo backend → "Solo back"; brief de tres repos → "Completo" con tres Dev; solo providers disponibles; el borrador editado se valida (tests).
-- AC-2 Con el provider falso: plan por repo, desarrollo en dos repos, pregunta del developer, comando con entorno aprobado y negado (tests).
-- AC-3 La salida del comando con entorno llega redactada al agente y a la base, y un comando con `$VAR` siempre pide permiso (tests).
-- AC-4 Checks con repos de prueba: pasa, falla, bloqueado por herramienta faltante, sin comando (tests).
-- AC-5 Un fallo vuelve al Developer del repo correcto con el log, y un criterio con comando entre comillas invertidas queda verificado cuando el comando pasó (tests).
-- AC-6 Con una app web de fixture: levanta, health check, corre Playwright, mapea `@AC-n`, guarda screenshots y detiene servicios (test).
-- AC-7 Puerto ocupado → error claro sin matar el proceso ajeno; un cambio de QA fuera de archivos de test se revierte; criterio obligatorio sin evidencia → la feature no avanza (tests).
-- AC-8 Reviewer con el provider falso: sin hallazgos avanza, `HIGH` vuelve al Developer, cada ciclo abre una sesión nueva (tests).
-- AC-9 Checklist manual, rechazo que vuelve a desarrollo, cambio que no suma ciclo, confirmación que quita el aviso del PR (tests).
-- AC-10 El reporte suma bien tiempos y costos de un caso conocido (test).
+- AC-1 Chat con el provider falso: crear, enviar, stream, permiso, interrupción, historial paginado (tests).
+- AC-2 Con un provider sin steer, el mensaje queda encolado y se envía al terminar el turno (test).
 
-**Depende de:** F-11.
+**Nota:** Reutiliza el contrato `AgentProvider`, el `FakeProvider` y el redactor de F-08 a F-10. Los tipos TS se regeneran con `pnpm gen:protocol`.
+
+**Depende de:** F-10.
 
 ---
 
-## Fase 6: la app
+### F-11c · Modelo de workflow y plantillas
 
-Objetivo: toda la funcionalidad de `kernd` usable desde la app. Cada parte de la UI se verifica con tests de browser sobre `pnpm dev:web` (Kern lo hace solo con `browser_tests = true`) contra un `kernd` real con providers falsos.
+**Toca:** `crates/engine` (nuevo, solo el modelo y la validación), `templates/`, `docs/workflows.md` y los pedidos `workflow.*` en un módulo propio de `crates/protocol`.
 
-> **Para toda la UI:** usar los componentes y tokens de `packages/ui`; textos por i18n; navegable con teclado; listas largas virtualizadas; ningún acceso a disco o procesos desde el renderer.
+**Pedido para Kern:**
+> **Modelo de workflow.** Formato YAML (`.kern/workflows/<nombre>.yaml` en el repo, más plantillas incorporadas en `templates/`): nombre, descripción, repos (o "los que elija el Setter"), **agentes** (id, nombre visible, provider, modelo, permisos `read`/`write`, repos, **responsabilidad**, **reglas**, entregable: `brief`, `plan`, `code`, `tests`, `review`, `answer`), **pasos** en orden (`agent: <id>`, `approval: <brief|plan|delivery|custom>`, `kern: <checks|functional_tests|browser_tests|commit|pull_request|manual_verification>`) y reglas de fallo (`on_failure: { go_to: <paso>, max_cycles: N }`). Las garantías no son configurables: la validación rechaza workflows que las contradigan, con mensajes que indican línea y campo. Plantillas: **Completo**, **Solo back**, **Solo front**, **Hotfix** e **Investigar**. Pedidos: `workflow.templates`, `workflow.validate`, `workflow.save_template`. Documentar en `docs/workflows.md`.
 
-### F-13a · Design system, shell y onboarding (en paralelo con F-11)
+**Criterios de aceptación:**
+- AC-1 Parseo y validación de workflows, incluidos errores con línea y campo; las cinco plantillas validan; un workflow que intenta apagar una garantía es rechazado (tests).
+- AC-2 Existe `docs/workflows.md` con el formato y un ejemplo comentado.
 
-Se puede correr en Kern al mismo tiempo que F-11 o F-12, porque solo toca el renderer y `packages/ui` y usa pedidos de `kernd` que ya existen (workspaces de F-07 y `providers.list` de F-10). No cambia el protocolo.
+**Nota:** Esta feature solo define, parsea y valida workflows. El ejecutor llega en F-11d. Si hace falta un parser YAML, es la única dependencia nueva y va en `[workspace.dependencies]`.
+
+**Depende de:** F-10.
+
+---
+
+### F-13a · Design system, shell y onboarding
+
+**Toca:** `packages/ui` (nuevo) y el renderer de `apps/desktop`. No toca `crates/` ni el protocolo.
 
 **Pedido para Kern:**
 > **Design system y shell.** Crear `packages/ui`: tokens (colores, tipografía, espaciado, radios, sombras) con tema oscuro y claro, y componentes base sobre Radix (botón, input, textarea, select, menú, diálogo, tooltip, tabs, toggle, badge, toast, panel redimensionable). Identidad visual propia definida en `docs/design.md`. Shell: sidebar izquierda (workspaces y features), área central, panel derecho de superficies que se abre, se redimensiona y recuerda el ancho, barra superior con breadcrumb, paleta de comandos (`⌘K`) con registro de comandos, atajos configurables e i18n (español primero). Reemplaza el i18n mínimo de F-05.
@@ -587,92 +605,261 @@ Se puede correr en Kern al mismo tiempo que F-11 o F-12, porque solo toca el ren
 - AC-3 Crear un workspace desde una carpeta de fixtures y editar un comando detectado persiste en `kernd` (tests).
 - AC-4 Un provider sin login muestra cómo resolverlo (test).
 
-**Nota:** mientras corre en paralelo con features de backend, `browser_tests` sigue en `false`, así que los tests son de componentes (Vitest + Testing Library con jsdom) contra un `kernd` falso, dentro de la suite `tests/` con `@AC-n`. Los tests de browser llegan con F-13.
-
 **Verificación manual:** la app se ve propia, consistente y prolija en los dos temas (`pnpm dev:web`).
+
+**Nota:** Usa solo pedidos que ya existen (workspaces de F-07 y `providers.list` de F-10). Los tests son de componentes (Vitest + Testing Library con jsdom) contra un `kernd` falso.
 
 **Depende de:** F-10.
 
 ---
 
-### F-13 · Interfaz: composer, chat, Builder, tablero y entrega
+## Ola 2
+
+Cada feature arranca apenas se mergean sus dependencias, sin esperar al resto de la ola. F-12a y F-14b no dependen de la ola 1: se pueden cargar en Kern en cualquier momento.
+
+### F-11d · Ejecutor y Setter
+
+**Toca:** `crates/engine` (ejecutor), `prompts/setter.md`, los pedidos `feature.*` y `feature.brief*` en un módulo propio de `crates/protocol`.
 
 **Pedido para Kern:**
-> **Composer.** Composer central con toggle **Chat | Builder**. En Builder pide nombre y descripción. Markdown, pegado largo (más de 32 KB se convierte en adjunto), imágenes y archivos (arrastrar, pegar), `@` para mencionar archivos del repo (búsqueda vía `kernd`) y `/` para comandos. En Chat elige provider, modelo y permisos. Enter envía y Shift+Enter agrega línea.
+> **Ejecutor.** Crear `crates/engine`: ejecuta el workflow de una feature paso a paso sobre el estado persistido, con pasos idempotentes y checkpoint (si `kernd` se reinicia, retoma donde quedó). Pasos de agente: `SessionRequest` con el prompt base del rol (`prompts/<rol>.md`) + responsabilidad + reglas + contexto (brief, plan, hallazgos), sesión abierta o retomada por repo y eventos por la suscripción `feature:<id>`. Preguntas y permisos de los agentes → Human Tasks. Pasos de aprobación: Human Task y espera. Ciclos de fallo según `on_failure`, con `blocked` al superar el máximo. Varias features en paralelo (una tarea tokio por feature) sin estado mutable compartido. Pedidos: `feature.create`, `feature.apply_workflow`, `feature.start`, `feature.pause`, `feature.resume`, `feature.cancel`, `feature.get`, `feature.list`.
+>
+> **Setter.** Agente incorporado de solo lectura que corre primero en todo workflow Builder. Recibe nombre, descripción y adjuntos, lee los repos y produce un **brief** estructurado: repos afectados con el motivo, qué toca en cada repo, explicación simple (un párrafo), casos de uso (incluidos casos borde), criterios `AC-n` derivados con método de verificación sugerido y como máximo dos preguntas esenciales. El usuario chatea con el Setter para ajustarlo (cada ajuste es una versión nueva) y lo aprueba. Prompt base en `prompts/setter.md`. Pedidos: `feature.brief`, `feature.brief_versions`, `feature.brief_message`, `feature.brief_approve`.
+
+**Criterios de aceptación:**
+- AC-1 Ejecutor de punta a punta con el provider falso: corre todos los pasos, espera aprobaciones y termina (test).
+- AC-2 Reinicio a mitad de un paso: retoma sin repetir efectos ya hechos (test).
+- AC-3 Ciclo de fallo: vuelve al paso indicado y bloquea al superar `max_cycles`; dos features en paralelo no se mezclan (tests).
+- AC-4 Setter con el provider falso: brief completo, brief con preguntas, ajuste que crea versión, aprobación; el schema rechaza salidas incompletas; corre con solo lectura (tests).
+
+**Nota:** Usa el modelo de workflow de F-11c y los worktrees de F-11a. Las pruebas corren con el `FakeProvider` y repos temporales.
+
+**Depende de:** F-11a, F-11c.
+
+---
+
+### F-12a · Biblioteca de verificación: checks y servicios
+
+**Toca:** `crates/verify` (nuevo). No toca el ejecutor ni el protocolo.
+
+**Pedido para Kern:**
+> **Alcance.** `crates/verify` como biblioteca, todavía sin conectarla al ejecutor: correr los checks y levantar servicios, esperar health, correr Playwright, mapear `@AC-n`, guardar screenshots y detener lo que levantó. La conexión con el ejecutor (fallos que vuelven al Developer, agente QA, Human Task de permiso, criterio sin evidencia) va en F-12b.
+>
+> **Checks.** Crear `crates/verify` con la acción `checks`: corre en cada worktree `lint`, `typecheck`, `test` y `build` del repo, solo con las variables que declaró el plan. Resultados `PASSED`, `FAILED`, `BLOCKED` (herramienta o dependencia faltante, con la línea que lo explica) o `NOT_RUN`, con cada log redactado como evidencia. Los fallos vuelven al Developer de ese repo con el log, según `on_failure`. Un criterio cuya verificación nombra comandos entre comillas invertidas cuenta como verificado cuando todos pasaron en la corrida de Kern.
+>
+> **Tests funcionales y de browser.** En `crates/verify`: levantar los servicios de la feature (`start` + `port` desde los worktrees, cada uno con su entorno), esperar HTTP sano en `health_path` y negarse a usar puertos ocupados por otros procesos. Correr el `e2e` del repo si existe, con `BASE_URL`, `API_URL` y usuarios de prueba inyectados. Para repos web sin e2e propio, un agente **QA** escribe tests de Playwright por criterio (`@AC-n`), guardados fuera del repo, y Kern los corre en Chromium. Mapear resultados por `@AC-n`, guardar screenshots y detener todo servicio que Kern levantó. Antes de la primera corrida, Human Task `permission` para levantar las apps mostrando el host de la base. QA solo puede tocar archivos de test: cualquier otro cambio se revierte. Un criterio obligatorio sin evidencia no deja avanzar la feature. Pedidos: `browser.install` (Playwright + Chromium en el directorio de datos) y gestión de usuarios de prueba (`<workspace>.test.env`, modo 0600).
+
+**Criterios de aceptación:**
+- AC-1 Checks con repos de prueba: pasa, falla, bloqueado por herramienta faltante, sin comando (tests).
+- AC-2 Con una app web de fixture: levanta, health check, corre Playwright, mapea `@AC-n`, guarda screenshots y detiene servicios (test).
+
+**Nota:** Puede arrancar apenas haya lugar en Kern: no depende de nada de la ola 1. Los servicios de prueba son hijos propios y se detienen solo por su PID o grupo. Si Chromium no está instalado, el test lo informa claramente en vez de descargarlo.
+
+**Depende de:** F-10.
+
+---
+
+### F-13b · Composer y modo Chat (UI)
+
+**Toca:** el renderer de `apps/desktop` (pantallas de chat y composer). No toca `crates/`.
+
+**Pedido para Kern:**
+> **Composer.** Composer central con toggle **Chat | Builder**. En Builder pide nombre y descripción. Markdown, pegado largo (más de 32 KB se convierte en adjunto), imágenes y archivos (arrastrar, pegar), `@` para mencionar archivos del repo (búsqueda vía `kernd`) y `/` para comandos. En Chat elige provider, modelo y permisos. Enter envía y Shift+Enter agrega línea. En esta feature el composer funciona en modo Chat; el envío en modo Builder se conecta en F-13c.
 >
 > **Modo Chat (UI).** Stream en vivo: Markdown con código resaltado, herramientas usadas (colapsables), archivos tocados, tarjetas de permiso con Aprobar / Negar, mensajes mientras el agente trabaja (steer, o encolados si el provider no lo soporta), botón Frenar, selector de modelo, tokens y costo. Lista de chats en la sidebar con archivar. Historial virtualizado.
+
+**Criterios de aceptación:**
+- AC-1 Chat con el provider falso: stream visible, permiso aprobado, steer y frenar (test de browser).
+- AC-2 Un historial de 2.000 mensajes hace scroll sin tareas largas de más de 50 ms (test de performance).
+
+**Nota:** Usa los pedidos `chat.*` de F-11b y los componentes de F-13a. Los tests de browser son Playwright sobre `pnpm dev:web`, lanzados desde la suite Vitest de `tests/` (ver las reglas de paralelo).
+
+**Depende de:** F-11b, F-13a.
+
+---
+
+### F-14a · Terminal y sistema
+
+**Toca:** módulo de PTY en `crates/kernd`, pedidos `terminal.*` en un módulo propio de `crates/protocol`, el main de Electron (notificaciones, ícono de barra de menú, cierre) y la pantalla de terminal y ajustes del renderer.
+
+**Pedido para Kern:**
+> **Terminal.** PTY en `kernd` (`portable-pty`) por worktree o repo, scrollback persistente mientras `kernd` vive, xterm.js con WebGL, pestañas, buscar, copiar y pegar. Vista en vivo de solo lectura de los comandos de verificación de Kern.
+>
+> **Sistema.** Notificaciones nativas cuando una feature te necesita o termina (el clic abre la feature). Ícono en la barra de menú con features en curso y pendientes. `caffeinate -i` ligado a `kernd` mientras trabajan los agentes, soltado cuando la feature espera al usuario. Ajustes: providers y modelos por rol, políticas, tema, idioma, atajos. Al cerrar con features corriendo, preguntar si seguir en segundo plano.
+
+**Criterios de aceptación:**
+- AC-1 PTY en `kernd`: abrir, escribir, leer, redimensionar, cerrar; `echo hola` se ve en la UI y reconectar conserva el scrollback (tests).
+- AC-2 Tests del main process para notificaciones y cierre, y de `kernd` para `caffeinate` según el estado de las features.
+
+**Verificación manual:** una Human Task genera la notificación y el clic abre la feature.
+
+**Nota:** Las notificaciones y `caffeinate` se basan en los estados y Human Tasks de F-08. `caffeinate` es un hijo propio que se detiene solo por su PID.
+
+**Depende de:** F-13a.
+
+---
+
+### F-14b · Actualizaciones y release
+
+**Toca:** el main de Electron (updater), `.github/workflows/release.yml` y `docs/release.md`.
+
+**Pedido para Kern:**
+> **Actualizaciones y firma en CI.** electron-updater desde GitHub Releases (estable y beta). `.github/workflows/release.yml`: en un tag `v*` compila `kernd` universal, empaqueta, firma y notariza con los secretos del repo y publica el `.dmg` y los archivos de actualización. Con features corriendo, la actualización espera o pregunta. Las migraciones se aplican al arrancar la versión nueva. `docs/release.md` actualizado.
+
+**Criterios de aceptación:**
+- AC-1 Existe `release.yml` que publica en un tag `v*`, y el flujo de actualización pasa contra un servidor de actualizaciones falso (test).
+
+**Verificación manual:** publicar una `v0.1.1` de prueba e instalar la actualización desde una `v0.1.0`.
+
+**Nota:** Puede arrancar apenas haya lugar en Kern: no depende de nada de la ola 1. Sin credenciales de Apple firma ad-hoc, igual que F-06; los tests no necesitan secretos.
+
+**Depende de:** F-10.
+
+---
+
+## Ola 3
+
+Al cerrar esta ola, `kernd` ejecuta el modo Builder completo por API (**H2**).
+
+### F-12b · Arquitecto, Developers y verificación en el ejecutor
+
+**Toca:** `crates/engine` (pasos nuevos), `prompts/architect.md`, `prompts/developer.md`, `prompts/qa.md` y los pedidos de sugerencia de workflow.
+
+**Pedido para Kern:**
+> **Sugerencia de workflow.** Con el brief aprobado, el Setter elige la plantilla más adecuada según repos y tipo de cambio, crea un agente Dev por repo afectado, propone IA y modelo por agente (solo providers instalados y logueados, según las preferencias del workspace) y explica en una línea por qué. Es un borrador editable por API antes de aplicarlo, y se valida antes de aplicarse. Pedidos: `feature.suggest_workflow`, `feature.update_workflow_draft`, `feature.apply_workflow`.
+>
+> **Arquitecto y Developers.** **Arquitecto** (solo lectura): plan técnico estructurado por repo (pasos, archivos probables, variables de entorno necesarias por nombre, setup externo, riesgos). **Developer** (escritura en su worktree): implementa el plan de su repo con sesión viva, pregunta ante decisiones o cambios de alcance y retoma desde su checkpoint. Si necesita un comando con el entorno del proyecto (migración, levantar la app), lo pide a Kern: Human Task `permission` con el comando exacto, nombres de variables y host de la base; Kern lo corre con el `.env` solo si el usuario lo permite (esta vez o para el resto de la feature en ese repo) y devuelve la salida redactada. Los comandos que podrían filtrar valores (red, imprimir el entorno, `$VAR`) siempre piden permiso. Prompts en `prompts/architect.md` y `prompts/developer.md`.
+>
+> **Verificación en el ejecutor.** Conectar `crates/verify` (F-12a) al ejecutor: los fallos de checks vuelven al Developer de ese repo con el log, según `on_failure`; un criterio cuya verificación nombra comandos entre comillas invertidas cuenta como verificado cuando todos pasaron en la corrida de Kern. Agente **QA** que escribe tests de Playwright por criterio (`@AC-n`) para repos web sin e2e propio, guardados fuera del repo; QA solo puede tocar archivos de test y cualquier otro cambio se revierte. Antes de la primera corrida, Human Task `permission` para levantar las apps mostrando el host de la base. Un criterio obligatorio sin evidencia no deja avanzar la feature. Pedidos: `browser.install` (Playwright + Chromium en el directorio de datos) y gestión de usuarios de prueba (`<workspace>.test.env`, modo 0600).
+
+**Criterios de aceptación:**
+- AC-1 Sugerencia: brief de un repo backend → "Solo back"; brief de tres repos → "Completo" con tres Dev; solo providers disponibles; el borrador editado se valida (tests).
+- AC-2 Con el provider falso: plan por repo, desarrollo en dos repos, pregunta del developer, comando con entorno aprobado y negado (tests).
+- AC-3 La salida del comando con entorno llega redactada al agente y a la base, y un comando con `$VAR` siempre pide permiso (tests).
+- AC-4 Un fallo vuelve al Developer del repo correcto con el log, y un criterio con comando entre comillas invertidas queda verificado cuando el comando pasó (tests).
+- AC-5 Puerto ocupado → error claro sin matar el proceso ajeno; un cambio de QA fuera de archivos de test se revierte; criterio obligatorio sin evidencia → la feature no avanza (tests).
+
+**Nota:** Corre con el `FakeProvider` y repos temporales. Ningún test lee un `.env` real: los valores se arman en tiempo de ejecución.
+
+**Depende de:** F-11d, F-12a.
+
+---
+
+### F-12c · Reviewer, verificación manual y reporte
+
+**Toca:** `crates/engine` (pasos de review, verificación manual y reporte), `prompts/reviewer.md` y los pedidos de manual, cambios y reporte.
+
+**Pedido para Kern:**
+> **Reviewer.** Sesión nueva y de solo lectura por repo y por ciclo que revisa brief, plan, diff real, checks, tests y reporte de QA. Hallazgos con severidad (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`), archivo y línea. Los bloqueantes (configurable; por defecto `CRITICAL` y `HIGH`) vuelven al Developer y se repiten checks, tests y review. Marca como `HIGH` los tests debilitados para que pasen. Prompt en `prompts/reviewer.md`.
+>
+> **Verificación manual, cambios y reporte.** Después de los PRs, si hay criterios solo verificables a mano, Human Task `manual_verification` con checklist. Mientras no se confirme, cada PR empieza con un aviso de "no mergear" que nombra esos criterios; al confirmar se quita. Rechazar un criterio (`AC-n: qué falló`) vuelve a desarrollo. El usuario puede pedir un **cambio** (`feature.request_change`): sigue el camino de un fallo pero no cuenta como ciclo. Al completar, **reporte**: Execution Time, tiempo por paso, intervenciones humanas, ciclos, costo y tokens por agente, PRs y criterios con evidencia. Pedidos: `feature.confirm_manual`, `feature.reject_criterion`, `feature.request_change`, `feature.report`, `feature.complete_as_is`, `feature.reopen`.
+
+**Criterios de aceptación:**
+- AC-1 Reviewer con el provider falso: sin hallazgos avanza, `HIGH` vuelve al Developer, cada ciclo abre una sesión nueva (tests).
+- AC-2 Checklist manual, rechazo que vuelve a desarrollo, cambio que no suma ciclo, confirmación que quita el aviso del PR (tests).
+- AC-3 El reporte suma bien tiempos y costos de un caso conocido (test).
+
+**Nota:** Corre con el `FakeProvider`. Puede trabajar al mismo tiempo que F-12b porque solo necesita el ejecutor de F-11d; los pasos nuevos van en archivos propios dentro de `crates/engine`.
+
+**Depende de:** F-11d.
+
+---
+
+### F-13c · Builder en la app: composer, Setter y editor de workflow
+
+**Toca:** el renderer de `apps/desktop` (pantallas de Builder). No toca `crates/`.
+
+**Pedido para Kern:**
+> **Composer en modo Builder.** Conectar el modo Builder del composer de F-13b a `feature.create`: nombre, descripción y adjuntos crean la feature en `kernd`.
 >
 > **Builder: Setter.** Repos afectados como checklist con el motivo (destildar o agregar actualiza el brief), qué toca en cada repo, explicación simple, casos de uso con su `AC-n`, preguntas con campo de respuesta, chat para ajustar, historial de versiones con diff, y Ajustar / Listo. El stream del Setter se ve en vivo.
 >
 > **Builder: editor de workflow.** Pasos con ícono por tipo, arrastrar para reordenar, agregar y quitar, prender o apagar aprobaciones, reglas de fallo. Panel de agente: nombre, IA y modelo (solo providers disponibles), repos, permisos, **responsabilidad**, **reglas** y las **garantías de Kern** con candado, siempre visibles y no editables. Validación en vivo (un error deshabilita "Ejecutar"). "Guardar como plantilla" (escribe `.kern/workflows/<nombre>.yaml` vía `kernd`) y "Ejecutar".
+
+**Criterios de aceptación:**
+- AC-1 Composer: toggle, adjuntos, pegado largo, `@archivo`, `/comando`; enviar en Builder crea la feature en `kernd` (tests).
+- AC-2 Setter: brief visible, responder pregunta, ajustar (versión nueva), ver diff, destildar un repo y aprobar (tests de browser).
+- AC-3 Editor: reordenar, agregar y quitar pasos, editar un agente y ejecutar; un cambio inválido muestra el error y deshabilita "Ejecutar"; las garantías no se pueden editar (tests de browser).
+- AC-4 "Guardar como plantilla" crea el archivo y aparece en las plantillas (test).
+
+**Nota:** Usa los pedidos de F-11c y F-11d. Tests de browser con Playwright desde la suite de `tests/`.
+
+**Depende de:** F-11d, F-13b.
+
+---
+
+### F-14c · Recuperación, diagnóstico y CLI
+
+**Toca:** `crates/kernd` (reconciliación al arrancar y diagnóstico), `crates/cli` (nuevo) y la pantalla de diagnóstico.
+
+**Pedido para Kern:**
+> **Recuperación y diagnóstico.** Si `kernd` o la app se cierran a mitad de una feature, al volver se reconcilia el estado (procesos, worktrees, commits, PRs) y se ofrece reanudar; las sesiones que no se pueden retomar se reabren con el contexto del checkpoint. Pantalla de diagnóstico con versión, rutas, estado de providers y exportación de logs redactados.
 >
+> **CLI `kern`.** Crate `crates/cli`, cliente liviano de `kernd` por la misma API: `kern status`, `kern feature new "<texto>"`, `kern feature list`, `kern inbox`, `kern feature approve <id>`, `kern feature report <id>`. Si `kernd` no corre, lo lanza. Se incluye en la app y se ofrece instalar en `/usr/local/bin` desde ajustes.
+
+**Criterios de aceptación:**
+- AC-1 Matar `kernd` a mitad de un paso de agente y relanzarlo retoma sin duplicar efectos (test).
+- AC-2 El paquete de diagnóstico no contiene secretos (test con valores de `.env` sembrados).
+- AC-3 La CLI contra un `kernd` real: `kern feature new` crea una feature que aparece en `feature.list` (test de integración).
+
+**Nota:** El test que mata `kernd` usa solo el PID que lanzó el propio test. El paquete de diagnóstico se prueba con valores de `.env` sembrados en tiempo de ejecución.
+
+**Depende de:** F-11d.
+
+---
+
+## Ola 4
+
+Al cerrar esta ola, todo se usa desde la app (**H3**) y el MVP está completo (**H4**).
+
+### F-13d · Tablero, inbox, documentos, evidencia, entrega y performance
+
+**Toca:** el renderer de `apps/desktop` (tablero, detalle, inbox, documentos, evidencia y entrega) y `scripts/` para `pnpm perf`.
+
+**Pedido para Kern:**
 > **Tablero, detalle e inbox.** Tablero de features: tarjeta con paso actual, estado, repos, Execution Time en vivo y si te espera algo; filtros por estado. Detalle: timeline de pasos (hecho, en curso, pendiente, ciclos, tiempo y agente por paso), chat en vivo con cualquier agente de la feature (steer mientras trabaja, o preguntas read-only después), pausar, reanudar y cancelar. Inbox: todo lo que espera al usuario, con acción directa y contador en la sidebar.
 >
 > **Documentos.** Brief y plan en Markdown renderizado con Tiptap, versiones con diff, comentarios por párrafo que se mandan al agente autor como pedido de cambio, y Aprobar / Pedir cambios. Versión resumida en una pantalla (objetivo, qué cambia dónde, supuestos, decisiones abiertas).
 >
 > **Evidencia y entrega.** Superficie **Evidencia**: matriz de criterios por repo o tipo de test con `PASSED`, `FAILED`, `BLOCKED`, `NOT_RUN` o `MANUAL`, y al tocar la celda el log, screenshot o test que la respalda. **Revisión de entrega**: commit y PR por repo editables y Aprobar todo. **Diálogo de permisos** para comandos con entorno (comando, nombres de variables, host de la base, "Permitir esta vez", "Permitir para este repo", "Negar") con historial. **Verificación manual guiada** con Confirmar o Rechazar criterio. **Reporte** de la feature.
+>
+> **Performance.** `pnpm perf` mide arranque en frío hasta "conectado", RAM de la app y de `kernd` en reposo, tiempo de abrir una feature y tareas largas del renderer durante un stream, y falla si supera el presupuesto: arranque < 1 s, RAM total en reposo < 250 MB, abrir feature < 100 ms, ninguna tarea > 50 ms. Corre en CI. `docs/performance.md`.
 
 **Criterios de aceptación:**
-- AC-1 Composer: toggle, adjuntos, pegado largo, `@archivo`, `/comando`; enviar en Builder crea la feature en `kernd` (tests).
-- AC-2 Chat con el provider falso: stream visible, permiso aprobado, steer y frenar (test de browser).
-- AC-3 Un historial de 2.000 mensajes hace scroll sin tareas largas de más de 50 ms (test de performance).
-- AC-4 Setter: brief visible, responder pregunta, ajustar (versión nueva), ver diff, destildar un repo y aprobar (tests de browser).
-- AC-5 Editor: reordenar, agregar y quitar pasos, editar un agente y ejecutar; un cambio inválido muestra el error y deshabilita "Ejecutar"; las garantías no se pueden editar (tests de browser).
-- AC-6 "Guardar como plantilla" crea el archivo y aparece en las plantillas (test).
-- AC-7 Con el engine y el provider falso, la feature avanza en el timeline en vivo; responder desde el inbox la desbloquea (tests de browser).
-- AC-8 Escribirle a un agente en curso llega como steer; pausar congela el reloj y reanudar lo continúa (tests de browser).
-- AC-9 Comentar un párrafo y pedir cambios genera una versión nueva, y el diff resalta lo agregado y lo quitado (tests de browser).
-- AC-10 La matriz abre la evidencia de una celda, y editar un PR y aprobar la entrega llega a `kernd` con el texto editado (tests de browser).
-- AC-11 El diálogo de permisos nunca muestra valores de variables, y el reporte muestra los mismos números que `feature.report` (tests de browser).
+- AC-1 Con el engine y el provider falso, la feature avanza en el timeline en vivo; responder desde el inbox la desbloquea (tests de browser).
+- AC-2 Escribirle a un agente en curso llega como steer; pausar congela el reloj y reanudar lo continúa (tests de browser).
+- AC-3 Comentar un párrafo y pedir cambios genera una versión nueva, y el diff resalta lo agregado y lo quitado (tests de browser).
+- AC-4 La matriz abre la evidencia de una celda, y editar un PR y aprobar la entrega llega a `kernd` con el texto editado (tests de browser).
+- AC-5 El diálogo de permisos nunca muestra valores de variables, y el reporte muestra los mismos números que `feature.report` (tests de browser).
+- AC-6 El presupuesto se cumple con `pnpm perf`, CI lo corre en macOS y existe `docs/performance.md`.
 
-**Verificación manual:** la app se ve propia, consistente y prolija en los dos temas; se puede crear una feature desde el composer y seguirla hasta la entrega.
+**Verificación manual:** se puede crear una feature desde el composer y seguirla hasta la entrega.
 
-**Nota:** sigue siendo la feature más grande del plan. Si la propuesta sale demasiado larga o se bloquea, partirla con `/reject` en "composer y chat" (AC-1 a AC-3) y cargar el resto como feature nueva.
+**Nota:** Es la feature más grande del plan. Si se bloquea, partirla con `/reject` en "tablero, inbox y documentos" (AC-1 a AC-3) y cargar el resto como feature nueva.
 
-**Depende de:** F-12 y F-13a.
+**Depende de:** F-12b, F-12c, F-13c.
 
 ---
 
-## Fase 7: sistema, endurecimiento y release
+### F-14d · Diff, archivos y navegador integrado
 
-### F-14 · Diff, terminal, browser, sistema, performance, actualizaciones y CLI
+**Toca:** pedidos `git.diff`, `files.*` en un módulo propio de `crates/protocol`, el main de Electron (`WebContentsView`) y las pantallas de diff, archivos y navegador.
 
 **Pedido para Kern:**
 > **Diff y archivos.** Diff con CodeMirror merge por repo y por fuente (feature contra la base, último paso, sin commitear), lista de archivos, búsqueda y comentarios en líneas que se convierten en pedido de cambio al Developer del repo. Archivos: árbol del worktree, visor con resaltado, Markdown, imágenes y PDF, solo lectura. Datos de `kernd` (`git.diff`, `files.tree`, `files.read`) con watcher.
 >
-> **Terminal.** PTY en `kernd` (`portable-pty`) por worktree o repo, scrollback persistente mientras `kernd` vive, xterm.js con WebGL, pestañas, buscar, copiar y pegar. Vista en vivo de solo lectura de los comandos de verificación de Kern.
->
 > **Navegador integrado.** `WebContentsView` controlado por el main: URL, atrás/adelante/recargar, tamaños (escritorio, tablet, teléfono), servicios levantados por Kern con un clic y **selector de elementos** que captura selector, HTML, estilos y recorte, y los adjunta a un pedido de cambio o rechazo de criterio. En modo web muestra un aviso de que solo funciona en escritorio.
->
-> **Sistema.** Notificaciones nativas cuando una feature te necesita o termina (el clic abre la feature). Ícono en la barra de menú con features en curso y pendientes. `caffeinate -i` ligado a `kernd` mientras trabajan los agentes, soltado cuando la feature espera al usuario. Ajustes: providers y modelos por rol, políticas, tema, idioma, atajos. Al cerrar con features corriendo, preguntar si seguir en segundo plano.
->
-> **Performance.** `pnpm perf` mide arranque en frío hasta "conectado", RAM de la app y de `kernd` en reposo, tiempo de abrir una feature y tareas largas del renderer durante un stream, y falla si supera el presupuesto: arranque < 1 s, RAM total en reposo < 250 MB, abrir feature < 100 ms, ninguna tarea > 50 ms. Corre en CI. `docs/performance.md`.
->
-> **Recuperación y diagnóstico.** Si `kernd` o la app se cierran a mitad de una feature, al volver se reconcilia el estado (procesos, worktrees, commits, PRs) y se ofrece reanudar; las sesiones que no se pueden retomar se reabren con el contexto del checkpoint. Pantalla de diagnóstico con versión, rutas, estado de providers y exportación de logs redactados.
->
-> **Actualizaciones y firma en CI.** electron-updater desde GitHub Releases (estable y beta). `.github/workflows/release.yml`: en un tag `v*` compila `kernd` universal, empaqueta, firma y notariza con los secretos del repo y publica el `.dmg` y los archivos de actualización. Con features corriendo, la actualización espera o pregunta. Las migraciones se aplican al arrancar la versión nueva. `docs/release.md` actualizado.
->
-> **CLI `kern`.** Crate `crates/cli`, cliente liviano de `kernd` por la misma API: `kern status`, `kern feature new "<texto>"`, `kern feature list`, `kern inbox`, `kern feature approve <id>`, `kern feature report <id>`. Si `kernd` no corre, lo lanza. Se incluye en la app y se ofrece instalar en `/usr/local/bin` desde ajustes.
 
 **Criterios de aceptación:**
 - AC-1 Diff de una feature de fixture con dos repos y cambio de repo; comentar una línea crea un pedido de cambio al Developer correcto (tests de browser).
 - AC-2 Un diff de 5.000 líneas abre en menos de 300 ms (test de performance).
-- AC-3 PTY en `kernd`: abrir, escribir, leer, redimensionar, cerrar; `echo hola` se ve en la UI y reconectar conserva el scrollback (tests).
-- AC-4 Tests del main process para crear, navegar y destruir la vista del browser, y el selector devuelve selector, HTML y recorte de una página de fixture.
-- AC-5 Tests del main process para notificaciones y cierre, y de `kernd` para `caffeinate` según el estado de las features.
-- AC-6 El presupuesto se cumple con `pnpm perf`, CI lo corre en macOS y existe `docs/performance.md`.
-- AC-7 Matar `kernd` a mitad de un paso de agente y relanzarlo retoma sin duplicar efectos (test).
-- AC-8 El paquete de diagnóstico no contiene secretos (test con valores de `.env` sembrados).
-- AC-9 Existe `release.yml` que publica en un tag `v*`, y el flujo de actualización pasa contra un servidor de actualizaciones falso (test).
-- AC-10 La CLI contra un `kernd` real: `kern feature new` crea una feature que aparece en `feature.list` (test de integración).
+- AC-3 Tests del main process para crear, navegar y destruir la vista del browser, y el selector devuelve selector, HTML y recorte de una página de fixture.
 
-**Verificación manual:**
-- Usar el selector sobre un botón de la app levantada y adjuntarlo a un pedido de cambio; una Human Task genera la notificación y el clic abre la feature.
-- Publicar una `v0.1.1` de prueba e instalar la actualización desde una `v0.1.0`.
+**Verificación manual:** usar el selector sobre un botón de la app levantada y adjuntarlo a un pedido de cambio.
 
-**Nota:** el test de `kernd` que mata el proceso usa solo el PID que lanzó el propio test. `release.yml` no necesita secretos para pasar los tests: sin credenciales de Apple firma ad-hoc, igual que F-06.
+**Nota:** Los comentarios en líneas usan `feature.request_change` de F-12c. Puede trabajar al mismo tiempo que F-13d.
 
-**Depende de:** F-13.
+**Depende de:** F-11a, F-12c, F-13a.
 
 ---
 
@@ -695,19 +882,20 @@ Por orden de valor estimado:
 | Riesgo | Impacto | Mitigación |
 |---|---|---|
 | Los agentes de Cursor no tienen red en su sandbox | No pueden compilar con dependencias nuevas | F-01 declara casi todas las dependencias; Kern reinstala al cambiar manifiestos. |
-| Features demasiado grandes para un solo ciclo | Muchos ciclos de fallo o resultados flojos | Desde F-11 cada feature junta dos o tres de las anteriores, así que `max_fix_cycles` sube a 5. Si una se bloquea, partirla con `/reject` y cargar el resto como feature nueva. |
+| Features en paralelo que chocan | Conflictos al mergear | Cada feature tiene su zona (**Toca**), el protocolo se suma en módulos propios y las migraciones se renumeran al mergear. |
+| Features demasiado grandes para un solo ciclo | Muchos ciclos de fallo o resultados flojos | Desde la Fase 4 las features son chicas (2 a 6 criterios) y `max_fix_cycles` es 5. Si una se bloquea, partirla con `/reject` y cargar el resto como feature nueva. |
 | Kern no verifica ventanas de Electron | Lo específico de escritorio queda sin prueba automática | El renderer corre como web (`dev:web`) para tests de browser; lo nativo va en verificación manual. |
 | Protocolos de las CLIs de los agentes cambian | Un adapter deja de funcionar | Fixtures grabadas, capabilities honestas y chequeo de versión mínima por provider. |
 | Firma y notarización de Apple | Instalador con advertencia de seguridad | Funciona sin firmar para pruebas internas; cuenta Apple Developer antes de distribuir. |
 | Deriva de arquitectura entre features | Lógica en el lugar equivocado | `AGENTS.md` con reglas claras; el Reviewer las chequea; revisar el plan de cada feature antes de aprobar. |
 | Tipos de la API desincronizados | Errores en tiempo de ejecución | Tipos generados y chequeo en CI (F-04). |
-| Copiar identidad de otros productos | Problemas legales y de marca | Fase 0 saca la investigación del repo; F-13 define una identidad propia. |
+| Copiar identidad de otros productos | Problemas legales y de marca | Fase 0 saca la investigación del repo; F-13a define una identidad propia. |
 
 ---
 
 ## Seguimiento
 
-Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 20 features y después a 14: F-01 a F-10 (y F-02b) quedan como se hicieron, y lo que eran F-11 a F-19 se agrupó en F-11 a F-14 (más F-13a, que sale de F-13 para correr en paralelo) sin sacar nada (los criterios se renumeraron dentro de cada feature).
+Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 20 features, después a 14 y por último se partió lo que faltaba en features chicas que corren en paralelo por olas: F-01 a F-10 (y F-02b) quedan como se hicieron, y lo que eran F-11 a F-14 pasó a F-11a a F-14d sin sacar nada.
 
 | Feature | Estado | PR | Execution Time | Ciclos de fallo | Notas |
 |---|---|---|---|---|---|
@@ -722,20 +910,30 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-07 Persistencia y workspaces | ✅ | #9 | | | Datos en `app.kern.desktop` |
 | F-08 Estados, reloj, Human Tasks y secretos | ✅ | #10 | | | |
 | F-09 Contrato de agentes, transportes y Cursor | ✅ | #11 | | | |
-| F-10 Claude, Codex y providers | 🔄 | | | | |
-| F-11 Git, entrega, Chat y workflows (antes F-11 + F-12) | ⬜ | | | | |
-| F-12 Agentes, verificación y reporte (antes F-13 + F-14) | ⬜ | | | | |
-| F-13a Design system, shell y onboarding (en paralelo) | ⬜ | | | | |
-| F-13 Composer, chat, Builder, tablero y entrega | ⬜ | | | | |
-| F-14 Diff, terminal, browser, sistema, perf, updates y CLI (antes F-18 + F-19) | ⬜ | | | | |
+| F-10 Claude, Codex y providers | ✅ | #13 | | | |
+| F-11a Worktrees y entrega (ola 1) | ⬜ | | | | |
+| F-11b Modo Chat (backend) (ola 1) | ⬜ | | | | |
+| F-11c Modelo de workflow y plantillas (ola 1) | ⬜ | | | | |
+| F-13a Design system, shell y onboarding (ola 1) | ⬜ | | | | |
+| F-11d Ejecutor y Setter (ola 2) | ⬜ | | | | |
+| F-12a Biblioteca de verificación: checks y servicios (ola 2) | ⬜ | | | | |
+| F-13b Composer y modo Chat (UI) (ola 2) | ⬜ | | | | |
+| F-14a Terminal y sistema (ola 2) | ⬜ | | | | |
+| F-14b Actualizaciones y release (ola 2) | ⬜ | | | | |
+| F-12b Arquitecto, Developers y verificación en el ejecutor (ola 3) | ⬜ | | | | |
+| F-12c Reviewer, verificación manual y reporte (ola 3) | ⬜ | | | | |
+| F-13c Builder en la app: composer, Setter y editor de workflow (ola 3) | ⬜ | | | | |
+| F-14c Recuperación, diagnóstico y CLI (ola 3) | ⬜ | | | | |
+| F-13d Tablero, inbox, documentos, evidencia, entrega y performance (ola 4) | ⬜ | | | | |
+| F-14d Diff, archivos y navegador integrado (ola 4) | ⬜ | | | | |
 
 ### Hitos
 
 | Hito | Después de | Qué se puede hacer |
 |---|---|---|
 | **H1: instalable** | F-06 | Instalar `Kern.dmg` y ver la app conectada a `kernd`. |
-| **H2: Builder por API** | F-12 | Una feature completa de punta a punta, controlada por API y tests. |
-| **H3: Builder en la app** | F-13 | Chat con agentes, crear una feature, Setter, workflow, ejecución, inbox y entrega desde la app. |
-| **H4: MVP y release** | F-14 | Todo lo anterior más diff, terminal, browser y sistema; firmado, notarizado y con auto-actualización. |
+| **H2: Builder por API** | F-12b y F-12c | Una feature completa de punta a punta, controlada por API y tests. |
+| **H3: Builder en la app** | F-13d | Chat con agentes, crear una feature, Setter, workflow, ejecución, inbox y entrega desde la app. |
+| **H4: MVP y release** | todas las de la ola 4, más F-14a a F-14c | Todo lo anterior más diff, terminal, browser y sistema; firmado, notarizado y con auto-actualización. |
 
 A partir de **H3** se puede empezar a construir Kern App **con Kern App** en vez de con Kern terminal.
