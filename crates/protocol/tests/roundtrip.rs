@@ -14,6 +14,10 @@ use protocol::methods::{
     ProtocolVersionMismatchData, SubscriptionParams, SubscriptionResult, SystemInfoResult,
 };
 use protocol::notifications::{LogLevel, ServerNotification, SystemLogParams};
+use protocol::providers::{
+    ProviderAuthState, ProviderCapabilitiesInfo, ProviderInfo, ProviderModelInfo,
+    ProviderStatusNoteInfo, ProvidersChangedParams, ProvidersListResult, ProvidersRefreshResult,
+};
 use protocol::tasks::{
     FeatureStatus, HumanTaskItem, HumanTaskKind, HumanTaskOption, HumanTaskResponse,
     HumanTaskStatus, InboxListParams, InboxListResult, TaskCreatedParams, TaskGetParams,
@@ -432,11 +436,14 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::InboxList::NAME, "inbox.list");
     assert_eq!(methods::TaskGet::NAME, "task.get");
     assert_eq!(methods::TaskRespond::NAME, "task.respond");
-    assert_eq!(methods::ALL.len(), 15);
+    assert_eq!(methods::ProvidersList::NAME, "providers.list");
+    assert_eq!(methods::ProvidersRefresh::NAME, "providers.refresh");
+    assert_eq!(methods::ALL.len(), 17);
     assert_eq!(notifications::SYSTEM_LOG, "system.log");
     assert_eq!(notifications::TASK_CREATED, "task.created");
     assert_eq!(notifications::TASK_RESOLVED, "task.resolved");
-    assert_eq!(notifications::ALL.len(), 3);
+    assert_eq!(notifications::PROVIDERS_CHANGED, "providers.changed");
+    assert_eq!(notifications::ALL.len(), 4);
 }
 
 #[test]
@@ -886,5 +893,187 @@ fn human_task_messages_and_notifications() {
     assert_eq!(
         serde_json::to_value(resolved_env).unwrap(),
         json!({"jsonrpc":"2.0","method":"task.resolved","params":resolved_params_json})
+    );
+}
+
+#[test]
+fn provider_messages_and_notifications() {
+    for (auth, name) in [
+        (ProviderAuthState::Authenticated, "authenticated"),
+        (ProviderAuthState::Unauthenticated, "unauthenticated"),
+        (ProviderAuthState::Unknown, "unknown"),
+    ] {
+        roundtrip(&auth, json!(name));
+    }
+
+    for (note, name) in [
+        (ProviderStatusNoteInfo::BinaryNotFound, "binary_not_found"),
+        (
+            ProviderStatusNoteInfo::VersionCheckFailed,
+            "version_check_failed",
+        ),
+        (ProviderStatusNoteInfo::AuthCheckFailed, "auth_check_failed"),
+        (
+            ProviderStatusNoteInfo::AuthCheckTimedOut,
+            "auth_check_timed_out",
+        ),
+    ] {
+        roundtrip(&note, json!(name));
+    }
+
+    let caps = ProviderCapabilitiesInfo {
+        live_session: true,
+        resume: true,
+        structured_output: true,
+        steer: true,
+        interrupt: true,
+        interactive_permissions: true,
+        token_usage: true,
+        cost: true,
+    };
+    let caps_json = json!({
+        "liveSession": true,
+        "resume": true,
+        "structuredOutput": true,
+        "steer": true,
+        "interrupt": true,
+        "interactivePermissions": true,
+        "tokenUsage": true,
+        "cost": true
+    });
+    roundtrip(&caps, caps_json.clone());
+
+    let model = ProviderModelInfo {
+        id: "claude-sonnet-4-5".into(),
+        name: "Claude Sonnet 4.5".into(),
+        is_default: true,
+    };
+    let model_json = json!({
+        "id": "claude-sonnet-4-5",
+        "name": "Claude Sonnet 4.5",
+        "isDefault": true
+    });
+    roundtrip(&model, model_json.clone());
+
+    let provider = ProviderInfo {
+        id: "claude".into(),
+        name: "Claude Code".into(),
+        installed: true,
+        version: Some("1.2.3".into()),
+        authenticated: ProviderAuthState::Authenticated,
+        status_note: None,
+        capabilities: caps,
+        models: vec![model],
+        checked_at: "2026-12-02T16:38:00.000Z".into(),
+    };
+    let provider_json = json!({
+        "id": "claude",
+        "name": "Claude Code",
+        "installed": true,
+        "version": "1.2.3",
+        "authenticated": "authenticated",
+        "capabilities": caps_json,
+        "models": [model_json],
+        "checkedAt": "2026-12-02T16:38:00.000Z"
+    });
+    roundtrip(&provider, provider_json.clone());
+
+    // ProviderInfo must never expose free-form details or local binary paths.
+    let serialized_obj = serde_json::to_value(&provider).unwrap();
+    let map = serialized_obj.as_object().unwrap();
+    assert!(!map.contains_key("details"));
+    assert!(!map.contains_key("binaryPath"));
+    assert!(!map.contains_key("binary_path"));
+
+    let missing_provider = ProviderInfo {
+        id: "codex".into(),
+        name: "Codex".into(),
+        installed: false,
+        version: None,
+        authenticated: ProviderAuthState::Unknown,
+        status_note: Some(ProviderStatusNoteInfo::BinaryNotFound),
+        capabilities: ProviderCapabilitiesInfo {
+            live_session: true,
+            resume: true,
+            structured_output: true,
+            steer: true,
+            interrupt: true,
+            interactive_permissions: true,
+            token_usage: true,
+            cost: false,
+        },
+        models: vec![],
+        checked_at: "2026-12-02T16:38:00.000Z".into(),
+    };
+    let missing_json = json!({
+        "id": "codex",
+        "name": "Codex",
+        "installed": false,
+        "authenticated": "unknown",
+        "statusNote": "binary_not_found",
+        "capabilities": {
+            "liveSession": true,
+            "resume": true,
+            "structuredOutput": true,
+            "steer": true,
+            "interrupt": true,
+            "interactivePermissions": true,
+            "tokenUsage": true,
+            "cost": false
+        },
+        "models": [],
+        "checkedAt": "2026-12-02T16:38:00.000Z"
+    });
+    roundtrip(&missing_provider, missing_json.clone());
+
+    roundtrip(
+        &ProvidersListResult {
+            providers: vec![provider.clone(), missing_provider],
+            cached: true,
+            checked_at: "2026-12-02T16:38:00.000Z".into(),
+            expires_at: "2026-12-02T16:39:00.000Z".into(),
+        },
+        json!({
+            "providers": [provider_json.clone(), missing_json],
+            "cached": true,
+            "checkedAt": "2026-12-02T16:38:00.000Z",
+            "expiresAt": "2026-12-02T16:39:00.000Z"
+        }),
+    );
+
+    roundtrip(
+        &ProvidersRefreshResult {
+            providers: vec![provider.clone()],
+            changed: true,
+            checked_at: "2026-12-02T16:39:01.000Z".into(),
+            expires_at: "2026-12-02T16:40:01.000Z".into(),
+        },
+        json!({
+            "providers": [provider_json.clone()],
+            "changed": true,
+            "checkedAt": "2026-12-02T16:39:01.000Z",
+            "expiresAt": "2026-12-02T16:40:01.000Z"
+        }),
+    );
+
+    let changed_params = ProvidersChangedParams {
+        providers: vec![provider],
+        checked_at: "2026-12-02T16:39:01.000Z".into(),
+    };
+    let changed_json = json!({
+        "providers": [provider_json],
+        "checkedAt": "2026-12-02T16:39:01.000Z"
+    });
+    roundtrip(&changed_params, changed_json.clone());
+    roundtrip(
+        &ServerNotification::ProvidersChanged(changed_params.clone()),
+        json!({"method": "providers.changed", "params": changed_json.clone()}),
+    );
+    let changed_env = ServerNotification::ProvidersChanged(changed_params)
+        .into_envelope()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(changed_env).unwrap(),
+        json!({"jsonrpc": "2.0", "method": "providers.changed", "params": changed_json})
     );
 }

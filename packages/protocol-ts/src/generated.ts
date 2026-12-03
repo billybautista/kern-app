@@ -118,6 +118,78 @@ export type ProtocolVersionMismatchData = {
 	receivedVersion: number,
 };
 
+/**  Authentication status reported for a provider. */
+export type ProviderAuthState = "authenticated" | "unauthenticated" | "unknown";
+
+/**  Honest capabilities advertised by an agent provider. */
+export type ProviderCapabilitiesInfo = {
+	liveSession: boolean,
+	resume: boolean,
+	structuredOutput: boolean,
+	steer: boolean,
+	interrupt: boolean,
+	interactivePermissions: boolean,
+	tokenUsage: boolean,
+	cost: boolean,
+};
+
+/**
+ *  Passive status snapshot for one agent provider.
+ * 
+ *  Never includes account identity (email, name, organization, plan, account id),
+ *  raw CLI output, or local binary paths.
+ */
+export type ProviderInfo = {
+	id: string,
+	name: string,
+	installed: boolean,
+	/**  Normalized version token (e.g. `1.2.3`), never arbitrary CLI text. */
+	version?: string | null,
+	authenticated: ProviderAuthState,
+	statusNote?: ProviderStatusNoteInfo | null,
+	capabilities: ProviderCapabilitiesInfo,
+	models: ProviderModelInfo[],
+	/**  RFC 3339, UTC. */
+	checkedAt: string,
+};
+
+/**  Static model descriptor advertised by a provider. */
+export type ProviderModelInfo = {
+	id: string,
+	name: string,
+	isDefault: boolean,
+};
+
+/**  Closed diagnostic note for a provider status check (no free-form CLI text). */
+export type ProviderStatusNoteInfo = "binary_not_found" | "version_check_failed" | "auth_check_failed" | "auth_check_timed_out";
+
+/**  Params of `providers.changed` (topic `system`). */
+export type ProvidersChangedParams = {
+	providers: ProviderInfo[],
+	/**  RFC 3339, UTC. */
+	checkedAt: string,
+};
+
+/**  Result of `providers.list`. */
+export type ProvidersListResult = {
+	providers: ProviderInfo[],
+	cached: boolean,
+	/**  RFC 3339, UTC. */
+	checkedAt: string,
+	/**  RFC 3339, UTC. */
+	expiresAt: string,
+};
+
+/**  Result of `providers.refresh`. */
+export type ProvidersRefreshResult = {
+	providers: ProviderInfo[],
+	changed: boolean,
+	/**  RFC 3339, UTC. */
+	checkedAt: string,
+	/**  RFC 3339, UTC. */
+	expiresAt: string,
+};
+
 export type RepoAddParams = {
 	workspaceId: string,
 	path: string,
@@ -210,7 +282,7 @@ export type RpcError = {
 };
 
 /**  Every server notification as one tagged union. */
-export type ServerNotification = { method: "system.log"; params: SystemLogParams } | { method: "task.created"; params: TaskCreatedParams } | { method: "task.resolved"; params: TaskResolvedParams };
+export type ServerNotification = { method: "system.log"; params: SystemLogParams } | { method: "task.created"; params: TaskCreatedParams } | { method: "task.resolved"; params: TaskResolvedParams } | { method: "providers.changed"; params: ProvidersChangedParams };
 
 export type SubscriptionParams = {
 	topic: Topic,
@@ -364,6 +436,8 @@ export const METHODS = {
 	"inbox.list": "inbox.list",
 	"task.get": "task.get",
 	"task.respond": "task.respond",
+	"providers.list": "providers.list",
+	"providers.refresh": "providers.refresh",
 } as const;
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 
@@ -383,12 +457,15 @@ export type MethodMap = {
 	"inbox.list": { params: InboxListParams; result: InboxListResult };
 	"task.get": { params: TaskGetParams; result: HumanTaskItem };
 	"task.respond": { params: TaskRespondParams; result: TaskRespondResult };
+	"providers.list": { params: EmptyParams; result: ProvidersListResult };
+	"providers.refresh": { params: EmptyParams; result: ProvidersRefreshResult };
 };
 
 export const NOTIFICATIONS = {
 	"system.log": "system.log",
 	"task.created": "task.created",
 	"task.resolved": "task.resolved",
+	"providers.changed": "providers.changed",
 } as const;
 export type NotificationName = (typeof NOTIFICATIONS)[keyof typeof NOTIFICATIONS];
 
@@ -396,4 +473,5 @@ export type NotificationMap = {
 	"system.log": SystemLogParams;
 	"task.created": TaskCreatedParams;
 	"task.resolved": TaskResolvedParams;
+	"providers.changed": ProvidersChangedParams;
 };

@@ -9,11 +9,13 @@ use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use protocol::methods::{
-    Handshake, InboxList, Method, Ping, ProtocolVersionMismatchData, RepoAdd, RepoRemove,
-    Subscribe, SystemInfo, TaskGet, TaskRespond, Unsubscribe, WorkspaceCreate, WorkspaceDetect,
-    WorkspaceGet, WorkspaceList, WorkspaceUpdate,
+    Handshake, InboxList, Method, Ping, ProtocolVersionMismatchData, ProvidersList,
+    ProvidersRefresh, RepoAdd, RepoRemove, Subscribe, SystemInfo, TaskGet, TaskRespond,
+    Unsubscribe, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceUpdate,
 };
-use protocol::notifications::{NotificationSpec, SystemLog, TaskCreated, TaskResolved};
+use protocol::notifications::{
+    NotificationSpec, ProvidersChanged, SystemLog, TaskCreated, TaskResolved,
+};
 use protocol::{
     ClientInfo, ErrorCode, ErrorResponse, JsonRpcVersion, LogLevel, Notification, PROTOCOL_VERSION,
     Request, RequestId, RpcError, ServerNotification, SuccessResponse, Topic,
@@ -103,6 +105,8 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(InboxList);
     method!(TaskGet);
     method!(TaskRespond);
+    method!(ProvidersList);
+    method!(ProvidersRefresh);
 
     let mut notifications = Vec::new();
     macro_rules! notification {
@@ -115,6 +119,7 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     notification!(SystemLog);
     notification!(TaskCreated);
     notification!(TaskResolved);
+    notification!(ProvidersChanged);
 
     (types, methods, notifications)
 }

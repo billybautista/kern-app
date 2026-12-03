@@ -5,6 +5,7 @@
 //! and never kills processes by name or pattern.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
@@ -185,11 +186,25 @@ pub struct ProcessOutput {
     pub stderr: Vec<u8>,
 }
 
+/// Callback invoked immediately before [`ProcessSupervisor::spawn`] launches a child process.
+pub type SpawnObserver = Arc<dyn Fn(&SpawnSpec) + Send + Sync>;
+
 /// Supervisor that spawns isolated child process groups and enforces timeouts and cancellation.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ProcessSupervisor {
     registry: ProcessRegistry,
     grace_period: Duration,
+    spawn_observer: Option<SpawnObserver>,
+}
+
+impl fmt::Debug for ProcessSupervisor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProcessSupervisor")
+            .field("registry", &self.registry)
+            .field("grace_period", &self.grace_period)
+            .field("has_spawn_observer", &self.spawn_observer.is_some())
+            .finish()
+    }
 }
 
 impl Default for ProcessSupervisor {
@@ -203,6 +218,7 @@ impl ProcessSupervisor {
         Self {
             registry: ProcessRegistry::new(),
             grace_period: DEFAULT_CANCEL_GRACE,
+            spawn_observer: None,
         }
     }
 
@@ -210,7 +226,14 @@ impl ProcessSupervisor {
         Self {
             registry: ProcessRegistry::new(),
             grace_period,
+            spawn_observer: None,
         }
+    }
+
+    /// Installs a spy observer invoked with each [`SpawnSpec`] right before spawning.
+    pub fn with_spawn_observer(mut self, observer: SpawnObserver) -> Self {
+        self.spawn_observer = Some(observer);
+        self
     }
 
     pub fn registry(&self) -> ProcessRegistry {
@@ -223,6 +246,9 @@ impl ProcessSupervisor {
 
     /// Spawns a child process in its own Unix process group with a strictly filtered environment.
     pub fn spawn(&self, spec: SpawnSpec) -> Result<SupervisedChild, AgentError> {
+        if let Some(observer) = &self.spawn_observer {
+            observer(&spec);
+        }
         let resolved_env = spec.resolved_env();
         let mut cmd = Command::new(&spec.program);
         cmd.args(&spec.args)

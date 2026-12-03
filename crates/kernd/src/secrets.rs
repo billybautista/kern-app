@@ -224,6 +224,10 @@ pub fn redact_notification(
             params.task = redact_task_item(params.task, secrets);
             ServerNotification::TaskResolved(params)
         }
+        ServerNotification::ProvidersChanged(params) => {
+            // ProviderInfo carries only normalized versions and closed enums, never free-form text.
+            ServerNotification::ProvidersChanged(params)
+        }
     }
 }
 

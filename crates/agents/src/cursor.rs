@@ -18,12 +18,12 @@ use tokio::io::AsyncReadExt;
 use ulid::Ulid;
 
 use crate::contract::{
-    AgentProvider, AgentRequestResponse, AuthState, BoxFuture, PermissionMode,
-    ProviderCapabilities, ProviderStatus, SessionHandle, SessionId, SessionRequest, TurnInput,
-    TurnStream,
+    AgentProvider, AgentRequestResponse, BoxFuture, PermissionMode, ProviderCapabilities,
+    ProviderModel, ProviderStatus, SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
 use crate::error::{AgentError, ErrorClass};
 use crate::events::{AgentEvent, FileChangeKind, MessageRole, RedactedEventSender};
+use crate::provider_status_check::{classify_provider_error, run_passive_status};
 use crate::schema::extract_and_validate;
 use crate::supervisor::{CancelHandle, ProcessSupervisor, SpawnSpec, StdioConfig};
 use crate::transport::{DEFAULT_MAX_LINE_BYTES, StdioJsonlReader};
@@ -33,8 +33,6 @@ pub const DEFAULT_CURSOR_BINARY: &str = "cursor-agent";
 
 /// Environment variable pointing Cursor CLI to an isolated per-turn config directory.
 pub const CURSOR_CONFIG_DIR_ENV: &str = "CURSOR_CONFIG_DIR";
-
-const STATUS_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Concrete CLI arguments and `cli-config.json` document generated for a single Cursor turn.
 #[derive(Debug, Clone)]
@@ -276,6 +274,30 @@ impl AgentProvider for CursorProvider {
         "cursor"
     }
 
+    fn display_name(&self) -> &str {
+        "Cursor"
+    }
+
+    fn models(&self) -> Vec<ProviderModel> {
+        vec![
+            ProviderModel {
+                id: "auto".to_owned(),
+                name: "Auto".to_owned(),
+                is_default: true,
+            },
+            ProviderModel {
+                id: "sonnet-4".to_owned(),
+                name: "Claude Sonnet 4".to_owned(),
+                is_default: false,
+            },
+            ProviderModel {
+                id: "gpt-5".to_owned(),
+                name: "GPT-5".to_owned(),
+                is_default: false,
+            },
+        ]
+    }
+
     fn status(&self) -> BoxFuture<'_, Result<ProviderStatus, AgentError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move { check_cursor_status(&inner.binary, &inner.supervisor).await })
@@ -465,93 +487,7 @@ async fn check_cursor_status(
     binary: &Path,
     supervisor: &ProcessSupervisor,
 ) -> Result<ProviderStatus, AgentError> {
-    let Some(resolved) = resolve_binary_path(binary) else {
-        return Ok(ProviderStatus {
-            installed: false,
-            version: None,
-            authenticated: AuthState::Unknown,
-            binary_path: None,
-            details: Some(format!("binary '{}' not found", binary.display())),
-        });
-    };
-
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/tmp"));
-    let mut version_spec = SpawnSpec::new(resolved.to_string_lossy().into_owned(), &cwd);
-    version_spec.args = vec!["--version".to_owned()];
-
-    let version = match supervisor
-        .run_to_output(version_spec, STATUS_CHECK_TIMEOUT)
-        .await
-    {
-        Ok(out) if out.status.success() => {
-            let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-            if text.is_empty() {
-                let err_text = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-                (!err_text.is_empty()).then_some(err_text)
-            } else {
-                Some(text)
-            }
-        }
-        _ => None,
-    };
-
-    let mut status_spec = SpawnSpec::new(resolved.to_string_lossy().into_owned(), &cwd);
-    status_spec.args = vec!["status".to_owned()];
-
-    let (authenticated, details) = match supervisor
-        .run_to_output(status_spec, STATUS_CHECK_TIMEOUT)
-        .await
-    {
-        Ok(out) => {
-            let combined = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let lower = combined.to_ascii_lowercase();
-            let auth = if lower.contains("not logged in")
-                || lower.contains("unauthenticated")
-                || lower.contains("unauthorized")
-                || lower.contains("login required")
-                || lower.contains("sign in")
-            {
-                AuthState::Unauthenticated
-            } else if out.status.success()
-                && (lower.contains("logged in")
-                    || lower.contains("authenticated")
-                    || lower.contains("active session"))
-            {
-                AuthState::Authenticated
-            } else {
-                AuthState::Unknown
-            };
-            let trimmed = combined.trim().to_owned();
-            (auth, (!trimmed.is_empty()).then_some(trimmed))
-        }
-        Err(err) => (AuthState::Unknown, Some(err.to_string())),
-    };
-
-    Ok(ProviderStatus {
-        installed: true,
-        version,
-        authenticated,
-        binary_path: Some(resolved),
-        details,
-    })
-}
-
-fn resolve_binary_path(binary: &Path) -> Option<PathBuf> {
-    if binary.components().count() > 1 || binary.is_absolute() {
-        return binary.is_file().then(|| binary.to_path_buf());
-    }
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(binary);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
+    Ok(run_passive_status(binary, supervisor, &["--version"], &["status"]).await)
 }
 
 enum AttemptOutcome {
@@ -1477,100 +1413,5 @@ pub fn classify_cursor_error(
     code: Option<&str>,
     explicit_reset_at: Option<String>,
 ) -> (ErrorClass, Option<String>) {
-    let combined = match code {
-        Some(c) => format!("{c} {message}").to_ascii_lowercase(),
-        None => message.to_ascii_lowercase(),
-    };
-
-    if combined.contains("rate_limit")
-        || combined.contains("rate limit")
-        || combined.contains("too many requests")
-        || combined.contains("429")
-        || combined.contains("quota exceeded")
-        || combined.contains("usage limit")
-        || combined.contains("limit reached")
-    {
-        let reset = explicit_reset_at.or_else(|| extract_iso_timestamp(message));
-        return (ErrorClass::RateLimit, reset);
-    }
-
-    if combined.contains("unauthenticated")
-        || combined.contains("unauthorized")
-        || combined.contains("not logged in")
-        || combined.contains("authentication")
-        || combined.contains("auth_error")
-        || combined.contains("invalid api key")
-        || combined.contains("login required")
-        || combined.contains("expired token")
-        || combined.contains("401")
-    {
-        return (ErrorClass::Auth, None);
-    }
-
-    if combined.contains("timed out")
-        || combined.contains("timeout")
-        || combined.contains("temporarily unavailable")
-        || combined.contains("overloaded")
-        || combined.contains("connection reset")
-        || combined.contains("502")
-        || combined.contains("503")
-    {
-        return (ErrorClass::Transient, None);
-    }
-
-    if combined.contains("command not found")
-        || combined.contains("no such file")
-        || combined.contains("permission denied")
-    {
-        return (ErrorClass::Environment, None);
-    }
-
-    (ErrorClass::Agent, explicit_reset_at)
-}
-
-/// Finds an ISO-8601 / RFC3339 timestamp like `2026-12-03T05:00:00Z` inside an error message.
-fn extract_iso_timestamp(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    if bytes.len() < 20 {
-        return None;
-    }
-    for i in 0..=bytes.len() - 20 {
-        // Check `YYYY-MM-DDTHH:MM:SS` shape.
-        if bytes[i..i + 4].iter().all(u8::is_ascii_digit)
-            && bytes[i + 4] == b'-'
-            && bytes[i + 5..i + 7].iter().all(u8::is_ascii_digit)
-            && bytes[i + 7] == b'-'
-            && bytes[i + 8..i + 10].iter().all(u8::is_ascii_digit)
-            && (bytes[i + 10] == b'T' || bytes[i + 10] == b't')
-            && bytes[i + 11..i + 13].iter().all(u8::is_ascii_digit)
-            && bytes[i + 13] == b':'
-            && bytes[i + 14..i + 16].iter().all(u8::is_ascii_digit)
-            && bytes[i + 16] == b':'
-            && bytes[i + 17..i + 19].iter().all(u8::is_ascii_digit)
-        {
-            let mut end = i + 19;
-            // Optional fractional seconds `.123`
-            if end < bytes.len() && bytes[end] == b'.' {
-                end += 1;
-                while end < bytes.len() && bytes[end].is_ascii_digit() {
-                    end += 1;
-                }
-            }
-            // Required timezone `Z` or `±HH:MM`
-            if end < bytes.len() && (bytes[end] == b'Z' || bytes[end] == b'z') {
-                end += 1;
-                return Some(text[i..end].to_owned());
-            }
-            if end + 6 <= bytes.len()
-                && (bytes[end] == b'+' || bytes[end] == b'-')
-                && bytes[end + 1..end + 3].iter().all(u8::is_ascii_digit)
-                && bytes[end + 3] == b':'
-                && bytes[end + 4..end + 6].iter().all(u8::is_ascii_digit)
-            {
-                end += 6;
-                return Some(text[i..end].to_owned());
-            }
-        }
-    }
-    None
+    classify_provider_error(message, code, explicit_reset_at)
 }

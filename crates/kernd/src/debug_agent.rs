@@ -12,8 +12,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agents::{
-    AgentError, AgentEvent, AgentProvider, CursorProvider, FakeProvider, PermissionMode,
-    SessionRequest, TurnInput,
+    AgentError, AgentEvent, AgentProvider, AgentRequestDecision, AgentRequestResponse,
+    ClaudeProvider, CodexProvider, CursorProvider, FakeProvider, PermissionMode, SessionRequest,
+    TurnInput,
 };
 use kern_core::{EnvPolicy, Redactor, RedactorBuilder};
 
@@ -22,7 +23,9 @@ use crate::cli::{DebugAgentArgs, DebugPermissionMode};
 /// Errors returned while setting up or running `kernd debug-agent`.
 #[derive(Debug, thiserror::Error)]
 pub enum DebugAgentError {
-    #[error("unsupported debug-agent provider '{0}' (expected 'cursor' or 'fake')")]
+    #[error(
+        "unsupported debug-agent provider '{0}' (expected 'claude', 'codex', 'cursor', or 'fake')"
+    )]
     UnsupportedProvider(String),
 
     #[error("provider 'fake' requires --fixture <path.jsonl>")]
@@ -83,6 +86,23 @@ pub async fn run_debug_agent(args: DebugAgentArgs) -> Result<ExitCode, DebugAgen
                             _ => {}
                         }
                         write_event_line(&event)?;
+                        if let AgentEvent::Request { request_id, .. } = event {
+                            let decision = match args.permission {
+                                DebugPermissionMode::Read => AgentRequestDecision::Deny,
+                                DebugPermissionMode::Write => AgentRequestDecision::Approve,
+                            };
+                            let _ = provider
+                                .respond_to_request(
+                                    &handle,
+                                    AgentRequestResponse {
+                                        request_id,
+                                        decision,
+                                        text: None,
+                                        payload: None,
+                                    },
+                                )
+                                .await;
+                        }
                     }
                     Some(Err(err)) => {
                         let redacted_msg = redactor.redact(&err.to_string());
@@ -114,6 +134,20 @@ fn build_provider(
     fixture: Option<PathBuf>,
 ) -> Result<Arc<dyn AgentProvider>, DebugAgentError> {
     match name.to_ascii_lowercase().as_str() {
+        "claude" => {
+            let provider = match binary {
+                Some(bin) => ClaudeProvider::with_binary(bin),
+                None => ClaudeProvider::new(),
+            };
+            Ok(Arc::new(provider))
+        }
+        "codex" => {
+            let provider = match binary {
+                Some(bin) => CodexProvider::with_binary(bin),
+                None => CodexProvider::new(),
+            };
+            Ok(Arc::new(provider))
+        }
         "cursor" => {
             let provider = match binary {
                 Some(bin) => CursorProvider::with_binary(bin),

@@ -120,6 +120,8 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `inbox.list` | ausentes, `null`, `{}` o `{workspaceId?, featureId?}` | `{tasks: HumanTaskItem[]}` (pendientes, de la más vieja a la más nueva) |
 | `task.get` | `{id}` | `HumanTaskItem` |
 | `task.respond` | `{id, selectedOption?, text?, data?}` | `{task: HumanTaskItem, featureStatus, remainingPendingTasks}` |
+| `providers.list` | ausentes, `null` o `{}` | `{providers: ProviderInfo[], cached, checkedAt, expiresAt}` |
+| `providers.refresh` | ausentes, `null` o `{}` | `{providers: ProviderInfo[], changed, checkedAt, expiresAt}` |
 
 Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 
@@ -130,8 +132,19 @@ Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 | `system.log` | `system` | `{level: "trace"\|"debug"\|"info"\|"warn"\|"error", message, target, timestamp}` (`timestamp` en RFC 3339, UTC; redactado) |
 | `task.created` | `system`, `feature:<id>` | `{task: HumanTaskItem}` |
 | `task.resolved` | `system`, `feature:<id>` | `{task: HumanTaskItem, featureStatus, remainingPendingTasks}` |
+| `providers.changed` | `system` | `{providers: ProviderInfo[], checkedAt}` |
 
-Todo texto saliente de `kernd` en avisos (`system.log`, `task.created`, `task.resolved`) pasa por el redactor de secretos antes de enviarse por WebSocket.
+Todo texto saliente de `kernd` en avisos (`system.log`, `task.created`, `task.resolved`, `providers.changed`) pasa por el redactor de secretos antes de enviarse por WebSocket.
+
+### Privacidad en estado de providers
+
+`providers.list`, `providers.refresh` y `providers.changed` **nunca** exponen datos de la cuenta del usuario (email, nombre, organización, plan o id de cuenta), salida cruda de las CLIs ni rutas locales de binarios (`binaryPath`). Cada `ProviderInfo` informa únicamente:
+
+- `authenticated`: `"authenticated" | "unauthenticated" | "unknown"`
+- `statusNote?`: enum cerrado `"binary_not_found" | "version_check_failed" | "auth_check_failed" | "auth_check_timed_out"` (sin campos de texto libre)
+- `version?`: token de versión normalizado (por ejemplo `1.2.3`)
+
+Los chequeos son estrictamente pasivos (`--version` y chequeo de login): nunca abren sesiones interactivas, MCP, hooks ni flujos de login. `providers.changed` se publica en `system` únicamente cuando cambia el estado observado de algún provider.
 
 ## Agregar un mensaje nuevo
 

@@ -3,14 +3,16 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::providers::ProvidersChangedParams;
 use crate::tasks::{TaskCreatedParams, TaskResolvedParams};
 
 pub const SYSTEM_LOG: &str = "system.log";
 pub const TASK_CREATED: &str = "task.created";
 pub const TASK_RESOLVED: &str = "task.resolved";
+pub const PROVIDERS_CHANGED: &str = "providers.changed";
 
 /// Every notification method name.
-pub const ALL: [&str; 3] = [SYSTEM_LOG, TASK_CREATED, TASK_RESOLVED];
+pub const ALL: [&str; 4] = [SYSTEM_LOG, TASK_CREATED, TASK_RESOLVED, PROVIDERS_CHANGED];
 
 /// A server notification: its wire name and its params type.
 pub trait NotificationSpec {
@@ -21,6 +23,7 @@ pub trait NotificationSpec {
 pub struct SystemLog;
 pub struct TaskCreated;
 pub struct TaskResolved;
+pub struct ProvidersChanged;
 
 impl NotificationSpec for SystemLog {
     const NAME: &'static str = SYSTEM_LOG;
@@ -35,6 +38,11 @@ impl NotificationSpec for TaskCreated {
 impl NotificationSpec for TaskResolved {
     const NAME: &'static str = TASK_RESOLVED;
     type Params = TaskResolvedParams;
+}
+
+impl NotificationSpec for ProvidersChanged {
+    const NAME: &'static str = PROVIDERS_CHANGED;
+    type Params = ProvidersChangedParams;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -68,6 +76,8 @@ pub enum ServerNotification {
     TaskCreated(TaskCreatedParams),
     #[serde(rename = "task.resolved")]
     TaskResolved(TaskResolvedParams),
+    #[serde(rename = "providers.changed")]
+    ProvidersChanged(ProvidersChangedParams),
 }
 
 impl ServerNotification {
@@ -82,6 +92,9 @@ impl ServerNotification {
             }
             ServerNotification::TaskResolved(params) => {
                 (TASK_RESOLVED, serde_json::to_value(params)?)
+            }
+            ServerNotification::ProvidersChanged(params) => {
+                (PROVIDERS_CHANGED, serde_json::to_value(params)?)
             }
         };
         Ok(crate::envelope::Notification {

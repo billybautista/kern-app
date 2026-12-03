@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
 use ulid::Ulid;
 
 use crate::contract::{
-    AgentProvider, AgentRequestResponse, AuthState, BoxFuture, ProviderCapabilities,
+    AgentProvider, AgentRequestResponse, AuthState, BoxFuture, ProviderCapabilities, ProviderModel,
     ProviderStatus, SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
 use crate::error::AgentError;
@@ -34,8 +35,11 @@ struct FakeSessionState {
 
 struct FakeProviderInner {
     id: String,
-    status: ProviderStatus,
+    display_name: String,
+    status: Mutex<ProviderStatus>,
+    status_calls: AtomicUsize,
     capabilities: ProviderCapabilities,
+    models: Vec<ProviderModel>,
     recordings: Vec<RecordingSource>,
     sessions: Mutex<HashMap<SessionId, FakeSessionState>>,
 }
@@ -73,13 +77,15 @@ impl FakeProvider {
         Self {
             inner: Arc::new(FakeProviderInner {
                 id: "fake".to_owned(),
-                status: ProviderStatus {
+                display_name: "Fake".to_owned(),
+                status: Mutex::new(ProviderStatus {
                     installed: true,
-                    version: Some("fake-0.1.0".to_owned()),
+                    version: Some("0.1.0".to_owned()),
                     authenticated: AuthState::Authenticated,
                     binary_path: None,
-                    details: None,
-                },
+                    status_note: None,
+                }),
+                status_calls: AtomicUsize::new(0),
                 capabilities: ProviderCapabilities {
                     live_session: true,
                     resume: true,
@@ -90,7 +96,63 @@ impl FakeProvider {
                     token_usage: true,
                     cost: true,
                 },
+                models: vec![ProviderModel {
+                    id: "fake-default".to_owned(),
+                    name: "Fake Default".to_owned(),
+                    is_default: true,
+                }],
                 recordings,
+                sessions: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    /// Overrides the provider identifier (useful for registry/RPC tests).
+    pub fn with_id(self, id: impl Into<String>) -> Self {
+        let status = self.current_status();
+        Self {
+            inner: Arc::new(FakeProviderInner {
+                id: id.into(),
+                display_name: self.inner.display_name.clone(),
+                status: Mutex::new(status),
+                status_calls: AtomicUsize::new(0),
+                capabilities: self.inner.capabilities,
+                models: self.inner.models.clone(),
+                recordings: self.inner.recordings.clone(),
+                sessions: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    /// Overrides the human-readable display name.
+    pub fn with_display_name(self, display_name: impl Into<String>) -> Self {
+        let status = self.current_status();
+        Self {
+            inner: Arc::new(FakeProviderInner {
+                id: self.inner.id.clone(),
+                display_name: display_name.into(),
+                status: Mutex::new(status),
+                status_calls: AtomicUsize::new(0),
+                capabilities: self.inner.capabilities,
+                models: self.inner.models.clone(),
+                recordings: self.inner.recordings.clone(),
+                sessions: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    /// Overrides the static model catalog.
+    pub fn with_models(self, models: Vec<ProviderModel>) -> Self {
+        let status = self.current_status();
+        Self {
+            inner: Arc::new(FakeProviderInner {
+                id: self.inner.id.clone(),
+                display_name: self.inner.display_name.clone(),
+                status: Mutex::new(status),
+                status_calls: AtomicUsize::new(0),
+                capabilities: self.inner.capabilities,
+                models,
+                recordings: self.inner.recordings.clone(),
                 sessions: Mutex::new(HashMap::new()),
             }),
         }
@@ -101,8 +163,11 @@ impl FakeProvider {
         Self {
             inner: Arc::new(FakeProviderInner {
                 id: self.inner.id.clone(),
-                status,
+                display_name: self.inner.display_name.clone(),
+                status: Mutex::new(status),
+                status_calls: AtomicUsize::new(0),
                 capabilities: self.inner.capabilities,
+                models: self.inner.models.clone(),
                 recordings: self.inner.recordings.clone(),
                 sessions: Mutex::new(HashMap::new()),
             }),
@@ -111,15 +176,41 @@ impl FakeProvider {
 
     /// Overrides the reported [`ProviderCapabilities`].
     pub fn with_capabilities(self, capabilities: ProviderCapabilities) -> Self {
+        let status = self.current_status();
         Self {
             inner: Arc::new(FakeProviderInner {
                 id: self.inner.id.clone(),
-                status: self.inner.status.clone(),
+                display_name: self.inner.display_name.clone(),
+                status: Mutex::new(status),
+                status_calls: AtomicUsize::new(0),
                 capabilities,
+                models: self.inner.models.clone(),
                 recordings: self.inner.recordings.clone(),
                 sessions: Mutex::new(HashMap::new()),
             }),
         }
+    }
+
+    /// Updates [`ProviderStatus`] in place across all clones of this `FakeProvider`.
+    pub fn set_status(&self, status: ProviderStatus) {
+        let mut guard = match self.inner.status.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = status;
+    }
+
+    /// Returns how many times [`AgentProvider::status`] has been invoked.
+    pub fn status_call_count(&self) -> usize {
+        self.inner.status_calls.load(Ordering::SeqCst)
+    }
+
+    fn current_status(&self) -> ProviderStatus {
+        let guard = match self.inner.status.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.clone()
     }
 
     /// Returns steered messages recorded for a given session (for test assertions).
@@ -152,8 +243,17 @@ impl AgentProvider for FakeProvider {
         &self.inner.id
     }
 
+    fn display_name(&self) -> &str {
+        &self.inner.display_name
+    }
+
+    fn models(&self) -> Vec<ProviderModel> {
+        self.inner.models.clone()
+    }
+
     fn status(&self) -> BoxFuture<'_, Result<ProviderStatus, AgentError>> {
-        let status = self.inner.status.clone();
+        self.inner.status_calls.fetch_add(1, Ordering::SeqCst);
+        let status = self.current_status();
         Box::pin(async move { Ok(status) })
     }
 

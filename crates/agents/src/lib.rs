@@ -1,19 +1,29 @@
 //! Agent provider contract, process supervisor, stdio transports, fake replay
 //! provider and Cursor adapter.
 
+pub mod claude;
+pub mod codex;
 pub mod contract;
 pub mod cursor;
 pub mod error;
 pub mod events;
 pub mod fake;
+pub mod provider_status_check;
+pub mod registry;
 pub mod schema;
 pub mod supervisor;
 pub mod transport;
 
+pub use claude::{
+    ClaudeLaunchPlan, ClaudeProvider, DEFAULT_CLAUDE_BINARY, build_claude_launch_plan,
+};
+pub use codex::{
+    CodexProvider, CodexThreadConfig, DEFAULT_CODEX_BINARY, build_codex_thread_config,
+};
 pub use contract::{
     AgentProvider, AgentRequestDecision, AgentRequestResponse, AuthState, BoxFuture,
-    DEFAULT_TURN_TIMEOUT, PermissionMode, ProviderCapabilities, ProviderStatus, SessionHandle,
-    SessionId, SessionRequest, TurnInput, TurnStream,
+    DEFAULT_TURN_TIMEOUT, PermissionMode, ProviderCapabilities, ProviderModel, ProviderStatus,
+    ProviderStatusNote, SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
 pub use cursor::{
     CURSOR_CONFIG_DIR_ENV, CursorProvider, CursorTurnLaunchPlan, DEFAULT_CURSOR_BINARY,
@@ -25,10 +35,18 @@ pub use events::{
     redact_agent_event,
 };
 pub use fake::{FakeProvider, RecordingSource};
+pub use provider_status_check::{
+    DEFAULT_STATUS_CHECK_TIMEOUT, classify_login_output, classify_provider_error,
+    extract_iso_timestamp, normalize_version, resolve_binary_path, run_passive_status,
+};
+pub use registry::{
+    DEFAULT_PROVIDER_CACHE_TTL, ProviderEntry, ProviderListSnapshot, ProviderRefreshSnapshot,
+    ProviderRegistry, SystemClock,
+};
 pub use schema::{extract_and_validate, extract_json_value, validate_json_schema};
 pub use supervisor::{
     CancelHandle, DEFAULT_CANCEL_GRACE, ProcessOutput, ProcessRegistry, ProcessSupervisor,
-    SpawnSpec, StdioConfig, SupervisedChild,
+    SpawnObserver, SpawnSpec, StdioConfig, SupervisedChild,
 };
 pub use transport::{
     DEFAULT_MAX_LINE_BYTES, IncomingNotification, IncomingRequest, IncomingRequestResponder,

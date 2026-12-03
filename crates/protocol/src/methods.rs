@@ -4,6 +4,7 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
+use crate::providers::{ProvidersListResult, ProvidersRefreshResult};
 use crate::tasks::{
     HumanTaskItem, InboxListParams, InboxListResult, TaskGetParams, TaskRespondParams,
     TaskRespondResult,
@@ -30,9 +31,11 @@ pub const REPO_REMOVE: &str = "repo.remove";
 pub const INBOX_LIST: &str = "inbox.list";
 pub const TASK_GET: &str = "task.get";
 pub const TASK_RESPOND: &str = "task.respond";
+pub const PROVIDERS_LIST: &str = "providers.list";
+pub const PROVIDERS_REFRESH: &str = "providers.refresh";
 
 /// Every request method name.
-pub const ALL: [&str; 15] = [
+pub const ALL: [&str; 17] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -48,6 +51,8 @@ pub const ALL: [&str; 15] = [
     INBOX_LIST,
     TASK_GET,
     TASK_RESPOND,
+    PROVIDERS_LIST,
+    PROVIDERS_REFRESH,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -72,6 +77,8 @@ pub struct RepoRemove;
 pub struct InboxList;
 pub struct TaskGet;
 pub struct TaskRespond;
+pub struct ProvidersList;
+pub struct ProvidersRefresh;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -161,6 +168,18 @@ impl Method for TaskRespond {
     const NAME: &'static str = TASK_RESPOND;
     type Params = TaskRespondParams;
     type Result = TaskRespondResult;
+}
+
+impl Method for ProvidersList {
+    const NAME: &'static str = PROVIDERS_LIST;
+    type Params = EmptyParams;
+    type Result = ProvidersListResult;
+}
+
+impl Method for ProvidersRefresh {
+    const NAME: &'static str = PROVIDERS_REFRESH;
+    type Params = EmptyParams;
+    type Result = ProvidersRefreshResult;
 }
 
 /// Optional identification of the client.
