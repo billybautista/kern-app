@@ -87,7 +87,7 @@ impl Store {
         &self,
         transition: StateTransition,
     ) -> Result<TransitionReceipt, StoreError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
         match apply_state_transition(
             &mut tx,
             &transition,
@@ -129,7 +129,7 @@ impl Store {
         now_ms: i64,
         redactor: Option<&Redactor>,
     ) -> Result<DomainTransitionReceipt, StoreError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
         match apply_feature_command_tx(
             &mut tx,
             feature_id,
@@ -175,7 +175,7 @@ impl Store {
         &self,
         now_ms: i64,
     ) -> Result<Vec<OrphanRecoveryRecord>, StoreError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
 
         let open_active_rows = sqlx::query_as::<_, TimeIntervalRow>(
             "SELECT id, feature_id, kind, started_at, ended_at, last_heartbeat_at
@@ -320,7 +320,7 @@ impl Store {
         transition: StateTransition,
         fail_point: FailPoint,
     ) -> Result<TransitionReceipt, StoreError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
         match apply_state_transition(&mut tx, &transition, Some(fail_point)).await {
             Ok(receipt) => {
                 tx.commit().await?;
@@ -341,7 +341,7 @@ impl Store {
         now_ms: i64,
         fail_point: FailPoint,
     ) -> Result<DomainTransitionReceipt, StoreError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
         match apply_feature_command_tx(&mut tx, feature_id, command, now_ms, None, Some(fail_point))
             .await
         {

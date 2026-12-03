@@ -1,0 +1,61 @@
+name: Solo back
+description: Flujo enfocado en cambios de backend con Setter, plan, desarrollo, checks, tests funcionales, review y PR.
+repos: setter
+
+agents:
+  - id: setter
+    name: Setter
+    provider: claude
+    permissions: read
+    responsibility: Identificar servicios backend afectados y redactar el brief con criterios de aceptación verificables.
+    rules:
+      - Operar en modo solo lectura.
+    deliverable: brief
+
+  - id: backend
+    name: Backend Developer
+    provider: claude
+    permissions: write
+    responsibility: Implementar endpoints, lógica de dominio, migraciones y tests unitarios e integración de backend.
+    rules:
+      - Mantener compatibilidad de contratos y migraciones aditivas.
+      - Nunca escribir secretos en código o fixtures.
+    deliverable: code
+
+  - id: reviewer
+    name: Reviewer
+    provider: claude
+    permissions: read
+    responsibility: Auditar cambios de backend, seguridad, transacciones y cobertura de tests.
+    rules:
+      - Reportar hallazgos claros con archivo y motivo.
+    deliverable: review
+
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: backend
+    agent: backend
+  - id: checks
+    kern: checks
+    on_failure:
+      go_to: backend
+      max_cycles: 3
+  - id: functional_tests
+    kern: functional_tests
+    on_failure:
+      go_to: backend
+      max_cycles: 2
+  - id: reviewer
+    agent: reviewer
+    on_failure:
+      go_to: backend
+      max_cycles: 2
+  - id: delivery_approval
+    approval: delivery
+  - id: commit
+    kern: commit
+  - id: pull_request
+    kern: pull_request

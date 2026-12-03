@@ -1,6 +1,9 @@
 //! SQLite persistence layer for Kern.
 
+pub mod chats;
 pub mod db;
+pub mod deliveries;
+pub mod engine_state;
 pub mod error;
 pub mod features;
 pub mod human_tasks;
@@ -9,8 +12,19 @@ pub mod repositories;
 pub mod transition;
 pub mod workspace_toml;
 pub mod workspaces;
+pub mod worktrees;
 
+pub use chats::{
+    ChatEventRecord, ChatMessagePage, ChatMessageRecord, ChatMessageRole, ChatMessageState,
+    ChatPermission, ChatRecord, ChatStatus, NewChat,
+};
 pub use db::{SUPPORTED_SCHEMA_VERSION, Store};
+pub use deliveries::{FeatureDeliveryRecord, UpsertFeatureDelivery};
+pub use engine_state::{
+    AgentSessionRecord, AttachmentKind, FeatureAttachmentRecord, FeatureBriefMessageRecord,
+    FeatureBriefRecord, FeatureStepRecord, FeatureWorkflowRecord, NewFeatureAttachment, StepStatus,
+    UpsertFeatureStep,
+};
 pub use error::StoreError;
 pub use human_tasks::{
     CreateHumanTaskReceipt, HumanTaskRecord, InboxFilter, NewHumanTask, RespondHumanTaskReceipt,
@@ -27,3 +41,4 @@ pub use workspace_toml::{
     WORKSPACE_TOML_REL_PATH, WORKSPACE_TOML_VERSION, export_workspace_toml, parse_workspace_toml,
     read_workspace_toml, write_workspace_toml,
 };
+pub use worktrees::{FeatureWorktreeRecord, UpsertFeatureWorktree, WorktreeState};

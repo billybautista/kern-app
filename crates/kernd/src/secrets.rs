@@ -13,8 +13,8 @@ use std::sync::{Arc, RwLock};
 
 use kern_core::{EnvPolicy, Redactor, RedactorBuilder, StreamRedactor, format_rfc3339_ms};
 use protocol::{
-    HumanTaskItem, HumanTaskOption, HumanTaskResponse, LogLevel, RpcError, ServerNotification,
-    SystemLogParams, Topic,
+    AgentEventInfo, HumanTaskItem, HumanTaskOption, HumanTaskResponse, LogLevel, RpcError,
+    ServerNotification, SystemLogParams, Topic,
 };
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -228,6 +228,107 @@ pub fn redact_notification(
             // ProviderInfo carries only normalized versions and closed enums, never free-form text.
             ServerNotification::ProvidersChanged(params)
         }
+        ServerNotification::ChatEvent(mut params) => {
+            params.event = redact_agent_event_info(params.event, secrets);
+            ServerNotification::ChatEvent(params)
+        }
+        ServerNotification::ChatUpdated(mut params) => {
+            params.chat.title = secrets.redact(&params.chat.title);
+            ServerNotification::ChatUpdated(params)
+        }
+        ServerNotification::FeatureEvent(mut params) => {
+            params.payload = secrets.redact_json(&params.payload);
+            ServerNotification::FeatureEvent(params)
+        }
+        ServerNotification::FeatureUpdated(mut params) => {
+            params.feature.title = secrets.redact(&params.feature.title);
+            ServerNotification::FeatureUpdated(params)
+        }
+    }
+}
+
+fn redact_agent_event_info(event: AgentEventInfo, secrets: &SecretRegistry) -> AgentEventInfo {
+    let r = secrets.redactor();
+    match event {
+        AgentEventInfo::SessionStarted {
+            session_id,
+            provider,
+            model,
+        } => AgentEventInfo::SessionStarted {
+            session_id: r.redact(&session_id),
+            provider: r.redact(&provider),
+            model: model.map(|m| r.redact(&m)),
+        },
+        AgentEventInfo::MessageDelta { text } => AgentEventInfo::MessageDelta {
+            text: r.redact(&text),
+        },
+        AgentEventInfo::Message {
+            role,
+            text,
+            structured_output,
+        } => AgentEventInfo::Message {
+            role,
+            text: r.redact(&text),
+            structured_output: structured_output.map(|v| r.redact_json(&v)),
+        },
+        AgentEventInfo::ToolStarted {
+            call_id,
+            name,
+            input,
+        } => AgentEventInfo::ToolStarted {
+            call_id: r.redact(&call_id),
+            name: r.redact(&name),
+            input: r.redact_json(&input),
+        },
+        AgentEventInfo::ToolFinished {
+            call_id,
+            name,
+            output,
+            is_error,
+        } => AgentEventInfo::ToolFinished {
+            call_id: r.redact(&call_id),
+            name: r.redact(&name),
+            output: r.redact_json(&output),
+            is_error,
+        },
+        AgentEventInfo::FileChanged { path, kind } => AgentEventInfo::FileChanged {
+            path: r.redact(&path),
+            kind,
+        },
+        AgentEventInfo::Request {
+            request_id,
+            kind,
+            title,
+            details,
+            payload,
+        } => AgentEventInfo::Request {
+            request_id: r.redact(&request_id),
+            kind,
+            title: r.redact(&title),
+            details: details.map(|d| r.redact(&d)),
+            payload: r.redact_json(&payload),
+        },
+        AgentEventInfo::Usage { .. } => event,
+        AgentEventInfo::TurnCompleted {
+            session_id,
+            final_text,
+            structured_output,
+        } => AgentEventInfo::TurnCompleted {
+            session_id: r.redact(&session_id),
+            final_text: r.redact(&final_text),
+            structured_output: structured_output.map(|v| r.redact_json(&v)),
+        },
+        AgentEventInfo::TurnFailed {
+            error_class,
+            message,
+            reset_at,
+            exit_code,
+        } => AgentEventInfo::TurnFailed {
+            error_class,
+            message: r.redact(&message),
+            reset_at: reset_at.map(|s| r.redact(&s)),
+            exit_code,
+        },
     }
 }
 

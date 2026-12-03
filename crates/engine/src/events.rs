@@ -1,0 +1,108 @@
+//! Engine event sink, pluggable `KernStepRunner` trait and crash-injection hooks.
+
+use std::path::PathBuf;
+
+use agents::BoxFuture;
+use protocol::{FeatureEventParams, FeatureStatus, FeatureSummary, HumanTaskItem};
+use serde_json::Value;
+
+use crate::workflow_model::KernStepKind;
+
+/// Notifications emitted by the engine for `kernd` to broadcast on `EventBus`.
+#[derive(Debug, Clone)]
+pub enum FeatureNotification {
+    FeatureEvent(FeatureEventParams),
+    FeatureUpdated(FeatureSummary),
+    TaskCreated(HumanTaskItem),
+    TaskResolved {
+        task: HumanTaskItem,
+        feature_status: FeatureStatus,
+        remaining_pending_tasks: u32,
+    },
+}
+
+/// Sink implemented by `kernd` over `EventBus` (and by test spies).
+pub trait EngineEvents: Send + Sync {
+    fn publish(&self, notification: FeatureNotification);
+}
+
+/// No-op event sink used in tests that don't inspect notifications.
+#[derive(Debug, Default)]
+pub struct NoopEngineEvents;
+
+impl EngineEvents for NoopEngineEvents {
+    fn publish(&self, _notification: FeatureNotification) {}
+}
+
+/// Repository context passed to a [`KernStepRunner`].
+#[derive(Debug, Clone)]
+pub struct KernStepRepo {
+    pub repo_id: String,
+    pub repo_name: String,
+    pub worktree_path: PathBuf,
+    pub branch: String,
+    pub base_branch: String,
+}
+
+/// Execution context for deterministic `kern:` verification steps.
+#[derive(Debug, Clone)]
+pub struct KernStepContext {
+    pub feature_id: String,
+    pub step_id: String,
+    pub cycle: u32,
+    pub repos: Vec<KernStepRepo>,
+}
+
+/// Outcome returned by [`KernStepRunner::run`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum StepResult {
+    Passed { output: Option<Value> },
+    Failed { findings: Vec<String> },
+    Blocked { reason: String },
+}
+
+/// Pluggable runner for verification steps (`checks`, `functional_tests`, `browser_tests`).
+///
+/// The real verification implementation arrives in F-12; in F-11 production uses
+/// [`DefaultKernStepRunner`], while tests inject deterministic runners.
+pub trait KernStepRunner: Send + Sync {
+    fn run(&self, ctx: KernStepContext, kind: KernStepKind) -> BoxFuture<'_, StepResult>;
+}
+
+/// Production default runner for F-11 until F-12 wires real verification checks.
+#[derive(Debug, Default)]
+pub struct DefaultKernStepRunner;
+
+impl KernStepRunner for DefaultKernStepRunner {
+    fn run(&self, _ctx: KernStepContext, kind: KernStepKind) -> BoxFuture<'_, StepResult> {
+        Box::pin(async move {
+            StepResult::Blocked {
+                reason: format!(
+                    "El paso 'kern: {}' no está disponible todavía (se implementa en F-12).",
+                    kind.as_str()
+                ),
+            }
+        })
+    }
+}
+
+/// Injectable crash points for deterministic restart/recovery tests (AC-10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CrashPoint {
+    /// Simulates a crash mid-agent turn after the turn ran but before the checkout
+    /// guard diff or `output_json` is persisted.
+    MidAgentTurnBeforeCheckoutGuard {
+        step_id: String,
+        cycle: u32,
+    },
+    AfterAgentTurnBeforeCheckpoint {
+        step_id: String,
+        cycle: u32,
+    },
+    AfterApprovalTaskCreated {
+        step_id: String,
+    },
+    AfterCommitAndPushBeforePr {
+        step_id: String,
+    },
+}

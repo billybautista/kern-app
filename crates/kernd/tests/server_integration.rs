@@ -57,16 +57,17 @@ async fn start_server() -> TestServer {
         .await
         .unwrap();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let rpc = Arc::new(RpcContext {
-        info: ServerInfo {
+    let rpc = Arc::new(RpcContext::new(
+        ServerInfo {
             data_dir: "/tmp/unused/Application Support/Kérn".into(),
             logs_dir: "/tmp/unused/Application Support/Kérn/logs".into(),
         },
         store,
-        events: EventBus::new(),
-        secrets: SecretRegistry::new(),
-        providers: agents::ProviderRegistry::new(vec![]),
-    });
+        EventBus::new(),
+        SecretRegistry::new(),
+        agents::ProviderRegistry::new(vec![]),
+        git::GitConfig::new(data_dir.path().join("worktrees")),
+    ));
     let state = AppState {
         token: Arc::new(config.token),
         shutdown_rx,

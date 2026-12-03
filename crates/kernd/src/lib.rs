@@ -3,16 +3,20 @@
 //! The `kernd` binary is a thin wrapper around [`run_with_runtime`].
 
 pub mod auth;
+pub mod chat;
+pub mod chat_rpc;
 pub mod cli;
 pub mod config;
 pub mod debug_agent;
 pub mod error;
 pub mod events;
+pub mod feature_rpc;
 pub mod logging;
 pub mod rpc;
 pub mod secrets;
 pub mod server;
 pub mod shutdown;
+pub mod workflow_rpc;
 pub mod workspace_detect;
 
 use std::io::Write;
@@ -149,16 +153,43 @@ pub async fn run_with_runtime(
     // (on macOS `/var` is a symlink to `/private/var`).
     let data_dir = std::path::absolute(&config.data_dir)?;
     let logs_dir = std::path::absolute(config.logs_dir())?;
+    let git_config = git::GitConfig::new(&config.worktrees_dir)
+        .with_gh_bin(&config.gh_path)
+        .with_redactor(secrets.redactor());
+    let rpc = Arc::new(rpc::RpcContext::new(
+        rpc::ServerInfo { data_dir, logs_dir },
+        store.clone(),
+        events,
+        secrets,
+        agents::ProviderRegistry::default_providers(),
+        git_config,
+    ));
+
+    // Recover any chats left in `running` and resume non-terminal features from checkpoints.
+    let recovered_chats = rpc.chats.recover_on_startup().await?;
+    if !recovered_chats.is_empty() {
+        tracing::info!(
+            count = recovered_chats.len(),
+            "recovered running chats back to idle on startup"
+        );
+    }
+    match rpc.engine.resume_all_on_startup().await {
+        Ok(resumed) if !resumed.is_empty() => {
+            tracing::info!(
+                count = resumed.len(),
+                "resumed active features from checkpoints on startup"
+            );
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to resume features on startup");
+        }
+    }
+
     let state = server::AppState {
         token: Arc::new(config.token),
         shutdown_rx,
-        rpc: Arc::new(rpc::RpcContext {
-            info: rpc::ServerInfo { data_dir, logs_dir },
-            store: store.clone(),
-            events,
-            secrets,
-            providers: agents::ProviderRegistry::default_providers(),
-        }),
+        rpc,
     };
 
     let (signal_tx, signal_rx) = tokio::sync::oneshot::channel::<()>();

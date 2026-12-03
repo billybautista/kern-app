@@ -1,0 +1,25 @@
+name: Bad Kern Step
+description: Contains an invalid kern step value on a known line.
+repos: setter
+
+agents:
+  - id: setter
+    name: Setter
+    provider: fake
+    permissions: read
+    responsibility: Analyze workspace.
+    deliverable: brief
+  - id: dev
+    name: Dev
+    provider: fake
+    permissions: write
+    responsibility: Write code.
+    deliverable: code
+
+steps:
+  - agent: setter
+  - approval: brief
+  - agent: dev
+  - kern: deploy_prod
+  - approval: delivery
+  - kern: commit

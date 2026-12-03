@@ -250,7 +250,7 @@ impl Store {
         workspace_id: &str,
         input: NewRepository,
     ) -> Result<Repository, StoreError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
         let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM workspaces WHERE id = ?")
             .bind(workspace_id)
             .fetch_one(&mut *tx)
@@ -312,6 +312,36 @@ impl Store {
         })?;
 
         Repository::try_from(row)
+    }
+
+    pub async fn get_repository_by_id(&self, repo_id: &str) -> Result<Repository, StoreError> {
+        let row = sqlx::query_as::<_, RepositoryRow>(
+            "SELECT id, workspace_id, name, path, stack, package_manager,
+                    cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start,
+                    port, env_files_json, created_at, updated_at
+             FROM repositories
+             WHERE id = ?",
+        )
+        .bind(repo_id)
+        .fetch_optional(self.pool())
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("repository {repo_id}")))?;
+
+        Repository::try_from(row)
+    }
+
+    pub async fn list_all_repositories(&self) -> Result<Vec<Repository>, StoreError> {
+        let rows = sqlx::query_as::<_, RepositoryRow>(
+            "SELECT id, workspace_id, name, path, stack, package_manager,
+                    cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start,
+                    port, env_files_json, created_at, updated_at
+             FROM repositories
+             ORDER BY name ASC, id ASC",
+        )
+        .fetch_all(self.pool())
+        .await?;
+
+        rows.into_iter().map(Repository::try_from).collect()
     }
 
     pub async fn remove_repository(

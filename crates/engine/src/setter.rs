@@ -1,0 +1,777 @@
+//! Built-in read-only Setter agent: analyzes workspace repos and produces
+//! versioned, schema-validated briefs with optional clarification turns.
+
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use agents::{AgentEvent, PermissionMode, SessionHandle, SessionRequest, TurnInput};
+use git::GitCli;
+use kern_core::{
+    EnvPolicy, FeatureCommand, FeatureStatus as CoreFeatureStatus, HumanTaskKind, HumanTaskOption,
+    HumanTaskResponse,
+};
+use protocol::{
+    Brief, BriefVersion, FeatureEventKind, FeatureEventParams, FeatureStatus, FeatureSummary,
+    HumanTaskItem,
+};
+use serde_json::{Value, json};
+use store::{Feature, NewHumanTask, Repository};
+use tokio::sync::mpsc;
+
+use crate::brief_schema::{brief_json_schema, validate_brief_output};
+use crate::builtin_templates::PROMPT_SETTER_MD;
+use crate::checkout_guard::{
+    clear_persisted_baselines, ensure_persisted_baselines, format_outside_writes_reason,
+    verify_against_baselines,
+};
+use crate::engine_handle::EngineShared;
+use crate::error::EngineError;
+use crate::events::{CrashPoint, FeatureNotification};
+use crate::feature_runner::RunnerCommand;
+
+pub const SETTER_STEP: &str = "setter";
+pub const BRIEF_STEP: &str = "brief";
+pub const BRIEF_QUESTIONS_STEP: &str = "brief_questions";
+pub const WORKFLOW_STEP: &str = "workflow";
+
+/// Runs the initial Setter turn for a newly created feature (or a follow-up
+/// adjustment turn when `user_feedback` is `Some`).
+pub(crate) async fn run_setter_turn(
+    shared: &EngineShared,
+    feature_id: &str,
+    user_feedback: Option<String>,
+    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+) -> Result<(), EngineError> {
+    let feature = shared.store.get_feature(feature_id).await?;
+    let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+    let attachments = shared.store.list_feature_attachments(feature_id).await?;
+
+    let latest_brief_version = shared
+        .store
+        .get_feature_brief(feature_id, None)
+        .await?
+        .map_or(0, |b| b.version);
+    let setter_cycle = latest_brief_version + 1;
+
+    // Persist or reload the pre-turn checkout baseline for every workspace repo (AC-2).
+    // Reloading on pause/restart ensures writes made before a crash are never masked.
+    let git_cli = GitCli::new(shared.git_config.clone());
+    let baselines = ensure_persisted_baselines(
+        shared,
+        feature_id,
+        SETTER_STEP,
+        setter_cycle,
+        &ws.repositories,
+    )
+    .await?;
+    let pre_existing_changes = verify_against_baselines(&git_cli, &baselines).await;
+    if !pre_existing_changes.is_empty() {
+        let reason = format_outside_writes_reason(&pre_existing_changes);
+        block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason).await?;
+        return Ok(());
+    }
+
+    let provider = shared.resolve_setter_provider()?;
+    let provider_id = provider.id().to_owned();
+
+    let working_dir = resolve_setter_working_dir(&ws.workspace.root_path, &ws.repositories, shared);
+    let repo_names: Vec<String> = ws.repositories.iter().map(|r| r.name.clone()).collect();
+
+    let session_req = SessionRequest {
+        role: "setter".to_owned(),
+        working_dir,
+        writable_roots: Vec::new(), // Guarantee: strictly read-only, no writable roots.
+        permission_mode: PermissionMode::ReadOnly,
+        env_policy: EnvPolicy::minimal(),
+        env_overrides: Default::default(),
+        instructions: PROMPT_SETTER_MD.to_owned(),
+        output_schema: Some(brief_json_schema()),
+        model: None,
+        timeout: agents::DEFAULT_TURN_TIMEOUT,
+        redactor: shared.redactor.clone(),
+    };
+
+    // Reuse or open the Setter session persisted under (feature_id, "setter", "workspace").
+    let session = match shared
+        .store
+        .get_agent_session(feature_id, "setter", "workspace")
+        .await?
+    {
+        Some(existing) if existing.provider == provider_id && provider.capabilities().resume => {
+            match provider
+                .resume_session(existing.session_id.clone(), session_req.clone())
+                .await
+            {
+                Ok(h) => h,
+                Err(_) => provider.open_session(session_req.clone()).await?,
+            }
+        }
+        _ => provider.open_session(session_req.clone()).await?,
+    };
+
+    shared
+        .store
+        .upsert_agent_session(
+            feature_id,
+            SETTER_STEP,
+            "setter",
+            "workspace",
+            &provider_id,
+            &session.id,
+            "open",
+        )
+        .await?;
+
+    let prompt = match user_feedback {
+        None => build_initial_setter_prompt(&feature, &ws.repositories, &attachments),
+        Some(feedback) => build_followup_setter_prompt(&feature, &feedback),
+    };
+
+    // Attempt 1 + at most 1 schema-repair retry on invalid output.
+    // Every turn exit path (valid, invalid, or paused) verifies the persisted checkout baseline.
+    let brief = match execute_and_validate_setter_turn(
+        shared,
+        feature_id,
+        setter_cycle,
+        provider.as_ref(),
+        &session,
+        prompt,
+        &repo_names,
+        cmd_rx,
+    )
+    .await
+    {
+        SetterTurnOutcome::Crashed | SetterTurnOutcome::Cancelled => return Ok(()),
+        SetterTurnOutcome::Paused => {
+            let outside = verify_against_baselines(&git_cli, &baselines).await;
+            if !outside.is_empty() {
+                let reason = format_outside_writes_reason(&outside);
+                block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason).await?;
+            }
+            return Ok(());
+        }
+        SetterTurnOutcome::Valid(b) => {
+            let outside = verify_against_baselines(&git_cli, &baselines).await;
+            if !outside.is_empty() {
+                let reason = format_outside_writes_reason(&outside);
+                block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason).await?;
+                return Ok(());
+            }
+            b
+        }
+        SetterTurnOutcome::Invalid(first_errors) => {
+            let outside = verify_against_baselines(&git_cli, &baselines).await;
+            if !outside.is_empty() {
+                let reason = format_outside_writes_reason(&outside);
+                block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason).await?;
+                return Ok(());
+            }
+            let repair_prompt = format!(
+                "Your previous response did not match the Brief JSON schema or semantic rules:\n- {}\n\nReturn ONLY a valid JSON object matching the schema with correlative AC-1..AC-n IDs, at most 2 questions, and valid workspace repository names ({}).",
+                first_errors.join("\n- "),
+                repo_names.join(", ")
+            );
+            match execute_and_validate_setter_turn(
+                shared,
+                feature_id,
+                setter_cycle,
+                provider.as_ref(),
+                &session,
+                repair_prompt,
+                &repo_names,
+                cmd_rx,
+            )
+            .await
+            {
+                SetterTurnOutcome::Crashed | SetterTurnOutcome::Cancelled => return Ok(()),
+                SetterTurnOutcome::Paused => {
+                    let outside = verify_against_baselines(&git_cli, &baselines).await;
+                    if !outside.is_empty() {
+                        let reason = format_outside_writes_reason(&outside);
+                        block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason)
+                            .await?;
+                    }
+                    return Ok(());
+                }
+                SetterTurnOutcome::Valid(b) => {
+                    let outside = verify_against_baselines(&git_cli, &baselines).await;
+                    if !outside.is_empty() {
+                        let reason = format_outside_writes_reason(&outside);
+                        block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason)
+                            .await?;
+                        return Ok(());
+                    }
+                    b
+                }
+                SetterTurnOutcome::Invalid(second_errors) => {
+                    let outside = verify_against_baselines(&git_cli, &baselines).await;
+                    if !outside.is_empty() {
+                        let reason = format_outside_writes_reason(&outside);
+                        block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason)
+                            .await?;
+                        return Ok(());
+                    }
+                    let reason = format!(
+                        "El Setter produjo un brief inválido tras un reintento: {}",
+                        second_errors.join("; ")
+                    );
+                    block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason)
+                        .await?;
+                    return Ok(());
+                }
+            }
+        }
+    };
+
+    // Checkout verified clean: clear persisted baseline before publishing brief version.
+    clear_persisted_baselines(shared, feature_id, SETTER_STEP, setter_cycle).await?;
+
+    let brief_json = serde_json::to_string(&brief)?;
+    let safe_brief_json = shared.redactor.redact(&brief_json);
+    let record = shared
+        .store
+        .create_feature_brief(feature_id, &safe_brief_json)
+        .await?;
+
+    let parsed_brief: Brief = serde_json::from_str(&record.brief_json)?;
+    let brief_version = BriefVersion {
+        version: record.version,
+        brief: parsed_brief.clone(),
+        created_at: record.created_at.clone(),
+        approved_at: record.approved_at.clone(),
+    };
+
+    let ev_payload = serde_json::to_value(&brief_version)?;
+    let ev_row = shared
+        .store
+        .append_feature_event(feature_id, "brief_version", &ev_payload.to_string(), None)
+        .await?;
+    shared
+        .events
+        .publish(FeatureNotification::FeatureEvent(FeatureEventParams {
+            feature_id: feature_id.to_owned(),
+            seq: Some(ev_row.seq),
+            kind: FeatureEventKind::BriefVersion,
+            payload: ev_payload,
+        }));
+
+    // If the Setter asked questions (<= 2), create a `question` Human Task;
+    // otherwise create a `brief` `approval` Human Task.
+    let task_input = if !parsed_brief.questions.is_empty() {
+        let mut md = format!(
+            "## Preguntas del Setter (Brief v{})\n\n{}\n\n",
+            record.version, parsed_brief.summary
+        );
+        for q in &parsed_brief.questions {
+            md.push_str(&format!("- **{}**: {}\n  _{}_\n", q.id, q.question, q.why));
+            if let Some(opts) = &q.options
+                && !opts.is_empty()
+            {
+                md.push_str(&format!("  Opciones: {}\n", opts.join(" | ")));
+            }
+        }
+        NewHumanTask {
+            feature_id: feature_id.to_owned(),
+            step: BRIEF_QUESTIONS_STEP.to_owned(),
+            kind: HumanTaskKind::Question,
+            title: format!("Responder preguntas del brief (v{})", record.version),
+            instructions_md: md,
+            options: vec![],
+            expected_response:
+                "Respondé con las aclaraciones para generar una nueva versión del brief.".to_owned(),
+        }
+    } else {
+        NewHumanTask {
+            feature_id: feature_id.to_owned(),
+            step: BRIEF_STEP.to_owned(),
+            kind: HumanTaskKind::Approval,
+            title: format!("Aprobar brief (v{})", record.version),
+            instructions_md: format!(
+                "## Resumen\n\n{}\n\nRepos afectados: {}",
+                parsed_brief.summary,
+                parsed_brief
+                    .affected_repos
+                    .iter()
+                    .map(|r| r.repo.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            options: vec![
+                HumanTaskOption {
+                    id: "approve".to_owned(),
+                    label: "Aprobar brief".to_owned(),
+                    description: Some("Continuar a selección de workflow".to_owned()),
+                },
+                HumanTaskOption {
+                    id: "revise".to_owned(),
+                    label: "Pedir ajustes".to_owned(),
+                    description: Some(
+                        "Enviar comentarios al Setter para una nueva versión".to_owned(),
+                    ),
+                },
+            ],
+            expected_response: "Aprobá el brief o enviá un ajuste con feature.brief_message."
+                .to_owned(),
+        }
+    };
+
+    let receipt = shared
+        .store
+        .create_human_task(task_input, Some(&shared.redactor))
+        .await?;
+    shared
+        .events
+        .publish(FeatureNotification::TaskCreated(task_record_to_protocol(
+            receipt.task,
+        )));
+    shared
+        .events
+        .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+            &receipt.feature,
+        )));
+
+    Ok(())
+}
+
+/// Approves the latest brief version, resolves any pending brief task, and opens
+/// the `"workflow"` Human Task awaiting `feature.apply_workflow` + `feature.start`.
+pub(crate) async fn approve_brief_version(
+    shared: &EngineShared,
+    feature_id: &str,
+    version: u32,
+) -> Result<BriefVersion, EngineError> {
+    let record = match shared
+        .store
+        .approve_feature_brief(feature_id, version)
+        .await
+    {
+        Ok(r) => r,
+        Err(store::StoreError::InvalidState(msg)) => {
+            return Err(EngineError::BriefVersionStale(msg));
+        }
+        Err(store::StoreError::NotFound(msg)) => return Err(EngineError::NotFound(msg)),
+        Err(other) => return Err(EngineError::Store(other)),
+    };
+
+    // Resolve pending brief approval or cancel pending brief question task.
+    if let Some(pending) = shared
+        .store
+        .find_pending_task(feature_id, BRIEF_STEP)
+        .await?
+    {
+        let resolved = shared
+            .store
+            .respond_human_task(
+                &pending.id,
+                HumanTaskResponse {
+                    selected_option: Some("approve".to_owned()),
+                    text: Some(format!("Brief v{version} aprobado")),
+                    data: None,
+                },
+                Some(&shared.redactor),
+            )
+            .await?;
+        shared.events.publish(FeatureNotification::TaskResolved {
+            task: task_record_to_protocol(resolved.task),
+            feature_status: core_status_to_protocol(resolved.feature_status),
+            remaining_pending_tasks: resolved.remaining_pending_tasks,
+        });
+    } else if let Some(pending_q) = shared
+        .store
+        .find_pending_task(feature_id, BRIEF_QUESTIONS_STEP)
+        .await?
+    {
+        let cancelled = shared
+            .store
+            .cancel_human_task(&pending_q.id, Some(&shared.redactor))
+            .await?;
+        shared.events.publish(FeatureNotification::TaskResolved {
+            task: task_record_to_protocol(cancelled.task),
+            feature_status: core_status_to_protocol(cancelled.feature_status),
+            remaining_pending_tasks: cancelled.remaining_pending_tasks,
+        });
+    }
+
+    // Advance step to `workflow` if currently running.
+    let current = shared.store.get_feature(feature_id).await?;
+    if current.status == "running" {
+        let _ = shared
+            .store
+            .apply_feature_command(
+                feature_id,
+                FeatureCommand::AdvanceStep {
+                    step: WORKFLOW_STEP.to_owned(),
+                },
+                Some(&shared.redactor),
+            )
+            .await;
+    }
+
+    // Open the `"workflow"` Human Task if not already pending.
+    if shared
+        .store
+        .find_pending_task(feature_id, WORKFLOW_STEP)
+        .await?
+        .is_none()
+    {
+        let wf_task = shared
+            .store
+            .create_human_task(
+                NewHumanTask {
+                    feature_id: feature_id.to_owned(),
+                    step: WORKFLOW_STEP.to_owned(),
+                    kind: HumanTaskKind::Approval,
+                    title: "Elegir workflow e iniciar ejecución".to_owned(),
+                    instructions_md:
+                        "El brief fue aprobado. Aplicá un workflow con `feature.apply_workflow` e iniciá la feature con `feature.start`."
+                            .to_owned(),
+                    options: vec![HumanTaskOption {
+                        id: "start".to_owned(),
+                        label: "Iniciar workflow".to_owned(),
+                        description: None,
+                    }],
+                    expected_response: "Aplicar workflow e iniciar ejecución.".to_owned(),
+                },
+                Some(&shared.redactor),
+            )
+            .await?;
+        shared
+            .events
+            .publish(FeatureNotification::TaskCreated(task_record_to_protocol(
+                wf_task.task,
+            )));
+        shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &wf_task.feature,
+            )));
+    }
+
+    let brief: Brief = serde_json::from_str(&record.brief_json)?;
+    Ok(BriefVersion {
+        version: record.version,
+        brief,
+        created_at: record.created_at,
+        approved_at: record.approved_at,
+    })
+}
+
+enum SetterTurnOutcome {
+    Valid(Brief),
+    Invalid(Vec<String>),
+    Paused,
+    Cancelled,
+    Crashed,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_and_validate_setter_turn(
+    shared: &EngineShared,
+    feature_id: &str,
+    setter_cycle: u32,
+    provider: &dyn agents::AgentProvider,
+    session: &SessionHandle,
+    prompt: String,
+    repo_names: &[String],
+    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+) -> SetterTurnOutcome {
+    let mut input = TurnInput::new(prompt);
+    input.output_schema = Some(brief_json_schema());
+
+    let mut stream = match provider.start_turn(session, input).await {
+        Ok(s) => s,
+        Err(e) => return SetterTurnOutcome::Invalid(vec![e.to_string()]),
+    };
+
+    let mut final_text = String::new();
+    let mut structured_output: Option<Value> = None;
+
+    loop {
+        tokio::select! {
+            maybe_cmd = cmd_rx.recv() => {
+                match maybe_cmd {
+                    Some(RunnerCommand::Cancel) | None => {
+                        let _ = provider.interrupt_turn(session).await;
+                        let _ = provider.close(session.clone()).await;
+                        return SetterTurnOutcome::Cancelled;
+                    }
+                    Some(RunnerCommand::Pause) => {
+                        let _ = provider.interrupt_turn(session).await;
+                        return SetterTurnOutcome::Paused;
+                    }
+                    Some(RunnerCommand::Resume | RunnerCommand::TaskResolved { .. } | RunnerCommand::BriefMessage { .. }) => {}
+                }
+            }
+            maybe_item = stream.next() => {
+                let Some(item) = maybe_item else {
+                    break;
+                };
+                match item {
+                    Ok(ev) => {
+                        // Forward agent events on feature:<id>.
+                        if let Ok(payload) = serde_json::to_value(&ev) {
+                            shared
+                                .events
+                                .publish(FeatureNotification::FeatureEvent(FeatureEventParams {
+                                    feature_id: feature_id.to_owned(),
+                                    seq: None,
+                                    kind: FeatureEventKind::AgentEvent,
+                                    payload: shared.redactor.redact_json(&payload),
+                                }));
+                        }
+                        match ev {
+                            AgentEvent::Message {
+                                text,
+                                structured_output: so,
+                                ..
+                            } => {
+                                if !text.is_empty() {
+                                    final_text = text;
+                                }
+                                if so.is_some() {
+                                    structured_output = so;
+                                }
+                            }
+                            AgentEvent::TurnCompleted {
+                                final_text: ft,
+                                structured_output: so,
+                                ..
+                            } => {
+                                if !ft.is_empty() {
+                                    final_text = ft;
+                                }
+                                if so.is_some() {
+                                    structured_output = so;
+                                }
+                                break;
+                            }
+                            AgentEvent::TurnFailed { message, .. } => {
+                                return SetterTurnOutcome::Invalid(vec![message]);
+                            }
+                            _ => {}
+                        }
+                    }
+                    Err(err) => return SetterTurnOutcome::Invalid(vec![err.to_string()]),
+                }
+            }
+        }
+    }
+
+    if shared.should_crash(&CrashPoint::MidAgentTurnBeforeCheckoutGuard {
+        step_id: SETTER_STEP.to_owned(),
+        cycle: setter_cycle,
+    }) {
+        return SetterTurnOutcome::Crashed;
+    }
+
+    match validate_brief_output(structured_output.as_ref(), &final_text, repo_names) {
+        Ok(brief) => SetterTurnOutcome::Valid(brief),
+        Err(errs) => SetterTurnOutcome::Invalid(errs),
+    }
+}
+
+fn resolve_setter_working_dir(
+    root_path: &Option<String>,
+    repos: &[Repository],
+    shared: &EngineShared,
+) -> PathBuf {
+    if let Some(root) = root_path {
+        let p = PathBuf::from(root);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    if let Some(first) = repos.first() {
+        let p = PathBuf::from(&first.path);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    shared.git_config.worktrees_root.clone()
+}
+
+fn build_initial_setter_prompt(
+    feature: &Feature,
+    repos: &[Repository],
+    attachments: &[store::FeatureAttachmentRecord],
+) -> String {
+    let mut out = format!(
+        "# Feature Request\n\n- ID: {}\n- Title: {}\n- Description:\n{}\n\n# Workspace Repositories\n",
+        feature.readable_id, feature.title, feature.description
+    );
+    for repo in repos {
+        out.push_str(&format!(
+            "- {} (path: {}, stack: {})\n",
+            repo.name, repo.path, repo.stack
+        ));
+    }
+    if !attachments.is_empty() {
+        out.push_str("\n# Attachments\n");
+        for att in attachments {
+            out.push_str(&format!(
+                "- [{}] {} -> {}\n",
+                att.kind.as_str(),
+                att.name,
+                att.location
+            ));
+        }
+    }
+    out.push_str("\nAnalyze the workspace in read-only mode and return the structured Brief JSON.");
+    out
+}
+
+fn build_followup_setter_prompt(feature: &Feature, feedback: &str) -> String {
+    format!(
+        "# User Clarification / Adjustment for {} ({})\n\n{}\n\nUpdate the Brief JSON incorporating this feedback and return ONLY valid Brief JSON.",
+        feature.readable_id, feature.title, feedback
+    )
+}
+
+pub(crate) async fn block_feature_with_technical_task(
+    shared: &EngineShared,
+    feature_id: &str,
+    step: &str,
+    reason: &str,
+) -> Result<(), EngineError> {
+    let safe_reason = shared.redactor.redact(reason);
+
+    // Ensure feature reaches `running` before calling `Block` (e.g. if a checkout
+    // violation was detected while pausing or resuming from `paused`/`interrupted`).
+    let mut current = shared.store.get_feature(feature_id).await?;
+    if matches!(current.status.as_str(), "paused" | "interrupted") {
+        let orphan_perms = shared
+            .store
+            .list_pending_tasks_by_kind(feature_id, HumanTaskKind::Permission)
+            .await?;
+        for task in orphan_perms {
+            let _ = shared
+                .store
+                .cancel_human_task(&task.id, Some(&shared.redactor))
+                .await;
+        }
+        let resumed = shared
+            .store
+            .apply_feature_command(feature_id, FeatureCommand::Resume, Some(&shared.redactor))
+            .await?;
+        current = resumed.feature;
+    }
+
+    if current.status == "running" {
+        let receipt = shared
+            .store
+            .apply_feature_command(
+                feature_id,
+                FeatureCommand::Block {
+                    reason: safe_reason.clone(),
+                },
+                Some(&shared.redactor),
+            )
+            .await?;
+        shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &receipt.feature,
+            )));
+    }
+
+    // Persist a `technical_block` Human Task record directly so the user sees it in inbox.
+    let task = create_technical_block_task_record(shared, feature_id, step, &safe_reason).await?;
+    shared
+        .events
+        .publish(FeatureNotification::TaskCreated(task));
+
+    Ok(())
+}
+
+/// Inserts a `technical_block` Human Task when the feature is already in `blocked` status
+/// (note: `create_human_task` transitions `running -> waiting_for_user`, whereas a technical
+/// block leaves the feature in `blocked` with a visible task in the inbox).
+pub(crate) async fn create_technical_block_task_record(
+    shared: &EngineShared,
+    feature_id: &str,
+    step: &str,
+    reason: &str,
+) -> Result<HumanTaskItem, EngineError> {
+    let title = format!("Bloqueo técnico en paso '{step}'");
+    let record = shared
+        .store
+        .create_technical_block_task(feature_id, step, &title, reason, Some(&shared.redactor))
+        .await?;
+    Ok(task_record_to_protocol(record))
+}
+
+pub(crate) fn core_status_to_protocol(status: CoreFeatureStatus) -> FeatureStatus {
+    match status {
+        CoreFeatureStatus::Running => FeatureStatus::Running,
+        CoreFeatureStatus::WaitingForUser => FeatureStatus::WaitingForUser,
+        CoreFeatureStatus::Paused => FeatureStatus::Paused,
+        CoreFeatureStatus::Blocked => FeatureStatus::Blocked,
+        CoreFeatureStatus::Interrupted => FeatureStatus::Interrupted,
+        CoreFeatureStatus::Completed => FeatureStatus::Completed,
+        CoreFeatureStatus::Failed => FeatureStatus::Failed,
+        CoreFeatureStatus::Cancelled => FeatureStatus::Cancelled,
+    }
+}
+
+pub(crate) fn feature_to_summary(feature: &Feature) -> FeatureSummary {
+    let status = CoreFeatureStatus::from_str(&feature.status)
+        .map(core_status_to_protocol)
+        .unwrap_or(FeatureStatus::Running);
+    FeatureSummary {
+        id: feature.id.clone(),
+        workspace_id: feature.workspace_id.clone(),
+        readable_id: feature.readable_id.clone(),
+        title: feature.title.clone(),
+        status,
+        current_step: feature.current_step.clone(),
+        created_at: feature.created_at.clone(),
+        updated_at: feature.updated_at.clone(),
+    }
+}
+
+pub(crate) fn task_record_to_protocol(record: store::HumanTaskRecord) -> HumanTaskItem {
+    let kind = match record.kind {
+        HumanTaskKind::Question => protocol::HumanTaskKind::Question,
+        HumanTaskKind::Approval => protocol::HumanTaskKind::Approval,
+        HumanTaskKind::Permission => protocol::HumanTaskKind::Permission,
+        HumanTaskKind::MissingSetup => protocol::HumanTaskKind::MissingSetup,
+        HumanTaskKind::ManualVerification => protocol::HumanTaskKind::ManualVerification,
+        HumanTaskKind::DeliveryApproval => protocol::HumanTaskKind::DeliveryApproval,
+        HumanTaskKind::TechnicalBlock => protocol::HumanTaskKind::TechnicalBlock,
+    };
+    let status = match record.status {
+        kern_core::HumanTaskStatus::Pending => protocol::HumanTaskStatus::Pending,
+        kern_core::HumanTaskStatus::Resolved => protocol::HumanTaskStatus::Resolved,
+        kern_core::HumanTaskStatus::Cancelled => protocol::HumanTaskStatus::Cancelled,
+    };
+    HumanTaskItem {
+        id: record.id,
+        feature_id: record.feature_id,
+        step: record.step,
+        kind,
+        title: record.title,
+        instructions_md: record.instructions_md,
+        options: record
+            .options
+            .into_iter()
+            .map(|o| protocol::HumanTaskOption {
+                id: o.id,
+                label: o.label,
+                description: o.description,
+            })
+            .collect(),
+        expected_response: record.expected_response,
+        status,
+        response: record.response.map(|r| protocol::HumanTaskResponse {
+            selected_option: r.selected_option,
+            text: r.text,
+            data: r.data,
+        }),
+        created_at: record.created_at,
+        resolved_at: record.resolved_at,
+    }
+}
+
+pub(crate) fn delivery_proposal_json(repos: &[Value]) -> Value {
+    json!({ "repos": repos })
+}

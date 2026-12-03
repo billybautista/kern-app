@@ -72,7 +72,7 @@ impl Store {
             ));
         }
 
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
         let id = new_ulid();
         let now = now_rfc3339();
 
@@ -149,7 +149,7 @@ impl Store {
         id: &str,
         update: UpdateWorkspace,
     ) -> Result<WorkspaceWithRepos, StoreError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
         let row = sqlx::query_as::<_, WorkspaceRow>(
             "SELECT id, name, root_path, next_feature_seq, created_at, updated_at
              FROM workspaces

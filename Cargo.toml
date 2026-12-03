@@ -60,3 +60,5 @@ kern-core = { path = "crates/core" }
 protocol = { path = "crates/protocol" }
 store = { path = "crates/store" }
 agents = { path = "crates/agents" }
+git = { path = "crates/git" }
+engine = { path = "crates/engine" }

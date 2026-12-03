@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::chat::{ChatEventParams, ChatUpdatedParams};
+use crate::features::{FeatureEventParams, FeatureUpdatedParams};
 use crate::providers::ProvidersChangedParams;
 use crate::tasks::{TaskCreatedParams, TaskResolvedParams};
 
@@ -10,9 +12,22 @@ pub const SYSTEM_LOG: &str = "system.log";
 pub const TASK_CREATED: &str = "task.created";
 pub const TASK_RESOLVED: &str = "task.resolved";
 pub const PROVIDERS_CHANGED: &str = "providers.changed";
+pub const CHAT_EVENT: &str = "chat.event";
+pub const CHAT_UPDATED: &str = "chat.updated";
+pub const FEATURE_EVENT: &str = "feature.event";
+pub const FEATURE_UPDATED: &str = "feature.updated";
 
 /// Every notification method name.
-pub const ALL: [&str; 4] = [SYSTEM_LOG, TASK_CREATED, TASK_RESOLVED, PROVIDERS_CHANGED];
+pub const ALL: [&str; 8] = [
+    SYSTEM_LOG,
+    TASK_CREATED,
+    TASK_RESOLVED,
+    PROVIDERS_CHANGED,
+    CHAT_EVENT,
+    CHAT_UPDATED,
+    FEATURE_EVENT,
+    FEATURE_UPDATED,
+];
 
 /// A server notification: its wire name and its params type.
 pub trait NotificationSpec {
@@ -24,6 +39,10 @@ pub struct SystemLog;
 pub struct TaskCreated;
 pub struct TaskResolved;
 pub struct ProvidersChanged;
+pub struct ChatEvent;
+pub struct ChatUpdated;
+pub struct FeatureEvent;
+pub struct FeatureUpdated;
 
 impl NotificationSpec for SystemLog {
     const NAME: &'static str = SYSTEM_LOG;
@@ -43,6 +62,26 @@ impl NotificationSpec for TaskResolved {
 impl NotificationSpec for ProvidersChanged {
     const NAME: &'static str = PROVIDERS_CHANGED;
     type Params = ProvidersChangedParams;
+}
+
+impl NotificationSpec for ChatEvent {
+    const NAME: &'static str = CHAT_EVENT;
+    type Params = ChatEventParams;
+}
+
+impl NotificationSpec for ChatUpdated {
+    const NAME: &'static str = CHAT_UPDATED;
+    type Params = ChatUpdatedParams;
+}
+
+impl NotificationSpec for FeatureEvent {
+    const NAME: &'static str = FEATURE_EVENT;
+    type Params = FeatureEventParams;
+}
+
+impl NotificationSpec for FeatureUpdated {
+    const NAME: &'static str = FEATURE_UPDATED;
+    type Params = FeatureUpdatedParams;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -78,6 +117,14 @@ pub enum ServerNotification {
     TaskResolved(TaskResolvedParams),
     #[serde(rename = "providers.changed")]
     ProvidersChanged(ProvidersChangedParams),
+    #[serde(rename = "chat.event")]
+    ChatEvent(ChatEventParams),
+    #[serde(rename = "chat.updated")]
+    ChatUpdated(ChatUpdatedParams),
+    #[serde(rename = "feature.event")]
+    FeatureEvent(FeatureEventParams),
+    #[serde(rename = "feature.updated")]
+    FeatureUpdated(FeatureUpdatedParams),
 }
 
 impl ServerNotification {
@@ -95,6 +142,16 @@ impl ServerNotification {
             }
             ServerNotification::ProvidersChanged(params) => {
                 (PROVIDERS_CHANGED, serde_json::to_value(params)?)
+            }
+            ServerNotification::ChatEvent(params) => (CHAT_EVENT, serde_json::to_value(params)?),
+            ServerNotification::ChatUpdated(params) => {
+                (CHAT_UPDATED, serde_json::to_value(params)?)
+            }
+            ServerNotification::FeatureEvent(params) => {
+                (FEATURE_EVENT, serde_json::to_value(params)?)
+            }
+            ServerNotification::FeatureUpdated(params) => {
+                (FEATURE_UPDATED, serde_json::to_value(params)?)
             }
         };
         Ok(crate::envelope::Notification {

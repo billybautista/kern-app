@@ -5,10 +5,28 @@
 
 use std::fmt::Debug;
 
+use protocol::chat::{
+    AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
+    ChatArchiveParams, ChatCreateParams, ChatEventParams, ChatGetParams, ChatGetResult,
+    ChatInterruptParams, ChatListParams, ChatListResult, ChatMessage, ChatMessageRole,
+    ChatMessageState, ChatPermission, ChatRespondDecision, ChatRespondParams, ChatSendParams,
+    ChatSendResult, ChatStatus, ChatSteerDelivery, ChatSteerParams, ChatSteerResult, ChatSummary,
+    ChatUpdatedParams,
+};
 use protocol::envelope::{
     ErrorResponse, JsonRpcVersion, Notification, Request, RequestId, SuccessResponse,
 };
 use protocol::error::{ErrorCode, RpcError};
+use protocol::features::{
+    AttachmentKindInfo, Brief, BriefAcceptanceCriterion, BriefAffectedRepo, BriefQuestion,
+    BriefUseCase, BriefVersion, FeatureApplyWorkflowParams, FeatureAttachmentInput,
+    FeatureBriefApproveParams, FeatureBriefMessageParams, FeatureBriefMessageResult,
+    FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams, FeatureCreateParams,
+    FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo, FeatureEventKind, FeatureEventParams,
+    FeatureIdParams, FeatureListParams, FeatureListResult, FeatureStepInfo, FeatureSummary,
+    FeatureUpdatedParams, FeatureWorktreeInfo, StepExecutionStatus, VerificationMethod,
+    WorktreeStateInfo,
+};
 use protocol::methods::{
     ClientInfo, EmptyParams, HandshakeParams, HandshakeResult, Method, Pong,
     ProtocolVersionMismatchData, SubscriptionParams, SubscriptionResult, SystemInfoResult,
@@ -24,6 +42,11 @@ use protocol::tasks::{
     TaskResolvedParams, TaskRespondParams, TaskRespondResult,
 };
 use protocol::topic::{Topic, TopicError};
+use protocol::workflows::{
+    WorkflowIssue, WorkflowSaveTemplateParams, WorkflowStepKindInfo, WorkflowStepSummary,
+    WorkflowSummary, WorkflowTemplateInfo, WorkflowTemplateSource, WorkflowTemplatesParams,
+    WorkflowTemplatesResult, WorkflowValidateParams, WorkflowValidateResult,
+};
 use protocol::workspaces::{
     DetectedRepository, PackageManager, RepoAddParams, RepoCommands, RepoRemoveParams,
     RepoRemoveResult, RepoStack, RepositoryConfig, RepositoryInput, RepositoryUpdate,
@@ -179,6 +202,10 @@ fn error_codes_have_their_integer() {
         (ErrorCode::AlreadyExists, -32004),
         (ErrorCode::InvalidPath, -32005),
         (ErrorCode::InvalidState, -32006),
+        (ErrorCode::ChatBusy, -32007),
+        (ErrorCode::WorkflowInvalid, -32008),
+        (ErrorCode::FeatureNotReady, -32009),
+        (ErrorCode::BriefVersionStale, -32010),
     ];
     assert_eq!(expected.len(), ErrorCode::ALL.len());
     for (code, number) in expected {
@@ -209,6 +236,10 @@ fn error_constructors_use_the_right_codes() {
     assert_eq!(RpcError::already_exists("x").code, -32004);
     assert_eq!(RpcError::invalid_path("x").code, -32005);
     assert_eq!(RpcError::invalid_state("x").code, -32006);
+    assert_eq!(RpcError::chat_busy("x").code, -32007);
+    assert_eq!(RpcError::workflow_invalid("x").code, -32008);
+    assert_eq!(RpcError::feature_not_ready("x").code, -32009);
+    assert_eq!(RpcError::brief_version_stale("x").code, -32010);
     let mismatch = RpcError::protocol_version_mismatch(9);
     assert_eq!(mismatch.code, -32001);
     assert_eq!(
@@ -333,12 +364,22 @@ fn subscription_messages() {
         json!({"topic":"feature:abc"}),
     );
     roundtrip(
-        &SubscriptionResult {
-            topics: vec![Topic::System, Topic::Feature("abc".into())],
+        &SubscriptionParams {
+            topic: Topic::Chat("c1".into()),
         },
-        json!({"topics":["system","feature:abc"]}),
+        json!({"topic":"chat:c1"}),
     );
-    for bad in ["", "feature:", "otro", "System", "feature"] {
+    roundtrip(
+        &SubscriptionResult {
+            topics: vec![
+                Topic::System,
+                Topic::Feature("abc".into()),
+                Topic::Chat("c1".into()),
+            ],
+        },
+        json!({"topics":["system","feature:abc","chat:c1"]}),
+    );
+    for bad in ["", "feature:", "chat:", "otro", "System", "feature", "chat"] {
         assert!(
             serde_json::from_value::<SubscriptionParams>(json!({"topic":bad})).is_err(),
             "{bad:?}"
@@ -357,11 +398,14 @@ fn topics_parse_and_display() {
         "feature:a:b".parse::<Topic>(),
         Ok(Topic::Feature("a:b".into()))
     );
+    assert_eq!("chat:c1".parse::<Topic>(), Ok(Topic::Chat("c1".into())));
     assert_eq!("".parse::<Topic>(), Err(TopicError::Empty));
     assert_eq!("feature:".parse::<Topic>(), Err(TopicError::EmptyFeatureId));
+    assert_eq!("chat:".parse::<Topic>(), Err(TopicError::EmptyChatId));
     assert_eq!("otro".parse::<Topic>(), Err(TopicError::Unknown));
     assert_eq!(Topic::System.to_string(), "system");
     assert_eq!(Topic::Feature("x".into()).to_string(), "feature:x");
+    assert_eq!(Topic::Chat("c1".into()).to_string(), "chat:c1");
 }
 
 #[test]
@@ -438,12 +482,48 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::TaskRespond::NAME, "task.respond");
     assert_eq!(methods::ProvidersList::NAME, "providers.list");
     assert_eq!(methods::ProvidersRefresh::NAME, "providers.refresh");
-    assert_eq!(methods::ALL.len(), 17);
+    assert_eq!(methods::ChatCreate::NAME, "chat.create");
+    assert_eq!(methods::ChatSend::NAME, "chat.send");
+    assert_eq!(methods::ChatSteer::NAME, "chat.steer");
+    assert_eq!(methods::ChatInterrupt::NAME, "chat.interrupt");
+    assert_eq!(methods::ChatRespond::NAME, "chat.respond");
+    assert_eq!(methods::ChatList::NAME, "chat.list");
+    assert_eq!(methods::ChatGet::NAME, "chat.get");
+    assert_eq!(methods::ChatArchive::NAME, "chat.archive");
+    assert_eq!(methods::WorkflowTemplates::NAME, "workflow.templates");
+    assert_eq!(methods::WorkflowValidate::NAME, "workflow.validate");
+    assert_eq!(
+        methods::WorkflowSaveTemplate::NAME,
+        "workflow.save_template"
+    );
+    assert_eq!(methods::FeatureCreate::NAME, "feature.create");
+    assert_eq!(
+        methods::FeatureApplyWorkflow::NAME,
+        "feature.apply_workflow"
+    );
+    assert_eq!(methods::FeatureStart::NAME, "feature.start");
+    assert_eq!(methods::FeaturePause::NAME, "feature.pause");
+    assert_eq!(methods::FeatureResume::NAME, "feature.resume");
+    assert_eq!(methods::FeatureCancel::NAME, "feature.cancel");
+    assert_eq!(methods::FeatureGet::NAME, "feature.get");
+    assert_eq!(methods::FeatureList::NAME, "feature.list");
+    assert_eq!(methods::FeatureBrief::NAME, "feature.brief");
+    assert_eq!(
+        methods::FeatureBriefVersions::NAME,
+        "feature.brief_versions"
+    );
+    assert_eq!(methods::FeatureBriefMessage::NAME, "feature.brief_message");
+    assert_eq!(methods::FeatureBriefApprove::NAME, "feature.brief_approve");
+    assert_eq!(methods::ALL.len(), 40);
     assert_eq!(notifications::SYSTEM_LOG, "system.log");
     assert_eq!(notifications::TASK_CREATED, "task.created");
     assert_eq!(notifications::TASK_RESOLVED, "task.resolved");
     assert_eq!(notifications::PROVIDERS_CHANGED, "providers.changed");
-    assert_eq!(notifications::ALL.len(), 4);
+    assert_eq!(notifications::CHAT_EVENT, "chat.event");
+    assert_eq!(notifications::CHAT_UPDATED, "chat.updated");
+    assert_eq!(notifications::FEATURE_EVENT, "feature.event");
+    assert_eq!(notifications::FEATURE_UPDATED, "feature.updated");
+    assert_eq!(notifications::ALL.len(), 8);
 }
 
 #[test]
@@ -1075,5 +1155,465 @@ fn provider_messages_and_notifications() {
     assert_eq!(
         serde_json::to_value(changed_env).unwrap(),
         json!({"jsonrpc": "2.0", "method": "providers.changed", "params": changed_json})
+    );
+}
+
+#[test]
+fn chat_workflow_and_feature_messages_roundtrip() {
+    let summary = ChatSummary {
+        id: "c1".into(),
+        workspace_id: Some("ws1".into()),
+        repo_id: Some("r1".into()),
+        provider: "fake".into(),
+        model: Some("fake-default".into()),
+        permission: ChatPermission::ReadOnly,
+        status: ChatStatus::Idle,
+        title: "Debug chat".into(),
+        working_dir: "/work/api".into(),
+        created_at: "2026-12-03T10:00:00.000Z".into(),
+        updated_at: "2026-12-03T10:00:00.000Z".into(),
+    };
+    roundtrip(
+        &ChatCreateParams {
+            workspace_id: Some("ws1".into()),
+            repo_id: Some("r1".into()),
+            provider: "fake".into(),
+            model: Some("fake-default".into()),
+            permission: ChatPermission::WriteWorktree,
+            title: Some("Debug chat".into()),
+        },
+        json!({
+            "workspaceId": "ws1",
+            "repoId": "r1",
+            "provider": "fake",
+            "model": "fake-default",
+            "permission": "write_worktree",
+            "title": "Debug chat"
+        }),
+    );
+    roundtrip(
+        &ChatSendParams {
+            chat_id: "c1".into(),
+            text: "hi".into(),
+        },
+        json!({"chatId": "c1", "text": "hi"}),
+    );
+    roundtrip(
+        &ChatSendResult {
+            message_id: "m1".into(),
+            turn_id: "t1".into(),
+        },
+        json!({"messageId": "m1", "turnId": "t1"}),
+    );
+    roundtrip(
+        &ChatSteerParams {
+            chat_id: "c1".into(),
+            text: "adjust".into(),
+        },
+        json!({"chatId": "c1", "text": "adjust"}),
+    );
+    roundtrip(
+        &ChatSteerResult {
+            message_id: "m2".into(),
+            delivery: ChatSteerDelivery::Queued,
+        },
+        json!({"messageId": "m2", "delivery": "queued"}),
+    );
+    roundtrip(
+        &ChatInterruptParams {
+            chat_id: "c1".into(),
+        },
+        json!({"chatId": "c1"}),
+    );
+    roundtrip(&ChatAckResult {}, json!({}));
+    roundtrip(
+        &ChatRespondParams {
+            chat_id: "c1".into(),
+            request_id: "req1".into(),
+            decision: ChatRespondDecision::Allow,
+            text: None,
+        },
+        json!({"chatId": "c1", "requestId": "req1", "decision": "allow"}),
+    );
+    roundtrip(
+        &ChatListParams {
+            workspace_id: None,
+            include_archived: Some(false),
+        },
+        json!({"includeArchived": false}),
+    );
+    roundtrip(
+        &ChatListResult {
+            chats: vec![summary.clone()],
+        },
+        json!({"chats": [serde_json::to_value(&summary).unwrap()]}),
+    );
+    roundtrip(
+        &ChatGetParams {
+            chat_id: "c1".into(),
+            before_seq: Some(10),
+            limit: Some(50),
+        },
+        json!({"chatId": "c1", "beforeSeq": 10, "limit": 50}),
+    );
+    roundtrip(
+        &ChatGetResult {
+            chat: summary.clone(),
+            messages: vec![ChatMessage {
+                id: "m1".into(),
+                seq: 1,
+                role: ChatMessageRole::User,
+                text: "hi".into(),
+                state: ChatMessageState::Final,
+                created_at: "2026-12-03T10:00:00.000Z".into(),
+            }],
+            next_before_seq: None,
+        },
+        json!({
+            "chat": serde_json::to_value(&summary).unwrap(),
+            "messages": [{
+                "id": "m1",
+                "seq": 1,
+                "role": "user",
+                "text": "hi",
+                "state": "final",
+                "createdAt": "2026-12-03T10:00:00.000Z"
+            }]
+        }),
+    );
+    roundtrip(
+        &ChatArchiveParams {
+            chat_id: "c1".into(),
+        },
+        json!({"chatId": "c1"}),
+    );
+
+    let chat_ev = ChatEventParams {
+        chat_id: "c1".into(),
+        seq: Some(1),
+        event: AgentEventInfo::Request {
+            request_id: "r1".into(),
+            kind: AgentRequestKindInfo::Permission,
+            title: "Run tests".into(),
+            details: Some("cargo test".into()),
+            payload: json!({"cmd": "cargo test"}),
+        },
+    };
+    roundtrip(
+        &ServerNotification::ChatEvent(chat_ev),
+        json!({
+            "method": "chat.event",
+            "params": {
+                "chatId": "c1",
+                "seq": 1,
+                "event": {
+                    "type": "request",
+                    "requestId": "r1",
+                    "kind": "permission",
+                    "title": "Run tests",
+                    "details": "cargo test",
+                    "payload": {"cmd": "cargo test"}
+                }
+            }
+        }),
+    );
+    roundtrip(
+        &AgentEventInfo::FileChanged {
+            path: "a.rs".into(),
+            kind: AgentFileChangeKindInfo::Modified,
+        },
+        json!({"type": "file_changed", "path": "a.rs", "kind": "modified"}),
+    );
+    roundtrip(
+        &ServerNotification::ChatUpdated(ChatUpdatedParams {
+            chat: summary.clone(),
+        }),
+        json!({"method": "chat.updated", "params": {"chat": serde_json::to_value(&summary).unwrap()}}),
+    );
+
+    // Workflows
+    let wf_summary = WorkflowSummary {
+        name: "Completo".into(),
+        description: "Full".into(),
+        steps: vec![WorkflowStepSummary {
+            id: "setter".into(),
+            kind: WorkflowStepKindInfo::Agent,
+            label: "Setter".into(),
+        }],
+    };
+    roundtrip(
+        &WorkflowTemplatesParams {
+            repo_id: Some("r1".into()),
+        },
+        json!({"repoId": "r1"}),
+    );
+    roundtrip(
+        &WorkflowTemplatesResult {
+            templates: vec![WorkflowTemplateInfo {
+                id: "completo".into(),
+                name: "Completo".into(),
+                description: "Full".into(),
+                source: WorkflowTemplateSource::Builtin,
+                repo_id: None,
+                yaml: "name: Completo".into(),
+            }],
+        },
+        json!({
+            "templates": [{
+                "id": "completo",
+                "name": "Completo",
+                "description": "Full",
+                "source": "builtin",
+                "yaml": "name: Completo"
+            }]
+        }),
+    );
+    roundtrip(
+        &WorkflowValidateParams {
+            yaml: "name: Test".into(),
+            workspace_id: Some("ws1".into()),
+        },
+        json!({"yaml": "name: Test", "workspaceId": "ws1"}),
+    );
+    roundtrip(
+        &WorkflowValidateResult {
+            valid: false,
+            errors: vec![WorkflowIssue {
+                code: "guarantee_locked".into(),
+                field: "worktree".into(),
+                line: 2,
+                column: 1,
+                message: "No se puede desactivar el aislamiento".into(),
+            }],
+            summary: Some(wf_summary.clone()),
+        },
+        json!({
+            "valid": false,
+            "errors": [{
+                "code": "guarantee_locked",
+                "field": "worktree",
+                "line": 2,
+                "column": 1,
+                "message": "No se puede desactivar el aislamiento"
+            }],
+            "summary": serde_json::to_value(&wf_summary).unwrap()
+        }),
+    );
+    roundtrip(
+        &WorkflowSaveTemplateParams {
+            repo_id: "r1".into(),
+            name: "custom".into(),
+            yaml: "name: Custom".into(),
+            overwrite: Some(true),
+        },
+        json!({"repoId": "r1", "name": "custom", "yaml": "name: Custom", "overwrite": true}),
+    );
+
+    // Features & briefs
+    roundtrip(
+        &FeatureCreateParams {
+            workspace_id: "ws1".into(),
+            title: "F".into(),
+            description: "Desc".into(),
+            attachments: Some(vec![FeatureAttachmentInput {
+                kind: AttachmentKindInfo::File,
+                name: "a.md".into(),
+                location: "/tmp/a.md".into(),
+            }]),
+        },
+        json!({
+            "workspaceId": "ws1",
+            "title": "F",
+            "description": "Desc",
+            "attachments": [{"kind": "file", "name": "a.md", "location": "/tmp/a.md"}]
+        }),
+    );
+    roundtrip(
+        &FeatureApplyWorkflowParams {
+            feature_id: "f1".into(),
+            yaml: None,
+            template_id: Some("completo".into()),
+        },
+        json!({"featureId": "f1", "templateId": "completo"}),
+    );
+    roundtrip(
+        &FeatureIdParams {
+            feature_id: "f1".into(),
+        },
+        json!({"featureId": "f1"}),
+    );
+    roundtrip(
+        &FeatureCancelParams {
+            feature_id: "f1".into(),
+            reason: Some("nope".into()),
+        },
+        json!({"featureId": "f1", "reason": "nope"}),
+    );
+    roundtrip(
+        &FeatureListParams {
+            workspace_id: "ws1".into(),
+        },
+        json!({"workspaceId": "ws1"}),
+    );
+
+    let f_summary = FeatureSummary {
+        id: "f1".into(),
+        workspace_id: "ws1".into(),
+        readable_id: "FEAT-001".into(),
+        title: "F".into(),
+        status: FeatureStatus::Running,
+        current_step: Some("setter".into()),
+        created_at: "2026-12-03T10:00:00.000Z".into(),
+        updated_at: "2026-12-03T10:00:00.000Z".into(),
+    };
+    roundtrip(
+        &FeatureListResult {
+            features: vec![f_summary.clone()],
+        },
+        json!({"features": [serde_json::to_value(&f_summary).unwrap()]}),
+    );
+    roundtrip(
+        &FeatureDetail {
+            id: "f1".into(),
+            workspace_id: "ws1".into(),
+            readable_id: "FEAT-001".into(),
+            title: "F".into(),
+            status: FeatureStatus::Running,
+            current_step: Some("setter".into()),
+            created_at: "2026-12-03T10:00:00.000Z".into(),
+            updated_at: "2026-12-03T10:00:00.000Z".into(),
+            description: "Desc".into(),
+            attachments: vec![],
+            workflow: Some(wf_summary.clone()),
+            steps: vec![FeatureStepInfo {
+                id: "setter".into(),
+                kind: WorkflowStepKindInfo::Agent,
+                label: "Setter".into(),
+                status: StepExecutionStatus::Done,
+                cycle: 1,
+            }],
+            worktrees: vec![FeatureWorktreeInfo {
+                repo_id: "r1".into(),
+                path: "/tmp/wt".into(),
+                branch: "kern/feat-001-f".into(),
+                state: WorktreeStateInfo::Active,
+            }],
+            deliveries: vec![FeatureDeliveryInfo {
+                repo_id: "r1".into(),
+                commit_sha: Some("abc".into()),
+                pr_url: Some("https://github.com/o/r/pull/1".into()),
+            }],
+            durations: FeatureDurationsInfo {
+                execution_ms: 100,
+                elapsed_ms: 200,
+                total_ms: 300,
+            },
+            brief_version: Some(1),
+            brief_approved_version: Some(1),
+        },
+        json!({
+            "id": "f1",
+            "workspaceId": "ws1",
+            "readableId": "FEAT-001",
+            "title": "F",
+            "status": "running",
+            "currentStep": "setter",
+            "createdAt": "2026-12-03T10:00:00.000Z",
+            "updatedAt": "2026-12-03T10:00:00.000Z",
+            "description": "Desc",
+            "attachments": [],
+            "workflow": serde_json::to_value(&wf_summary).unwrap(),
+            "steps": [{"id": "setter", "kind": "agent", "label": "Setter", "status": "done", "cycle": 1}],
+            "worktrees": [{"repoId": "r1", "path": "/tmp/wt", "branch": "kern/feat-001-f", "state": "active"}],
+            "deliveries": [{"repoId": "r1", "commitSha": "abc", "prUrl": "https://github.com/o/r/pull/1"}],
+            "durations": {"executionMs": 100, "elapsedMs": 200, "totalMs": 300},
+            "briefVersion": 1,
+            "briefApprovedVersion": 1
+        }),
+    );
+
+    let brief_ver = BriefVersion {
+        version: 1,
+        brief: Brief {
+            affected_repos: vec![BriefAffectedRepo {
+                repo: "api".into(),
+                reason: "needs endpoint".into(),
+                changes: vec!["add route".into()],
+            }],
+            summary: "Adds endpoint".into(),
+            use_cases: vec![BriefUseCase {
+                title: "Happy path".into(),
+                description: "Returns 200".into(),
+                edge_case: false,
+            }],
+            acceptance_criteria: vec![BriefAcceptanceCriterion {
+                id: "AC-1".into(),
+                statement: "Returns 200".into(),
+                verification: VerificationMethod::Integration,
+            }],
+            questions: vec![BriefQuestion {
+                id: "q1".into(),
+                question: "Auth?".into(),
+                why: "Security".into(),
+                options: Some(vec!["JWT".into()]),
+            }],
+            suggested_template: Some("solo-back".into()),
+        },
+        created_at: "2026-12-03T10:00:00.000Z".into(),
+        approved_at: None,
+    };
+    roundtrip(
+        &FeatureBriefParams {
+            feature_id: "f1".into(),
+            version: Some(1),
+        },
+        json!({"featureId": "f1", "version": 1}),
+    );
+    roundtrip(
+        &FeatureBriefVersionsResult {
+            versions: vec![brief_ver.clone()],
+        },
+        json!({"versions": [serde_json::to_value(&brief_ver).unwrap()]}),
+    );
+    roundtrip(
+        &FeatureBriefMessageParams {
+            feature_id: "f1".into(),
+            text: "Add edge case".into(),
+        },
+        json!({"featureId": "f1", "text": "Add edge case"}),
+    );
+    roundtrip(
+        &FeatureBriefMessageResult { accepted: true },
+        json!({"accepted": true}),
+    );
+    roundtrip(
+        &FeatureBriefApproveParams {
+            feature_id: "f1".into(),
+            version: 1,
+        },
+        json!({"featureId": "f1", "version": 1}),
+    );
+    roundtrip(
+        &ServerNotification::FeatureEvent(FeatureEventParams {
+            feature_id: "f1".into(),
+            seq: Some(2),
+            kind: FeatureEventKind::StepStarted,
+            payload: json!({"stepId": "dev"}),
+        }),
+        json!({
+            "method": "feature.event",
+            "params": {
+                "featureId": "f1",
+                "seq": 2,
+                "kind": "step_started",
+                "payload": {"stepId": "dev"}
+            }
+        }),
+    );
+    roundtrip(
+        &ServerNotification::FeatureUpdated(FeatureUpdatedParams {
+            feature: f_summary.clone(),
+        }),
+        json!({"method": "feature.updated", "params": {"feature": serde_json::to_value(&f_summary).unwrap()}}),
     );
 }

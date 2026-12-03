@@ -9,12 +9,17 @@ use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use protocol::methods::{
-    Handshake, InboxList, Method, Ping, ProtocolVersionMismatchData, ProvidersList,
-    ProvidersRefresh, RepoAdd, RepoRemove, Subscribe, SystemInfo, TaskGet, TaskRespond,
-    Unsubscribe, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceUpdate,
+    ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond, ChatSend, ChatSteer,
+    FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove, FeatureBriefMessage,
+    FeatureBriefVersions, FeatureCancel, FeatureCreate, FeatureGet, FeatureList, FeaturePause,
+    FeatureResume, FeatureStart, Handshake, InboxList, Method, Ping, ProtocolVersionMismatchData,
+    ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, Subscribe, SystemInfo, TaskGet,
+    TaskRespond, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
+    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceUpdate,
 };
 use protocol::notifications::{
-    NotificationSpec, ProvidersChanged, SystemLog, TaskCreated, TaskResolved,
+    ChatEvent, ChatUpdated, FeatureEvent, FeatureUpdated, NotificationSpec, ProvidersChanged,
+    SystemLog, TaskCreated, TaskResolved,
 };
 use protocol::{
     ClientInfo, ErrorCode, ErrorResponse, JsonRpcVersion, LogLevel, Notification, PROTOCOL_VERSION,
@@ -107,6 +112,29 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(TaskRespond);
     method!(ProvidersList);
     method!(ProvidersRefresh);
+    method!(ChatCreate);
+    method!(ChatSend);
+    method!(ChatSteer);
+    method!(ChatInterrupt);
+    method!(ChatRespond);
+    method!(ChatList);
+    method!(ChatGet);
+    method!(ChatArchive);
+    method!(WorkflowTemplates);
+    method!(WorkflowValidate);
+    method!(WorkflowSaveTemplate);
+    method!(FeatureCreate);
+    method!(FeatureApplyWorkflow);
+    method!(FeatureStart);
+    method!(FeaturePause);
+    method!(FeatureResume);
+    method!(FeatureCancel);
+    method!(FeatureGet);
+    method!(FeatureList);
+    method!(FeatureBrief);
+    method!(FeatureBriefVersions);
+    method!(FeatureBriefMessage);
+    method!(FeatureBriefApprove);
 
     let mut notifications = Vec::new();
     macro_rules! notification {
@@ -120,6 +148,10 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     notification!(TaskCreated);
     notification!(TaskResolved);
     notification!(ProvidersChanged);
+    notification!(ChatEvent);
+    notification!(ChatUpdated);
+    notification!(FeatureEvent);
+    notification!(FeatureUpdated);
 
     (types, methods, notifications)
 }

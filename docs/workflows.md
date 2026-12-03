@@ -1,0 +1,209 @@
+# Workflows de Kern
+
+Un **workflow** define cómo un equipo de agentes de IA y pasos deterministas de Kern llevan una feature desde el brief inicial hasta pull requests verificados. Los workflows se escriben en formato **YAML**.
+
+Kern carga plantillas desde dos orígenes:
+
+- **Plantillas incorporadas** (embebidas en `kernd`): `completo`, `solo-back`, `solo-front`, `hotfix` e `investigar`.
+- **Plantillas del repositorio**: archivos `.kern/workflows/<nombre>.yaml` dentro de cada repo del workspace.
+
+## Estructura general
+
+```yaml
+name: <texto obligatorio>
+description: <texto obligatorio>
+repos: setter | [<repo1>, <repo2>, ...]
+agents:
+  - ...
+steps:
+  - ...
+```
+
+### Campos raíz
+
+| Campo | Tipo | Obligatorio | Descripción |
+| --- | --- | --- | --- |
+| `name` | string | Sí | Nombre visible del workflow. |
+| `description` | string | Sí | Explicación breve de cuándo usar este workflow. |
+| `repos` | `"setter"` o `string[]` | No (por defecto `"setter"`) | `"setter"` usa los repos elegidos por el Setter en el brief; una lista fija nombres concretos del workspace. |
+| `agents` | lista de objetos | Sí | Definición de cada agente que participa en el flujo. |
+| `steps` | lista de objetos | Sí | Pasos en orden estricto de ejecución. |
+
+## Definición de agentes (`agents`)
+
+Cada entrada en `agents` declara un rol del equipo:
+
+| Campo | Tipo | Obligatorio | Descripción |
+| --- | --- | --- | --- |
+| `id` | string | Sí | Identificador único del agente dentro del workflow. |
+| `name` | string | Sí | Nombre visible en la UI y en el historial. |
+| `provider` | string | Sí | Provider registrado en `kernd` (`claude`, `codex`, `cursor`, etc.). |
+| `model` | string | No | Modelo específico del provider (si se omite, usa el modelo por defecto). |
+| `permissions` | `"read"` \| `"write"` | Sí | Permiso de filesystem: solo lectura o escritura restringida al worktree. |
+| `repos` | `string[]` | No | Subconjunto de repositorios en los que corre este agente. |
+| `responsibility` | string | Sí | Responsabilidad principal que se agrega al prompt base del rol. |
+| `rules` | `string[]` | No | Lista de reglas concretas para el agente. |
+| `deliverable` | `"brief"` \| `"plan"` \| `"code"` \| `"tests"` \| `"review"` \| `"answer"` | Sí | Entregable esperado del rol. |
+
+## Tipos de paso (`steps`)
+
+Cada elemento de `steps` declara un `id` opcional (si se omite, Kern lo deriva del agente o del tipo y lo desambigua automáticamente) y **exactamente uno** de los siguientes tres tipos:
+
+### 1. Paso de agente (`agent`)
+
+```yaml
+- id: developer
+  agent: developer
+```
+
+Ejecuta el agente referenciado por su `id`. Las sesiones se abren o retoman por `(feature, agent, repo)`.
+
+### 2. Paso de aprobación (`approval`)
+
+```yaml
+- id: plan_approval
+  approval: plan
+```
+
+Valores permitidos:
+
+- `brief`: aprobación del brief generado por el Setter.
+- `plan`: aprobación del plan técnico.
+- `delivery`: aprobación previa a la entrega (commit y PR), con mensajes editables por repo.
+- `custom`: puerta de aprobación personalizada; requiere el campo `title` y acepta `instructions` opcional.
+
+### 3. Paso determinista de Kern (`kern`)
+
+```yaml
+- id: checks
+  kern: checks
+```
+
+Valores permitidos:
+
+- `checks`: corre lint, typecheck, build y tests unitarios configurados en el repo.
+- `functional_tests`: corre tests funcionales / integración.
+- `browser_tests`: corre pruebas de navegador (Playwright).
+- `commit`: escanea secretos staged, commitea con trailers `Kern-Feature` y `Kern-Step` y pushea fast-forward.
+- `pull_request`: crea o reutiliza el PR con `gh` y linkea PRs entre sí en features multi-repo.
+- `manual_verification`: abre una Human Task de verificación manual.
+
+## Ciclos de fallo (`on_failure`)
+
+Cualquier paso puede declarar una regla `on_failure` para volver a un paso anterior pasando los hallazgos como contexto:
+
+```yaml
+on_failure:
+  go_to: developer
+  max_cycles: 3
+```
+
+- `go_to`: debe apuntar al `id` de un paso **anterior** en el mismo workflow.
+- `max_cycles`: entero entre `1` y `10`. Si el paso vuelve a fallar al superar el máximo, la feature pasa a `blocked` con una Human Task `technical_block`.
+
+## Garantías no configurables
+
+Las garantías de seguridad e integridad de Kern **no se pueden apagar ni modificar** desde el YAML. La validación rechaza cualquier workflow que intente vulnerarlas:
+
+1. **Aislamiento en worktree**: todo agente de escritura corre dentro de su worktree; el checkout original del usuario nunca se modifica.
+2. **Escaneo de secretos**: Kern escanea lo staged antes de commitear y redacta toda salida.
+3. **Setter primero y solo lectura**: todo workflow comienza con `agent: setter` (`permissions: read`) seguido de `approval: brief`.
+4. **Roles de análisis en solo lectura**: todo agente cuyo `deliverable` sea `brief`, `plan`, `review` o `answer` debe tener `permissions: read`.
+5. **Checks obligatorios antes de commitear**: si hay `kern: commit`, debe existir `kern: checks` después del último agente de escritura y antes del commit.
+6. **Aprobación de entrega antes del commit**: `kern: commit` requiere un paso `approval: delivery` previo sin agentes de escritura intermedios.
+7. **Orden de entrega**: `kern: pull_request` solo puede ejecutarse después de `kern: commit`.
+8. **Sin entrega en flujos de solo lectura**: los workflows sin agentes `write` no pueden incluir `kern: commit` ni `kern: pull_request`.
+9. **Sin force push**: el push siempre es fast-forward.
+10. **Claves bloqueadas**: cualquier intento de declarar claves como `worktree`, `isolation`, `secret_scan`, `skip_checks`, `force_push` o `guarantees` se rechaza con el código `guarantee_locked`.
+
+## Códigos de error de validación
+
+Cada error devuelto por `workflow.validate` incluye `{ code, field, line, column, message }`:
+
+| Código | Significado |
+| --- | --- |
+| `yaml_syntax` | Error de sintaxis YAML (indentación, comillas sin cerrar, clave duplicada, tabulación). |
+| `invalid_type` | Tipo de dato incorrecto para el campo (por ejemplo entero en lugar de texto). |
+| `invalid_value` | Valor fuera de la enumeración permitida (permiso, entregable, tipo de paso). |
+| `missing_field` | Falta un campo obligatorio. |
+| `empty_field` | Campo obligatorio vacío. |
+| `unknown_field` | Campo no reconocido en el objeto. |
+| `missing_step_kind` | Paso sin `agent`, `approval` ni `kern`. |
+| `multiple_step_kinds` | Paso que declara más de un tipo a la vez. |
+| `duplicate_agent_id` | Dos agentes comparten el mismo `id`. |
+| `duplicate_step_id` | Dos pasos comparten el mismo `id`. |
+| `unknown_agent` | Un paso referencia un agente no definido en `agents`. |
+| `invalid_go_to` | `on_failure.go_to` apunta a un paso inexistente o no anterior. |
+| `invalid_max_cycles` | `on_failure.max_cycles` está fuera del rango `1..=10`. |
+| `unknown_repo` | Repositorio no encontrado en el workspace validado. |
+| `unknown_provider` | Provider no registrado en `kernd`. |
+| `guarantee_locked` | Intento de usar una clave prohibida para desactivar una garantía. |
+| `guarantee_violated` | El workflow incumple una garantía obligatoria de Kern. |
+
+## Ejemplo comentado
+
+<!-- kern:workflow-example:start -->
+```yaml
+# Nombre y descripción visibles en el selector de workflows
+name: Feature estándar
+description: Ejemplo completo con Setter, desarrollo, checks obligatorios, review y PR.
+
+# Dejar que el Setter elija los repositorios afectados en el brief
+repos: setter
+
+# Equipo de agentes del workflow
+agents:
+  - id: setter
+    name: Setter
+    provider: claude
+    permissions: read # Garantía: el Setter siempre es solo lectura
+    responsibility: Leer los repos afectados y redactar el brief con criterios AC-n.
+    rules:
+      - Hacer como máximo dos preguntas esenciales.
+    deliverable: brief
+
+  - id: developer
+    name: Developer
+    provider: claude
+    model: sonnet
+    permissions: write # Solo puede escribir dentro de su worktree
+    responsibility: Implementar los cambios acordados con tests reproducibles.
+    rules:
+      - No commitear ni tocar archivos fuera del worktree.
+    deliverable: code
+
+  - id: reviewer
+    name: Reviewer
+    provider: claude
+    permissions: read # Garantía: review siempre es solo lectura
+    responsibility: Revisar el diff completo contra el brief aprobado.
+    rules:
+      - Verificar ausencia de secretos y regresiones.
+    deliverable: review
+
+# Pasos ejecutados en orden
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: developer
+    agent: developer
+  - id: checks
+    kern: checks
+    on_failure:
+      go_to: developer # Si fallan los checks, vuelve a developer con los hallazgos
+      max_cycles: 3
+  - id: reviewer
+    agent: reviewer
+    on_failure:
+      go_to: developer
+      max_cycles: 2
+  - id: delivery_approval
+    approval: delivery # El usuario revisa y edita mensaje de commit y PR
+  - id: commit
+    kern: commit
+  - id: pull_request
+    kern: pull_request
+```
+<!-- kern:workflow-example:end -->

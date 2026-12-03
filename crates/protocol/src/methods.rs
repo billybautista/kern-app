@@ -4,12 +4,26 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
+use crate::chat::{
+    ChatAckResult, ChatArchiveParams, ChatCreateParams, ChatGetParams, ChatGetResult,
+    ChatInterruptParams, ChatListParams, ChatListResult, ChatRespondParams, ChatSendParams,
+    ChatSendResult, ChatSteerParams, ChatSteerResult, ChatSummary,
+};
+use crate::features::{
+    BriefVersion, FeatureApplyWorkflowParams, FeatureBriefApproveParams, FeatureBriefMessageParams,
+    FeatureBriefMessageResult, FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams,
+    FeatureCreateParams, FeatureDetail, FeatureIdParams, FeatureListParams, FeatureListResult,
+};
 use crate::providers::{ProvidersListResult, ProvidersRefreshResult};
 use crate::tasks::{
     HumanTaskItem, InboxListParams, InboxListResult, TaskGetParams, TaskRespondParams,
     TaskRespondResult,
 };
 use crate::topic::Topic;
+use crate::workflows::{
+    WorkflowSaveTemplateParams, WorkflowTemplateInfo, WorkflowTemplatesParams,
+    WorkflowTemplatesResult, WorkflowValidateParams, WorkflowValidateResult,
+};
 use crate::workspaces::{
     RepoAddParams, RepoRemoveParams, RepoRemoveResult, RepositoryConfig, WorkspaceCreateParams,
     WorkspaceDetail, WorkspaceDetectParams, WorkspaceDetectResult, WorkspaceGetParams,
@@ -33,9 +47,32 @@ pub const TASK_GET: &str = "task.get";
 pub const TASK_RESPOND: &str = "task.respond";
 pub const PROVIDERS_LIST: &str = "providers.list";
 pub const PROVIDERS_REFRESH: &str = "providers.refresh";
+pub const CHAT_CREATE: &str = "chat.create";
+pub const CHAT_SEND: &str = "chat.send";
+pub const CHAT_STEER: &str = "chat.steer";
+pub const CHAT_INTERRUPT: &str = "chat.interrupt";
+pub const CHAT_RESPOND: &str = "chat.respond";
+pub const CHAT_LIST: &str = "chat.list";
+pub const CHAT_GET: &str = "chat.get";
+pub const CHAT_ARCHIVE: &str = "chat.archive";
+pub const WORKFLOW_TEMPLATES: &str = "workflow.templates";
+pub const WORKFLOW_VALIDATE: &str = "workflow.validate";
+pub const WORKFLOW_SAVE_TEMPLATE: &str = "workflow.save_template";
+pub const FEATURE_CREATE: &str = "feature.create";
+pub const FEATURE_APPLY_WORKFLOW: &str = "feature.apply_workflow";
+pub const FEATURE_START: &str = "feature.start";
+pub const FEATURE_PAUSE: &str = "feature.pause";
+pub const FEATURE_RESUME: &str = "feature.resume";
+pub const FEATURE_CANCEL: &str = "feature.cancel";
+pub const FEATURE_GET: &str = "feature.get";
+pub const FEATURE_LIST: &str = "feature.list";
+pub const FEATURE_BRIEF: &str = "feature.brief";
+pub const FEATURE_BRIEF_VERSIONS: &str = "feature.brief_versions";
+pub const FEATURE_BRIEF_MESSAGE: &str = "feature.brief_message";
+pub const FEATURE_BRIEF_APPROVE: &str = "feature.brief_approve";
 
 /// Every request method name.
-pub const ALL: [&str; 17] = [
+pub const ALL: [&str; 40] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -53,6 +90,29 @@ pub const ALL: [&str; 17] = [
     TASK_RESPOND,
     PROVIDERS_LIST,
     PROVIDERS_REFRESH,
+    CHAT_CREATE,
+    CHAT_SEND,
+    CHAT_STEER,
+    CHAT_INTERRUPT,
+    CHAT_RESPOND,
+    CHAT_LIST,
+    CHAT_GET,
+    CHAT_ARCHIVE,
+    WORKFLOW_TEMPLATES,
+    WORKFLOW_VALIDATE,
+    WORKFLOW_SAVE_TEMPLATE,
+    FEATURE_CREATE,
+    FEATURE_APPLY_WORKFLOW,
+    FEATURE_START,
+    FEATURE_PAUSE,
+    FEATURE_RESUME,
+    FEATURE_CANCEL,
+    FEATURE_GET,
+    FEATURE_LIST,
+    FEATURE_BRIEF,
+    FEATURE_BRIEF_VERSIONS,
+    FEATURE_BRIEF_MESSAGE,
+    FEATURE_BRIEF_APPROVE,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -79,6 +139,29 @@ pub struct TaskGet;
 pub struct TaskRespond;
 pub struct ProvidersList;
 pub struct ProvidersRefresh;
+pub struct ChatCreate;
+pub struct ChatSend;
+pub struct ChatSteer;
+pub struct ChatInterrupt;
+pub struct ChatRespond;
+pub struct ChatList;
+pub struct ChatGet;
+pub struct ChatArchive;
+pub struct WorkflowTemplates;
+pub struct WorkflowValidate;
+pub struct WorkflowSaveTemplate;
+pub struct FeatureCreate;
+pub struct FeatureApplyWorkflow;
+pub struct FeatureStart;
+pub struct FeaturePause;
+pub struct FeatureResume;
+pub struct FeatureCancel;
+pub struct FeatureGet;
+pub struct FeatureList;
+pub struct FeatureBrief;
+pub struct FeatureBriefVersions;
+pub struct FeatureBriefMessage;
+pub struct FeatureBriefApprove;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -180,6 +263,144 @@ impl Method for ProvidersRefresh {
     const NAME: &'static str = PROVIDERS_REFRESH;
     type Params = EmptyParams;
     type Result = ProvidersRefreshResult;
+}
+
+impl Method for ChatCreate {
+    const NAME: &'static str = CHAT_CREATE;
+    type Params = ChatCreateParams;
+    type Result = ChatSummary;
+}
+
+impl Method for ChatSend {
+    const NAME: &'static str = CHAT_SEND;
+    type Params = ChatSendParams;
+    type Result = ChatSendResult;
+}
+
+impl Method for ChatSteer {
+    const NAME: &'static str = CHAT_STEER;
+    type Params = ChatSteerParams;
+    type Result = ChatSteerResult;
+}
+
+impl Method for ChatInterrupt {
+    const NAME: &'static str = CHAT_INTERRUPT;
+    type Params = ChatInterruptParams;
+    type Result = ChatAckResult;
+}
+
+impl Method for ChatRespond {
+    const NAME: &'static str = CHAT_RESPOND;
+    type Params = ChatRespondParams;
+    type Result = ChatAckResult;
+}
+
+impl Method for ChatList {
+    const NAME: &'static str = CHAT_LIST;
+    type Params = ChatListParams;
+    type Result = ChatListResult;
+}
+
+impl Method for ChatGet {
+    const NAME: &'static str = CHAT_GET;
+    type Params = ChatGetParams;
+    type Result = ChatGetResult;
+}
+
+impl Method for ChatArchive {
+    const NAME: &'static str = CHAT_ARCHIVE;
+    type Params = ChatArchiveParams;
+    type Result = ChatSummary;
+}
+
+impl Method for WorkflowTemplates {
+    const NAME: &'static str = WORKFLOW_TEMPLATES;
+    type Params = WorkflowTemplatesParams;
+    type Result = WorkflowTemplatesResult;
+}
+
+impl Method for WorkflowValidate {
+    const NAME: &'static str = WORKFLOW_VALIDATE;
+    type Params = WorkflowValidateParams;
+    type Result = WorkflowValidateResult;
+}
+
+impl Method for WorkflowSaveTemplate {
+    const NAME: &'static str = WORKFLOW_SAVE_TEMPLATE;
+    type Params = WorkflowSaveTemplateParams;
+    type Result = WorkflowTemplateInfo;
+}
+
+impl Method for FeatureCreate {
+    const NAME: &'static str = FEATURE_CREATE;
+    type Params = FeatureCreateParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureApplyWorkflow {
+    const NAME: &'static str = FEATURE_APPLY_WORKFLOW;
+    type Params = FeatureApplyWorkflowParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureStart {
+    const NAME: &'static str = FEATURE_START;
+    type Params = FeatureIdParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeaturePause {
+    const NAME: &'static str = FEATURE_PAUSE;
+    type Params = FeatureIdParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureResume {
+    const NAME: &'static str = FEATURE_RESUME;
+    type Params = FeatureIdParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureCancel {
+    const NAME: &'static str = FEATURE_CANCEL;
+    type Params = FeatureCancelParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureGet {
+    const NAME: &'static str = FEATURE_GET;
+    type Params = FeatureIdParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureList {
+    const NAME: &'static str = FEATURE_LIST;
+    type Params = FeatureListParams;
+    type Result = FeatureListResult;
+}
+
+impl Method for FeatureBrief {
+    const NAME: &'static str = FEATURE_BRIEF;
+    type Params = FeatureBriefParams;
+    type Result = BriefVersion;
+}
+
+impl Method for FeatureBriefVersions {
+    const NAME: &'static str = FEATURE_BRIEF_VERSIONS;
+    type Params = FeatureIdParams;
+    type Result = FeatureBriefVersionsResult;
+}
+
+impl Method for FeatureBriefMessage {
+    const NAME: &'static str = FEATURE_BRIEF_MESSAGE;
+    type Params = FeatureBriefMessageParams;
+    type Result = FeatureBriefMessageResult;
+}
+
+impl Method for FeatureBriefApprove {
+    const NAME: &'static str = FEATURE_BRIEF_APPROVE;
+    type Params = FeatureBriefApproveParams;
+    type Result = BriefVersion;
 }
 
 /// Optional identification of the client.

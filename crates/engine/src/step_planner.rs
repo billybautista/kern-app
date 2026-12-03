@@ -1,0 +1,281 @@
+//! Pure workflow step planner: decides the next step, failure back-jump,
+//! technical block or completion solely from workflow + persisted checkpoints.
+
+use std::collections::BTreeMap;
+
+use store::{FeatureStepRecord, StepStatus};
+
+use crate::workflow_model::{ApprovalKind, StepKind, Workflow};
+
+/// Result of a step execution fed into [`plan_after_failure`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlannerDecision {
+    /// Execute step at `step_index` (`step_id`) in `cycle`.
+    RunStep {
+        step_index: usize,
+        step_id: String,
+        cycle: u32,
+    },
+    /// Stop and block the feature with a `technical_block` Human Task.
+    Block { step_id: String, reason: String },
+    /// Every step in the workflow is done.
+    Complete,
+}
+
+/// Computes the active cycle number required for `step_index`, derived purely
+/// from how many `on_failure` back-jumps covering `step_index` have fired so far.
+pub fn required_cycle_for_step(
+    workflow: &Workflow,
+    failure_cycles: &BTreeMap<String, u32>,
+    step_index: usize,
+) -> u32 {
+    let mut jumps = 0u32;
+    for (j, step) in workflow.steps.iter().enumerate() {
+        if j < step_index {
+            continue;
+        }
+        if let Some(on_failure) = &step.on_failure
+            && let Some(target_idx) = workflow.step_index(&on_failure.go_to)
+            && target_idx <= step_index
+        {
+            jumps = jumps.saturating_add(failure_cycles.get(&step.id).copied().unwrap_or(0));
+        }
+    }
+    1u32.saturating_add(jumps)
+}
+
+/// Determines the index where post-brief execution starts.
+///
+/// Per Kern's guarantee, every Builder workflow begins with `agent: setter` and
+/// `approval: brief`, which are satisfied once the brief is approved.
+pub fn post_brief_start_index(workflow: &Workflow) -> usize {
+    let mut start = 0;
+    if let Some(first) = workflow.steps.first()
+        && matches!(&first.kind, StepKind::Agent { agent_id } if agent_id == "setter")
+    {
+        start = 1;
+        if let Some(second) = workflow.steps.get(1)
+            && matches!(
+                second.kind,
+                StepKind::Approval {
+                    approval: ApprovalKind::Brief,
+                    ..
+                }
+            )
+        {
+            start = 2;
+        }
+    }
+    start
+}
+
+/// Purely selects the next step to execute given the persisted step checkpoints
+/// and failure cycle counts.
+pub fn plan_next_step(
+    workflow: &Workflow,
+    steps_state: &[FeatureStepRecord],
+    failure_cycles: &BTreeMap<String, u32>,
+) -> PlannerDecision {
+    let start_idx = post_brief_start_index(workflow);
+    for (idx, step) in workflow.steps.iter().enumerate().skip(start_idx) {
+        let req_cycle = required_cycle_for_step(workflow, failure_cycles, idx);
+        let is_done = steps_state.iter().any(|rec| {
+            rec.step_id == step.id
+                && rec.cycle == req_cycle
+                && matches!(rec.status, StepStatus::Done | StepStatus::Skipped)
+        });
+        if !is_done {
+            return PlannerDecision::RunStep {
+                step_index: idx,
+                step_id: step.id.clone(),
+                cycle: req_cycle,
+            };
+        }
+    }
+    PlannerDecision::Complete
+}
+
+/// Purely evaluates a failure at `failing_step_index` against its `on_failure`
+/// rule and current `failure_cycles` count (BEFORE incrementing).
+///
+/// Returns either `RunStep` (pointing to `go_to` in the incremented cycle) or
+/// `Block` if no `on_failure` rule exists or `max_cycles` would be exceeded.
+pub fn plan_after_failure(
+    workflow: &Workflow,
+    failing_step_index: usize,
+    failure_cycles: &BTreeMap<String, u32>,
+    findings: &[String],
+) -> PlannerDecision {
+    let Some(step) = workflow.steps.get(failing_step_index) else {
+        return PlannerDecision::Block {
+            step_id: "unknown".to_owned(),
+            reason: "Índice de paso inválido".to_owned(),
+        };
+    };
+
+    let Some(on_failure) = &step.on_failure else {
+        let detail = if findings.is_empty() {
+            format!("El paso '{}' falló y no define regla on_failure.", step.id)
+        } else {
+            format!(
+                "El paso '{}' falló sin regla on_failure: {}",
+                step.id,
+                findings.join("; ")
+            )
+        };
+        return PlannerDecision::Block {
+            step_id: step.id.clone(),
+            reason: detail,
+        };
+    };
+
+    let used_cycles = failure_cycles.get(&step.id).copied().unwrap_or(0);
+    if used_cycles >= on_failure.max_cycles {
+        let detail = if findings.is_empty() {
+            format!(
+                "El paso '{}' superó el máximo de {} ciclos de reintento.",
+                step.id, on_failure.max_cycles
+            )
+        } else {
+            format!(
+                "El paso '{}' superó el máximo de {} ciclos de reintento. Últimos hallazgos: {}",
+                step.id,
+                on_failure.max_cycles,
+                findings.join("; ")
+            )
+        };
+        return PlannerDecision::Block {
+            step_id: step.id.clone(),
+            reason: detail,
+        };
+    }
+
+    let Some(target_idx) = workflow.step_index(&on_failure.go_to) else {
+        return PlannerDecision::Block {
+            step_id: step.id.clone(),
+            reason: format!(
+                "El destino on_failure.go_to '{}' no existe en el workflow.",
+                on_failure.go_to
+            ),
+        };
+    };
+
+    let mut next_cycles = failure_cycles.clone();
+    next_cycles.insert(step.id.clone(), used_cycles + 1);
+    let next_cycle = required_cycle_for_step(workflow, &next_cycles, target_idx);
+
+    PlannerDecision::RunStep {
+        step_index: target_idx,
+        step_id: on_failure.go_to.clone(),
+        cycle: next_cycle,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::builtin_templates::TEMPLATE_HOTFIX_YAML;
+    use crate::workflow_validate::parse_and_validate_workflow;
+
+    fn done_rec(idx: usize, step_id: &str, cycle: u32) -> FeatureStepRecord {
+        FeatureStepRecord {
+            id: format!("{step_id}-{cycle}"),
+            feature_id: "f1".to_owned(),
+            step_index: i64::try_from(idx).unwrap(),
+            step_id: step_id.to_owned(),
+            cycle,
+            status: StepStatus::Done,
+            output_json: None,
+            findings_json: None,
+            started_at: None,
+            finished_at: None,
+        }
+    }
+
+    #[test]
+    fn step_planner_advances_loops_on_failure_and_blocks_after_max_cycles() {
+        let wf = parse_and_validate_workflow(TEMPLATE_HOTFIX_YAML, None).unwrap();
+        // Hotfix steps: 0=setter, 1=brief_approval, 2=developer, 3=checks(max=2), 4=reviewer(max=2), 5=delivery, 6=commit, 7=pr
+        let mut records = Vec::new();
+        let mut cycles = BTreeMap::new();
+
+        // Starts after setter + brief_approval -> developer cycle 1.
+        assert_eq!(
+            plan_next_step(&wf, &records, &cycles),
+            PlannerDecision::RunStep {
+                step_index: 2,
+                step_id: "developer".to_owned(),
+                cycle: 1,
+            }
+        );
+
+        records.push(done_rec(2, "developer", 1));
+        assert_eq!(
+            plan_next_step(&wf, &records, &cycles),
+            PlannerDecision::RunStep {
+                step_index: 3,
+                step_id: "checks".to_owned(),
+                cycle: 1,
+            }
+        );
+
+        // Failure 1 on checks -> jumps to developer cycle 2.
+        assert_eq!(
+            plan_after_failure(&wf, 3, &cycles, &["lint error".to_owned()]),
+            PlannerDecision::RunStep {
+                step_index: 2,
+                step_id: "developer".to_owned(),
+                cycle: 2,
+            }
+        );
+        cycles.insert("checks".to_owned(), 1);
+        assert_eq!(
+            plan_next_step(&wf, &records, &cycles),
+            PlannerDecision::RunStep {
+                step_index: 2,
+                step_id: "developer".to_owned(),
+                cycle: 2,
+            }
+        );
+
+        records.push(done_rec(2, "developer", 2));
+        assert_eq!(
+            plan_next_step(&wf, &records, &cycles),
+            PlannerDecision::RunStep {
+                step_index: 3,
+                step_id: "checks".to_owned(),
+                cycle: 2,
+            }
+        );
+
+        // Failure 2 on checks -> jumps to developer cycle 3 (max_cycles = 2).
+        assert_eq!(
+            plan_after_failure(&wf, 3, &cycles, &["still failing".to_owned()]),
+            PlannerDecision::RunStep {
+                step_index: 2,
+                step_id: "developer".to_owned(),
+                cycle: 3,
+            }
+        );
+        cycles.insert("checks".to_owned(), 2);
+
+        // Failure 3 on checks -> exceeds max_cycles (2) -> Block!
+        assert!(matches!(
+            plan_after_failure(&wf, 3, &cycles, &["third failure".to_owned()]),
+            PlannerDecision::Block { ref step_id, .. } if step_id == "checks"
+        ));
+
+        // If developer+checks succeed in cycle 3 and remaining steps succeed -> Complete!
+        records.push(done_rec(2, "developer", 3));
+        records.push(done_rec(3, "checks", 3));
+        records.push(done_rec(4, "reviewer", 1));
+        records.push(done_rec(5, "delivery_approval", 1));
+        records.push(done_rec(6, "commit", 1));
+        records.push(done_rec(7, "pull_request", 1));
+        assert_eq!(
+            plan_next_step(&wf, &records, &cycles),
+            PlannerDecision::Complete
+        );
+    }
+}
