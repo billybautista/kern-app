@@ -56,5 +56,6 @@ tokio-tungstenite = "0.29.0"
 toml = "1.2"
 
 # Internal crates
+kern-core = { path = "crates/core" }
 protocol = { path = "crates/protocol" }
 store = { path = "crates/store" }

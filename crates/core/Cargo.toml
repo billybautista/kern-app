@@ -11,5 +11,11 @@ publish.workspace = true
 name = "kern_core"
 path = "src/lib.rs"
 
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+
 [lints]
 workspace = true

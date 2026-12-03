@@ -12,6 +12,7 @@ pub mod error;
 pub mod incoming;
 pub mod methods;
 pub mod notifications;
+pub mod tasks;
 pub mod topic;
 pub mod workspaces;
 
@@ -21,13 +22,19 @@ pub use envelope::{
 pub use error::{ErrorCode, RpcError};
 pub use incoming::{Incoming, classify};
 pub use methods::{
-    ClientInfo, EmptyParams, Handshake, HandshakeParams, HandshakeResult, Method, Ping, Pong,
-    ProtocolVersionMismatchData, RepoAdd, RepoRemove, Subscribe, SubscriptionParams,
-    SubscriptionResult, SystemInfo, SystemInfoResult, Unsubscribe, WorkspaceCreate,
-    WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceUpdate,
+    ClientInfo, EmptyParams, Handshake, HandshakeParams, HandshakeResult, InboxList, Method, Ping,
+    Pong, ProtocolVersionMismatchData, RepoAdd, RepoRemove, Subscribe, SubscriptionParams,
+    SubscriptionResult, SystemInfo, SystemInfoResult, TaskGet, TaskRespond, Unsubscribe,
+    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceUpdate,
 };
 pub use notifications::{
-    LogLevel, NotificationSpec, ServerNotification, SystemLog, SystemLogParams,
+    LogLevel, NotificationSpec, ServerNotification, SystemLog, SystemLogParams, TaskCreated,
+    TaskResolved,
+};
+pub use tasks::{
+    FeatureStatus, HumanTaskItem, HumanTaskKind, HumanTaskOption, HumanTaskResponse,
+    HumanTaskStatus, InboxListParams, InboxListResult, TaskCreatedParams, TaskGetParams,
+    TaskResolvedParams, TaskRespondParams, TaskRespondResult,
 };
 pub use topic::{Topic, TopicError};
 pub use workspaces::{

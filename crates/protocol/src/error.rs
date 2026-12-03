@@ -32,11 +32,13 @@ pub enum ErrorCode {
     AlreadyExists = -32004,
     /// A filesystem path parameter is missing, invalid, or not a directory.
     InvalidPath = -32005,
+    /// The target entity is in a state that rejects the requested operation.
+    InvalidState = -32006,
 }
 
 impl ErrorCode {
     /// Every code, in a fixed order (used by the TypeScript generator).
-    pub const ALL: [ErrorCode; 11] = [
+    pub const ALL: [ErrorCode; 12] = [
         ErrorCode::ParseError,
         ErrorCode::InvalidRequest,
         ErrorCode::MethodNotFound,
@@ -48,6 +50,7 @@ impl ErrorCode {
         ErrorCode::NotFound,
         ErrorCode::AlreadyExists,
         ErrorCode::InvalidPath,
+        ErrorCode::InvalidState,
     ];
 
     pub const fn code(self) -> i32 {
@@ -68,6 +71,7 @@ impl ErrorCode {
             ErrorCode::NotFound => "NotFound",
             ErrorCode::AlreadyExists => "AlreadyExists",
             ErrorCode::InvalidPath => "InvalidPath",
+            ErrorCode::InvalidState => "InvalidState",
         }
     }
 
@@ -168,5 +172,9 @@ impl RpcError {
 
     pub fn invalid_path(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::InvalidPath, message)
+    }
+
+    pub fn invalid_state(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InvalidState, message)
     }
 }

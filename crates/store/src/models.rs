@@ -138,50 +138,7 @@ impl RepoCommands {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum IntervalKind {
-    Active,
-    HumanWait,
-    ManualPause,
-    TechBlocked,
-    Interrupted,
-}
-
-impl IntervalKind {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            IntervalKind::Active => "active",
-            IntervalKind::HumanWait => "human_wait",
-            IntervalKind::ManualPause => "manual_pause",
-            IntervalKind::TechBlocked => "tech_blocked",
-            IntervalKind::Interrupted => "interrupted",
-        }
-    }
-}
-
-impl fmt::Display for IntervalKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for IntervalKind {
-    type Err = StoreError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "active" => Ok(IntervalKind::Active),
-            "human_wait" => Ok(IntervalKind::HumanWait),
-            "manual_pause" => Ok(IntervalKind::ManualPause),
-            "tech_blocked" => Ok(IntervalKind::TechBlocked),
-            "interrupted" => Ok(IntervalKind::Interrupted),
-            other => Err(StoreError::InvalidData(format!(
-                "unknown interval kind: {other}"
-            ))),
-        }
-    }
-}
+pub use kern_core::IntervalKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {

@@ -33,6 +33,8 @@ export type ErrorResponse = {
 	error: RpcError,
 };
 
+export type FeatureStatus = "running" | "waiting_for_user" | "paused" | "blocked" | "interrupted" | "completed" | "failed" | "cancelled";
+
 export type HandshakeParams = {
 	protocolVersion: number,
 	client?: ClientInfo | null,
@@ -42,6 +44,52 @@ export type HandshakeResult = {
 	protocolVersion: number,
 	/**  Version of kernd. */
 	serverVersion: string,
+};
+
+export type HumanTaskItem = {
+	id: string,
+	featureId: string,
+	step: string,
+	kind: HumanTaskKind,
+	title: string,
+	instructionsMd: string,
+	options: HumanTaskOption[],
+	expectedResponse: string,
+	status: HumanTaskStatus,
+	response?: HumanTaskResponse | null,
+	/**  RFC 3339, UTC. */
+	createdAt: string,
+	/**  RFC 3339, UTC. */
+	resolvedAt?: string | null,
+};
+
+export type HumanTaskKind = "question" | "approval" | "permission" | "missing_setup" | "manual_verification" | "delivery_approval" | "technical_block";
+
+export type HumanTaskOption = {
+	id: string,
+	label: string,
+	description?: string | null,
+};
+
+export type HumanTaskResponse = {
+	selectedOption?: string | null,
+	text?: string | null,
+	data?: unknown,
+};
+
+export type HumanTaskStatus = "pending" | "resolved" | "cancelled";
+
+/**
+ *  Optional filters for `inbox.list`. Accepts `null`, `{}` or an object with
+ *  optional `workspaceId` and/or `featureId`.
+ */
+export type InboxListParams = {
+	workspaceId?: string | null,
+	featureId?: string | null,
+};
+
+export type InboxListResult = {
+	tasks: HumanTaskItem[],
 };
 
 /**
@@ -162,7 +210,7 @@ export type RpcError = {
 };
 
 /**  Every server notification as one tagged union. */
-export type ServerNotification = { method: "system.log"; params: SystemLogParams };
+export type ServerNotification = { method: "system.log"; params: SystemLogParams } | { method: "task.created"; params: TaskCreatedParams } | { method: "task.resolved"; params: TaskResolvedParams };
 
 export type SubscriptionParams = {
 	topic: Topic,
@@ -190,13 +238,42 @@ export type SystemInfoResult = {
 	logsDir: string,
 };
 
-/**  Params of `system.log` (topic `system`). Defined and typed, not emitted yet. */
+/**  Params of `system.log` (topic `system`). Messages are redacted before emission. */
 export type SystemLogParams = {
 	level: LogLevel,
 	message: string,
 	target: string,
 	/**  RFC 3339, UTC. */
 	timestamp: string,
+};
+
+/**  Params of `task.created` (published on `system` and `feature:<id>`). */
+export type TaskCreatedParams = {
+	task: HumanTaskItem,
+};
+
+export type TaskGetParams = {
+	id: string,
+};
+
+/**  Params of `task.resolved` (published on `system` and `feature:<id>`). */
+export type TaskResolvedParams = {
+	task: HumanTaskItem,
+	featureStatus: FeatureStatus,
+	remainingPendingTasks: number,
+};
+
+export type TaskRespondParams = {
+	id: string,
+	selectedOption?: string | null,
+	text?: string | null,
+	data?: unknown,
+};
+
+export type TaskRespondResult = {
+	task: HumanTaskItem,
+	featureStatus: FeatureStatus,
+	remainingPendingTasks: number,
 };
 
 /**
@@ -267,6 +344,7 @@ export const ErrorCode = {
 	NotFound: -32003,
 	AlreadyExists: -32004,
 	InvalidPath: -32005,
+	InvalidState: -32006,
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -283,6 +361,9 @@ export const METHODS = {
 	"workspace.update": "workspace.update",
 	"repo.add": "repo.add",
 	"repo.remove": "repo.remove",
+	"inbox.list": "inbox.list",
+	"task.get": "task.get",
+	"task.respond": "task.respond",
 } as const;
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 
@@ -299,13 +380,20 @@ export type MethodMap = {
 	"workspace.update": { params: WorkspaceUpdateParams; result: WorkspaceDetail };
 	"repo.add": { params: RepoAddParams; result: RepositoryConfig };
 	"repo.remove": { params: RepoRemoveParams; result: RepoRemoveResult };
+	"inbox.list": { params: InboxListParams; result: InboxListResult };
+	"task.get": { params: TaskGetParams; result: HumanTaskItem };
+	"task.respond": { params: TaskRespondParams; result: TaskRespondResult };
 };
 
 export const NOTIFICATIONS = {
 	"system.log": "system.log",
+	"task.created": "task.created",
+	"task.resolved": "task.resolved",
 } as const;
 export type NotificationName = (typeof NOTIFICATIONS)[keyof typeof NOTIFICATIONS];
 
 export type NotificationMap = {
 	"system.log": SystemLogParams;
+	"task.created": TaskCreatedParams;
+	"task.resolved": TaskResolvedParams;
 };

@@ -3,10 +3,14 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::tasks::{TaskCreatedParams, TaskResolvedParams};
+
 pub const SYSTEM_LOG: &str = "system.log";
+pub const TASK_CREATED: &str = "task.created";
+pub const TASK_RESOLVED: &str = "task.resolved";
 
 /// Every notification method name.
-pub const ALL: [&str; 1] = [SYSTEM_LOG];
+pub const ALL: [&str; 3] = [SYSTEM_LOG, TASK_CREATED, TASK_RESOLVED];
 
 /// A server notification: its wire name and its params type.
 pub trait NotificationSpec {
@@ -15,10 +19,22 @@ pub trait NotificationSpec {
 }
 
 pub struct SystemLog;
+pub struct TaskCreated;
+pub struct TaskResolved;
 
 impl NotificationSpec for SystemLog {
     const NAME: &'static str = SYSTEM_LOG;
     type Params = SystemLogParams;
+}
+
+impl NotificationSpec for TaskCreated {
+    const NAME: &'static str = TASK_CREATED;
+    type Params = TaskCreatedParams;
+}
+
+impl NotificationSpec for TaskResolved {
+    const NAME: &'static str = TASK_RESOLVED;
+    type Params = TaskResolvedParams;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -31,7 +47,7 @@ pub enum LogLevel {
     Error,
 }
 
-/// Params of `system.log` (topic `system`). Defined and typed, not emitted yet.
+/// Params of `system.log` (topic `system`). Messages are redacted before emission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemLogParams {
@@ -43,11 +59,15 @@ pub struct SystemLogParams {
 }
 
 /// Every server notification as one tagged union.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(tag = "method", content = "params")]
 pub enum ServerNotification {
     #[serde(rename = "system.log")]
     SystemLog(SystemLogParams),
+    #[serde(rename = "task.created")]
+    TaskCreated(TaskCreatedParams),
+    #[serde(rename = "task.resolved")]
+    TaskResolved(TaskResolvedParams),
 }
 
 impl ServerNotification {
@@ -57,6 +77,12 @@ impl ServerNotification {
     ) -> Result<crate::envelope::Notification<serde_json::Value>, serde_json::Error> {
         let (method, params) = match self {
             ServerNotification::SystemLog(params) => (SYSTEM_LOG, serde_json::to_value(params)?),
+            ServerNotification::TaskCreated(params) => {
+                (TASK_CREATED, serde_json::to_value(params)?)
+            }
+            ServerNotification::TaskResolved(params) => {
+                (TASK_RESOLVED, serde_json::to_value(params)?)
+            }
         };
         Ok(crate::envelope::Notification {
             jsonrpc: crate::envelope::JsonRpcVersion::V2,

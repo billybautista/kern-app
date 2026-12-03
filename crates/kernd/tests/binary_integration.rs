@@ -240,3 +240,50 @@ async fn future_schema_database_prevents_kernd_startup_without_modifying_file() 
     assert!(!wal_path.exists(), "-wal file was created");
     assert!(!shm_path.exists(), "-shm file was created");
 }
+
+#[tokio::test]
+async fn startup_recovery_converts_orphaned_active_interval_before_ready() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("kern.db");
+
+    // Seed an orphaned running feature whose active interval stopped heartbeating before restart.
+    let store = store::Store::open(&db_path).await.unwrap();
+    let ws = store
+        .create_workspace(store::NewWorkspace {
+            name: "Crash WS".to_owned(),
+            root_path: None,
+            repositories: vec![],
+        })
+        .await
+        .unwrap()
+        .workspace;
+    let t_start = 1_700_000_000_000_i64;
+    let t_last_hb = t_start + 15_000;
+    let (feature, _) = store
+        .create_running_feature_at(&ws.id, "Crashed Feature", "", "implement", t_start)
+        .await
+        .unwrap();
+    store.touch_active_heartbeats(t_last_hb).await.unwrap();
+    store.close().await;
+
+    // Launch the real kernd binary and stop it as soon as it prints `ready`.
+    let mut cmd = command(dir.path());
+    cmd.args(["--token", "recovery-test-token"]);
+    let mut running = start(cmd);
+    kill(Pid::from_raw(running.child.id() as i32), Signal::SIGTERM).unwrap();
+    assert!(wait_exit(&mut running.child).success());
+
+    // Re-open SQLite and verify the orphaned active interval was converted to interrupted.
+    let store = store::Store::open(&db_path).await.unwrap();
+    let stored = store.get_feature(&feature.id).await.unwrap();
+    assert_eq!(stored.status, "interrupted");
+
+    let intervals = store.list_time_intervals(&feature.id).await.unwrap();
+    assert_eq!(intervals.len(), 2);
+    let expected_hb = kern_core::format_rfc3339_ms(t_last_hb).unwrap();
+    assert_eq!(intervals[0].kind, store::IntervalKind::Active);
+    assert_eq!(intervals[0].ended_at.as_deref(), Some(expected_hb.as_str()));
+    assert_eq!(intervals[1].kind, store::IntervalKind::Interrupted);
+    assert_eq!(intervals[1].started_at, expected_hb);
+    assert!(intervals[1].ended_at.is_none());
+}

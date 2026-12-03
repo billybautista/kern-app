@@ -1,0 +1,81 @@
+//! Broadcast notification bus routing server notifications by topic.
+//!
+//! Each published event carries the set of target [`Topic`]s so a WebSocket
+//! connection subscribed to multiple matching topics (for example both `system`
+//! and `feature:<id>`) receives the notification exactly once.
+
+use protocol::{
+    FeatureStatus, HumanTaskItem, ServerNotification, SystemLogParams, TaskCreatedParams,
+    TaskResolvedParams, Topic,
+};
+use tokio::sync::broadcast;
+
+const BUS_CAPACITY: usize = 512;
+
+/// One notification tagged with all topics it targets.
+#[derive(Debug, Clone)]
+pub struct PublishedEvent {
+    pub topics: Vec<Topic>,
+    pub notification: ServerNotification,
+}
+
+/// Shared broadcast channel delivering [`PublishedEvent`]s to WebSocket loops.
+#[derive(Debug, Clone)]
+pub struct EventBus {
+    tx: broadcast::Sender<PublishedEvent>,
+}
+
+impl Default for EventBus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EventBus {
+    pub fn new() -> Self {
+        let (tx, _rx) = broadcast::channel(BUS_CAPACITY);
+        Self { tx }
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<PublishedEvent> {
+        self.tx.subscribe()
+    }
+
+    pub fn publish(&self, topics: Vec<Topic>, notification: ServerNotification) {
+        let _ = self.tx.send(PublishedEvent {
+            topics,
+            notification,
+        });
+    }
+
+    pub fn publish_system_log(&self, params: SystemLogParams) {
+        self.publish(vec![Topic::System], ServerNotification::SystemLog(params));
+    }
+
+    /// Publishes `task.created` to both `system` and `feature:<id>`.
+    pub fn publish_task_created(&self, task: HumanTaskItem) {
+        let feature_topic = Topic::Feature(task.feature_id.clone());
+        self.publish(
+            vec![Topic::System, feature_topic],
+            ServerNotification::TaskCreated(TaskCreatedParams { task }),
+        );
+    }
+
+    /// Publishes `task.resolved` to both `system` and `feature:<id>`.
+    pub fn publish_task_resolved(
+        &self,
+        task: HumanTaskItem,
+        feature_status: FeatureStatus,
+        remaining_pending_tasks: u32,
+    ) {
+        let feature_topic = Topic::Feature(task.feature_id.clone());
+        self.publish(
+            vec![Topic::System, feature_topic],
+            ServerNotification::TaskResolved(TaskResolvedParams {
+                task,
+                feature_status,
+                remaining_pending_tasks,
+            }),
+        );
+    }
+}

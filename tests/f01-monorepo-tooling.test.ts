@@ -188,8 +188,28 @@ describe("F-01 monorepo tooling", () => {
       block.includes("specta-typescript");
     expect(hasTypescriptExport).toBe(true);
 
+    // crates/core must stay pure (no IO, async runtime, database or CLI crates);
+    // pure domain crates (e.g. serde, serde_json, thiserror, time) are added from F-08 onwards.
+    const forbiddenInCore = [
+      "tokio",
+      "tokio-util",
+      "futures",
+      "axum",
+      "sqlx",
+      "tracing",
+      "tracing-subscriber",
+      "tracing-appender",
+      "anyhow",
+      "directories",
+      "walkdir",
+      "notify",
+      "portable-pty",
+      "nix",
+      "clap",
+      "tempfile",
+    ] as const;
     const coreToml = readRepoFile("crates/core/Cargo.toml");
-    for (const name of required) {
+    for (const name of forbiddenInCore) {
       expect(coreToml).not.toMatch(new RegExp(`^\\s*${name}\\s*=`, "m"));
     }
 

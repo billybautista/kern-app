@@ -89,6 +89,7 @@ El error común es `{code, message, data?}`. `code` es un entero, `message` es l
 | -32003 | `NotFound` | Workspace, repositorio o entidad inexistente |
 | -32004 | `AlreadyExists` | Ya existe una entidad con el mismo nombre o ruta |
 | -32005 | `InvalidPath` | Ruta ausente, inválida o que no es un directorio |
+| -32006 | `InvalidState` | La entidad está en un estado que rechaza la operación (p. ej. Human Task ya resuelta o cancelada) |
 
 Los códigos propios de Kern van en el rango de servidor `-32000..-32099`.
 
@@ -96,7 +97,7 @@ Los códigos propios de Kern van en el rango de servidor `-32000..-32099`.
 
 `subscribe` y `unsubscribe` trabajan con temas. Los temas válidos son `system` y `feature:<id>` con `<id>` no vacío (`feature:abc`). Cualquier otro valor (`""`, `feature:`, `otro`) da `-32602`. En TypeScript un tema es un `string`.
 
-`kernd` registra los temas por conexión. Las dos operaciones son idempotentes: suscribirse dos veces o desuscribirse de un tema no suscripto no es un error. Hoy `kernd` solo acepta las suscripciones; todavía no publica avisos en ningún tema.
+`kernd` registra los temas por conexión. Las dos operaciones son idempotentes: suscribirse dos veces o desuscribirse de un tema no suscripto no es un error. Cuando un aviso se publica en varios temas a la vez (por ejemplo `system` y `feature:<id>`), `kernd` deduplica la entrega para cada conexión suscripta a ambos.
 
 ## Mensajes
 
@@ -116,6 +117,9 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `workspace.update` | `{id, name?, rootPath?, repositories?}` | `WorkspaceDetail` |
 | `repo.add` | `{workspaceId, path, name?, stack?, packageManager?, commands?, port?, envFiles?}` | `RepositoryConfig` |
 | `repo.remove` | `{workspaceId, repoId}` | `{workspaceId, repoId, removed}` |
+| `inbox.list` | ausentes, `null`, `{}` o `{workspaceId?, featureId?}` | `{tasks: HumanTaskItem[]}` (pendientes, de la más vieja a la más nueva) |
+| `task.get` | `{id}` | `HumanTaskItem` |
+| `task.respond` | `{id, selectedOption?, text?, data?}` | `{task: HumanTaskItem, featureStatus, remainingPendingTasks}` |
 
 Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 
@@ -123,9 +127,11 @@ Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 
 | Aviso | Tema | Params |
 | --- | --- | --- |
-| `system.log` | `system` | `{level: "trace"\|"debug"\|"info"\|"warn"\|"error", message, target, timestamp}` (`timestamp` en RFC 3339, UTC) |
+| `system.log` | `system` | `{level: "trace"\|"debug"\|"info"\|"warn"\|"error", message, target, timestamp}` (`timestamp` en RFC 3339, UTC; redactado) |
+| `task.created` | `system`, `feature:<id>` | `{task: HumanTaskItem}` |
+| `task.resolved` | `system`, `feature:<id>` | `{task: HumanTaskItem, featureStatus, remainingPendingTasks}` |
 
-`system.log` está definido, tipado y testeado, pero `kernd` todavía no lo emite: eso requiere el redactor de secretos.
+Todo texto saliente de `kernd` en avisos (`system.log`, `task.created`, `task.resolved`) pasa por el redactor de secretos antes de enviarse por WebSocket.
 
 ## Agregar un mensaje nuevo
 

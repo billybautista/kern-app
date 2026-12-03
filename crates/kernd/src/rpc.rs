@@ -6,10 +6,12 @@ use std::path::PathBuf;
 
 use protocol::methods::{self, Method, Ping, Pong};
 use protocol::{
-    DetectedRepository, ErrorResponse, HandshakeParams, HandshakeResult, Incoming,
-    PROTOCOL_VERSION, PackageManager, RepoAddParams, RepoCommands, RepoRemoveParams,
-    RepoRemoveResult, RepoStack, RepositoryConfig, RepositoryInput, RepositoryUpdate, RequestId,
-    RpcError, SubscriptionParams, SubscriptionResult, SuccessResponse, SystemInfoResult, Topic,
+    DetectedRepository, ErrorResponse, FeatureStatus, HandshakeParams, HandshakeResult,
+    HumanTaskItem, HumanTaskKind, HumanTaskOption, HumanTaskResponse, HumanTaskStatus,
+    InboxListParams, InboxListResult, Incoming, PROTOCOL_VERSION, PackageManager, RepoAddParams,
+    RepoCommands, RepoRemoveParams, RepoRemoveResult, RepoStack, RepositoryConfig, RepositoryInput,
+    RepositoryUpdate, RequestId, RpcError, SubscriptionParams, SubscriptionResult, SuccessResponse,
+    SystemInfoResult, TaskGetParams, TaskRespondParams, TaskRespondResult, Topic,
     WorkspaceCreateParams, WorkspaceDetail, WorkspaceDetectParams, WorkspaceDetectResult,
     WorkspaceGetParams, WorkspaceListResult, WorkspaceSummary, WorkspaceUpdateParams, classify,
 };
@@ -18,6 +20,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::VERSION;
+use crate::events::EventBus;
+use crate::secrets::{SecretRegistry, redact_rpc_error, redact_task_item};
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
 
 /// Used when serializing a response fails, so the client still gets valid JSON.
@@ -35,6 +39,8 @@ pub struct ServerInfo {
 pub struct RpcContext {
     pub info: ServerInfo,
     pub store: store::Store,
+    pub events: EventBus,
+    pub secrets: SecretRegistry,
 }
 
 /// What the socket loop must do with a handled frame.
@@ -73,8 +79,9 @@ fn to_text<T: Serialize>(value: &T) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| SERIALIZE_FALLBACK.to_owned())
 }
 
-fn error_text(id: Option<RequestId>, error: RpcError) -> String {
-    to_text(&ErrorResponse::new(id, error))
+fn error_text(id: Option<RequestId>, error: RpcError, secrets: &SecretRegistry) -> String {
+    let safe_error = redact_rpc_error(error, secrets);
+    to_text(&ErrorResponse::new(id, safe_error))
 }
 
 /// Absent params count as `null`; a wrong shape is `-32602`. Positional
@@ -93,15 +100,91 @@ fn to_value<T: Serialize>(value: &T) -> Result<Value, RpcError> {
         .map_err(|_| RpcError::internal_error("failed to serialize response"))
 }
 
-fn map_store_error(err: store::StoreError) -> RpcError {
+fn map_store_error(err: store::StoreError, secrets: &SecretRegistry) -> RpcError {
     match err {
-        store::StoreError::NotFound(msg) => RpcError::not_found(msg),
-        store::StoreError::AlreadyExists(msg) => RpcError::already_exists(msg),
+        store::StoreError::NotFound(msg) => RpcError::not_found(secrets.redact(&msg)),
+        store::StoreError::AlreadyExists(msg) => RpcError::already_exists(secrets.redact(&msg)),
+        store::StoreError::InvalidState(msg) => RpcError::invalid_state(secrets.redact(&msg)),
         store::StoreError::InvalidData(msg) | store::StoreError::InvalidToml(msg) => {
-            RpcError::invalid_params(msg)
+            RpcError::invalid_params(secrets.redact(&msg))
         }
-        other => RpcError::internal_error(other.to_string()),
+        other => RpcError::internal_error(secrets.redact(&other.to_string())),
     }
+}
+
+fn feature_status_from_core(status: kern_core::FeatureStatus) -> FeatureStatus {
+    match status {
+        kern_core::FeatureStatus::Running => FeatureStatus::Running,
+        kern_core::FeatureStatus::WaitingForUser => FeatureStatus::WaitingForUser,
+        kern_core::FeatureStatus::Paused => FeatureStatus::Paused,
+        kern_core::FeatureStatus::Blocked => FeatureStatus::Blocked,
+        kern_core::FeatureStatus::Interrupted => FeatureStatus::Interrupted,
+        kern_core::FeatureStatus::Completed => FeatureStatus::Completed,
+        kern_core::FeatureStatus::Failed => FeatureStatus::Failed,
+        kern_core::FeatureStatus::Cancelled => FeatureStatus::Cancelled,
+    }
+}
+
+fn task_kind_from_core(kind: kern_core::HumanTaskKind) -> HumanTaskKind {
+    match kind {
+        kern_core::HumanTaskKind::Question => HumanTaskKind::Question,
+        kern_core::HumanTaskKind::Approval => HumanTaskKind::Approval,
+        kern_core::HumanTaskKind::Permission => HumanTaskKind::Permission,
+        kern_core::HumanTaskKind::MissingSetup => HumanTaskKind::MissingSetup,
+        kern_core::HumanTaskKind::ManualVerification => HumanTaskKind::ManualVerification,
+        kern_core::HumanTaskKind::DeliveryApproval => HumanTaskKind::DeliveryApproval,
+        kern_core::HumanTaskKind::TechnicalBlock => HumanTaskKind::TechnicalBlock,
+    }
+}
+
+fn task_status_from_core(status: kern_core::HumanTaskStatus) -> HumanTaskStatus {
+    match status {
+        kern_core::HumanTaskStatus::Pending => HumanTaskStatus::Pending,
+        kern_core::HumanTaskStatus::Resolved => HumanTaskStatus::Resolved,
+        kern_core::HumanTaskStatus::Cancelled => HumanTaskStatus::Cancelled,
+    }
+}
+
+pub fn task_item_from_store(record: store::HumanTaskRecord) -> HumanTaskItem {
+    HumanTaskItem {
+        id: record.id,
+        feature_id: record.feature_id,
+        step: record.step,
+        kind: task_kind_from_core(record.kind),
+        title: record.title,
+        instructions_md: record.instructions_md,
+        options: record
+            .options
+            .into_iter()
+            .map(|o| HumanTaskOption {
+                id: o.id,
+                label: o.label,
+                description: o.description,
+            })
+            .collect(),
+        expected_response: record.expected_response,
+        status: task_status_from_core(record.status),
+        response: record.response.map(|r| HumanTaskResponse {
+            selected_option: r.selected_option,
+            text: r.text,
+            data: r.data,
+        }),
+        created_at: record.created_at,
+        resolved_at: record.resolved_at,
+    }
+}
+
+/// Creates a Human Task in `store` with redaction and publishes `task.created`
+/// on `system` and `feature:<id>`.
+pub async fn create_human_task_and_notify(
+    ctx: &RpcContext,
+    input: store::NewHumanTask,
+) -> Result<store::CreateHumanTaskReceipt, store::StoreError> {
+    let redactor = ctx.secrets.redactor();
+    let receipt = ctx.store.create_human_task(input, Some(&redactor)).await?;
+    let safe_task = redact_task_item(task_item_from_store(receipt.task.clone()), &ctx.secrets);
+    ctx.events.publish_task_created(safe_task);
+    Ok(receipt)
 }
 
 fn map_detect_error(err: DetectError) -> RpcError {
@@ -267,18 +350,31 @@ fn workspace_detail_from_store(detail: store::WorkspaceWithRepos) -> WorkspaceDe
 }
 
 impl Connection {
+    /// Returns true if this connection has completed handshake and is subscribed
+    /// to at least one of `topics` (deduplicating multi-topic deliveries).
+    pub fn should_receive(&self, topics: &[Topic]) -> bool {
+        self.handshaken && topics.iter().any(|topic| self.topics.contains(topic))
+    }
+
     /// Handle one text frame.
     pub async fn handle_text(&mut self, text: &str, ctx: &RpcContext) -> Outcome {
         match classify(text) {
-            Incoming::Invalid(response) => Outcome::Reply(to_text(&response)),
+            Incoming::Invalid(mut response) => {
+                response.error = redact_rpc_error(response.error, &ctx.secrets);
+                Outcome::Reply(to_text(&response))
+            }
             Incoming::Notification { .. } => Outcome::Silent,
             Incoming::Request { id, method, params } => {
                 match self.dispatch(&method, params, ctx).await {
                     Dispatched::Ok(result) => {
                         Outcome::Reply(to_text(&SuccessResponse::new(id, result)))
                     }
-                    Dispatched::Err(error) => Outcome::Reply(error_text(Some(id), error)),
-                    Dispatched::Fatal(error) => Outcome::ReplyAndClose(error_text(Some(id), error)),
+                    Dispatched::Err(error) => {
+                        Outcome::Reply(error_text(Some(id), error, &ctx.secrets))
+                    }
+                    Dispatched::Fatal(error) => {
+                        Outcome::ReplyAndClose(error_text(Some(id), error, &ctx.secrets))
+                    }
                 }
             }
         }
@@ -393,7 +489,12 @@ impl Connection {
                         repositories,
                     })
                     .await
-                    .map_err(map_store_error)?;
+                    .map_err(|err| map_store_error(err, &ctx.secrets))?;
+                for repo in &created.repositories {
+                    ctx.secrets
+                        .load_repo_env_files(std::path::Path::new(&repo.path), &repo.env_files)
+                        .await;
+                }
                 to_value(&workspace_detail_from_store(created))?
             }
             methods::WORKSPACE_LIST => {
@@ -402,7 +503,7 @@ impl Connection {
                     .store
                     .list_workspaces()
                     .await
-                    .map_err(map_store_error)?
+                    .map_err(|err| map_store_error(err, &ctx.secrets))?
                     .into_iter()
                     .map(workspace_summary_from_store)
                     .collect();
@@ -414,7 +515,7 @@ impl Connection {
                     .store
                     .get_workspace(&params.id)
                     .await
-                    .map_err(map_store_error)?;
+                    .map_err(|err| map_store_error(err, &ctx.secrets))?;
                 to_value(&workspace_detail_from_store(detail))?
             }
             methods::WORKSPACE_UPDATE => {
@@ -432,7 +533,12 @@ impl Connection {
                         },
                     )
                     .await
-                    .map_err(map_store_error)?;
+                    .map_err(|err| map_store_error(err, &ctx.secrets))?;
+                for repo in &updated.repositories {
+                    ctx.secrets
+                        .load_repo_env_files(std::path::Path::new(&repo.path), &repo.env_files)
+                        .await;
+                }
                 to_value(&workspace_detail_from_store(updated))?
             }
             methods::REPO_ADD => {
@@ -460,7 +566,10 @@ impl Connection {
                     .store
                     .add_repository(&params.workspace_id, new_repo)
                     .await
-                    .map_err(map_store_error)?;
+                    .map_err(|err| map_store_error(err, &ctx.secrets))?;
+                ctx.secrets
+                    .load_repo_env_files(std::path::Path::new(&added.path), &added.env_files)
+                    .await;
                 to_value(&repo_from_store(added))?
             }
             methods::REPO_REMOVE => {
@@ -468,11 +577,64 @@ impl Connection {
                 ctx.store
                     .remove_repository(&params.workspace_id, &params.repo_id)
                     .await
-                    .map_err(map_store_error)?;
+                    .map_err(|err| map_store_error(err, &ctx.secrets))?;
                 to_value(&RepoRemoveResult {
                     workspace_id: params.workspace_id,
                     repo_id: params.repo_id,
                     removed: true,
+                })?
+            }
+            methods::INBOX_LIST => {
+                let params: InboxListParams = parse_params(params)?;
+                let tasks = ctx
+                    .store
+                    .list_inbox(store::InboxFilter {
+                        workspace_id: params.workspace_id,
+                        feature_id: params.feature_id,
+                    })
+                    .await
+                    .map_err(|err| map_store_error(err, &ctx.secrets))?
+                    .into_iter()
+                    .map(|record| redact_task_item(task_item_from_store(record), &ctx.secrets))
+                    .collect();
+                to_value(&InboxListResult { tasks })?
+            }
+            methods::TASK_GET => {
+                let params: TaskGetParams = parse_params(params)?;
+                let task = ctx
+                    .store
+                    .get_human_task(&params.id)
+                    .await
+                    .map_err(|err| map_store_error(err, &ctx.secrets))?;
+                to_value(&redact_task_item(task_item_from_store(task), &ctx.secrets))?
+            }
+            methods::TASK_RESPOND => {
+                let params: TaskRespondParams = parse_params(params)?;
+                let redactor = ctx.secrets.redactor();
+                let receipt = ctx
+                    .store
+                    .respond_human_task(
+                        &params.id,
+                        kern_core::HumanTaskResponse {
+                            selected_option: params.selected_option,
+                            text: params.text,
+                            data: params.data,
+                        },
+                        Some(&redactor),
+                    )
+                    .await
+                    .map_err(|err| map_store_error(err, &ctx.secrets))?;
+                let task_item = redact_task_item(task_item_from_store(receipt.task), &ctx.secrets);
+                let feature_status = feature_status_from_core(receipt.feature_status);
+                ctx.events.publish_task_resolved(
+                    task_item.clone(),
+                    feature_status,
+                    receipt.remaining_pending_tasks,
+                );
+                to_value(&TaskRespondResult {
+                    task: task_item,
+                    feature_status,
+                    remaining_pending_tasks: receipt.remaining_pending_tasks,
                 })?
             }
             other => return Err(RpcError::method_not_found(other)),
@@ -504,6 +666,8 @@ mod tests {
                 logs_dir: PathBuf::from("/data/Application Support/app.kern.desktop/logs"),
             },
             store,
+            events: EventBus::new(),
+            secrets: SecretRegistry::new(),
         };
         (dir, ctx)
     }
@@ -1115,5 +1279,255 @@ mod tests {
         )
         .await;
         assert_eq!(missing["error"]["code"], json!(-32003));
+    }
+
+    #[tokio::test]
+    async fn human_tasks_rpc_handlers_emit_notifications_and_enforce_state() {
+        let (_dir, ctx) = test_ctx().await;
+        let mut connection = ready(&ctx).await;
+        let mut rx = ctx.events.subscribe();
+
+        let ws = ctx
+            .store
+            .create_workspace(store::NewWorkspace {
+                name: "RPC Tasks WS".to_owned(),
+                root_path: None,
+                repositories: vec![],
+            })
+            .await
+            .unwrap()
+            .workspace;
+        let (feature, _) = ctx
+            .store
+            .create_running_feature_at(&ws.id, "Feature X", "", "plan", 1_700_000_000_000)
+            .await
+            .unwrap();
+
+        // Subscribe to both system and feature:<id> to verify Connection::should_receive deduplication.
+        let _ = send(
+            &mut connection,
+            &ctx,
+            r#"{"jsonrpc":"2.0","id":1,"method":"subscribe","params":{"topic":"system"}}"#,
+        )
+        .await;
+        let _ = send(
+            &mut connection,
+            &ctx,
+            &json!({"jsonrpc":"2.0","id":2,"method":"subscribe","params":{"topic":format!("feature:{}", feature.id)}})
+                .to_string(),
+        )
+        .await;
+
+        let created = create_human_task_and_notify(
+            &ctx,
+            store::NewHumanTask {
+                feature_id: feature.id.clone(),
+                step: "plan".to_owned(),
+                kind: kern_core::HumanTaskKind::Approval,
+                title: "Approve plan".to_owned(),
+                instructions_md: "Review plan".to_owned(),
+                options: vec![kern_core::HumanTaskOption {
+                    id: "ok".to_owned(),
+                    label: "OK".to_owned(),
+                    description: None,
+                }],
+                expected_response: "Select ok".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let ev_created = rx.recv().await.unwrap();
+        assert!(connection.should_receive(&ev_created.topics));
+        assert!(matches!(
+            ev_created.notification,
+            protocol::ServerNotification::TaskCreated(_)
+        ));
+
+        let inbox = send(
+            &mut connection,
+            &ctx,
+            r#"{"jsonrpc":"2.0","id":3,"method":"inbox.list"}"#,
+        )
+        .await;
+        assert_eq!(inbox["result"]["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(inbox["result"]["tasks"][0]["id"], json!(created.task.id));
+
+        let fetched = send(
+            &mut connection,
+            &ctx,
+            &json!({"jsonrpc":"2.0","id":4,"method":"task.get","params":{"id":created.task.id}})
+                .to_string(),
+        )
+        .await;
+        assert_eq!(fetched["result"]["title"], json!("Approve plan"));
+
+        let resolved = send(
+            &mut connection,
+            &ctx,
+            &json!({
+                "jsonrpc":"2.0",
+                "id":5,
+                "method":"task.respond",
+                "params":{"id":created.task.id,"selectedOption":"ok","text":"Approved"}
+            })
+            .to_string(),
+        )
+        .await;
+        assert_eq!(resolved["result"]["featureStatus"], json!("running"));
+        assert_eq!(resolved["result"]["remainingPendingTasks"], json!(0));
+
+        let ev_resolved = rx.recv().await.unwrap();
+        assert!(connection.should_receive(&ev_resolved.topics));
+        assert!(matches!(
+            ev_resolved.notification,
+            protocol::ServerNotification::TaskResolved(_)
+        ));
+
+        // Second response fails with InvalidState (-32006).
+        let second = send(
+            &mut connection,
+            &ctx,
+            &json!({
+                "jsonrpc":"2.0",
+                "id":6,
+                "method":"task.respond",
+                "params":{"id":created.task.id,"selectedOption":"ok"}
+            })
+            .to_string(),
+        )
+        .await;
+        assert_eq!(second["error"]["code"], json!(-32006));
+    }
+
+    #[tokio::test]
+    async fn pre_serialization_redaction_preserves_json_rpc_syntax_and_catches_escaped_secrets() {
+        let (_dir, ctx) = test_ctx().await;
+        let mut connection = ready(&ctx).await;
+
+        let escaped_secret = ["sec_\"quote\"_", "\\slash\\_999"].concat();
+        ctx.secrets.register_dotenv_content(
+            "DEBUG=true\n\
+             WORKERS=false\n\
+             EMPTY=null\n\
+             LOG_LEVEL=info\n\
+             PORT=3000\n\
+             COMPLEX_SECRET=\"sec_\\\"quote\\\"_\\\\slash\\\\_999\"\n",
+        );
+
+        // Even if `LOG_LEVEL=info` was registered as a literal, pre-serialization notification
+        // redaction preserves `level: "info"` and redacts JSON-escapable secrets in `message`.
+        let notif = crate::secrets::redact_notification(
+            protocol::ServerNotification::SystemLog(protocol::SystemLogParams {
+                level: protocol::LogLevel::Info,
+                message: format!("failed with {escaped_secret}"),
+                target: "kernd::test".to_owned(),
+                timestamp: "2026-12-02T16:38:00.000Z".to_owned(),
+            }),
+            &ctx.secrets,
+        );
+        let serialized = serde_json::to_string(&notif.into_envelope().unwrap()).unwrap();
+        let parsed: Value = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(parsed["params"]["level"], json!("info"));
+        assert_eq!(parsed["params"]["message"], json!("failed with [REDACTED]"));
+        assert!(!serialized.contains(&escaped_secret));
+
+        // JSON boolean literals (`"removed": true`) in RPC responses are never corrupted.
+        let repo_tmp = tempfile::tempdir().unwrap();
+        let repo_dir = repo_tmp.path().join("app");
+        std::fs::create_dir_all(repo_dir.join(".git")).unwrap();
+        std::fs::write(repo_dir.join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+        std::fs::write(
+            repo_dir.join(".env.example"),
+            "LOG_LEVEL=info\nDEBUG=true\n",
+        )
+        .unwrap();
+
+        let ws = send(
+            &mut connection,
+            &ctx,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "workspace.create",
+                "params": {
+                    "name": "JsonSafe WS",
+                    "rootPath": repo_tmp.path().to_string_lossy()
+                }
+            })
+            .to_string(),
+        )
+        .await;
+        let ws_id = ws["result"]["id"].as_str().unwrap().to_owned();
+        let repo_id = ws["result"]["repositories"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let removed = send(
+            &mut connection,
+            &ctx,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "repo.remove",
+                "params": { "workspaceId": ws_id, "repoId": repo_id }
+            })
+            .to_string(),
+        )
+        .await;
+        assert_eq!(removed["result"]["removed"], json!(true));
+
+        // Secrets containing quotes/backslashes in task responses are redacted before JSON serialization.
+        let (feature, _) = ctx
+            .store
+            .create_running_feature_at(&ws_id, "Escaped test", "", "dev", 1_700_000_000_000)
+            .await
+            .unwrap();
+        let created = create_human_task_and_notify(
+            &ctx,
+            store::NewHumanTask {
+                feature_id: feature.id.clone(),
+                step: "dev".to_owned(),
+                kind: kern_core::HumanTaskKind::Question,
+                title: format!("Question about {escaped_secret}"),
+                instructions_md: "Reply".to_owned(),
+                options: vec![],
+                expected_response: "text".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let responded = send(
+            &mut connection,
+            &ctx,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "task.respond",
+                "params": {
+                    "id": created.task.id,
+                    "text": format!("here is {escaped_secret}"),
+                    "data": { "raw": escaped_secret }
+                }
+            })
+            .to_string(),
+        )
+        .await;
+        assert_eq!(responded["result"]["featureStatus"], json!("running"));
+        assert_eq!(responded["result"]["task"]["status"], json!("resolved"));
+        assert_eq!(
+            responded["result"]["task"]["title"],
+            json!("Question about [REDACTED]")
+        );
+        assert_eq!(
+            responded["result"]["task"]["response"]["text"],
+            json!("here is [REDACTED]")
+        );
+        assert_eq!(
+            responded["result"]["task"]["response"]["data"]["raw"],
+            json!("[REDACTED]")
+        );
     }
 }

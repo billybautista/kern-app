@@ -3,6 +3,31 @@
 //! Pure code only: no filesystem, network or process access. Everything here
 //! must be testable without side effects (see `AGENTS.md`).
 
+pub mod clock;
+pub mod env_policy;
+pub mod human_task;
+pub mod redactor;
+pub mod state_machine;
+
+pub use clock::{
+    Clock, ClockError, ClockInterval, FakeClock, FeatureDurations, IntervalKind,
+    OrphanRecoveryPlan, compute_durations, format_rfc3339_ms, parse_rfc3339_ms,
+    plan_orphan_recovery, validate_intervals,
+};
+pub use env_policy::{DEFAULT_MINIMAL_VARS, EnvPolicy};
+pub use human_task::{
+    HumanTask, HumanTaskError, HumanTaskKind, HumanTaskOption, HumanTaskResponse, HumanTaskStatus,
+    resolve_human_task, validate_human_task_response, validate_new_human_task,
+};
+pub use redactor::{
+    MIN_LITERAL_SECRET_LEN, REDACTED, Redactor, RedactorBuilder, StreamRedactor,
+    parse_dotenv_values,
+};
+pub use state_machine::{
+    FeatureCommand, FeatureDomainEvent, FeatureState, FeatureStatus, IntervalAction,
+    TransitionError, TransitionOutcome, transition,
+};
+
 /// Version of the Kern core crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
