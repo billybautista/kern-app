@@ -21,4 +21,7 @@ export interface KernApi {
     getConnection(): Promise<KerndEndpoint | null>;
     onStatus(listener: (event: KerndStatusEvent) => void): () => void;
   };
+  dialog: {
+    pickFolder(): Promise<string | null>;
+  };
 }

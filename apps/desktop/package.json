@@ -16,7 +16,8 @@
     "client": "workspace:*",
     "protocol-ts": "workspace:*",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "ui": "workspace:*"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.17",

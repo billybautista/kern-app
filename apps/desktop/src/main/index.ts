@@ -1,6 +1,15 @@
 import { join, resolve } from "node:path";
-import { app, BrowserWindow, Menu, shell, type WebContents } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  shell,
+  type WebContents,
+} from "electron";
 import { buildAppMenu } from "./app-menu";
+import { registerFolderDialogIpc } from "./folder-dialog-ipc";
 import { resolveKerndBinaryPath } from "./kernd-binary-path";
 import { registerKerndIpc } from "./kernd-ipc";
 import { KerndSupervisor } from "./kernd-supervisor";
@@ -24,6 +33,7 @@ const allowedFileRoot = resolve(join(__dirname, "../renderer"));
 let mainWindow: BrowserWindow | null = null;
 let kerndSupervisor: KerndSupervisor | null = null;
 let unregisterKerndIpc: (() => void) | null = null;
+let unregisterFolderDialogIpc: (() => void) | null = null;
 let isQuitting = false;
 
 function openExternalIfAllowed(url: string): void {
@@ -163,11 +173,30 @@ if (!gotSingleInstanceLock) {
         error: (msg) => console.error(msg),
       },
     });
+    const rendererDevUrl = process.env.ELECTRON_RENDERER_URL ?? null;
     unregisterKerndIpc = registerKerndIpc({
       supervisor: kerndSupervisor,
       getWindows: () => BrowserWindow.getAllWindows(),
       allowedFileRoot,
-      rendererDevUrl: process.env.ELECTRON_RENDERER_URL ?? null,
+      rendererDevUrl,
+    });
+    unregisterFolderDialogIpc = registerFolderDialogIpc({
+      ipc: ipcMain,
+      showOpenDialog: (win, dialogOptions) =>
+        win !== null
+          ? dialog.showOpenDialog(win, dialogOptions)
+          : dialog.showOpenDialog(dialogOptions),
+      getWindowFor: (event) => BrowserWindow.fromWebContents(event.sender),
+      isAllowed: (event) => {
+        const frame = event.senderFrame;
+        if (frame === null || frame === undefined) {
+          return false;
+        }
+        return isAllowedRendererNavigation(frame.url, {
+          allowedFileRoot,
+          rendererDevUrl,
+        });
+      },
     });
     kerndSupervisor.start();
 
@@ -202,6 +231,8 @@ if (!gotSingleInstanceLock) {
     event.preventDefault();
     void (async () => {
       await supervisor.stop();
+      unregisterFolderDialogIpc?.();
+      unregisterFolderDialogIpc = null;
       unregisterKerndIpc?.();
       unregisterKerndIpc = null;
       kerndSupervisor = null;

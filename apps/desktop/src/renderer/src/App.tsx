@@ -1,43 +1,259 @@
-import { ConnectionStatus } from "./ConnectionStatus";
+import { useEffect, useState } from "react";
+import { CommandPalette } from "./commands/CommandPalette";
+import { registerCommand } from "./commands/command-registry";
+import { ShortcutsDialog } from "./commands/ShortcutsDialog";
+import { useGlobalShortcuts } from "./commands/use-global-shortcuts";
+import { useI18n } from "./i18n";
+import { useWorkspaces } from "./kernd-data";
+import { WelcomeView } from "./onboarding";
+import { RightPanel } from "./shell/RightPanel";
+import { Sidebar } from "./shell/Sidebar";
+import { type ShellView, TopBar } from "./shell/TopBar";
+import { WorkspaceHomeView } from "./shell/WorkspaceHomeView";
+import {
+  setActiveWorkspaceId,
+  useActiveWorkspaceId,
+} from "./state/active-workspace-store";
+import { toggleRightPanel, useRightPanelOpen } from "./state/layout-store";
+import {
+  setOnboardingCompleted,
+  useOnboardingCompleted,
+} from "./state/onboarding-store";
+import {
+  setThemePreference,
+  toggleTheme,
+  useThemeSync,
+} from "./state/theme-store";
+import { CreateWorkspaceView, WorkspaceSettingsView } from "./workspaces";
 
 export function App() {
+  const { t } = useI18n();
+  useThemeSync();
+
   const platform = window.kern?.platform;
   const appVersion = window.kern?.versions.app;
+  const environmentLabel =
+    platform === undefined
+      ? t("app.webMode")
+      : appVersion === undefined
+        ? platform
+        : t("app.platformVersion", { platform, version: appVersion });
+
+  const { data: workspaces, loading: workspacesLoading } = useWorkspaces();
+  const storedWorkspaceId = useActiveWorkspaceId();
+  const onboardingCompleted = useOnboardingCompleted();
+  const rightPanelOpen = useRightPanelOpen();
+
+  const [explicitView, setExplicitView] = useState<ShellView | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [capturingShortcut, setCapturingShortcut] = useState(false);
+
+  const activeWorkspace =
+    workspaces.find((ws) => ws.id === storedWorkspaceId) ??
+    workspaces[0] ??
+    null;
+  const effectiveWorkspaceId = activeWorkspace?.id ?? null;
+
+  useEffect(() => {
+    if (workspacesLoading) {
+      return;
+    }
+    if (workspaces.length > 0 && effectiveWorkspaceId !== storedWorkspaceId) {
+      setActiveWorkspaceId(effectiveWorkspaceId);
+    }
+  }, [
+    effectiveWorkspaceId,
+    storedWorkspaceId,
+    workspaces.length,
+    workspacesLoading,
+  ]);
+
+  const defaultView: ShellView =
+    workspaces.length === 0 && !onboardingCompleted
+      ? "welcome"
+      : "workspace-home";
+  const currentView: ShellView = explicitView ?? defaultView;
+
+  useGlobalShortcuts(capturingShortcut);
+
+  useEffect(() => {
+    const cleanups: Array<() => void> = [
+      registerCommand({
+        id: "palette.open",
+        titleKey: "commands.palette.open",
+        section: "commands.section.general",
+        defaultShortcut: "Mod+K",
+        run: () => setPaletteOpen((prev) => !prev),
+      }),
+      registerCommand({
+        id: "theme.toggle",
+        titleKey: "commands.theme.toggle",
+        section: "commands.section.appearance",
+        run: () => toggleTheme(),
+      }),
+      registerCommand({
+        id: "theme.dark",
+        titleKey: "commands.theme.dark",
+        section: "commands.section.appearance",
+        run: () => setThemePreference("dark"),
+      }),
+      registerCommand({
+        id: "theme.light",
+        titleKey: "commands.theme.light",
+        section: "commands.section.appearance",
+        run: () => setThemePreference("light"),
+      }),
+      registerCommand({
+        id: "theme.system",
+        titleKey: "commands.theme.system",
+        section: "commands.section.appearance",
+        run: () => setThemePreference("system"),
+      }),
+      registerCommand({
+        id: "rightPanel.toggle",
+        titleKey: "commands.rightPanel.toggle",
+        section: "commands.section.layout",
+        defaultShortcut: "Mod+Backslash",
+        run: () => toggleRightPanel(),
+      }),
+      registerCommand({
+        id: "workspace.create",
+        titleKey: "commands.workspace.create",
+        section: "commands.section.workspaces",
+        run: () => setExplicitView("workspace-create"),
+      }),
+      registerCommand({
+        id: "workspace.settings",
+        titleKey: "commands.workspace.settings",
+        section: "commands.section.workspaces",
+        when: () => effectiveWorkspaceId !== null,
+        run: () => setExplicitView("workspace-settings"),
+      }),
+      registerCommand({
+        id: "onboarding.open",
+        titleKey: "commands.onboarding.open",
+        section: "commands.section.general",
+        run: () => setExplicitView("welcome"),
+      }),
+      registerCommand({
+        id: "shortcuts.open",
+        titleKey: "commands.shortcuts.open",
+        section: "commands.section.general",
+        run: () => setShortcutsOpen(true),
+      }),
+    ];
+
+    for (const ws of workspaces) {
+      cleanups.push(
+        registerCommand({
+          id: `workspace.switch.${ws.id}`,
+          titleKey: "commands.workspace.switch",
+          titleVars: { name: ws.name },
+          section: "commands.section.workspaces",
+          run: () => {
+            setActiveWorkspaceId(ws.id);
+            setExplicitView("workspace-home");
+          },
+        }),
+      );
+    }
+
+    return () => {
+      for (const cleanup of cleanups) {
+        cleanup();
+      }
+    };
+  }, [effectiveWorkspaceId, workspaces]);
+
+  function renderCenterView() {
+    if (explicitView === null && workspacesLoading && workspaces.length === 0) {
+      return null;
+    }
+
+    switch (currentView) {
+      case "welcome":
+        return (
+          <WelcomeView
+            onCreateWorkspace={() => setExplicitView("workspace-create")}
+            onSkip={() => {
+              setOnboardingCompleted(true);
+              setExplicitView("workspace-home");
+            }}
+          />
+        );
+      case "workspace-create":
+        return (
+          <CreateWorkspaceView
+            onCreated={(workspaceId) => {
+              setActiveWorkspaceId(workspaceId);
+              setExplicitView("workspace-home");
+            }}
+          />
+        );
+      case "workspace-settings":
+        return effectiveWorkspaceId !== null ? (
+          <WorkspaceSettingsView workspaceId={effectiveWorkspaceId} />
+        ) : (
+          <WorkspaceHomeView
+            workspace={null}
+            onOpenSettings={() => setExplicitView("workspace-settings")}
+            onCreateWorkspace={() => setExplicitView("workspace-create")}
+          />
+        );
+      case "workspace-home":
+        return (
+          <WorkspaceHomeView
+            workspace={activeWorkspace}
+            onOpenSettings={() => setExplicitView("workspace-settings")}
+            onCreateWorkspace={() => setExplicitView("workspace-create")}
+          />
+        );
+    }
+  }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--kern-bg)] text-[var(--kern-text)]">
-      <header className="app-drag-region flex h-11 shrink-0 items-center justify-between border-b border-[var(--kern-border)] bg-[var(--kern-bg-elevated)] pl-20 pr-4">
-        <div className="app-no-drag text-xs text-[var(--kern-text-muted)]">
-          {platform === undefined
-            ? "Modo web"
-            : `${platform}${appVersion === undefined ? "" : ` · v${appVersion}`}`}
-        </div>
-        <ConnectionStatus />
-      </header>
+    <div
+      data-app="Kern"
+      className="flex h-full min-h-0 flex-col bg-[var(--kern-color-bg)] text-[var(--kern-color-text)]"
+    >
+      <TopBar
+        activeWorkspaceName={activeWorkspace?.name ?? null}
+        view={currentView}
+        environmentLabel={environmentLabel}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
 
       <div className="flex min-h-0 flex-1">
-        <aside
+        <Sidebar
           data-testid="sidebar"
-          className="w-[260px] shrink-0 border-r border-[var(--kern-border)] bg-[var(--kern-bg-elevated)] p-4"
-        >
-          <p className="text-sm text-[var(--kern-text-muted)]">Barra lateral</p>
-        </aside>
+          workspaces={workspaces}
+          activeWorkspaceId={effectiveWorkspaceId}
+          onSelectWorkspace={(id) => {
+            setActiveWorkspaceId(id);
+            setExplicitView("workspace-home");
+          }}
+          onCreateWorkspace={() => setExplicitView("workspace-create")}
+          onOpenSettings={() => setExplicitView("workspace-settings")}
+        />
 
         <main
           data-testid="center-panel"
-          className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 p-6"
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--kern-color-bg)]"
         >
-          <h1 className="text-3xl font-semibold tracking-tight">Kern</h1>
-          <p className="text-sm text-[var(--kern-text-muted)]">Área central</p>
+          {renderCenterView()}
         </main>
 
-        <aside
-          data-testid="right-panel"
-          className="w-[320px] shrink-0 border-l border-[var(--kern-border)] bg-[var(--kern-bg-elevated)] p-4"
-        >
-          <p className="text-sm text-[var(--kern-text-muted)]">Panel derecho</p>
-        </aside>
+        {rightPanelOpen ? <RightPanel data-testid="right-panel" /> : null}
       </div>
+
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        onOpenChange={setShortcutsOpen}
+        onCapturingChange={setCapturingShortcut}
+      />
     </div>
   );
 }

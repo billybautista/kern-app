@@ -1,0 +1,55 @@
+import { createPersistedStore, usePersistedStore } from "./persisted-store";
+
+export const RIGHT_PANEL_DEFAULT_WIDTH = 360;
+export const RIGHT_PANEL_MIN_WIDTH = 280;
+export const RIGHT_PANEL_MAX_WIDTH = 720;
+
+export function clampRightPanelWidth(value: number): number {
+  return Math.min(
+    RIGHT_PANEL_MAX_WIDTH,
+    Math.max(RIGHT_PANEL_MIN_WIDTH, Math.round(value)),
+  );
+}
+
+function parseRightPanelWidth(raw: unknown): number | undefined {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return undefined;
+  }
+  return clampRightPanelWidth(raw);
+}
+
+function parseBoolean(raw: unknown): boolean | undefined {
+  return typeof raw === "boolean" ? raw : undefined;
+}
+
+export const rightPanelOpenStore = createPersistedStore<boolean>(
+  "kern.rightPanel.open",
+  parseBoolean,
+  true,
+);
+
+export const rightPanelWidthStore = createPersistedStore<number>(
+  "kern.rightPanel.width",
+  parseRightPanelWidth,
+  RIGHT_PANEL_DEFAULT_WIDTH,
+);
+
+export function useRightPanelOpen(): boolean {
+  return usePersistedStore(rightPanelOpenStore);
+}
+
+export function useRightPanelWidth(): number {
+  return usePersistedStore(rightPanelWidthStore);
+}
+
+export function setRightPanelOpen(open: boolean): void {
+  rightPanelOpenStore.set(open);
+}
+
+export function toggleRightPanel(): void {
+  rightPanelOpenStore.update((open) => !open);
+}
+
+export function setRightPanelWidth(width: number): void {
+  rightPanelWidthStore.set(clampRightPanelWidth(width));
+}

@@ -16,6 +16,7 @@ export default mergeConfig(
     },
     test: {
       environment: "jsdom",
+      setupFiles: ["./src/renderer/src/test-setup.ts"],
       include: ["src/renderer/src/**/*.test.{ts,tsx}", "src/main/**/*.test.ts"],
       environmentMatchGlobs: [["src/main/**", "node"]],
     },

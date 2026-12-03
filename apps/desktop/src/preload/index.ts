@@ -30,6 +30,11 @@ const kernApi: KernApi = {
       };
     },
   },
+  dialog: {
+    pickFolder(): Promise<string | null> {
+      return ipcRenderer.invoke("dialog:pick-folder");
+    },
+  },
 };
 
 contextBridge.exposeInMainWorld("kern", kernApi);
