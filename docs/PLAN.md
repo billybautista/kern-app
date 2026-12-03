@@ -222,7 +222,7 @@ review_delivery = true
 browser_tests = false   # se prende en la Fase 6
 ```
 
-**Al empezar la Fase 6 (F-13)**, cuando el renderer ya corre como web, cambiar el repo a `kind = "web"`, agregar `start = "pnpm dev:web"`, `port = 5173` y `health_path = "/"`, y poner `browser_tests = true`. Con `kind = "web"` y `browser_tests = true`, Kern corre tests de browser en **toda** feature, y en las fases 1 a 5 no hay UI web que probar. Como Kern App no tiene login, el usuario de prueba que pide Kern puede ser cualquier valor ficticio.
+**Al empezar F-13** (no F-13a, que corre en paralelo con features de backend), cuando el renderer ya corre como web, cambiar el repo a `kind = "web"`, agregar `start = "pnpm dev:web"`, `port = 5173` y `health_path = "/"`, y poner `browser_tests = true`. Con `kind = "web"` y `browser_tests = true`, Kern corre tests de browser en **toda** feature, y en las fases 1 a 5 no hay UI web que probar. Como Kern App no tiene login, el usuario de prueba que pide Kern puede ser cualquier valor ficticio.
 
 Para elegir modelos por rol:
 
@@ -572,13 +572,32 @@ Objetivo: toda la funcionalidad de `kernd` usable desde la app. Cada parte de la
 
 > **Para toda la UI:** usar los componentes y tokens de `packages/ui`; textos por i18n; navegable con teclado; listas largas virtualizadas; ningún acceso a disco o procesos desde el renderer.
 
-### F-13 · Interfaz: design system, shell, chat, Builder, tablero y entrega
+### F-13a · Design system, shell y onboarding (en paralelo con F-11)
+
+Se puede correr en Kern al mismo tiempo que F-11 o F-12, porque solo toca el renderer y `packages/ui` y usa pedidos de `kernd` que ya existen (workspaces de F-07 y `providers.list` de F-10). No cambia el protocolo.
 
 **Pedido para Kern:**
 > **Design system y shell.** Crear `packages/ui`: tokens (colores, tipografía, espaciado, radios, sombras) con tema oscuro y claro, y componentes base sobre Radix (botón, input, textarea, select, menú, diálogo, tooltip, tabs, toggle, badge, toast, panel redimensionable). Identidad visual propia definida en `docs/design.md`. Shell: sidebar izquierda (workspaces y features), área central, panel derecho de superficies que se abre, se redimensiona y recuerda el ancho, barra superior con breadcrumb, paleta de comandos (`⌘K`) con registro de comandos, atajos configurables e i18n (español primero). Reemplaza el i18n mínimo de F-05.
 >
 > **Onboarding y workspaces.** Primera apertura: bienvenida y chequeo de providers (instalado, logueado, cómo loguearse), `git` y `gh`. Crear un workspace eligiendo una carpeta (diálogo nativo vía main; en modo web, selector simulado): previsualizar repos detectados, comandos y puertos, editarlos y guardar. Lista de workspaces en la sidebar, cambio de workspace y ajustes del workspace.
->
+
+**Criterios de aceptación:**
+- AC-1 Tests de componentes de `packages/ui`, y existe `docs/design.md`.
+- AC-2 `⌘K` abre la paleta y ejecuta un comando; el panel derecho se redimensiona y recuerda el ancho; el tema cambia sin recargar (tests).
+- AC-3 Crear un workspace desde una carpeta de fixtures y editar un comando detectado persiste en `kernd` (tests).
+- AC-4 Un provider sin login muestra cómo resolverlo (test).
+
+**Nota:** mientras corre en paralelo con features de backend, `browser_tests` sigue en `false`, así que los tests son de componentes (Vitest + Testing Library con jsdom) contra un `kernd` falso, dentro de la suite `tests/` con `@AC-n`. Los tests de browser llegan con F-13.
+
+**Verificación manual:** la app se ve propia, consistente y prolija en los dos temas (`pnpm dev:web`).
+
+**Depende de:** F-10.
+
+---
+
+### F-13 · Interfaz: composer, chat, Builder, tablero y entrega
+
+**Pedido para Kern:**
 > **Composer.** Composer central con toggle **Chat | Builder**. En Builder pide nombre y descripción. Markdown, pegado largo (más de 32 KB se convierte en adjunto), imágenes y archivos (arrastrar, pegar), `@` para mencionar archivos del repo (búsqueda vía `kernd`) y `/` para comandos. En Chat elige provider, modelo y permisos. Enter envía y Shift+Enter agrega línea.
 >
 > **Modo Chat (UI).** Stream en vivo: Markdown con código resaltado, herramientas usadas (colapsables), archivos tocados, tarjetas de permiso con Aprobar / Negar, mensajes mientras el agente trabaja (steer, o encolados si el provider no lo soporta), botón Frenar, selector de modelo, tokens y costo. Lista de chats en la sidebar con archivar. Historial virtualizado.
@@ -594,27 +613,23 @@ Objetivo: toda la funcionalidad de `kernd` usable desde la app. Cada parte de la
 > **Evidencia y entrega.** Superficie **Evidencia**: matriz de criterios por repo o tipo de test con `PASSED`, `FAILED`, `BLOCKED`, `NOT_RUN` o `MANUAL`, y al tocar la celda el log, screenshot o test que la respalda. **Revisión de entrega**: commit y PR por repo editables y Aprobar todo. **Diálogo de permisos** para comandos con entorno (comando, nombres de variables, host de la base, "Permitir esta vez", "Permitir para este repo", "Negar") con historial. **Verificación manual guiada** con Confirmar o Rechazar criterio. **Reporte** de la feature.
 
 **Criterios de aceptación:**
-- AC-1 Tests de componentes de `packages/ui`, y existe `docs/design.md`.
-- AC-2 `⌘K` abre la paleta y ejecuta un comando; el panel derecho se redimensiona y recuerda el ancho; el tema cambia sin recargar (tests de browser).
-- AC-3 Crear un workspace desde una carpeta de fixtures y editar un comando detectado persiste en `kernd` (tests de browser).
-- AC-4 Un provider sin login muestra cómo resolverlo (test de browser).
-- AC-5 Composer: toggle, adjuntos, pegado largo, `@archivo`, `/comando`; enviar en Builder crea la feature en `kernd` (tests).
-- AC-6 Chat con el provider falso: stream visible, permiso aprobado, steer y frenar (test de browser).
-- AC-7 Un historial de 2.000 mensajes hace scroll sin tareas largas de más de 50 ms (test de performance).
-- AC-8 Setter: brief visible, responder pregunta, ajustar (versión nueva), ver diff, destildar un repo y aprobar (tests de browser).
-- AC-9 Editor: reordenar, agregar y quitar pasos, editar un agente y ejecutar; un cambio inválido muestra el error y deshabilita "Ejecutar"; las garantías no se pueden editar (tests de browser).
-- AC-10 "Guardar como plantilla" crea el archivo y aparece en las plantillas (test).
-- AC-11 Con el engine y el provider falso, la feature avanza en el timeline en vivo; responder desde el inbox la desbloquea (tests de browser).
-- AC-12 Escribirle a un agente en curso llega como steer; pausar congela el reloj y reanudar lo continúa (tests de browser).
-- AC-13 Comentar un párrafo y pedir cambios genera una versión nueva, y el diff resalta lo agregado y lo quitado (tests de browser).
-- AC-14 La matriz abre la evidencia de una celda, y editar un PR y aprobar la entrega llega a `kernd` con el texto editado (tests de browser).
-- AC-15 El diálogo de permisos nunca muestra valores de variables, y el reporte muestra los mismos números que `feature.report` (tests de browser).
+- AC-1 Composer: toggle, adjuntos, pegado largo, `@archivo`, `/comando`; enviar en Builder crea la feature en `kernd` (tests).
+- AC-2 Chat con el provider falso: stream visible, permiso aprobado, steer y frenar (test de browser).
+- AC-3 Un historial de 2.000 mensajes hace scroll sin tareas largas de más de 50 ms (test de performance).
+- AC-4 Setter: brief visible, responder pregunta, ajustar (versión nueva), ver diff, destildar un repo y aprobar (tests de browser).
+- AC-5 Editor: reordenar, agregar y quitar pasos, editar un agente y ejecutar; un cambio inválido muestra el error y deshabilita "Ejecutar"; las garantías no se pueden editar (tests de browser).
+- AC-6 "Guardar como plantilla" crea el archivo y aparece en las plantillas (test).
+- AC-7 Con el engine y el provider falso, la feature avanza en el timeline en vivo; responder desde el inbox la desbloquea (tests de browser).
+- AC-8 Escribirle a un agente en curso llega como steer; pausar congela el reloj y reanudar lo continúa (tests de browser).
+- AC-9 Comentar un párrafo y pedir cambios genera una versión nueva, y el diff resalta lo agregado y lo quitado (tests de browser).
+- AC-10 La matriz abre la evidencia de una celda, y editar un PR y aprobar la entrega llega a `kernd` con el texto editado (tests de browser).
+- AC-11 El diálogo de permisos nunca muestra valores de variables, y el reporte muestra los mismos números que `feature.report` (tests de browser).
 
 **Verificación manual:** la app se ve propia, consistente y prolija en los dos temas; se puede crear una feature desde el composer y seguirla hasta la entrega.
 
-**Nota:** es la feature más grande del plan. Si la propuesta sale demasiado larga o se bloquea, partirla con `/reject` en "design system, shell, onboarding, composer y chat" (AC-1 a AC-7) y cargar el resto como feature nueva.
+**Nota:** sigue siendo la feature más grande del plan. Si la propuesta sale demasiado larga o se bloquea, partirla con `/reject` en "composer y chat" (AC-1 a AC-3) y cargar el resto como feature nueva.
 
-**Depende de:** F-12.
+**Depende de:** F-12 y F-13a.
 
 ---
 
@@ -692,7 +707,7 @@ Por orden de valor estimado:
 
 ## Seguimiento
 
-Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 20 features y después a 14: F-01 a F-10 (y F-02b) quedan como se hicieron, y lo que eran F-11 a F-19 se agrupó en F-11 a F-14 sin sacar nada (los criterios se renumeraron dentro de cada feature).
+Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 20 features y después a 14: F-01 a F-10 (y F-02b) quedan como se hicieron, y lo que eran F-11 a F-19 se agrupó en F-11 a F-14 (más F-13a, que sale de F-13 para correr en paralelo) sin sacar nada (los criterios se renumeraron dentro de cada feature).
 
 | Feature | Estado | PR | Execution Time | Ciclos de fallo | Notas |
 |---|---|---|---|---|---|
@@ -710,7 +725,8 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-10 Claude, Codex y providers | 🔄 | | | | |
 | F-11 Git, entrega, Chat y workflows (antes F-11 + F-12) | ⬜ | | | | |
 | F-12 Agentes, verificación y reporte (antes F-13 + F-14) | ⬜ | | | | |
-| F-13 Interfaz completa (antes F-15 + F-16 + F-17) | ⬜ | | | | |
+| F-13a Design system, shell y onboarding (en paralelo) | ⬜ | | | | |
+| F-13 Composer, chat, Builder, tablero y entrega | ⬜ | | | | |
 | F-14 Diff, terminal, browser, sistema, perf, updates y CLI (antes F-18 + F-19) | ⬜ | | | | |
 
 ### Hitos
