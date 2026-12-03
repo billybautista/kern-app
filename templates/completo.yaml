@@ -1,0 +1,88 @@
+name: Completo
+description: Flujo completo con Setter, arquitectura, desarrollo, tests, checks, review y entrega por PR.
+repos: setter
+
+agents:
+  - id: setter
+    name: Setter
+    provider: claude
+    permissions: read
+    responsibility: Analizar los repositorios afectados y redactar un brief estructurado con casos de uso y criterios de aceptación.
+    rules:
+      - Solo leer el código, nunca modificar archivos.
+      - Hacer como máximo dos preguntas esenciales.
+    deliverable: brief
+
+  - id: architect
+    name: Arquitecto
+    provider: claude
+    permissions: read
+    responsibility: Diseñar el plan técnico a partir del brief aprobado, definiendo contratos, módulos y estrategia de pruebas.
+    rules:
+      - Respetar las convenciones existentes del repositorio.
+      - No proponer cambios fuera del alcance del brief.
+    deliverable: plan
+
+  - id: developer
+    name: Developer
+    provider: claude
+    permissions: write
+    responsibility: Implementar el plan técnico aprobado dentro del worktree asignado con código limpio y testeable.
+    rules:
+      - Trabajar únicamente dentro del worktree de la feature.
+      - No commitear ni ejecutar git push manualmente.
+    deliverable: code
+
+  - id: qa
+    name: QA
+    provider: claude
+    permissions: write
+    responsibility: Escribir y ampliar pruebas automatizadas que cubran los criterios de aceptación y casos borde del brief.
+    rules:
+      - No debilitar ni eliminar aserciones existentes.
+      - Cubrir cada criterio AC-n con evidencia reproducible.
+    deliverable: tests
+
+  - id: reviewer
+    name: Reviewer
+    provider: claude
+    permissions: read
+    responsibility: Revisar el diff completo contra el brief y el plan técnico, reportando hallazgos bloqueantes si existen.
+    rules:
+      - Verificar ausencia de secretos, regresiones y cambios fuera de alcance.
+    deliverable: review
+
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: architect
+    agent: architect
+  - id: plan_approval
+    approval: plan
+  - id: developer
+    agent: developer
+  - id: qa
+    agent: qa
+  - id: checks
+    kern: checks
+    on_failure:
+      go_to: developer
+      max_cycles: 3
+  - id: functional_tests
+    kern: functional_tests
+    on_failure:
+      go_to: developer
+      max_cycles: 2
+  - id: reviewer
+    agent: reviewer
+    on_failure:
+      go_to: developer
+      max_cycles: 2
+  - id: delivery_approval
+    approval: delivery
+  - id: commit
+    kern: commit
+  - id: pull_request
+    kern: pull_request

@@ -39,6 +39,8 @@ pub struct Config {
     pub port: u16,
     pub data_dir: PathBuf,
     pub token: AuthToken,
+    pub worktrees_dir: PathBuf,
+    pub gh_path: PathBuf,
 }
 
 impl Config {
@@ -59,6 +61,12 @@ pub fn default_data_dir() -> Result<PathBuf, ConfigError> {
     Ok(dirs.data_dir().join("app.kern.desktop"))
 }
 
+/// Default worktrees root directory: `~/.kern/worktrees`.
+pub fn default_worktrees_dir() -> Result<PathBuf, ConfigError> {
+    let dirs = directories::BaseDirs::new().ok_or(ConfigError::NoHomeDir)?;
+    Ok(dirs.home_dir().join(".kern").join("worktrees"))
+}
+
 /// Empty or whitespace-only values count as absent: an all-blank token would
 /// be trivially guessable, so it must never be accepted.
 fn non_blank(value: Option<String>) -> Option<String> {
@@ -75,10 +83,17 @@ pub fn resolve_config(cli: Cli, env_token: Option<String>) -> Result<Config, Con
         Some(dir) => dir,
         None => default_data_dir()?,
     };
+    let worktrees_dir = match cli.worktrees_dir {
+        Some(dir) => dir,
+        None => default_worktrees_dir()?,
+    };
+    let gh_path = cli.gh_path.unwrap_or_else(|| PathBuf::from("gh"));
     Ok(Config {
         port: cli.port,
         data_dir,
         token: AuthToken(token),
+        worktrees_dir,
+        gh_path,
     })
 }
 
@@ -155,5 +170,27 @@ mod tests {
         let config = resolve_config(cli(&["--token", "super-secret-value"]), None).unwrap();
         assert!(!format!("{config:?}").contains("super-secret-value"));
         assert!(!format!("{:?}", config.token).contains("super-secret-value"));
+    }
+
+    #[test]
+    fn worktrees_dir_and_gh_path_have_defaults_and_flag_overrides() {
+        let config = resolve_config(cli(&["--token", "t"]), None).unwrap();
+        assert!(config.worktrees_dir.ends_with(".kern/worktrees"));
+        assert_eq!(config.gh_path, PathBuf::from("gh"));
+
+        let config = resolve_config(
+            cli(&[
+                "--token",
+                "t",
+                "--worktrees-dir",
+                "/tmp/kern-wt",
+                "--gh-path",
+                "/usr/local/bin/fake-gh",
+            ]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(config.worktrees_dir, PathBuf::from("/tmp/kern-wt"));
+        assert_eq!(config.gh_path, PathBuf::from("/usr/local/bin/fake-gh"));
     }
 }

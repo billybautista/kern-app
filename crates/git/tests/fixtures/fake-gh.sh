@@ -1,0 +1,149 @@
+#!/bin/sh
+set -eu
+
+# Deterministic fake GitHub CLI (`gh`) for offline integration tests.
+# Persists PR state per repository (derived from cwd) inside `$FAKE_GH_STATE_DIR`.
+
+if [ -z "${FAKE_GH_STATE_DIR:-}" ]; then
+  echo "FAKE_GH_STATE_DIR is not set" >&2
+  exit 1
+fi
+
+mkdir -p "$FAKE_GH_STATE_DIR"
+
+exec /usr/bin/env python3 - "$FAKE_GH_STATE_DIR" "$@" <<'PY'
+import hashlib
+import json
+import os
+import sys
+
+state_dir = sys.argv[1]
+args = sys.argv[2:]
+
+if len(args) < 2 or args[0] != "pr":
+    sys.stderr.write(f"unsupported fake-gh command: {args}\n")
+    sys.exit(1)
+
+subcmd = args[1]
+rest = args[2:]
+
+cwd = os.path.realpath(os.getcwd())
+repo_name = os.path.basename(cwd) or "repo"
+repo_key = hashlib.sha1(cwd.encode("utf-8")).hexdigest()[:12]
+state_path = os.path.join(state_dir, f"{repo_name}-{repo_key}.json")
+
+def load_state():
+    if os.path.exists(state_path):
+        with open(state_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {"next_number": 1, "prs": []}
+
+def save_state(state):
+    tmp = state_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
+    os.replace(tmp, state_path)
+
+def parse_flags(tokens):
+    flags = {}
+    positional = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.startswith("--"):
+            if i + 1 < len(tokens):
+                flags[tok] = tokens[i + 1]
+                i += 2
+            else:
+                flags[tok] = ""
+                i += 1
+        else:
+            positional.append(tok)
+            i += 1
+    return positional, flags
+
+def project(pr, fields):
+    if not fields:
+        return pr
+    return {k: pr.get(k) for k in fields}
+
+state = load_state()
+
+if subcmd == "list":
+    _, flags = parse_flags(rest)
+    head = flags.get("--head")
+    st = flags.get("--state", "open")
+    fields = [f.strip() for f in flags.get("--json", "").split(",") if f.strip()]
+    matched = [
+        project(pr, fields)
+        for pr in state["prs"]
+        if (head is None or pr["head"] == head)
+        and (st == "all" or pr["state"] == st)
+    ]
+    print(json.dumps(matched))
+
+elif subcmd == "create":
+    _, flags = parse_flags(rest)
+    head = flags.get("--head", "")
+    base = flags.get("--base", "main")
+    title = flags.get("--title", "")
+    body = flags.get("--body", "")
+    body_file = flags.get("--body-file")
+    if body_file:
+        with open(body_file, "r", encoding="utf-8") as f:
+            body = f.read()
+    num = state["next_number"]
+    state["next_number"] = num + 1
+    url = f"https://github.com/test-org/{repo_name}/pull/{num}"
+    pr = {
+        "number": num,
+        "url": url,
+        "head": head,
+        "base": base,
+        "title": title,
+        "body": body,
+        "state": "open",
+    }
+    state["prs"].append(pr)
+    save_state(state)
+    print(url)
+
+elif subcmd == "view":
+    positional, flags = parse_flags(rest)
+    selector = positional[0] if positional else ""
+    fields = [f.strip() for f in flags.get("--json", "").split(",") if f.strip()]
+    found = None
+    for pr in state["prs"]:
+        if str(pr["number"]) == selector or pr["head"] == selector:
+            found = pr
+            break
+    if found is None:
+        sys.stderr.write(f"no pull request found for {selector}\n")
+        sys.exit(1)
+    print(json.dumps(project(found, fields)))
+
+elif subcmd == "edit":
+    positional, flags = parse_flags(rest)
+    selector = positional[0] if positional else ""
+    found = None
+    for pr in state["prs"]:
+        if str(pr["number"]) == selector or pr["head"] == selector:
+            found = pr
+            break
+    if found is None:
+        sys.stderr.write(f"no pull request found for {selector}\n")
+        sys.exit(1)
+    if "--title" in flags:
+        found["title"] = flags["--title"]
+    if "--body" in flags:
+        found["body"] = flags["--body"]
+    if "--body-file" in flags:
+        with open(flags["--body-file"], "r", encoding="utf-8") as f:
+            found["body"] = f.read()
+    save_state(state)
+    print(found["url"])
+
+else:
+    sys.stderr.write(f"unsupported fake-gh pr subcommand: {subcmd}\n")
+    sys.exit(1)
+PY

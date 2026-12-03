@@ -212,7 +212,7 @@ impl Store {
         let now_str =
             format_rfc3339_ms(now_ms).map_err(|err| StoreError::InvalidData(err.to_string()))?;
 
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
 
         let feature = load_feature_tx(&mut tx, &input.feature_id).await?;
         let current_status = FeatureStatus::from_str(&feature.status)
@@ -314,7 +314,7 @@ impl Store {
         let now_str =
             format_rfc3339_ms(now_ms).map_err(|err| StoreError::InvalidData(err.to_string()))?;
 
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
 
         let row = sqlx::query_as::<_, HumanTaskRow>(
             "SELECT id, feature_id, step, kind, title, instructions_md,
@@ -467,6 +467,234 @@ impl Store {
         };
 
         rows.into_iter().map(HumanTaskRecord::try_from).collect()
+    }
+
+    /// Cancels a pending Human Task inside a single SQLite transaction.
+    ///
+    /// When the feature is in `waiting_for_user`, applies `ResolveHumanTask`
+    /// through the domain state machine so cancelling the last pending task
+    /// returns the feature to `running` and `active` atomically.
+    pub async fn cancel_human_task(
+        &self,
+        task_id: &str,
+        redactor: Option<&Redactor>,
+    ) -> Result<RespondHumanTaskReceipt, StoreError> {
+        self.cancel_human_task_at(task_id, now_epoch_ms(), redactor)
+            .await
+    }
+
+    /// Deterministic variant of [`Self::cancel_human_task`] with explicit UTC epoch ms.
+    pub async fn cancel_human_task_at(
+        &self,
+        task_id: &str,
+        now_ms: i64,
+        redactor: Option<&Redactor>,
+    ) -> Result<RespondHumanTaskReceipt, StoreError> {
+        let now_str =
+            format_rfc3339_ms(now_ms).map_err(|err| StoreError::InvalidData(err.to_string()))?;
+
+        let mut tx = self.begin_write().await?;
+
+        let row = sqlx::query_as::<_, HumanTaskRow>(
+            "SELECT id, feature_id, step, kind, title, instructions_md,
+                    options_json, expected_response, status, response_json,
+                    created_at, resolved_at
+             FROM human_tasks
+             WHERE id = ?",
+        )
+        .bind(task_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("human task {task_id}")))?;
+
+        let mut record = HumanTaskRecord::try_from(row)?;
+        match record.status {
+            HumanTaskStatus::Resolved => {
+                return Err(StoreError::InvalidState(format!(
+                    "human task '{task_id}' is already resolved and cannot be cancelled"
+                )));
+            }
+            HumanTaskStatus::Cancelled => {
+                return Err(StoreError::InvalidState(format!(
+                    "human task '{task_id}' is already cancelled"
+                )));
+            }
+            HumanTaskStatus::Pending => {}
+        }
+
+        let feature = load_feature_tx(&mut tx, &record.feature_id).await?;
+        let current_status = FeatureStatus::from_str(&feature.status)
+            .map_err(|err| StoreError::InvalidData(err.to_string()))?;
+        let pending_before = count_pending_human_tasks_tx(&mut tx, &record.feature_id).await?;
+
+        sqlx::query(
+            "UPDATE human_tasks
+             SET status = 'cancelled', resolved_at = ?
+             WHERE id = ?",
+        )
+        .bind(&now_str)
+        .bind(task_id)
+        .execute(&mut *tx)
+        .await?;
+
+        let (updated_feature, feature_status, remaining_pending, opened_interval) =
+            if current_status == FeatureStatus::WaitingForUser {
+                let state = FeatureState {
+                    status: current_status,
+                    current_step: feature.current_step.clone(),
+                    pending_human_tasks: pending_before,
+                };
+                let outcome = core_transition(
+                    &state,
+                    FeatureCommand::ResolveHumanTask {
+                        task_id: task_id.to_owned(),
+                    },
+                )
+                .map_err(map_transition_error)?;
+
+                let domain_receipt = apply_domain_outcome_tx(
+                    &mut tx,
+                    &record.feature_id,
+                    &outcome,
+                    &now_str,
+                    redactor,
+                    #[cfg(test)]
+                    None,
+                )
+                .await?;
+
+                (
+                    domain_receipt.feature,
+                    outcome.next_state.status,
+                    outcome.next_state.pending_human_tasks,
+                    domain_receipt.opened_interval,
+                )
+            } else {
+                let remaining = pending_before.saturating_sub(1);
+                (feature, current_status, remaining, None)
+            };
+
+        tx.commit().await?;
+
+        record.status = HumanTaskStatus::Cancelled;
+        record.resolved_at = Some(now_str);
+
+        Ok(RespondHumanTaskReceipt {
+            task: record,
+            feature: updated_feature,
+            feature_status,
+            remaining_pending_tasks: remaining_pending,
+            opened_interval,
+        })
+    }
+
+    /// Finds the oldest pending Human Task matching `(feature_id, step)` for idempotent reuse.
+    pub async fn find_pending_task(
+        &self,
+        feature_id: &str,
+        step: &str,
+    ) -> Result<Option<HumanTaskRecord>, StoreError> {
+        let row = sqlx::query_as::<_, HumanTaskRow>(
+            "SELECT id, feature_id, step, kind, title, instructions_md,
+                    options_json, expected_response, status, response_json,
+                    created_at, resolved_at
+             FROM human_tasks
+             WHERE feature_id = ? AND step = ? AND status = 'pending'
+             ORDER BY created_at ASC, id ASC
+             LIMIT 1",
+        )
+        .bind(feature_id)
+        .bind(step)
+        .fetch_optional(self.pool())
+        .await?;
+
+        row.map(HumanTaskRecord::try_from).transpose()
+    }
+
+    /// Lists all pending Human Tasks of a specific kind for `feature_id`.
+    pub async fn list_pending_tasks_by_kind(
+        &self,
+        feature_id: &str,
+        kind: HumanTaskKind,
+    ) -> Result<Vec<HumanTaskRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, HumanTaskRow>(
+            "SELECT id, feature_id, step, kind, title, instructions_md,
+                    options_json, expected_response, status, response_json,
+                    created_at, resolved_at
+             FROM human_tasks
+             WHERE feature_id = ? AND kind = ? AND status = 'pending'
+             ORDER BY created_at ASC, id ASC",
+        )
+        .bind(feature_id)
+        .bind(kind.as_str())
+        .fetch_all(self.pool())
+        .await?;
+
+        rows.into_iter().map(HumanTaskRecord::try_from).collect()
+    }
+
+    /// Inserts a `technical_block` Human Task for an already-blocked feature
+    /// without altering the feature's `blocked` status or `tech_blocked` interval.
+    pub async fn create_technical_block_task(
+        &self,
+        feature_id: &str,
+        step: &str,
+        title: &str,
+        instructions_md: &str,
+        redactor: Option<&Redactor>,
+    ) -> Result<HumanTaskRecord, StoreError> {
+        let now_ms = now_epoch_ms();
+        let now_str =
+            format_rfc3339_ms(now_ms).map_err(|err| StoreError::InvalidData(err.to_string()))?;
+        let id = new_ulid();
+        let safe_title = match redactor {
+            Some(r) => r.redact(title),
+            None => title.to_owned(),
+        };
+        let safe_instructions = match redactor {
+            Some(r) => r.redact(instructions_md),
+            None => instructions_md.to_owned(),
+        };
+        let options = vec![HumanTaskOption {
+            id: "acknowledge".to_owned(),
+            label: "Revisado".to_owned(),
+            description: None,
+        }];
+        let options_json = serde_json::to_string(&options)?;
+        let expected_response = "Resolver el bloqueo técnico antes de continuar.".to_owned();
+
+        sqlx::query(
+            "INSERT INTO human_tasks (
+                id, feature_id, step, kind, title, instructions_md,
+                options_json, expected_response, status, response_json,
+                created_at, resolved_at
+             ) VALUES (?, ?, ?, 'technical_block', ?, ?, ?, ?, 'pending', NULL, ?, NULL)",
+        )
+        .bind(&id)
+        .bind(feature_id)
+        .bind(step)
+        .bind(&safe_title)
+        .bind(&safe_instructions)
+        .bind(&options_json)
+        .bind(&expected_response)
+        .bind(&now_str)
+        .execute(self.pool())
+        .await?;
+
+        Ok(HumanTaskRecord {
+            id,
+            feature_id: feature_id.to_owned(),
+            step: step.to_owned(),
+            kind: HumanTaskKind::TechnicalBlock,
+            title: safe_title,
+            instructions_md: safe_instructions,
+            options,
+            expected_response,
+            status: HumanTaskStatus::Pending,
+            response: None,
+            created_at: now_str,
+            resolved_at: None,
+        })
     }
 }
 

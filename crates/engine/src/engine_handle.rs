@@ -1,0 +1,931 @@
+//! Public `EngineHandle` facade and per-feature tokio task registry.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use agents::{AgentProvider, ProviderRegistry};
+use git::{CleanupResult, GitConfig, WorktreeInfo, WorktreeManager, WorktreeSpec};
+use kern_core::{
+    ClockInterval, FeatureCommand, HumanTaskKind, HumanTaskResponse, Redactor, compute_durations,
+    parse_rfc3339_ms,
+};
+use protocol::{
+    AttachmentKindInfo, Brief, BriefVersion, FeatureApplyWorkflowParams, FeatureAttachmentInput,
+    FeatureCreateParams, FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo,
+    FeatureEventKind, FeatureStepInfo, FeatureSummary, FeatureWorktreeInfo, StepExecutionStatus,
+    WorktreeStateInfo,
+};
+use serde_json::json;
+use store::{
+    AttachmentKind, NewFeatureAttachment, StepStatus, Store, UpsertFeatureStep,
+    UpsertFeatureWorktree, WorktreeState,
+};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use crate::builtin_templates::find_builtin_template;
+use crate::error::EngineError;
+use crate::events::{
+    CrashPoint, DefaultKernStepRunner, EngineEvents, FeatureNotification, KernStepRunner,
+    NoopEngineEvents,
+};
+use crate::feature_runner::{RunnerCommand, emit_feature_event, run_feature_loop};
+use crate::setter::{
+    BRIEF_QUESTIONS_STEP, BRIEF_STEP, SETTER_STEP, WORKFLOW_STEP, approve_brief_version,
+    core_status_to_protocol, feature_to_summary, task_record_to_protocol,
+};
+use crate::step_planner::{post_brief_start_index, required_cycle_for_step};
+use crate::workflow_model::{Workflow, WorkflowRepos, WorkflowValidationContext};
+use crate::workflow_validate::parse_and_validate_workflow;
+
+/// Optional crash hook invoked at deterministic [`CrashPoint`]s (for AC-10 tests).
+pub type CrashHook = Arc<dyn Fn(&CrashPoint) -> bool + Send + Sync>;
+
+/// Configuration used to construct an [`EngineHandle`].
+pub struct EngineConfig {
+    pub store: Store,
+    pub providers: ProviderRegistry,
+    pub git_config: GitConfig,
+    pub events: Arc<dyn EngineEvents>,
+    pub kern_runner: Arc<dyn KernStepRunner>,
+    pub redactor: Redactor,
+    pub setter_provider: Option<String>,
+    pub crash_hook: Option<CrashHook>,
+}
+
+impl EngineConfig {
+    pub fn new(store: Store, providers: ProviderRegistry, git_config: GitConfig) -> Self {
+        Self {
+            store,
+            providers,
+            git_config,
+            events: Arc::new(NoopEngineEvents),
+            kern_runner: Arc::new(DefaultKernStepRunner),
+            redactor: Redactor::new(),
+            setter_provider: None,
+            crash_hook: None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct EngineShared {
+    pub(crate) store: Store,
+    pub(crate) providers: ProviderRegistry,
+    pub(crate) git_config: GitConfig,
+    pub(crate) events: Arc<dyn EngineEvents>,
+    pub(crate) kern_runner: Arc<dyn KernStepRunner>,
+    pub(crate) redactor: Redactor,
+    pub(crate) setter_provider: Option<String>,
+    pub(crate) crash_hook: Option<CrashHook>,
+}
+
+impl EngineShared {
+    pub(crate) fn should_crash(&self, point: &CrashPoint) -> bool {
+        self.crash_hook.as_ref().is_some_and(|hook| hook(point))
+    }
+
+    pub(crate) fn resolve_setter_provider(&self) -> Result<Arc<dyn AgentProvider>, EngineError> {
+        if let Some(ref preferred) = self.setter_provider
+            && let Some(p) = self.providers.get(preferred)
+        {
+            return Ok(p);
+        }
+        for candidate in ["claude", "codex", "cursor", "fake"] {
+            if let Some(p) = self.providers.get(candidate) {
+                return Ok(p);
+            }
+        }
+        Err(EngineError::InvalidState(
+            "no agent provider registered for Setter".to_owned(),
+        ))
+    }
+}
+
+struct FeatureTaskEntry {
+    cmd_tx: mpsc::Sender<RunnerCommand>,
+    handle: JoinHandle<()>,
+}
+
+/// Thread-safe handle managing per-feature workflow execution tasks.
+///
+/// Each active feature owns its own independent tokio task and channel; there is
+/// no shared mutable workflow state between concurrent features.
+#[derive(Clone)]
+pub struct EngineHandle {
+    shared: EngineShared,
+    tasks: Arc<Mutex<HashMap<String, FeatureTaskEntry>>>,
+}
+
+impl fmt::Debug for EngineHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let active_count = match self.tasks.lock() {
+            Ok(g) => g.len(),
+            Err(p) => p.into_inner().len(),
+        };
+        f.debug_struct("EngineHandle")
+            .field("active_tasks", &active_count)
+            .finish()
+    }
+}
+
+impl EngineHandle {
+    pub fn new(config: EngineConfig) -> Self {
+        Self {
+            shared: EngineShared {
+                store: config.store,
+                providers: config.providers,
+                git_config: config.git_config,
+                events: config.events,
+                kern_runner: config.kern_runner,
+                redactor: config.redactor,
+                setter_provider: config.setter_provider,
+                crash_hook: config.crash_hook,
+            },
+            tasks: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.shared.store
+    }
+
+    /// Creates a new feature in `running` status on step `setter`, persists attachments,
+    /// and spawns its per-feature task to run the read-only Setter.
+    pub async fn create_feature(
+        &self,
+        params: FeatureCreateParams,
+    ) -> Result<FeatureDetail, EngineError> {
+        let now_ms = now_epoch_ms();
+        let (feature, _) = self
+            .shared
+            .store
+            .create_running_feature_at(
+                &params.workspace_id,
+                &params.title,
+                &params.description,
+                SETTER_STEP,
+                now_ms,
+            )
+            .await?;
+
+        if let Some(atts) = params.attachments {
+            let new_atts: Vec<NewFeatureAttachment> = atts
+                .into_iter()
+                .map(|a| NewFeatureAttachment {
+                    kind: match a.kind {
+                        AttachmentKindInfo::Image => AttachmentKind::Image,
+                        AttachmentKindInfo::Link => AttachmentKind::Link,
+                        AttachmentKindInfo::File => AttachmentKind::File,
+                    },
+                    name: a.name,
+                    location: a.location,
+                })
+                .collect();
+            self.shared
+                .store
+                .add_feature_attachments(&feature.id, &new_atts)
+                .await?;
+        }
+
+        self.shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &feature,
+            )));
+
+        self.ensure_runner_spawned(&feature.id);
+        self.get_feature(&feature.id).await
+    }
+
+    /// Validates and persists a workflow (either raw YAML or built-in/repo `templateId`)
+    /// onto `feature_id`.
+    pub async fn apply_workflow(
+        &self,
+        params: FeatureApplyWorkflowParams,
+    ) -> Result<FeatureDetail, EngineError> {
+        let (yaml, source) = match (params.yaml, params.template_id) {
+            (Some(y), None) => (y, "custom".to_owned()),
+            (None, Some(tid)) => {
+                let tpl = find_builtin_template(&tid)
+                    .ok_or_else(|| EngineError::NotFound(format!("workflow template '{tid}'")))?;
+                (tpl.yaml, "builtin".to_owned())
+            }
+            _ => {
+                return Err(EngineError::InvalidInput(
+                    "specify exactly one of 'yaml' or 'templateId'".to_owned(),
+                ));
+            }
+        };
+
+        let feature = self.shared.store.get_feature(&params.feature_id).await?;
+        let ws = self
+            .shared
+            .store
+            .get_workspace(&feature.workspace_id)
+            .await?;
+        let known_repos: BTreeSet<String> =
+            ws.repositories.iter().map(|r| r.name.clone()).collect();
+        let ctx = WorkflowValidationContext {
+            known_repos: if known_repos.is_empty() {
+                None
+            } else {
+                Some(known_repos)
+            },
+            known_providers: None,
+        };
+
+        let workflow =
+            parse_and_validate_workflow(&yaml, Some(&ctx)).map_err(EngineError::WorkflowInvalid)?;
+        let model_json = serde_json::to_string(&workflow)?;
+
+        self.shared
+            .store
+            .save_feature_workflow(
+                &params.feature_id,
+                &workflow.name,
+                &source,
+                &yaml,
+                &model_json,
+            )
+            .await?;
+
+        self.get_feature(&params.feature_id).await
+    }
+
+    /// Ensures isolated worktrees for the feature's repositories, resolves the pending
+    /// `workflow` approval task, marks Setter & Brief steps done, and starts execution.
+    pub async fn start_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
+        let feature = self.shared.store.get_feature(feature_id).await?;
+        let brief_rec = self
+            .shared
+            .store
+            .get_feature_brief(feature_id, None)
+            .await?
+            .ok_or_else(|| {
+                EngineError::FeatureNotReady("el brief todavía no fue generado".to_owned())
+            })?;
+        if brief_rec.approved_at.is_none() {
+            return Err(EngineError::FeatureNotReady(
+                "el brief debe estar aprobado antes de iniciar el workflow".to_owned(),
+            ));
+        }
+
+        let wf_rec = self
+            .shared
+            .store
+            .get_feature_workflow(feature_id)
+            .await?
+            .ok_or_else(|| {
+                EngineError::FeatureNotReady("la feature no tiene un workflow aplicado".to_owned())
+            })?;
+        let workflow: Workflow = serde_json::from_str(&wf_rec.model_json)?;
+        let brief: Brief = serde_json::from_str(&brief_rec.brief_json)?;
+        let ws = self
+            .shared
+            .store
+            .get_workspace(&feature.workspace_id)
+            .await?;
+
+        // Determine target repositories from explicit workflow repos or Setter brief.
+        let target_repo_names: Vec<String> = match &workflow.repos {
+            WorkflowRepos::Explicit(list) => list.clone(),
+            WorkflowRepos::Setter => brief
+                .affected_repos
+                .iter()
+                .map(|r| r.repo.clone())
+                .collect(),
+        };
+
+        let target_repos: Vec<&store::Repository> = ws
+            .repositories
+            .iter()
+            .filter(|r| {
+                target_repo_names.is_empty() || target_repo_names.iter().any(|name| name == &r.name)
+            })
+            .collect();
+
+        // Ensure isolated worktrees for all target git repositories.
+        let wt_manager = WorktreeManager::new(self.shared.git_config.clone());
+        for repo in target_repos {
+            let repo_path = PathBuf::from(&repo.path);
+            if !repo_path.join(".git").exists() {
+                continue;
+            }
+            let wt = wt_manager
+                .ensure(WorktreeSpec {
+                    workspace_slug: ws.workspace.name.clone(),
+                    feature_readable_id: feature.readable_id.clone(),
+                    feature_id: feature.id.clone(),
+                    feature_slug: feature.title.clone(),
+                    repo_name: repo.name.clone(),
+                    repo_path,
+                    install_cmd: repo.commands.install.clone(),
+                })
+                .await?;
+            self.shared
+                .store
+                .upsert_feature_worktree(UpsertFeatureWorktree {
+                    feature_id: feature.id.clone(),
+                    repo_id: repo.id.clone(),
+                    path: wt.path.to_string_lossy().into_owned(),
+                    branch: wt.branch.clone(),
+                    base_branch: wt.base_branch.clone(),
+                    base_sha: wt.base_sha.clone(),
+                    manifest_fingerprint: wt.manifest_fingerprint.clone(),
+                    state: WorktreeState::Active,
+                })
+                .await?;
+            emit_feature_event(
+                &self.shared,
+                feature_id,
+                FeatureEventKind::Worktree,
+                json!({
+                    "repoId": repo.id,
+                    "repoName": repo.name,
+                    "path": wt.path.to_string_lossy(),
+                    "branch": wt.branch,
+                    "state": "active",
+                }),
+            )
+            .await?;
+        }
+
+        // Mark setter + approval: brief steps as done (already fulfilled by approved brief).
+        let start_idx = post_brief_start_index(&workflow);
+        for (idx, step) in workflow.steps.iter().take(start_idx).enumerate() {
+            self.shared
+                .store
+                .upsert_feature_step(UpsertFeatureStep {
+                    feature_id: feature_id.to_owned(),
+                    step_index: i64::try_from(idx).unwrap_or(0),
+                    step_id: step.id.clone(),
+                    cycle: 1,
+                    status: StepStatus::Done,
+                    output_json: None,
+                    findings_json: None,
+                })
+                .await?;
+        }
+
+        // Resolve the pending `"workflow"` Human Task so feature transitions back to `running`.
+        if let Some(wf_task) = self
+            .shared
+            .store
+            .find_pending_task(feature_id, WORKFLOW_STEP)
+            .await?
+        {
+            let resolved = self
+                .shared
+                .store
+                .respond_human_task(
+                    &wf_task.id,
+                    HumanTaskResponse {
+                        selected_option: Some("start".to_owned()),
+                        text: Some("Workflow iniciado".to_owned()),
+                        data: None,
+                    },
+                    Some(&self.shared.redactor),
+                )
+                .await?;
+            self.shared
+                .events
+                .publish(FeatureNotification::TaskResolved {
+                    task: task_record_to_protocol(resolved.task),
+                    feature_status: core_status_to_protocol(resolved.feature_status),
+                    remaining_pending_tasks: resolved.remaining_pending_tasks,
+                });
+            self.shared
+                .events
+                .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                    &resolved.feature,
+                )));
+        }
+
+        self.ensure_runner_spawned(feature_id);
+        self.send_cmd(feature_id, RunnerCommand::Resume);
+
+        self.get_feature(feature_id).await
+    }
+
+    pub async fn pause_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
+        let receipt = self
+            .shared
+            .store
+            .apply_feature_command(
+                feature_id,
+                FeatureCommand::Pause,
+                Some(&self.shared.redactor),
+            )
+            .await?;
+        self.send_cmd(feature_id, RunnerCommand::Pause);
+        self.shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &receipt.feature,
+            )));
+        self.get_feature(feature_id).await
+    }
+
+    pub async fn resume_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
+        let receipt = self
+            .shared
+            .store
+            .apply_feature_command(
+                feature_id,
+                FeatureCommand::Resume,
+                Some(&self.shared.redactor),
+            )
+            .await?;
+        self.shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &receipt.feature,
+            )));
+        self.ensure_runner_spawned(feature_id);
+        self.send_cmd(feature_id, RunnerCommand::Resume);
+        self.get_feature(feature_id).await
+    }
+
+    pub async fn cancel_feature(
+        &self,
+        feature_id: &str,
+        reason: Option<String>,
+    ) -> Result<FeatureDetail, EngineError> {
+        // Stop active feature task first.
+        let handle = {
+            let mut guard = match self.tasks.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard.remove(feature_id)
+        };
+        if let Some(entry) = handle {
+            let _ = entry.cmd_tx.try_send(RunnerCommand::Cancel);
+            entry.handle.abort();
+        }
+
+        // Transition feature to `cancelled` (atomically cancels pending Human Tasks too).
+        let receipt = self
+            .shared
+            .store
+            .apply_feature_command(
+                feature_id,
+                FeatureCommand::Cancel { reason },
+                Some(&self.shared.redactor),
+            )
+            .await?;
+
+        // Clean up clean worktrees and preserve dirty ones.
+        let ws = self
+            .shared
+            .store
+            .get_workspace(&receipt.feature.workspace_id)
+            .await?;
+        let wt_records = self.shared.store.list_feature_worktrees(feature_id).await?;
+        let mut wt_infos = Vec::new();
+        let mut repo_ids = Vec::new();
+        for rec in &wt_records {
+            if rec.state != WorktreeState::Active {
+                continue;
+            }
+            if let Some(repo) = ws.repositories.iter().find(|r| r.id == rec.repo_id) {
+                wt_infos.push(WorktreeInfo {
+                    repo_path: PathBuf::from(&repo.path),
+                    path: PathBuf::from(&rec.path),
+                    branch: rec.branch.clone(),
+                    base_branch: rec.base_branch.clone(),
+                    base_sha: rec.base_sha.clone(),
+                    manifest_fingerprint: rec.manifest_fingerprint.clone(),
+                    installed: true,
+                });
+                repo_ids.push(rec.repo_id.clone());
+            }
+        }
+
+        if !wt_infos.is_empty() {
+            let wt_manager = WorktreeManager::new(self.shared.git_config.clone());
+            if let Ok(results) = wt_manager.cleanup_on_cancel(&wt_infos).await {
+                for (repo_id, (_, result)) in repo_ids.into_iter().zip(results) {
+                    let next_state = match result {
+                        CleanupResult::Removed => WorktreeState::Removed,
+                        CleanupResult::Kept { .. } => WorktreeState::Kept,
+                    };
+                    let _ = self
+                        .shared
+                        .store
+                        .update_feature_worktree_state(feature_id, &repo_id, next_state)
+                        .await;
+                }
+            }
+        }
+
+        self.shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &receipt.feature,
+            )));
+        self.get_feature(feature_id).await
+    }
+
+    pub async fn get_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
+        let feature = self.shared.store.get_feature(feature_id).await?;
+        let summary = feature_to_summary(&feature);
+
+        let attachments = self
+            .shared
+            .store
+            .list_feature_attachments(feature_id)
+            .await?
+            .into_iter()
+            .map(|a| FeatureAttachmentInput {
+                kind: match a.kind {
+                    AttachmentKind::Image => AttachmentKindInfo::Image,
+                    AttachmentKind::Link => AttachmentKindInfo::Link,
+                    AttachmentKind::File => AttachmentKindInfo::File,
+                },
+                name: a.name,
+                location: a.location,
+            })
+            .collect();
+
+        let wf_rec = self.shared.store.get_feature_workflow(feature_id).await?;
+        let (workflow_summary, steps) = match wf_rec {
+            Some(rec) => {
+                let wf: Workflow = serde_json::from_str(&rec.model_json)?;
+                let step_records = self.shared.store.list_feature_steps(feature_id).await?;
+                let cycles = self.shared.store.get_step_cycles(feature_id).await?;
+
+                let mut step_infos = Vec::with_capacity(wf.steps.len());
+                for (idx, step) in wf.steps.iter().enumerate() {
+                    let req_cycle = required_cycle_for_step(&wf, &cycles, idx);
+                    let latest_for_step = step_records
+                        .iter()
+                        .filter(|r| r.step_id == step.id)
+                        .max_by_key(|r| r.cycle);
+                    let (status, cycle) = match latest_for_step {
+                        Some(r) => (
+                            match r.status {
+                                StepStatus::Pending => StepExecutionStatus::Pending,
+                                StepStatus::Running => StepExecutionStatus::Running,
+                                StepStatus::Done => StepExecutionStatus::Done,
+                                StepStatus::Failed => StepExecutionStatus::Failed,
+                                StepStatus::Skipped => StepExecutionStatus::Skipped,
+                            },
+                            r.cycle,
+                        ),
+                        None => (StepExecutionStatus::Pending, req_cycle),
+                    };
+                    step_infos.push(FeatureStepInfo {
+                        id: step.id.clone(),
+                        kind: step.protocol_kind(),
+                        label: step.label(&wf.agents),
+                        status,
+                        cycle,
+                    });
+                }
+                (Some(wf.summary()), step_infos)
+            }
+            None => (None, Vec::new()),
+        };
+
+        let worktrees = self
+            .shared
+            .store
+            .list_feature_worktrees(feature_id)
+            .await?
+            .into_iter()
+            .map(|w| FeatureWorktreeInfo {
+                repo_id: w.repo_id,
+                path: w.path,
+                branch: w.branch,
+                state: match w.state {
+                    WorktreeState::Active => WorktreeStateInfo::Active,
+                    WorktreeState::Removed => WorktreeStateInfo::Removed,
+                    WorktreeState::Kept => WorktreeStateInfo::Kept,
+                },
+            })
+            .collect();
+
+        // Aggregate deliveries per repo_id (latest commit_sha and pr_url).
+        let raw_deliveries = self
+            .shared
+            .store
+            .list_feature_deliveries(feature_id)
+            .await?;
+        let mut by_repo: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
+        for d in raw_deliveries {
+            let entry = by_repo.entry(d.repo_id).or_insert((None, None));
+            if d.commit_sha.is_some() {
+                entry.0 = d.commit_sha;
+            }
+            if d.pr_url.is_some() {
+                entry.1 = d.pr_url;
+            }
+        }
+        let deliveries = by_repo
+            .into_iter()
+            .map(|(repo_id, (commit_sha, pr_url))| FeatureDeliveryInfo {
+                repo_id,
+                commit_sha,
+                pr_url,
+            })
+            .collect();
+
+        // Compute clock durations from persisted intervals.
+        let intervals = self.shared.store.list_time_intervals(feature_id).await?;
+        let clock_intervals: Vec<ClockInterval> = intervals
+            .iter()
+            .filter_map(|i| {
+                Some(ClockInterval {
+                    id: i.id.clone(),
+                    kind: i.kind,
+                    started_at_ms: parse_rfc3339_ms(&i.started_at).ok()?,
+                    ended_at_ms: i.ended_at.as_deref().and_then(|s| parse_rfc3339_ms(s).ok()),
+                    last_heartbeat_at_ms: i
+                        .last_heartbeat_at
+                        .as_deref()
+                        .and_then(|s| parse_rfc3339_ms(s).ok()),
+                })
+            })
+            .collect();
+        let durations = match compute_durations(&clock_intervals, now_epoch_ms()) {
+            Ok(d) => FeatureDurationsInfo {
+                execution_ms: i64::try_from(d.execution_ms).unwrap_or(i64::MAX),
+                elapsed_ms: i64::try_from(d.elapsed_ms).unwrap_or(i64::MAX),
+                total_ms: i64::try_from(d.total_ms).unwrap_or(i64::MAX),
+            },
+            Err(_) => FeatureDurationsInfo::default(),
+        };
+
+        let briefs = self.shared.store.list_feature_briefs(feature_id).await?;
+        let brief_version = briefs.last().map(|b| b.version);
+        let brief_approved_version = briefs
+            .iter()
+            .rev()
+            .find(|b| b.approved_at.is_some())
+            .map(|b| b.version);
+
+        Ok(FeatureDetail {
+            id: summary.id,
+            workspace_id: summary.workspace_id,
+            readable_id: summary.readable_id,
+            title: summary.title,
+            status: summary.status,
+            current_step: summary.current_step,
+            created_at: summary.created_at,
+            updated_at: summary.updated_at,
+            description: feature.description,
+            attachments,
+            workflow: workflow_summary,
+            steps,
+            worktrees,
+            deliveries,
+            durations,
+            brief_version,
+            brief_approved_version,
+        })
+    }
+
+    pub async fn list_features(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<FeatureSummary>, EngineError> {
+        let features = self.shared.store.list_features(workspace_id).await?;
+        Ok(features.iter().map(feature_to_summary).collect())
+    }
+
+    pub async fn get_brief(
+        &self,
+        feature_id: &str,
+        version: Option<u32>,
+    ) -> Result<BriefVersion, EngineError> {
+        let rec = self
+            .shared
+            .store
+            .get_feature_brief(feature_id, version)
+            .await?
+            .ok_or_else(|| EngineError::NotFound(format!("brief for feature {feature_id}")))?;
+        let brief: Brief = serde_json::from_str(&rec.brief_json)?;
+        Ok(BriefVersion {
+            version: rec.version,
+            brief,
+            created_at: rec.created_at,
+            approved_at: rec.approved_at,
+        })
+    }
+
+    pub async fn list_brief_versions(
+        &self,
+        feature_id: &str,
+    ) -> Result<Vec<BriefVersion>, EngineError> {
+        let records = self.shared.store.list_feature_briefs(feature_id).await?;
+        let mut out = Vec::with_capacity(records.len());
+        for rec in records {
+            let brief: Brief = serde_json::from_str(&rec.brief_json)?;
+            out.push(BriefVersion {
+                version: rec.version,
+                brief,
+                created_at: rec.created_at,
+                approved_at: rec.approved_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Cancels any pending brief approval/question task, records the user message,
+    /// and dispatches a follow-up Setter turn to generate brief version `n+1`.
+    pub async fn brief_message(&self, feature_id: &str, text: String) -> Result<(), EngineError> {
+        let feature = self.shared.store.get_feature(feature_id).await?;
+        if matches!(
+            feature.status.as_str(),
+            "completed" | "failed" | "cancelled"
+        ) {
+            return Err(EngineError::InvalidState(format!(
+                "feature {feature_id} is in terminal status '{}'",
+                feature.status
+            )));
+        }
+
+        let latest = self
+            .shared
+            .store
+            .get_feature_brief(feature_id, None)
+            .await?;
+        if latest.as_ref().is_some_and(|b| b.approved_at.is_some()) {
+            return Err(EngineError::InvalidState(
+                "brief is already approved".to_owned(),
+            ));
+        }
+
+        // Cancel pending brief approval or question task via `cancel_human_task`.
+        for step_name in [BRIEF_STEP, BRIEF_QUESTIONS_STEP] {
+            if let Some(pending) = self
+                .shared
+                .store
+                .find_pending_task(feature_id, step_name)
+                .await?
+            {
+                let cancelled = self
+                    .shared
+                    .store
+                    .cancel_human_task(&pending.id, Some(&self.shared.redactor))
+                    .await?;
+                self.shared
+                    .events
+                    .publish(FeatureNotification::TaskResolved {
+                        task: task_record_to_protocol(cancelled.task),
+                        feature_status: core_status_to_protocol(cancelled.feature_status),
+                        remaining_pending_tasks: cancelled.remaining_pending_tasks,
+                    });
+            }
+        }
+
+        let ver = latest.as_ref().map_or(0, |b| b.version);
+        let safe_text = self.shared.redactor.redact(&text);
+        self.shared
+            .store
+            .add_feature_brief_message(feature_id, ver, "user", &safe_text)
+            .await?;
+
+        self.ensure_runner_spawned(feature_id);
+        self.send_cmd(feature_id, RunnerCommand::BriefMessage { text: safe_text });
+        Ok(())
+    }
+
+    pub async fn brief_approve(
+        &self,
+        feature_id: &str,
+        version: u32,
+    ) -> Result<BriefVersion, EngineError> {
+        approve_brief_version(&self.shared, feature_id, version).await
+    }
+
+    /// Wakes up a feature runner waiting on a Human Task resolution.
+    pub fn notify_task_resolved(&self, feature_id: &str, task_id: &str) {
+        self.ensure_runner_spawned(feature_id);
+        self.send_cmd(
+            feature_id,
+            RunnerCommand::TaskResolved {
+                task_id: task_id.to_owned(),
+            },
+        );
+    }
+
+    /// Resumes all non-terminal features (`running`, `waiting_for_user`, `interrupted`)
+    /// from their persisted checkpoints after a daemon restart.
+    pub async fn resume_all_on_startup(&self) -> Result<Vec<String>, EngineError> {
+        let features = self.shared.store.list_non_terminal_features().await?;
+        let mut resumed_ids = Vec::new();
+
+        for feature in features {
+            if !matches!(
+                feature.status.as_str(),
+                "running" | "waiting_for_user" | "interrupted"
+            ) {
+                continue;
+            }
+
+            // Only resume features managed by the workflow engine (those with an
+            // applied workflow, a brief, or actively in the initial `setter` step).
+            // Standalone/legacy orphaned features without any engine checkpoint stay
+            // `interrupted` from `recover_on_startup`.
+            let has_workflow = self
+                .shared
+                .store
+                .get_feature_workflow(&feature.id)
+                .await?
+                .is_some();
+            let has_brief = self
+                .shared
+                .store
+                .get_feature_brief(&feature.id, None)
+                .await?
+                .is_some();
+            let in_setter = feature.current_step.as_deref() == Some(SETTER_STEP);
+            if !has_workflow && !has_brief && !in_setter {
+                continue;
+            }
+
+            // Cancel orphaned `permission` Human Tasks whose live provider session died on restart.
+            let orphan_perms = self
+                .shared
+                .store
+                .list_pending_tasks_by_kind(&feature.id, HumanTaskKind::Permission)
+                .await?;
+            for task in orphan_perms {
+                let _ = self
+                    .shared
+                    .store
+                    .cancel_human_task(&task.id, Some(&self.shared.redactor))
+                    .await;
+            }
+
+            // Re-read status and transition `interrupted` -> `running` / `waiting_for_user`.
+            let refreshed = self.shared.store.get_feature(&feature.id).await?;
+            if refreshed.status == "interrupted" {
+                let receipt = self
+                    .shared
+                    .store
+                    .apply_feature_command(
+                        &feature.id,
+                        FeatureCommand::Resume,
+                        Some(&self.shared.redactor),
+                    )
+                    .await?;
+                self.shared
+                    .events
+                    .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                        &receipt.feature,
+                    )));
+            }
+
+            self.ensure_runner_spawned(&feature.id);
+            resumed_ids.push(feature.id);
+        }
+
+        Ok(resumed_ids)
+    }
+
+    fn ensure_runner_spawned(&self, feature_id: &str) {
+        let mut guard = match self.tasks.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if let Some(existing) = guard.get(feature_id)
+            && !existing.handle.is_finished()
+        {
+            return;
+        }
+        let (tx, rx) = mpsc::channel(64);
+        let shared = self.shared.clone();
+        let fid = feature_id.to_owned();
+        let handle = tokio::spawn(async move {
+            run_feature_loop(shared, fid, rx).await;
+        });
+        guard.insert(
+            feature_id.to_owned(),
+            FeatureTaskEntry { cmd_tx: tx, handle },
+        );
+    }
+
+    fn send_cmd(&self, feature_id: &str, cmd: RunnerCommand) {
+        let tx = {
+            let guard = match self.tasks.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard.get(feature_id).map(|e| e.cmd_tx.clone())
+        };
+        if let Some(tx) = tx {
+            let _ = tx.try_send(cmd);
+        }
+    }
+}
+
+fn now_epoch_ms() -> i64 {
+    let nanos = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
+    i64::try_from(nanos.div_euclid(1_000_000)).unwrap_or(0)
+}

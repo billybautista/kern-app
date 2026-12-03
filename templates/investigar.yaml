@@ -1,0 +1,31 @@
+name: Investigar
+description: Flujo de solo lectura para analizar una pregunta técnica o explorar código sin modificar archivos ni abrir PRs.
+repos: setter
+
+agents:
+  - id: setter
+    name: Setter
+    provider: claude
+    permissions: read
+    responsibility: Delimitar la pregunta de investigación, los repositorios relevantes y los criterios que responderán la consulta.
+    rules:
+      - Operar en modo solo lectura.
+    deliverable: brief
+
+  - id: researcher
+    name: Investigador
+    provider: claude
+    permissions: read
+    responsibility: Inspeccionar el código, arquitectura y dependencias para producir una respuesta técnica fundamentada con referencias concretas.
+    rules:
+      - Solo leer archivos; nunca modificar el repositorio.
+      - Citar archivos y símbolos reales encontrados en el código.
+    deliverable: answer
+
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: researcher
+    agent: researcher

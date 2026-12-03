@@ -95,7 +95,7 @@ impl Store {
             ));
         }
 
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
         let now = now_rfc3339();
 
         let seq: Option<i64> = sqlx::query_scalar(
@@ -183,6 +183,20 @@ impl Store {
         Ok(rows.into_iter().map(Feature::from).collect())
     }
 
+    pub async fn list_non_terminal_features(&self) -> Result<Vec<Feature>, StoreError> {
+        let rows = sqlx::query_as::<_, FeatureRow>(
+            "SELECT id, workspace_id, readable_id, title, description,
+                    status, current_step, created_at, updated_at
+             FROM features
+             WHERE status NOT IN ('completed', 'failed', 'cancelled')
+             ORDER BY created_at ASC, id ASC",
+        )
+        .fetch_all(self.pool())
+        .await?;
+
+        Ok(rows.into_iter().map(Feature::from).collect())
+    }
+
     pub async fn list_feature_events(
         &self,
         feature_id: &str,
@@ -241,7 +255,7 @@ impl Store {
         let now = kern_core::format_rfc3339_ms(now_ms)
             .map_err(|err| StoreError::InvalidData(err.to_string()))?;
 
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
 
         let seq: Option<i64> = sqlx::query_scalar(
             "UPDATE workspaces
@@ -344,7 +358,7 @@ impl Store {
         payload_json: &str,
         created_at: Option<&str>,
     ) -> Result<FeatureEvent, StoreError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.begin_write().await?;
 
         let exists: Option<String> = sqlx::query_scalar("SELECT id FROM features WHERE id = ?")
             .bind(feature_id)

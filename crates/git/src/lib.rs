@@ -1,0 +1,26 @@
+//! Git worktrees, change detection, checkout guard and idempotent delivery over
+//! the `git` and `gh` CLIs.
+
+pub mod changes;
+pub mod checkout_guard;
+pub mod cleanup;
+pub mod delivery;
+pub mod error;
+pub mod gh_cli;
+pub mod git_cli;
+pub mod worktree;
+
+pub use changes::{ChangeSet, FileChange, FileChangeStatus};
+pub use checkout_guard::CheckoutSnapshot;
+pub use cleanup::CleanupResult;
+pub use delivery::{CommitOutcome, Delivery, PushOutcome, is_sensitive_file_path};
+pub use error::{DeliveryError, GitError};
+pub use gh_cli::{
+    GhCli, PrRef, RELATED_PRS_END, RELATED_PRS_START, render_related_prs_block,
+    upsert_related_prs_block,
+};
+pub use git_cli::{DEFAULT_GIT_TIMEOUT, DEFAULT_INSTALL_TIMEOUT, GitCli, GitConfig, GitOutput};
+pub use worktree::{
+    MAX_SLUG_LEN, WorktreeInfo, WorktreeManager, WorktreeSpec, compute_manifest_fingerprint,
+    is_manifest_file, slugify,
+};

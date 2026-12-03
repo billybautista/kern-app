@@ -7,31 +7,56 @@
 //!
 //! It is a pure library: no IO and no runtime dependencies.
 
+pub mod chat;
 pub mod envelope;
 pub mod error;
+pub mod features;
 pub mod incoming;
 pub mod methods;
 pub mod notifications;
 pub mod providers;
 pub mod tasks;
 pub mod topic;
+pub mod workflows;
 pub mod workspaces;
 
+pub use chat::{
+    AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
+    ChatArchiveParams, ChatCreateParams, ChatEventParams, ChatGetParams, ChatGetResult,
+    ChatInterruptParams, ChatListParams, ChatListResult, ChatMessage, ChatMessageRole,
+    ChatMessageState, ChatPermission, ChatRespondDecision, ChatRespondParams, ChatSendParams,
+    ChatSendResult, ChatStatus, ChatSteerDelivery, ChatSteerParams, ChatSteerResult, ChatSummary,
+    ChatUpdatedParams,
+};
 pub use envelope::{
     ErrorResponse, JsonRpcVersion, Notification, Request, RequestId, SuccessResponse,
 };
 pub use error::{ErrorCode, RpcError};
+pub use features::{
+    AttachmentKindInfo, Brief, BriefAcceptanceCriterion, BriefAffectedRepo, BriefQuestion,
+    BriefUseCase, BriefVersion, FeatureApplyWorkflowParams, FeatureAttachmentInput,
+    FeatureBriefApproveParams, FeatureBriefMessageParams, FeatureBriefMessageResult,
+    FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams, FeatureCreateParams,
+    FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo, FeatureEventKind, FeatureEventParams,
+    FeatureIdParams, FeatureListParams, FeatureListResult, FeatureStepInfo, FeatureSummary,
+    FeatureUpdatedParams, FeatureWorktreeInfo, StepExecutionStatus, VerificationMethod,
+    WorktreeStateInfo,
+};
 pub use incoming::{Incoming, classify};
 pub use methods::{
-    ClientInfo, EmptyParams, Handshake, HandshakeParams, HandshakeResult, InboxList, Method, Ping,
-    Pong, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove,
-    Subscribe, SubscriptionParams, SubscriptionResult, SystemInfo, SystemInfoResult, TaskGet,
-    TaskRespond, Unsubscribe, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList,
-    WorkspaceUpdate,
+    ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond, ChatSend, ChatSteer,
+    ClientInfo, EmptyParams, FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove,
+    FeatureBriefMessage, FeatureBriefVersions, FeatureCancel, FeatureCreate, FeatureGet,
+    FeatureList, FeaturePause, FeatureResume, FeatureStart, Handshake, HandshakeParams,
+    HandshakeResult, InboxList, Method, Ping, Pong, ProtocolVersionMismatchData, ProvidersList,
+    ProvidersRefresh, RepoAdd, RepoRemove, Subscribe, SubscriptionParams, SubscriptionResult,
+    SystemInfo, SystemInfoResult, TaskGet, TaskRespond, Unsubscribe, WorkflowSaveTemplate,
+    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
+    WorkspaceList, WorkspaceUpdate,
 };
 pub use notifications::{
-    LogLevel, NotificationSpec, ProvidersChanged, ServerNotification, SystemLog, SystemLogParams,
-    TaskCreated, TaskResolved,
+    ChatEvent, ChatUpdated, FeatureEvent, FeatureUpdated, LogLevel, NotificationSpec,
+    ProvidersChanged, ServerNotification, SystemLog, SystemLogParams, TaskCreated, TaskResolved,
 };
 pub use providers::{
     ProviderAuthState, ProviderCapabilitiesInfo, ProviderInfo, ProviderModelInfo,
@@ -43,6 +68,11 @@ pub use tasks::{
     TaskResolvedParams, TaskRespondParams, TaskRespondResult,
 };
 pub use topic::{Topic, TopicError};
+pub use workflows::{
+    WorkflowIssue, WorkflowSaveTemplateParams, WorkflowStepKindInfo, WorkflowStepSummary,
+    WorkflowSummary, WorkflowTemplateInfo, WorkflowTemplateSource, WorkflowTemplatesParams,
+    WorkflowTemplatesResult, WorkflowValidateParams, WorkflowValidateResult,
+};
 pub use workspaces::{
     DetectedRepository, PackageManager, RepoAddParams, RepoCommands, RepoRemoveParams,
     RepoRemoveResult, RepoStack, RepositoryConfig, RepositoryInput, RepositoryUpdate,

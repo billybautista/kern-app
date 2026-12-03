@@ -90,12 +90,16 @@ El error común es `{code, message, data?}`. `code` es un entero, `message` es l
 | -32004 | `AlreadyExists` | Ya existe una entidad con el mismo nombre o ruta |
 | -32005 | `InvalidPath` | Ruta ausente, inválida o que no es un directorio |
 | -32006 | `InvalidState` | La entidad está en un estado que rechaza la operación (p. ej. Human Task ya resuelta o cancelada) |
+| -32007 | `ChatBusy` | El chat ya tiene un turno en ejecución (usar `chat.steer` en lugar de `chat.send`) |
+| -32008 | `WorkflowInvalid` | El workflow YAML falló la validación de sintaxis, esquema o garantías (`data.errors` detalla cada error) |
+| -32009 | `FeatureNotReady` | La feature todavía no cumple las precondiciones para la transición (p. ej. `feature.start` sin brief aprobado o sin workflow aplicado) |
+| -32010 | `BriefVersionStale` | `feature.brief_approve` apuntó a una versión anterior a la última del brief |
 
 Los códigos propios de Kern van en el rango de servidor `-32000..-32099`.
 
 ## Temas
 
-`subscribe` y `unsubscribe` trabajan con temas. Los temas válidos son `system` y `feature:<id>` con `<id>` no vacío (`feature:abc`). Cualquier otro valor (`""`, `feature:`, `otro`) da `-32602`. En TypeScript un tema es un `string`.
+`subscribe` y `unsubscribe` trabajan con temas. Los temas válidos son `system`, `feature:<id>` y `chat:<id>` con `<id>` no vacío (`feature:abc`, `chat:abc`). Cualquier otro valor (`""`, `feature:`, `chat:`, `otro`) da `-32602`. En TypeScript un tema es un `string`.
 
 `kernd` registra los temas por conexión. Las dos operaciones son idempotentes: suscribirse dos veces o desuscribirse de un tema no suscripto no es un error. Cuando un aviso se publica en varios temas a la vez (por ejemplo `system` y `feature:<id>`), `kernd` deduplica la entrega para cada conexión suscripta a ambos.
 
@@ -122,6 +126,29 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `task.respond` | `{id, selectedOption?, text?, data?}` | `{task: HumanTaskItem, featureStatus, remainingPendingTasks}` |
 | `providers.list` | ausentes, `null` o `{}` | `{providers: ProviderInfo[], cached, checkedAt, expiresAt}` |
 | `providers.refresh` | ausentes, `null` o `{}` | `{providers: ProviderInfo[], changed, checkedAt, expiresAt}` |
+| `chat.create` | `{workspaceId?, repoId?, provider, model?, permission: "read_only"\|"write_checkout"\|"write_worktree", title?}` | `ChatSummary` |
+| `chat.send` | `{chatId, text}` | `{messageId, turnId}` (error `ChatBusy` si hay un turno en curso) |
+| `chat.steer` | `{chatId, text}` | `{messageId, delivery: "steered"\|"queued"}` |
+| `chat.interrupt` | `{chatId}` | `{}` |
+| `chat.respond` | `{chatId, requestId, decision: "allow"\|"deny", text?}` | `{}` |
+| `chat.list` | `{workspaceId?, includeArchived?}` | `{chats: ChatSummary[]}` |
+| `chat.get` | `{chatId, beforeSeq?, limit?}` | `{chat: ChatSummary, messages: ChatMessage[], nextBeforeSeq?}` |
+| `chat.archive` | `{chatId}` | `ChatSummary` |
+| `workflow.templates` | `{repoId?}` | `{templates: WorkflowTemplateInfo[]}` |
+| `workflow.validate` | `{yaml, workspaceId?}` | `{valid, errors: WorkflowIssue[], summary?: WorkflowSummary}` |
+| `workflow.save_template` | `{repoId, name, yaml, overwrite?}` | `WorkflowTemplateInfo` |
+| `feature.create` | `{workspaceId, title, description, attachments?}` | `FeatureDetail` |
+| `feature.apply_workflow` | `{featureId, yaml?, templateId?}` (exactamente uno) | `FeatureDetail` |
+| `feature.start` | `{featureId}` | `FeatureDetail` |
+| `feature.pause` | `{featureId}` | `FeatureDetail` |
+| `feature.resume` | `{featureId}` | `FeatureDetail` |
+| `feature.cancel` | `{featureId, reason?}` | `FeatureDetail` |
+| `feature.get` | `{featureId}` | `FeatureDetail` |
+| `feature.list` | `{workspaceId}` | `{features: FeatureSummary[]}` |
+| `feature.brief` | `{featureId, version?}` | `BriefVersion` |
+| `feature.brief_versions` | `{featureId}` | `{versions: BriefVersion[]}` |
+| `feature.brief_message` | `{featureId, text}` | `{accepted: true}` |
+| `feature.brief_approve` | `{featureId, version}` | `BriefVersion` |
 
 Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 
@@ -133,8 +160,12 @@ Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 | `task.created` | `system`, `feature:<id>` | `{task: HumanTaskItem}` |
 | `task.resolved` | `system`, `feature:<id>` | `{task: HumanTaskItem, featureStatus, remainingPendingTasks}` |
 | `providers.changed` | `system` | `{providers: ProviderInfo[], checkedAt}` |
+| `chat.event` | `chat:<id>` | `{chatId, seq?, event: AgentEventInfo}` (`seq` ausente en deltas; redactado) |
+| `chat.updated` | `chat:<id>` | `{chat: ChatSummary}` |
+| `feature.event` | `feature:<id>` | `{featureId, seq?, kind, payload}` (redactado) |
+| `feature.updated` | `feature:<id>` | `{feature: FeatureSummary}` |
 
-Todo texto saliente de `kernd` en avisos (`system.log`, `task.created`, `task.resolved`, `providers.changed`) pasa por el redactor de secretos antes de enviarse por WebSocket.
+Todo texto saliente de `kernd` en avisos (`system.log`, `task.created`, `task.resolved`, `providers.changed`, `chat.event`, `chat.updated`, `feature.event`, `feature.updated`) pasa por el redactor de secretos antes de enviarse por WebSocket.
 
 ### Privacidad en estado de providers
 

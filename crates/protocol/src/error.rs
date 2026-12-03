@@ -34,11 +34,19 @@ pub enum ErrorCode {
     InvalidPath = -32005,
     /// The target entity is in a state that rejects the requested operation.
     InvalidState = -32006,
+    /// A chat already has a turn running (use `chat.steer` instead of `chat.send`).
+    ChatBusy = -32007,
+    /// A workflow YAML definition failed syntax, schema, or guarantee validation.
+    WorkflowInvalid = -32008,
+    /// A feature is not ready for the requested lifecycle transition (e.g. missing approved brief or workflow).
+    FeatureNotReady = -32009,
+    /// A brief approval targeted a version older than the latest version.
+    BriefVersionStale = -32010,
 }
 
 impl ErrorCode {
     /// Every code, in a fixed order (used by the TypeScript generator).
-    pub const ALL: [ErrorCode; 12] = [
+    pub const ALL: [ErrorCode; 16] = [
         ErrorCode::ParseError,
         ErrorCode::InvalidRequest,
         ErrorCode::MethodNotFound,
@@ -51,6 +59,10 @@ impl ErrorCode {
         ErrorCode::AlreadyExists,
         ErrorCode::InvalidPath,
         ErrorCode::InvalidState,
+        ErrorCode::ChatBusy,
+        ErrorCode::WorkflowInvalid,
+        ErrorCode::FeatureNotReady,
+        ErrorCode::BriefVersionStale,
     ];
 
     pub const fn code(self) -> i32 {
@@ -72,6 +84,10 @@ impl ErrorCode {
             ErrorCode::AlreadyExists => "AlreadyExists",
             ErrorCode::InvalidPath => "InvalidPath",
             ErrorCode::InvalidState => "InvalidState",
+            ErrorCode::ChatBusy => "ChatBusy",
+            ErrorCode::WorkflowInvalid => "WorkflowInvalid",
+            ErrorCode::FeatureNotReady => "FeatureNotReady",
+            ErrorCode::BriefVersionStale => "BriefVersionStale",
         }
     }
 
@@ -176,5 +192,21 @@ impl RpcError {
 
     pub fn invalid_state(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::InvalidState, message)
+    }
+
+    pub fn chat_busy(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::ChatBusy, message)
+    }
+
+    pub fn workflow_invalid(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::WorkflowInvalid, message)
+    }
+
+    pub fn feature_not_ready(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::FeatureNotReady, message)
+    }
+
+    pub fn brief_version_stale(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::BriefVersionStale, message)
     }
 }

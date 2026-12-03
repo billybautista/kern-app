@@ -10,9 +10,9 @@ use crate::error::StoreError;
 
 /// Highest schema version supported by this binary.
 /// Must be bumped whenever a new migration file is added under `migrations/`.
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 2;
-const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 2";
-const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 2);
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 5;
+const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 5";
+const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 5);
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -58,6 +58,15 @@ impl Store {
 
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
+    }
+
+    /// Starts an `IMMEDIATE` write transaction so concurrent writers wait on
+    /// `busy_timeout` instead of failing immediately with `SQLITE_BUSY` on
+    /// deferred read-to-write lock upgrades.
+    pub(crate) async fn begin_write(
+        &self,
+    ) -> Result<sqlx::Transaction<'_, sqlx::Sqlite>, StoreError> {
+        Ok(self.pool.begin_with("BEGIN IMMEDIATE").await?)
     }
 
     pub async fn close(&self) {
@@ -195,7 +204,19 @@ mod tests {
 
         for expected in [
             "_sqlx_migrations",
+            "agent_sessions",
+            "chat_events",
+            "chat_messages",
+            "chats",
+            "feature_attachments",
+            "feature_brief_messages",
+            "feature_briefs",
+            "feature_deliveries",
             "feature_events",
+            "feature_step_cycles",
+            "feature_steps",
+            "feature_workflows",
+            "feature_worktrees",
             "features",
             "human_tasks",
             "repositories",

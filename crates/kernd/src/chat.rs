@@ -1,0 +1,1261 @@
+//! Live-session Chat mode service: one isolated tokio task per active chat,
+//! handling streaming turns, steering (or queued fallback), interruption,
+//! interactive permission responses, secret redaction and persistence.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use agents::{
+    AgentError, AgentEvent, AgentProvider, AgentRequestDecision, AgentRequestKind,
+    AgentRequestResponse, ErrorClass, FileChangeKind, MessageRole, PermissionMode,
+    ProviderRegistry, SessionHandle, SessionRequest, TurnInput, TurnStream,
+};
+use git::{GitConfig, WorktreeManager};
+use kern_core::EnvPolicy;
+use protocol::{
+    AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
+    ChatArchiveParams, ChatCreateParams, ChatEventParams, ChatGetParams, ChatGetResult,
+    ChatInterruptParams, ChatListParams, ChatListResult, ChatMessage, ChatMessageRole,
+    ChatMessageState, ChatPermission, ChatRespondDecision, ChatRespondParams, ChatSendParams,
+    ChatSendResult, ChatStatus, ChatSteerDelivery, ChatSteerParams, ChatSteerResult, ChatSummary,
+    ChatUpdatedParams, RpcError, ServerNotification, Topic,
+};
+use store::{
+    ChatMessageRecord, ChatMessageRole as StoreMessageRole, ChatMessageState as StoreMessageState,
+    ChatPermission as StoreChatPermission, ChatRecord, ChatStatus as StoreChatStatus, NewChat,
+    Store, StoreError,
+};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+use ulid::Ulid;
+
+use crate::events::EventBus;
+use crate::secrets::SecretRegistry;
+
+const DEFAULT_PAGE_LIMIT: u32 = 50;
+const MAX_PAGE_LIMIT: u32 = 200;
+
+struct ChatTaskEntry {
+    cmd_tx: mpsc::Sender<ChatCommand>,
+    handle: JoinHandle<()>,
+}
+
+enum ChatCommand {
+    Send {
+        text: String,
+        reply: oneshot::Sender<Result<ChatSendResult, RpcError>>,
+    },
+    Steer {
+        text: String,
+        reply: oneshot::Sender<Result<ChatSteerResult, RpcError>>,
+    },
+    Interrupt {
+        reply: oneshot::Sender<Result<ChatAckResult, RpcError>>,
+    },
+    Respond {
+        request_id: String,
+        decision: ChatRespondDecision,
+        text: Option<String>,
+        reply: oneshot::Sender<Result<ChatAckResult, RpcError>>,
+    },
+    Archive {
+        reply: oneshot::Sender<Result<ChatSummary, RpcError>>,
+    },
+}
+
+#[derive(Clone)]
+struct ChatShared {
+    store: Store,
+    events: EventBus,
+    secrets: SecretRegistry,
+    providers: ProviderRegistry,
+    git_config: GitConfig,
+    data_dir: PathBuf,
+}
+
+/// Manages active live chat sessions, isolating each chat in its own tokio task.
+#[derive(Clone)]
+pub struct ChatService {
+    shared: ChatShared,
+    tasks: Arc<Mutex<HashMap<String, ChatTaskEntry>>>,
+}
+
+impl fmt::Debug for ChatService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let count = match self.tasks.lock() {
+            Ok(g) => g.len(),
+            Err(p) => p.into_inner().len(),
+        };
+        f.debug_struct("ChatService")
+            .field("active_tasks", &count)
+            .finish()
+    }
+}
+
+impl ChatService {
+    pub fn new(
+        store: Store,
+        events: EventBus,
+        secrets: SecretRegistry,
+        providers: ProviderRegistry,
+        git_config: GitConfig,
+        data_dir: PathBuf,
+    ) -> Self {
+        Self {
+            shared: ChatShared {
+                store,
+                events,
+                secrets,
+                providers,
+                git_config,
+                data_dir,
+            },
+            tasks: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// Marks any chats left in `running` status after an abrupt daemon restart
+    /// back to `idle` and records an interruption `turn_failed` event.
+    pub async fn recover_on_startup(&self) -> Result<Vec<String>, StoreError> {
+        self.shared.store.recover_running_chats().await
+    }
+
+    pub async fn create(&self, params: ChatCreateParams) -> Result<ChatSummary, RpcError> {
+        if self.shared.providers.get(&params.provider).is_none() {
+            return Err(RpcError::not_found(format!(
+                "provider '{}' not found",
+                params.provider
+            )));
+        }
+
+        let chat_id = Ulid::generate().to_string();
+
+        let (workspace_id, repo_id, working_dir, worktree_branch) = match params.repo_id {
+            None => {
+                if params.permission != ChatPermission::ReadOnly {
+                    return Err(RpcError::invalid_params(
+                        "write permissions require a repository; chats without a repo must use read_only",
+                    ));
+                }
+                let dir = self.shared.data_dir.join("chats").join(&chat_id);
+                tokio::fs::create_dir_all(&dir).await.map_err(|err| {
+                    RpcError::internal_error(format!(
+                        "failed to create chat working dir {}: {err}",
+                        dir.display()
+                    ))
+                })?;
+                (params.workspace_id, None, dir, None)
+            }
+            Some(rid) => {
+                let repo = self
+                    .shared
+                    .store
+                    .get_repository_by_id(&rid)
+                    .await
+                    .map_err(|e| map_store_err(e, &self.shared.secrets))?;
+                if let Some(ref ws_id) = params.workspace_id
+                    && ws_id != &repo.workspace_id
+                {
+                    return Err(RpcError::invalid_params(
+                        "repository does not belong to the specified workspace",
+                    ));
+                }
+                let ws_id = repo.workspace_id.clone();
+                match params.permission {
+                    ChatPermission::ReadOnly | ChatPermission::WriteCheckout => {
+                        (Some(ws_id), Some(repo.id), PathBuf::from(&repo.path), None)
+                    }
+                    ChatPermission::WriteWorktree => {
+                        let ws = self
+                            .shared
+                            .store
+                            .get_workspace(&ws_id)
+                            .await
+                            .map_err(|e| map_store_err(e, &self.shared.secrets))?;
+                        let mut git_cfg = self.shared.git_config.clone();
+                        git_cfg.redactor = self.shared.secrets.redactor();
+                        let mgr = WorktreeManager::new(git_cfg);
+                        let wt = mgr
+                            .ensure_chat_worktree(
+                                &ws.workspace.name,
+                                &chat_id,
+                                &repo.name,
+                                Path::new(&repo.path),
+                                repo.commands.install.as_deref(),
+                            )
+                            .await
+                            .map_err(|err| {
+                                RpcError::internal_error(
+                                    self.shared.secrets.redact(&err.to_string()),
+                                )
+                            })?;
+                        (Some(ws_id), Some(repo.id), wt.path, Some(wt.branch))
+                    }
+                }
+            }
+        };
+
+        let raw_title = params
+            .title
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "Nuevo chat".to_owned());
+        let safe_title = self.shared.secrets.redact(&raw_title);
+
+        let record = self
+            .shared
+            .store
+            .create_chat(NewChat {
+                id: Some(chat_id),
+                workspace_id,
+                repo_id,
+                provider: params.provider,
+                model: params.model,
+                permission: permission_to_store(params.permission),
+                title: safe_title,
+                working_dir: working_dir.to_string_lossy().into_owned(),
+                worktree_branch,
+            })
+            .await
+            .map_err(|e| map_store_err(e, &self.shared.secrets))?;
+
+        let summary = chat_summary_from_store(record, &self.shared.secrets);
+        publish_chat_updated(&self.shared.events, summary.clone());
+        Ok(summary)
+    }
+
+    pub async fn send(&self, params: ChatSendParams) -> Result<ChatSendResult, RpcError> {
+        let chat = self
+            .shared
+            .store
+            .get_chat(&params.chat_id)
+            .await
+            .map_err(|e| map_store_err(e, &self.shared.secrets))?;
+        if chat.status == StoreChatStatus::Archived {
+            return Err(RpcError::invalid_state("chat is archived"));
+        }
+
+        let tx = self.ensure_task(&chat.id);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        tx.send(ChatCommand::Send {
+            text: params.text,
+            reply: reply_tx,
+        })
+        .await
+        .map_err(|_| RpcError::internal_error("chat task closed unexpectedly"))?;
+        reply_rx
+            .await
+            .map_err(|_| RpcError::internal_error("chat task dropped reply"))?
+    }
+
+    pub async fn steer(&self, params: ChatSteerParams) -> Result<ChatSteerResult, RpcError> {
+        let chat = self
+            .shared
+            .store
+            .get_chat(&params.chat_id)
+            .await
+            .map_err(|e| map_store_err(e, &self.shared.secrets))?;
+        if chat.status == StoreChatStatus::Archived {
+            return Err(RpcError::invalid_state("chat is archived"));
+        }
+
+        let tx = self.ensure_task(&chat.id);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        tx.send(ChatCommand::Steer {
+            text: params.text,
+            reply: reply_tx,
+        })
+        .await
+        .map_err(|_| RpcError::internal_error("chat task closed unexpectedly"))?;
+        reply_rx
+            .await
+            .map_err(|_| RpcError::internal_error("chat task dropped reply"))?
+    }
+
+    pub async fn interrupt(&self, params: ChatInterruptParams) -> Result<ChatAckResult, RpcError> {
+        let chat = self
+            .shared
+            .store
+            .get_chat(&params.chat_id)
+            .await
+            .map_err(|e| map_store_err(e, &self.shared.secrets))?;
+        if chat.status == StoreChatStatus::Archived {
+            return Err(RpcError::invalid_state("chat is archived"));
+        }
+
+        let tx = self.ensure_task(&chat.id);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        tx.send(ChatCommand::Interrupt { reply: reply_tx })
+            .await
+            .map_err(|_| RpcError::internal_error("chat task closed unexpectedly"))?;
+        reply_rx
+            .await
+            .map_err(|_| RpcError::internal_error("chat task dropped reply"))?
+    }
+
+    pub async fn respond(&self, params: ChatRespondParams) -> Result<ChatAckResult, RpcError> {
+        let chat = self
+            .shared
+            .store
+            .get_chat(&params.chat_id)
+            .await
+            .map_err(|e| map_store_err(e, &self.shared.secrets))?;
+        if chat.status == StoreChatStatus::Archived {
+            return Err(RpcError::invalid_state("chat is archived"));
+        }
+
+        let tx = self.ensure_task(&chat.id);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        tx.send(ChatCommand::Respond {
+            request_id: params.request_id,
+            decision: params.decision,
+            text: params.text,
+            reply: reply_tx,
+        })
+        .await
+        .map_err(|_| RpcError::internal_error("chat task closed unexpectedly"))?;
+        reply_rx
+            .await
+            .map_err(|_| RpcError::internal_error("chat task dropped reply"))?
+    }
+
+    pub async fn list(&self, params: ChatListParams) -> Result<ChatListResult, RpcError> {
+        let records = self
+            .shared
+            .store
+            .list_chats(
+                params.workspace_id.as_deref(),
+                params.include_archived.unwrap_or(false),
+            )
+            .await
+            .map_err(|e| map_store_err(e, &self.shared.secrets))?;
+        let chats = records
+            .into_iter()
+            .map(|r| chat_summary_from_store(r, &self.shared.secrets))
+            .collect();
+        Ok(ChatListResult { chats })
+    }
+
+    pub async fn get(&self, params: ChatGetParams) -> Result<ChatGetResult, RpcError> {
+        let record = self
+            .shared
+            .store
+            .get_chat(&params.chat_id)
+            .await
+            .map_err(|e| map_store_err(e, &self.shared.secrets))?;
+        let limit = params
+            .limit
+            .unwrap_or(DEFAULT_PAGE_LIMIT)
+            .clamp(1, MAX_PAGE_LIMIT);
+        let page = self
+            .shared
+            .store
+            .list_chat_messages_page(&params.chat_id, params.before_seq, limit)
+            .await
+            .map_err(|e| map_store_err(e, &self.shared.secrets))?;
+        Ok(ChatGetResult {
+            chat: chat_summary_from_store(record, &self.shared.secrets),
+            messages: page
+                .messages
+                .into_iter()
+                .map(|m| chat_message_from_store(m, &self.shared.secrets))
+                .collect(),
+            next_before_seq: page.next_before_seq,
+        })
+    }
+
+    pub async fn archive(&self, params: ChatArchiveParams) -> Result<ChatSummary, RpcError> {
+        // Verify the chat exists first.
+        let _ = self
+            .shared
+            .store
+            .get_chat(&params.chat_id)
+            .await
+            .map_err(|e| map_store_err(e, &self.shared.secrets))?;
+
+        let existing_tx = {
+            let guard = match self.tasks.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard
+                .get(&params.chat_id)
+                .filter(|e| !e.handle.is_finished())
+                .map(|e| e.cmd_tx.clone())
+        };
+
+        let summary = if let Some(tx) = existing_tx {
+            let (reply_tx, reply_rx) = oneshot::channel();
+            if tx
+                .send(ChatCommand::Archive { reply: reply_tx })
+                .await
+                .is_ok()
+            {
+                reply_rx
+                    .await
+                    .map_err(|_| RpcError::internal_error("chat task dropped archive reply"))??
+            } else {
+                archive_in_store(&self.shared, &params.chat_id).await?
+            }
+        } else {
+            archive_in_store(&self.shared, &params.chat_id).await?
+        };
+
+        if let Ok(mut guard) = self.tasks.lock() {
+            guard.remove(&params.chat_id);
+        }
+
+        Ok(summary)
+    }
+
+    fn ensure_task(&self, chat_id: &str) -> mpsc::Sender<ChatCommand> {
+        let mut guard = match self.tasks.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if let Some(entry) = guard.get(chat_id)
+            && !entry.handle.is_finished()
+        {
+            return entry.cmd_tx.clone();
+        }
+        let (cmd_tx, cmd_rx) = mpsc::channel(32);
+        let shared = self.shared.clone();
+        let cid = chat_id.to_owned();
+        let handle = tokio::spawn(run_chat_task(shared, cid, cmd_rx));
+        guard.insert(
+            chat_id.to_owned(),
+            ChatTaskEntry {
+                cmd_tx: cmd_tx.clone(),
+                handle,
+            },
+        );
+        cmd_tx
+    }
+}
+
+async fn archive_in_store(shared: &ChatShared, chat_id: &str) -> Result<ChatSummary, RpcError> {
+    let updated = shared
+        .store
+        .update_chat_status(chat_id, StoreChatStatus::Archived)
+        .await
+        .map_err(|e| map_store_err(e, &shared.secrets))?;
+    let summary = chat_summary_from_store(updated, &shared.secrets);
+    publish_chat_updated(&shared.events, summary.clone());
+    Ok(summary)
+}
+
+struct ActiveTurnState {
+    stream: TurnStream,
+    turn_id: String,
+    saw_assistant_message: bool,
+}
+
+async fn run_chat_task(
+    shared: ChatShared,
+    chat_id: String,
+    mut cmd_rx: mpsc::Receiver<ChatCommand>,
+) {
+    let mut session: Option<SessionHandle> = None;
+    let mut active_turn: Option<ActiveTurnState> = None;
+
+    loop {
+        tokio::select! {
+            maybe_cmd = cmd_rx.recv() => {
+                let Some(cmd) = maybe_cmd else {
+                    break;
+                };
+                match cmd {
+                    ChatCommand::Send { text, reply } => {
+                        if active_turn.is_some() {
+                            let _ = reply.send(Err(RpcError::chat_busy(
+                                "a turn is already running in this chat; use chat.steer instead",
+                            )));
+                            continue;
+                        }
+                        let res = handle_send(&shared, &chat_id, &mut session, text).await;
+                        match res {
+                            Ok((send_result, turn_state)) => {
+                                active_turn = Some(turn_state);
+                                let _ = reply.send(Ok(send_result));
+                            }
+                            Err(err) => {
+                                let _ = reply.send(Err(err));
+                            }
+                        }
+                    }
+                    ChatCommand::Steer { text, reply } => {
+                        if active_turn.is_none() {
+                            let _ = reply.send(Err(RpcError::invalid_state(
+                                "no active turn to steer; use chat.send",
+                            )));
+                            continue;
+                        }
+                        let res = handle_steer(&shared, &chat_id, session.as_ref(), text).await;
+                        let _ = reply.send(res);
+                    }
+                    ChatCommand::Interrupt { reply } => {
+                        let res = handle_interrupt(
+                            &shared,
+                            &chat_id,
+                            session.as_ref(),
+                            &mut active_turn,
+                        )
+                        .await;
+                        let _ = reply.send(res);
+                    }
+                    ChatCommand::Respond { request_id, decision, text, reply } => {
+                        let res = handle_respond(
+                            &shared,
+                            &chat_id,
+                            session.as_ref(),
+                            request_id,
+                            decision,
+                            text,
+                        )
+                        .await;
+                        let _ = reply.send(res);
+                    }
+                    ChatCommand::Archive { reply } => {
+                        if let Some(ref handle) = session
+                            && let Ok(chat) = shared.store.get_chat(&chat_id).await
+                            && let Some(provider) = shared.providers.get(&chat.provider)
+                        {
+                            if active_turn.is_some() {
+                                let _ = provider.interrupt_turn(handle).await;
+                            }
+                            let _ = provider.close(handle.clone()).await;
+                        }
+                        let res = archive_in_store(&shared, &chat_id).await;
+                        let _ = reply.send(res);
+                        break;
+                    }
+                }
+            }
+            maybe_event = next_active_event(&mut active_turn), if active_turn.is_some() => {
+                match maybe_event {
+                    Some(Ok(event)) => {
+                        let is_terminal = matches!(
+                            event,
+                            AgentEvent::TurnCompleted { .. } | AgentEvent::TurnFailed { .. }
+                        );
+                        handle_stream_event(
+                            &shared,
+                            &chat_id,
+                            active_turn.as_mut(),
+                            event,
+                        )
+                        .await;
+                        if is_terminal {
+                            active_turn = finish_turn_or_start_queued(
+                                &shared,
+                                &chat_id,
+                                &mut session,
+                            )
+                            .await;
+                        }
+                    }
+                    Some(Err(err)) => {
+                        let err_event = AgentEventInfo::TurnFailed {
+                            error_class: error_class_to_str(err.error_class()).to_owned(),
+                            message: shared.secrets.redact(&err.to_string()),
+                            reset_at: None,
+                            exit_code: None,
+                        };
+                        persist_and_publish_event(&shared, &chat_id, "turn_failed", err_event).await;
+                        active_turn = finish_turn_or_start_queued(
+                            &shared,
+                            &chat_id,
+                            &mut session,
+                        )
+                        .await;
+                    }
+                    None => {
+                        active_turn = finish_turn_or_start_queued(
+                            &shared,
+                            &chat_id,
+                            &mut session,
+                        )
+                        .await;
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn next_active_event(
+    active_turn: &mut Option<ActiveTurnState>,
+) -> Option<Result<AgentEvent, AgentError>> {
+    match active_turn {
+        Some(state) => state.stream.next().await,
+        None => None,
+    }
+}
+
+async fn ensure_chat_session(
+    shared: &ChatShared,
+    chat: &ChatRecord,
+    provider: &Arc<dyn AgentProvider>,
+    session_slot: &mut Option<SessionHandle>,
+) -> Result<SessionHandle, RpcError> {
+    if let Some(existing) = session_slot.as_ref() {
+        return Ok(existing.clone());
+    }
+
+    let req = build_session_request(chat, shared);
+    let handle = if let Some(ref persisted_sid) = chat.session_id
+        && provider.capabilities().resume
+    {
+        match provider
+            .resume_session(persisted_sid.clone(), req.clone())
+            .await
+        {
+            Ok(h) => h,
+            Err(_) => provider
+                .open_session(req)
+                .await
+                .map_err(|e| RpcError::internal_error(shared.secrets.redact(&e.to_string())))?,
+        }
+    } else {
+        provider
+            .open_session(req)
+            .await
+            .map_err(|e| RpcError::internal_error(shared.secrets.redact(&e.to_string())))?
+    };
+
+    let _ = shared
+        .store
+        .update_chat_session_id(&chat.id, Some(&handle.id))
+        .await;
+    *session_slot = Some(handle.clone());
+    Ok(handle)
+}
+
+fn build_session_request(chat: &ChatRecord, shared: &ChatShared) -> SessionRequest {
+    let working_dir = PathBuf::from(&chat.working_dir);
+    let (permission_mode, writable_roots) = match chat.permission {
+        StoreChatPermission::ReadOnly => (PermissionMode::ReadOnly, Vec::new()),
+        StoreChatPermission::WriteCheckout | StoreChatPermission::WriteWorktree => {
+            (PermissionMode::WorkspaceWrite, vec![working_dir.clone()])
+        }
+    };
+    SessionRequest {
+        role: "chat".to_owned(),
+        working_dir,
+        writable_roots,
+        permission_mode,
+        env_policy: EnvPolicy::minimal(),
+        env_overrides: BTreeMap::new(),
+        instructions: "You are a helpful engineering assistant inside Kern Chat.".to_owned(),
+        output_schema: None,
+        model: chat.model.clone(),
+        timeout: agents::DEFAULT_TURN_TIMEOUT,
+        redactor: shared.secrets.redactor(),
+    }
+}
+
+async fn handle_send(
+    shared: &ChatShared,
+    chat_id: &str,
+    session_slot: &mut Option<SessionHandle>,
+    text: String,
+) -> Result<(ChatSendResult, ActiveTurnState), RpcError> {
+    let chat = shared
+        .store
+        .get_chat(chat_id)
+        .await
+        .map_err(|e| map_store_err(e, &shared.secrets))?;
+    if chat.status == StoreChatStatus::Archived {
+        return Err(RpcError::invalid_state("chat is archived"));
+    }
+
+    let provider = shared
+        .providers
+        .get(&chat.provider)
+        .ok_or_else(|| RpcError::not_found(format!("provider '{}' not found", chat.provider)))?;
+
+    let handle = ensure_chat_session(shared, &chat, &provider, session_slot).await?;
+    let turn_id = Ulid::generate().to_string();
+    let safe_text = shared.secrets.redact(&text);
+
+    let msg = shared
+        .store
+        .append_chat_message(
+            chat_id,
+            StoreMessageRole::User,
+            &safe_text,
+            StoreMessageState::Sent,
+            Some(&turn_id),
+        )
+        .await
+        .map_err(|e| map_store_err(e, &shared.secrets))?;
+
+    let updated_chat = shared
+        .store
+        .update_chat_status(chat_id, StoreChatStatus::Running)
+        .await
+        .map_err(|e| map_store_err(e, &shared.secrets))?;
+    publish_chat_updated(
+        &shared.events,
+        chat_summary_from_store(updated_chat, &shared.secrets),
+    );
+
+    let stream = match provider
+        .start_turn(&handle, TurnInput::new(safe_text))
+        .await
+    {
+        Ok(s) => s,
+        Err(err) => {
+            if let Ok(idle_chat) = shared
+                .store
+                .update_chat_status(chat_id, StoreChatStatus::Idle)
+                .await
+            {
+                publish_chat_updated(
+                    &shared.events,
+                    chat_summary_from_store(idle_chat, &shared.secrets),
+                );
+            }
+            return Err(RpcError::internal_error(
+                shared.secrets.redact(&err.to_string()),
+            ));
+        }
+    };
+
+    Ok((
+        ChatSendResult {
+            message_id: msg.id,
+            turn_id: turn_id.clone(),
+        },
+        ActiveTurnState {
+            stream,
+            turn_id,
+            saw_assistant_message: false,
+        },
+    ))
+}
+
+async fn handle_steer(
+    shared: &ChatShared,
+    chat_id: &str,
+    session_opt: Option<&SessionHandle>,
+    text: String,
+) -> Result<ChatSteerResult, RpcError> {
+    let chat = shared
+        .store
+        .get_chat(chat_id)
+        .await
+        .map_err(|e| map_store_err(e, &shared.secrets))?;
+    let provider = shared
+        .providers
+        .get(&chat.provider)
+        .ok_or_else(|| RpcError::not_found(format!("provider '{}' not found", chat.provider)))?;
+
+    let safe_text = shared.secrets.redact(&text);
+
+    if provider.capabilities().steer
+        && let Some(session) = session_opt
+    {
+        provider
+            .steer_turn(session, safe_text.clone())
+            .await
+            .map_err(|e| RpcError::internal_error(shared.secrets.redact(&e.to_string())))?;
+        let msg = shared
+            .store
+            .append_chat_message(
+                chat_id,
+                StoreMessageRole::User,
+                &safe_text,
+                StoreMessageState::Sent,
+                None,
+            )
+            .await
+            .map_err(|e| map_store_err(e, &shared.secrets))?;
+        Ok(ChatSteerResult {
+            message_id: msg.id,
+            delivery: ChatSteerDelivery::Steered,
+        })
+    } else {
+        let msg = shared
+            .store
+            .append_chat_message(
+                chat_id,
+                StoreMessageRole::User,
+                &safe_text,
+                StoreMessageState::Queued,
+                None,
+            )
+            .await
+            .map_err(|e| map_store_err(e, &shared.secrets))?;
+        Ok(ChatSteerResult {
+            message_id: msg.id,
+            delivery: ChatSteerDelivery::Queued,
+        })
+    }
+}
+
+async fn handle_interrupt(
+    shared: &ChatShared,
+    chat_id: &str,
+    session_opt: Option<&SessionHandle>,
+    active_turn: &mut Option<ActiveTurnState>,
+) -> Result<ChatAckResult, RpcError> {
+    let chat = shared
+        .store
+        .get_chat(chat_id)
+        .await
+        .map_err(|e| map_store_err(e, &shared.secrets))?;
+
+    if active_turn.is_some() {
+        if let Some(session) = session_opt
+            && let Some(provider) = shared.providers.get(&chat.provider)
+        {
+            let _ = provider.interrupt_turn(session).await;
+        }
+        *active_turn = None;
+        let failed = AgentEventInfo::TurnFailed {
+            error_class: "fatal".to_owned(),
+            message: "turn interrupted by user".to_owned(),
+            reset_at: None,
+            exit_code: None,
+        };
+        persist_and_publish_event(shared, chat_id, "turn_failed", failed).await;
+    }
+
+    let updated = shared
+        .store
+        .update_chat_status(chat_id, StoreChatStatus::Idle)
+        .await
+        .map_err(|e| map_store_err(e, &shared.secrets))?;
+    publish_chat_updated(
+        &shared.events,
+        chat_summary_from_store(updated, &shared.secrets),
+    );
+    Ok(ChatAckResult {})
+}
+
+async fn handle_respond(
+    shared: &ChatShared,
+    chat_id: &str,
+    session_opt: Option<&SessionHandle>,
+    request_id: String,
+    decision: ChatRespondDecision,
+    text: Option<String>,
+) -> Result<ChatAckResult, RpcError> {
+    let session = session_opt
+        .ok_or_else(|| RpcError::invalid_state("chat has no active session to respond to"))?;
+    let chat = shared
+        .store
+        .get_chat(chat_id)
+        .await
+        .map_err(|e| map_store_err(e, &shared.secrets))?;
+    let provider = shared
+        .providers
+        .get(&chat.provider)
+        .ok_or_else(|| RpcError::not_found(format!("provider '{}' not found", chat.provider)))?;
+
+    let agent_decision = match decision {
+        ChatRespondDecision::Allow => AgentRequestDecision::Approve,
+        ChatRespondDecision::Deny => AgentRequestDecision::Deny,
+    };
+    let safe_text = text.map(|t| shared.secrets.redact(&t));
+    provider
+        .respond_to_request(
+            session,
+            AgentRequestResponse {
+                request_id,
+                decision: agent_decision,
+                text: safe_text,
+                payload: None,
+            },
+        )
+        .await
+        .map_err(|e| RpcError::internal_error(shared.secrets.redact(&e.to_string())))?;
+
+    Ok(ChatAckResult {})
+}
+
+async fn handle_stream_event(
+    shared: &ChatShared,
+    chat_id: &str,
+    active_turn: Option<&mut ActiveTurnState>,
+    event: AgentEvent,
+) {
+    let info = agent_event_to_protocol(event, &shared.secrets);
+
+    match &info {
+        AgentEventInfo::MessageDelta { .. } => {
+            // Deltas are streamed live without persisting each fragment.
+            publish_chat_event(&shared.events, chat_id, None, info);
+            return;
+        }
+        AgentEventInfo::SessionStarted { session_id, .. } => {
+            let _ = shared
+                .store
+                .update_chat_session_id(chat_id, Some(session_id))
+                .await;
+        }
+        AgentEventInfo::Message { role, text, .. } => {
+            if *role == ChatMessageRole::Assistant && !text.is_empty() {
+                let turn_id = active_turn.as_ref().map(|t| t.turn_id.as_str());
+                let _ = shared
+                    .store
+                    .append_chat_message(
+                        chat_id,
+                        StoreMessageRole::Assistant,
+                        text,
+                        StoreMessageState::Final,
+                        turn_id,
+                    )
+                    .await;
+                if let Some(t) = active_turn {
+                    t.saw_assistant_message = true;
+                }
+            }
+        }
+        AgentEventInfo::TurnCompleted {
+            session_id,
+            final_text,
+            ..
+        } => {
+            let _ = shared
+                .store
+                .update_chat_session_id(chat_id, Some(session_id))
+                .await;
+            let already_saved = active_turn
+                .as_ref()
+                .is_some_and(|t| t.saw_assistant_message);
+            if !already_saved && !final_text.is_empty() {
+                let turn_id = active_turn.as_ref().map(|t| t.turn_id.as_str());
+                let _ = shared
+                    .store
+                    .append_chat_message(
+                        chat_id,
+                        StoreMessageRole::Assistant,
+                        final_text,
+                        StoreMessageState::Final,
+                        turn_id,
+                    )
+                    .await;
+            }
+        }
+        _ => {}
+    }
+
+    let kind = event_info_kind(&info);
+    persist_and_publish_event(shared, chat_id, kind, info).await;
+}
+
+async fn finish_turn_or_start_queued(
+    shared: &ChatShared,
+    chat_id: &str,
+    session_slot: &mut Option<SessionHandle>,
+) -> Option<ActiveTurnState> {
+    let queued = shared
+        .store
+        .list_queued_chat_messages(chat_id)
+        .await
+        .unwrap_or_default();
+
+    if !queued.is_empty()
+        && let Ok(chat) = shared.store.get_chat(chat_id).await
+        && chat.status != StoreChatStatus::Archived
+        && let Some(provider) = shared.providers.get(&chat.provider)
+        && let Ok(handle) = ensure_chat_session(shared, &chat, &provider, session_slot).await
+    {
+        let ids: Vec<String> = queued.iter().map(|m| m.id.clone()).collect();
+        let combined_prompt = queued
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let turn_id = Ulid::generate().to_string();
+
+        if shared
+            .store
+            .mark_chat_messages_sent(&ids, &turn_id)
+            .await
+            .is_ok()
+        {
+            match provider
+                .start_turn(&handle, TurnInput::new(combined_prompt))
+                .await
+            {
+                Ok(stream) => {
+                    return Some(ActiveTurnState {
+                        stream,
+                        turn_id,
+                        saw_assistant_message: false,
+                    });
+                }
+                Err(err) => {
+                    let err_event = AgentEventInfo::TurnFailed {
+                        error_class: error_class_to_str(err.error_class()).to_owned(),
+                        message: shared.secrets.redact(&err.to_string()),
+                        reset_at: None,
+                        exit_code: None,
+                    };
+                    persist_and_publish_event(shared, chat_id, "turn_failed", err_event).await;
+                }
+            }
+        }
+    }
+
+    if let Ok(updated) = shared
+        .store
+        .update_chat_status(chat_id, StoreChatStatus::Idle)
+        .await
+    {
+        publish_chat_updated(
+            &shared.events,
+            chat_summary_from_store(updated, &shared.secrets),
+        );
+    }
+    None
+}
+
+async fn persist_and_publish_event(
+    shared: &ChatShared,
+    chat_id: &str,
+    kind: &str,
+    info: AgentEventInfo,
+) {
+    let payload_val = serde_json::to_value(&info).unwrap_or(serde_json::Value::Null);
+    let safe_val = shared.secrets.redact_json(&payload_val);
+    let payload_json = serde_json::to_string(&safe_val).unwrap_or_else(|_| "{}".to_owned());
+
+    let seq = shared
+        .store
+        .append_chat_event(chat_id, kind, &payload_json)
+        .await
+        .ok()
+        .map(|row| row.seq);
+
+    publish_chat_event(&shared.events, chat_id, seq, info);
+}
+
+fn publish_chat_event(events: &EventBus, chat_id: &str, seq: Option<i64>, event: AgentEventInfo) {
+    events.publish(
+        vec![Topic::Chat(chat_id.to_owned())],
+        ServerNotification::ChatEvent(ChatEventParams {
+            chat_id: chat_id.to_owned(),
+            seq,
+            event,
+        }),
+    );
+}
+
+fn publish_chat_updated(events: &EventBus, chat: ChatSummary) {
+    let topic = Topic::Chat(chat.id.clone());
+    events.publish(
+        vec![topic],
+        ServerNotification::ChatUpdated(ChatUpdatedParams { chat }),
+    );
+}
+
+pub fn agent_event_to_protocol(event: AgentEvent, secrets: &SecretRegistry) -> AgentEventInfo {
+    let r = secrets.redactor();
+    match event {
+        AgentEvent::SessionStarted {
+            session_id,
+            provider,
+            model,
+        } => AgentEventInfo::SessionStarted {
+            session_id: r.redact(&session_id),
+            provider: r.redact(&provider),
+            model: model.map(|m| r.redact(&m)),
+        },
+        AgentEvent::MessageDelta { text } => AgentEventInfo::MessageDelta {
+            text: r.redact(&text),
+        },
+        AgentEvent::Message {
+            role,
+            text,
+            structured_output,
+        } => AgentEventInfo::Message {
+            role: match role {
+                MessageRole::User => ChatMessageRole::User,
+                MessageRole::Assistant => ChatMessageRole::Assistant,
+                MessageRole::System => ChatMessageRole::System,
+            },
+            text: r.redact(&text),
+            structured_output: structured_output.map(|v| r.redact_json(&v)),
+        },
+        AgentEvent::ToolStarted {
+            call_id,
+            name,
+            input,
+        } => AgentEventInfo::ToolStarted {
+            call_id: r.redact(&call_id),
+            name: r.redact(&name),
+            input: r.redact_json(&input),
+        },
+        AgentEvent::ToolFinished {
+            call_id,
+            name,
+            output,
+            is_error,
+        } => AgentEventInfo::ToolFinished {
+            call_id: r.redact(&call_id),
+            name: r.redact(&name),
+            output: r.redact_json(&output),
+            is_error,
+        },
+        AgentEvent::FileChanged { path, kind } => AgentEventInfo::FileChanged {
+            path: r.redact(&path),
+            kind: match kind {
+                FileChangeKind::Created => AgentFileChangeKindInfo::Created,
+                FileChangeKind::Modified => AgentFileChangeKindInfo::Modified,
+                FileChangeKind::Deleted => AgentFileChangeKindInfo::Deleted,
+                FileChangeKind::Renamed => AgentFileChangeKindInfo::Renamed,
+            },
+        },
+        AgentEvent::Request {
+            request_id,
+            kind,
+            title,
+            details,
+            payload,
+        } => AgentEventInfo::Request {
+            request_id: r.redact(&request_id),
+            kind: match kind {
+                AgentRequestKind::Permission => AgentRequestKindInfo::Permission,
+                AgentRequestKind::Question => AgentRequestKindInfo::Question,
+            },
+            title: r.redact(&title),
+            details: details.map(|d| r.redact(&d)),
+            payload: r.redact_json(&payload),
+        },
+        AgentEvent::Usage {
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cost_usd,
+        } => AgentEventInfo::Usage {
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cost_usd,
+        },
+        AgentEvent::TurnCompleted {
+            session_id,
+            final_text,
+            structured_output,
+        } => AgentEventInfo::TurnCompleted {
+            session_id: r.redact(&session_id),
+            final_text: r.redact(&final_text),
+            structured_output: structured_output.map(|v| r.redact_json(&v)),
+        },
+        AgentEvent::TurnFailed {
+            error_class,
+            message,
+            reset_at,
+            exit_code,
+        } => AgentEventInfo::TurnFailed {
+            error_class: error_class_to_str(error_class).to_owned(),
+            message: r.redact(&message),
+            reset_at: reset_at.map(|s| r.redact(&s)),
+            exit_code,
+        },
+    }
+}
+
+fn event_info_kind(info: &AgentEventInfo) -> &'static str {
+    match info {
+        AgentEventInfo::SessionStarted { .. } => "session_started",
+        AgentEventInfo::MessageDelta { .. } => "message_delta",
+        AgentEventInfo::Message { .. } => "message",
+        AgentEventInfo::ToolStarted { .. } => "tool_started",
+        AgentEventInfo::ToolFinished { .. } => "tool_finished",
+        AgentEventInfo::FileChanged { .. } => "file_changed",
+        AgentEventInfo::Request { .. } => "request",
+        AgentEventInfo::Usage { .. } => "usage",
+        AgentEventInfo::TurnCompleted { .. } => "turn_completed",
+        AgentEventInfo::TurnFailed { .. } => "turn_failed",
+    }
+}
+
+fn error_class_to_str(class: ErrorClass) -> &'static str {
+    match class {
+        ErrorClass::Auth => "auth",
+        ErrorClass::RateLimit => "rate_limit",
+        ErrorClass::Transient => "transient",
+        ErrorClass::Environment => "environment",
+        ErrorClass::Agent => "agent",
+        ErrorClass::Fatal => "fatal",
+    }
+}
+
+fn permission_to_store(p: ChatPermission) -> StoreChatPermission {
+    match p {
+        ChatPermission::ReadOnly => StoreChatPermission::ReadOnly,
+        ChatPermission::WriteCheckout => StoreChatPermission::WriteCheckout,
+        ChatPermission::WriteWorktree => StoreChatPermission::WriteWorktree,
+    }
+}
+
+fn permission_from_store(p: StoreChatPermission) -> ChatPermission {
+    match p {
+        StoreChatPermission::ReadOnly => ChatPermission::ReadOnly,
+        StoreChatPermission::WriteCheckout => ChatPermission::WriteCheckout,
+        StoreChatPermission::WriteWorktree => ChatPermission::WriteWorktree,
+    }
+}
+
+fn status_from_store(s: StoreChatStatus) -> ChatStatus {
+    match s {
+        StoreChatStatus::Idle => ChatStatus::Idle,
+        StoreChatStatus::Running => ChatStatus::Running,
+        StoreChatStatus::Archived => ChatStatus::Archived,
+    }
+}
+
+fn chat_summary_from_store(record: ChatRecord, secrets: &SecretRegistry) -> ChatSummary {
+    ChatSummary {
+        id: record.id,
+        workspace_id: record.workspace_id,
+        repo_id: record.repo_id,
+        provider: record.provider,
+        model: record.model,
+        permission: permission_from_store(record.permission),
+        status: status_from_store(record.status),
+        title: secrets.redact(&record.title),
+        working_dir: record.working_dir,
+        created_at: record.created_at,
+        updated_at: record.updated_at,
+    }
+}
+
+fn chat_message_from_store(record: ChatMessageRecord, secrets: &SecretRegistry) -> ChatMessage {
+    ChatMessage {
+        id: record.id,
+        seq: record.seq,
+        role: match record.role {
+            StoreMessageRole::User => ChatMessageRole::User,
+            StoreMessageRole::Assistant => ChatMessageRole::Assistant,
+            StoreMessageRole::System => ChatMessageRole::System,
+        },
+        text: secrets.redact(&record.text),
+        state: match record.state {
+            StoreMessageState::Queued => ChatMessageState::Queued,
+            StoreMessageState::Sent => ChatMessageState::Sent,
+            StoreMessageState::Final => ChatMessageState::Final,
+        },
+        created_at: record.created_at,
+    }
+}
+
+fn map_store_err(err: StoreError, secrets: &SecretRegistry) -> RpcError {
+    match err {
+        StoreError::NotFound(msg) => RpcError::not_found(secrets.redact(&msg)),
+        StoreError::AlreadyExists(msg) => RpcError::already_exists(secrets.redact(&msg)),
+        StoreError::InvalidState(msg) => RpcError::invalid_state(secrets.redact(&msg)),
+        StoreError::InvalidData(msg) | StoreError::InvalidToml(msg) => {
+            RpcError::invalid_params(secrets.redact(&msg))
+        }
+        other => RpcError::internal_error(secrets.redact(&other.to_string())),
+    }
+}

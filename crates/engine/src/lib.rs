@@ -1,0 +1,38 @@
+//! Workflow YAML parsing/validation, step planning, feature execution engine
+//! and built-in read-only Setter.
+
+pub mod brief_schema;
+pub mod builtin_templates;
+mod checkout_guard;
+pub mod engine_handle;
+pub mod error;
+pub mod events;
+pub mod feature_runner;
+pub mod setter;
+pub mod step_planner;
+pub mod workflow_model;
+pub mod workflow_parse;
+pub mod workflow_validate;
+pub mod yaml_parser;
+
+pub use brief_schema::{brief_json_schema, validate_brief_output};
+pub use builtin_templates::{
+    PROMPT_DEFAULT_MD, PROMPT_SETTER_MD, builtin_prompt, builtin_templates, find_builtin_template,
+};
+pub use engine_handle::{CrashHook, EngineConfig, EngineHandle};
+pub use error::EngineError;
+pub use events::{
+    CrashPoint, DefaultKernStepRunner, EngineEvents, FeatureNotification, KernStepContext,
+    KernStepRepo, KernStepRunner, NoopEngineEvents, StepResult,
+};
+pub use step_planner::{
+    PlannerDecision, plan_after_failure, plan_next_step, post_brief_start_index,
+    required_cycle_for_step,
+};
+pub use workflow_model::{
+    AgentDef, AgentPermission, ApprovalKind, Deliverable, KernStepKind, OnFailure, Step, StepKind,
+    Workflow, WorkflowRepos, WorkflowValidationContext,
+};
+pub use workflow_parse::{LOCKED_GUARANTEE_KEYS, ParsedWorkflow, parse_workflow_yaml};
+pub use workflow_validate::{parse_and_validate_workflow, validate_parsed_workflow};
+pub use yaml_parser::{MarkedYaml, Span, YamlParseError, YamlScalar, YamlValue, parse_yaml};

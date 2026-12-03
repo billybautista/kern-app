@@ -23,16 +23,17 @@ async fn build_ctx(providers: ProviderRegistry) -> (tempfile::TempDir, RpcContex
     let store = store::Store::open(&data_dir.path().join("kern.db"))
         .await
         .unwrap();
-    let ctx = RpcContext {
-        info: ServerInfo {
+    let ctx = RpcContext::new(
+        ServerInfo {
             data_dir: data_dir.path().to_path_buf(),
             logs_dir: data_dir.path().join("logs"),
         },
         store,
-        events: EventBus::new(),
-        secrets: SecretRegistry::new(),
+        EventBus::new(),
+        SecretRegistry::new(),
         providers,
-    };
+        git::GitConfig::new(data_dir.path().join("worktrees")),
+    );
     (data_dir, ctx)
 }
 

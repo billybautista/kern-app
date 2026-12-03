@@ -22,9 +22,12 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::VERSION;
+use crate::chat::ChatService;
 use crate::events::EventBus;
+use crate::feature_rpc::BusEngineEvents;
 use crate::secrets::{SecretRegistry, redact_rpc_error, redact_task_item};
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
+use crate::{chat_rpc, feature_rpc, workflow_rpc};
 
 /// Used when serializing a response fails, so the client still gets valid JSON.
 const SERIALIZE_FALLBACK: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"failed to serialize response"}}"#;
@@ -44,6 +47,48 @@ pub struct RpcContext {
     pub events: EventBus,
     pub secrets: SecretRegistry,
     pub providers: agents::ProviderRegistry,
+    pub git_config: git::GitConfig,
+    pub chats: ChatService,
+    pub engine: engine::EngineHandle,
+}
+
+impl RpcContext {
+    /// Builds an [`RpcContext`] wiring `ChatService` and `EngineHandle` over the
+    /// shared store, event bus, secret registry, provider registry and git config.
+    pub fn new(
+        info: ServerInfo,
+        store: store::Store,
+        events: EventBus,
+        secrets: SecretRegistry,
+        providers: agents::ProviderRegistry,
+        git_config: git::GitConfig,
+    ) -> Self {
+        let chats = ChatService::new(
+            store.clone(),
+            events.clone(),
+            secrets.clone(),
+            providers.clone(),
+            git_config.clone(),
+            info.data_dir.clone(),
+        );
+        let mut engine_cfg =
+            engine::EngineConfig::new(store.clone(), providers.clone(), git_config.clone());
+        engine_cfg.events =
+            std::sync::Arc::new(BusEngineEvents::new(events.clone(), secrets.clone()));
+        engine_cfg.redactor = secrets.redactor();
+        let engine = engine::EngineHandle::new(engine_cfg);
+
+        Self {
+            info,
+            store,
+            events,
+            secrets,
+            providers,
+            git_config,
+            chats,
+            engine,
+        }
+    }
 }
 
 /// What the socket loop must do with a handled frame.
@@ -89,7 +134,7 @@ fn error_text(id: Option<RequestId>, error: RpcError, secrets: &SecretRegistry) 
 
 /// Absent params count as `null`; a wrong shape is `-32602`. Positional
 /// (array) params are never accepted: every method takes named params.
-fn parse_params<P: DeserializeOwned>(params: Option<Value>) -> Result<P, RpcError> {
+pub(crate) fn parse_params<P: DeserializeOwned>(params: Option<Value>) -> Result<P, RpcError> {
     let params = params.unwrap_or(Value::Null);
     if params.is_array() {
         return Err(RpcError::invalid_params("params must be an object"));
@@ -98,12 +143,12 @@ fn parse_params<P: DeserializeOwned>(params: Option<Value>) -> Result<P, RpcErro
         .map_err(|err| RpcError::invalid_params(format!("invalid params: {err}")))
 }
 
-fn to_value<T: Serialize>(value: &T) -> Result<Value, RpcError> {
+pub(crate) fn to_value<T: Serialize>(value: &T) -> Result<Value, RpcError> {
     serde_json::to_value(value)
         .map_err(|_| RpcError::internal_error("failed to serialize response"))
 }
 
-fn map_store_error(err: store::StoreError, secrets: &SecretRegistry) -> RpcError {
+pub(crate) fn map_store_error(err: store::StoreError, secrets: &SecretRegistry) -> RpcError {
     match err {
         store::StoreError::NotFound(msg) => RpcError::not_found(secrets.redact(&msg)),
         store::StoreError::AlreadyExists(msg) => RpcError::already_exists(secrets.redact(&msg)),
@@ -685,6 +730,8 @@ impl Connection {
                     feature_status,
                     receipt.remaining_pending_tasks,
                 );
+                ctx.engine
+                    .notify_task_resolved(&task_item.feature_id, &task_item.id);
                 to_value(&TaskRespondResult {
                     task: task_item,
                     feature_status,
@@ -725,6 +772,39 @@ impl Connection {
                     expires_at: snapshot.expires_at,
                 })?
             }
+            methods::CHAT_CREATE => chat_rpc::handle_create(params, ctx).await?,
+            methods::CHAT_SEND => chat_rpc::handle_send(params, ctx).await?,
+            methods::CHAT_STEER => chat_rpc::handle_steer(params, ctx).await?,
+            methods::CHAT_INTERRUPT => chat_rpc::handle_interrupt(params, ctx).await?,
+            methods::CHAT_RESPOND => chat_rpc::handle_respond(params, ctx).await?,
+            methods::CHAT_LIST => chat_rpc::handle_list(params, ctx).await?,
+            methods::CHAT_GET => chat_rpc::handle_get(params, ctx).await?,
+            methods::CHAT_ARCHIVE => chat_rpc::handle_archive(params, ctx).await?,
+            methods::WORKFLOW_TEMPLATES => workflow_rpc::handle_templates(params, ctx).await?,
+            methods::WORKFLOW_VALIDATE => workflow_rpc::handle_validate(params, ctx).await?,
+            methods::WORKFLOW_SAVE_TEMPLATE => {
+                workflow_rpc::handle_save_template(params, ctx).await?
+            }
+            methods::FEATURE_CREATE => feature_rpc::handle_create(params, ctx).await?,
+            methods::FEATURE_APPLY_WORKFLOW => {
+                feature_rpc::handle_apply_workflow(params, ctx).await?
+            }
+            methods::FEATURE_START => feature_rpc::handle_start(params, ctx).await?,
+            methods::FEATURE_PAUSE => feature_rpc::handle_pause(params, ctx).await?,
+            methods::FEATURE_RESUME => feature_rpc::handle_resume(params, ctx).await?,
+            methods::FEATURE_CANCEL => feature_rpc::handle_cancel(params, ctx).await?,
+            methods::FEATURE_GET => feature_rpc::handle_get(params, ctx).await?,
+            methods::FEATURE_LIST => feature_rpc::handle_list(params, ctx).await?,
+            methods::FEATURE_BRIEF => feature_rpc::handle_brief(params, ctx).await?,
+            methods::FEATURE_BRIEF_VERSIONS => {
+                feature_rpc::handle_brief_versions(params, ctx).await?
+            }
+            methods::FEATURE_BRIEF_MESSAGE => {
+                feature_rpc::handle_brief_message(params, ctx).await?
+            }
+            methods::FEATURE_BRIEF_APPROVE => {
+                feature_rpc::handle_brief_approve(params, ctx).await?
+            }
             other => return Err(RpcError::method_not_found(other)),
         };
         Ok(Dispatched::Ok(result))
@@ -748,16 +828,17 @@ mod tests {
         let store = store::Store::open(&dir.path().join("kern.db"))
             .await
             .unwrap();
-        let ctx = RpcContext {
-            info: ServerInfo {
+        let ctx = RpcContext::new(
+            ServerInfo {
                 data_dir: PathBuf::from("/data/Application Support/app.kern.desktop"),
                 logs_dir: PathBuf::from("/data/Application Support/app.kern.desktop/logs"),
             },
             store,
-            events: EventBus::new(),
-            secrets: SecretRegistry::new(),
-            providers: agents::ProviderRegistry::new(vec![]),
-        };
+            EventBus::new(),
+            SecretRegistry::new(),
+            agents::ProviderRegistry::new(vec![]),
+            git::GitConfig::new(dir.path().join("worktrees")),
+        );
         (dir, ctx)
     }
 

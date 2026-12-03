@@ -21,6 +21,14 @@ pub struct Cli {
     #[arg(long)]
     pub token: Option<String>,
 
+    /// Root directory for isolated git worktrees (default: `~/.kern/worktrees`).
+    #[arg(long)]
+    pub worktrees_dir: Option<PathBuf>,
+
+    /// Path to the GitHub CLI binary (`gh` by default).
+    #[arg(long)]
+    pub gh_path: Option<PathBuf>,
+
     /// Optional one-shot utility subcommand (runs without starting the WebSocket daemon).
     #[command(subcommand)]
     pub command: Option<Command>,

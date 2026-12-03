@@ -474,6 +474,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine"
+version = "0.1.0"
+dependencies = [
+ "agents",
+ "git",
+ "kern-core",
+ "protocol",
+ "serde",
+ "serde_json",
+ "store",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "ulid",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -678,6 +697,21 @@ dependencies = [
  "libc",
  "r-efi 6.0.0",
  "rand_core 0.10.1",
+]
+
+[[package]]
+name = "git"
+version = "0.1.0"
+dependencies = [
+ "agents",
+ "kern-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "walkdir",
 ]
 
 [[package]]
@@ -980,7 +1014,9 @@ dependencies = [
  "axum",
  "clap",
  "directories",
+ "engine",
  "futures",
+ "git",
  "kern-core",
  "nix",
  "protocol",
@@ -996,6 +1032,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "ulid",
  "walkdir",
 ]
 

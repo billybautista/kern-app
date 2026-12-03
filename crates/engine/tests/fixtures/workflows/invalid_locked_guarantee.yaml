@@ -1,0 +1,16 @@
+name: Locked Guarantee
+description: Attempts to disable worktree isolation.
+worktree: false
+repos: setter
+
+agents:
+  - id: setter
+    name: Setter
+    provider: fake
+    permissions: read
+    responsibility: Analyze workspace.
+    deliverable: brief
+
+steps:
+  - agent: setter
+  - approval: brief

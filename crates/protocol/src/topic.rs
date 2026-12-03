@@ -8,8 +8,9 @@ use specta::Type;
 
 const SYSTEM: &str = "system";
 const FEATURE_PREFIX: &str = "feature:";
+const CHAT_PREFIX: &str = "chat:";
 
-/// A subscription topic: `system` or `feature:<id>` with a non-empty id.
+/// A subscription topic: `system`, `feature:<id>`, or `chat:<id>` with a non-empty id.
 /// On the wire (and in TypeScript) it is a plain string.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
 #[serde(try_from = "String", into = "String")]
@@ -17,6 +18,7 @@ const FEATURE_PREFIX: &str = "feature:";
 pub enum Topic {
     System,
     Feature(String),
+    Chat(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -25,7 +27,9 @@ pub enum TopicError {
     Empty,
     #[error("feature topic needs an id: `feature:<id>`")]
     EmptyFeatureId,
-    #[error("unknown topic: expected `system` or `feature:<id>`")]
+    #[error("chat topic needs an id: `chat:<id>`")]
+    EmptyChatId,
+    #[error("unknown topic: expected `system`, `feature:<id>` or `chat:<id>`")]
     Unknown,
 }
 
@@ -39,11 +43,21 @@ impl FromStr for Topic {
         if value == SYSTEM {
             return Ok(Topic::System);
         }
-        match value.strip_prefix(FEATURE_PREFIX) {
-            Some("") => Err(TopicError::EmptyFeatureId),
-            Some(id) => Ok(Topic::Feature(id.to_owned())),
-            None => Err(TopicError::Unknown),
+        if let Some(id) = value.strip_prefix(FEATURE_PREFIX) {
+            return if id.is_empty() {
+                Err(TopicError::EmptyFeatureId)
+            } else {
+                Ok(Topic::Feature(id.to_owned()))
+            };
         }
+        if let Some(id) = value.strip_prefix(CHAT_PREFIX) {
+            return if id.is_empty() {
+                Err(TopicError::EmptyChatId)
+            } else {
+                Ok(Topic::Chat(id.to_owned()))
+            };
+        }
+        Err(TopicError::Unknown)
     }
 }
 
@@ -60,6 +74,7 @@ impl fmt::Display for Topic {
         match self {
             Topic::System => f.write_str(SYSTEM),
             Topic::Feature(id) => write!(f, "{FEATURE_PREFIX}{id}"),
+            Topic::Chat(id) => write!(f, "{CHAT_PREFIX}{id}"),
         }
     }
 }

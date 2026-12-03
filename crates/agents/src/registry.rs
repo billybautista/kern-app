@@ -130,6 +130,15 @@ impl ProviderRegistry {
         self.inner.providers.iter().find(|p| p.id() == id).cloned()
     }
 
+    /// Returns the identifiers of all registered providers without probing their CLIs.
+    pub fn provider_ids(&self) -> Vec<String> {
+        self.inner
+            .providers
+            .iter()
+            .map(|p| p.id().to_owned())
+            .collect()
+    }
+
     /// Returns cached provider states when within TTL, or runs passive checks
     /// across every registered provider and refreshes the cache.
     pub async fn list(&self) -> ProviderListSnapshot {
