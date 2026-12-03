@@ -1,13 +1,6 @@
 @import "tailwindcss";
-
-:root {
-  color-scheme: dark;
-  --kern-bg: #0f1115;
-  --kern-bg-elevated: #161a22;
-  --kern-text: #e8eaed;
-  --kern-text-muted: #9aa3b2;
-  --kern-border: #2a3140;
-}
+@import "ui/styles.css";
+@source "../../../../../packages/ui/src";
 
 * {
   box-sizing: border-box;
@@ -21,12 +14,10 @@ body,
 }
 
 body {
-  background: var(--kern-bg);
-  color: var(--kern-text);
-  font-family:
-    "IBM Plex Sans",
-    "Segoe UI",
-    sans-serif;
+  background: var(--kern-color-bg);
+  color: var(--kern-color-text);
+  font-family: var(--kern-font-sans);
+  font-size: var(--kern-font-size-md);
   -webkit-font-smoothing: antialiased;
 }
 

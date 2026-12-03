@@ -4,6 +4,7 @@ Desktop app (macOS) that treats AI as a team with roles: you describe a feature,
 through a workflow you control and ends in verified pull requests.
 
 - **Plan:** [docs/PLAN.md](docs/PLAN.md)
+- **Design system:** [docs/design.md](docs/design.md)
 - **Rules for agents and contributors:** [AGENTS.md](AGENTS.md)
 - **macOS release (DMG):** [docs/release.md](docs/release.md)
 

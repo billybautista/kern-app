@@ -1,34 +1,35 @@
 import type { ConnectionStatus as Status } from "client";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { t } from "./i18n/translate";
+import { type I18nKey, useI18n } from "./i18n";
 import { getKerndClient } from "./kernd-connection";
 
-function statusLabel(status: Status): string {
+function statusKey(status: Status): I18nKey {
   switch (status) {
     case "connecting":
-      return t("connection.connecting");
+      return "connection.connecting";
     case "connected":
-      return t("connection.connected");
+      return "connection.connected";
     case "reconnecting":
-      return t("connection.reconnecting");
+      return "connection.reconnecting";
     case "down":
-      return t("connection.down");
+      return "connection.down";
   }
 }
 
 function statusDotClass(status: Status): string {
   switch (status) {
     case "connected":
-      return "bg-[var(--kern-text)]";
+      return "bg-[var(--kern-color-success)]";
     case "connecting":
     case "reconnecting":
-      return "bg-[var(--kern-text-muted)]";
+      return "bg-[var(--kern-color-warning)]";
     case "down":
-      return "bg-[var(--kern-text-muted)] opacity-60";
+      return "bg-[var(--kern-color-danger)]";
   }
 }
 
 export function ConnectionStatus() {
+  const { t } = useI18n();
   const client = getKerndClient();
   const status = useSyncExternalStore(
     (listener) => client.onStatus(listener),
@@ -62,15 +63,17 @@ export function ConnectionStatus() {
   return (
     <div
       data-testid="connection-status"
-      className="app-no-drag flex items-center gap-2 text-xs text-[var(--kern-text-muted)]"
+      className="app-no-drag flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
     >
       <span
-        className={`inline-block h-2 w-2 shrink-0 rounded-full ${statusDotClass(status)}`}
+        className={`inline-block h-2 w-2 shrink-0 rounded-[var(--kern-radius-full)] ${statusDotClass(status)}`}
         aria-hidden
       />
-      <span>{statusLabel(status)}</span>
+      <span>{t(statusKey(status))}</span>
       {status === "connected" && version !== null ? (
-        <span>{t("connection.kerndVersion", { version })}</span>
+        <span className="font-[family-name:var(--kern-font-mono)]">
+          {t("connection.kerndVersion", { version })}
+        </span>
       ) : null}
     </div>
   );
