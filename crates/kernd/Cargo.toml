@@ -16,6 +16,7 @@ name = "kernd"
 path = "src/main.rs"
 
 [dependencies]
+agents = { workspace = true }
 kern-core = { workspace = true }
 protocol = { workspace = true }
 store = { workspace = true }

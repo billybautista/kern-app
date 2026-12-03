@@ -1,0 +1,9 @@
+{"type":"session_started","session_id":"fake-sess-001","provider":"fake","model":"fake-model-1"}
+{"type":"message_delta","text":"Inspecting "}
+{"type":"message_delta","text":"the repository..."}
+{"type":"tool_started","call_id":"call-1","name":"read_file","input":{"path":"Cargo.toml"}}
+{"type":"tool_finished","call_id":"call-1","name":"read_file","output":{"lines":61},"is_error":false}
+{"type":"file_changed","path":"crates/agents/src/lib.rs","kind":"modified"}
+{"type":"usage","input_tokens":210,"output_tokens":64,"cache_read_tokens":30,"cost_usd":0.0012}
+{"type":"message","role":"assistant","text":"Inspecting the repository... Done."}
+{"type":"turn_completed","session_id":"fake-sess-001","final_text":"Inspecting the repository... Done."}
