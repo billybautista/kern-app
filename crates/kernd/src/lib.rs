@@ -1,12 +1,15 @@
-//! Kern daemon library: config, WebSocket server and JSON-RPC handling.
-//! The `kernd` binary is a thin wrapper around [`run`].
+//! Kern daemon library: config, WebSocket server, JSON-RPC handling, heartbeat,
+//! startup recovery and in-memory secret redaction.
+//! The `kernd` binary is a thin wrapper around [`run_with_runtime`].
 
 pub mod auth;
 pub mod cli;
 pub mod config;
 pub mod error;
+pub mod events;
 pub mod logging;
 pub mod rpc;
+pub mod secrets;
 pub mod server;
 pub mod shutdown;
 pub mod workspace_detect;
@@ -19,11 +22,17 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 pub use config::Config;
 pub use error::KerndError;
+pub use events::EventBus;
+pub use secrets::SecretRegistry;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Interval between active-clock heartbeats persisted to SQLite.
+pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 
 /// How long sockets get to close after a shutdown signal before we give up.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
@@ -35,10 +44,85 @@ struct Ready {
     version: &'static str,
 }
 
-/// Open the SQLite store, bind on loopback, announce `ready` on stdout and serve until SIGTERM/SIGINT.
+fn now_epoch_ms() -> i64 {
+    let nanos = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
+    i64::try_from(nanos.div_euclid(1_000_000)).unwrap_or(0)
+}
+
+/// Recovers any orphaned open `active` intervals left behind by a prior crash
+/// or abrupt shutdown, closing each at its last heartbeat and opening `interrupted`.
+pub async fn recover_on_startup(
+    store: &store::Store,
+) -> Result<Vec<store::OrphanRecoveryRecord>, KerndError> {
+    let recovered = store
+        .recover_orphaned_active_intervals(now_epoch_ms())
+        .await?;
+    if !recovered.is_empty() {
+        tracing::info!(
+            count = recovered.len(),
+            "recovered orphaned active intervals on startup"
+        );
+    }
+    Ok(recovered)
+}
+
+/// Spawns the periodic heartbeat task that touches `last_heartbeat_at` on all
+/// open `active` intervals every `interval`, stopping cleanly when `shutdown_rx` fires.
+pub fn spawn_heartbeat_task(
+    store: store::Store,
+    interval: Duration,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        // Consume the immediate first tick so heartbeats fire every `interval`.
+        ticker.tick().await;
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    if let Err(err) = store.touch_active_heartbeats(now_epoch_ms()).await {
+                        tracing::warn!(error = %err, "failed to update active heartbeats");
+                    }
+                }
+                changed = shutdown_rx.changed() => {
+                    if changed.is_err() || *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// Open the SQLite store, recover orphaned intervals, bind on loopback, announce
+/// `ready` on stdout and serve until SIGTERM/SIGINT.
 pub async fn run(config: Config) -> Result<(), KerndError> {
+    run_with_runtime(config, SecretRegistry::new(), EventBus::new()).await
+}
+
+/// Same as [`run`], reusing a shared [`SecretRegistry`] and [`EventBus`] wired
+/// into logging before startup.
+pub async fn run_with_runtime(
+    config: Config,
+    secrets: SecretRegistry,
+    events: EventBus,
+) -> Result<(), KerndError> {
     std::fs::create_dir_all(&config.data_dir)?;
+    secrets.register_secret(config.token.as_str());
+
     let store = store::Store::open(&config.db_path()).await?;
+
+    // Load `.env` files from registered workspaces strictly into memory.
+    let loaded_env_files = secrets.load_workspace_env_files(&store).await?;
+    if loaded_env_files > 0 {
+        tracing::debug!(
+            loaded_env_files,
+            "loaded workspace env files into in-memory redactor"
+        );
+    }
+
+    // Recover any orphaned open `active` intervals before accepting traffic.
+    recover_on_startup(&store).await?;
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port))
         .await
@@ -57,6 +141,9 @@ pub async fn run(config: Config) -> Result<(), KerndError> {
     announce_ready(port)?;
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let heartbeat_handle =
+        spawn_heartbeat_task(store.clone(), HEARTBEAT_INTERVAL, shutdown_rx.clone());
+
     // Absolute but not canonicalized, so it matches the `--data-dir` given
     // (on macOS `/var` is a symlink to `/private/var`).
     let data_dir = std::path::absolute(&config.data_dir)?;
@@ -67,6 +154,8 @@ pub async fn run(config: Config) -> Result<(), KerndError> {
         rpc: Arc::new(rpc::RpcContext {
             info: rpc::ServerInfo { data_dir, logs_dir },
             store: store.clone(),
+            events,
+            secrets,
         }),
     };
 
@@ -79,12 +168,14 @@ pub async fn run(config: Config) -> Result<(), KerndError> {
     tokio::select! {
         () = signals.wait() => {}
         served = &mut serving => {
+            let _ = shutdown_tx.send(true);
+            let _ = heartbeat_handle.await;
             store.close().await;
             return served.map_err(|err| std::io::Error::other(err.to_string()))?;
         }
     }
 
-    // Close open sockets first, then stop accepting.
+    // Close open sockets and stop heartbeat first, then stop accepting.
     let _ = shutdown_tx.send(true);
     let _ = signal_tx.send(());
     let serve_result = match tokio::time::timeout(SHUTDOWN_GRACE, serving).await {
@@ -94,6 +185,7 @@ pub async fn run(config: Config) -> Result<(), KerndError> {
             Ok(())
         }
     };
+    let _ = tokio::time::timeout(SHUTDOWN_GRACE, heartbeat_handle).await;
     store.close().await;
     serve_result
 }

@@ -4,6 +4,10 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
+use crate::tasks::{
+    HumanTaskItem, InboxListParams, InboxListResult, TaskGetParams, TaskRespondParams,
+    TaskRespondResult,
+};
 use crate::topic::Topic;
 use crate::workspaces::{
     RepoAddParams, RepoRemoveParams, RepoRemoveResult, RepositoryConfig, WorkspaceCreateParams,
@@ -23,9 +27,12 @@ pub const WORKSPACE_GET: &str = "workspace.get";
 pub const WORKSPACE_UPDATE: &str = "workspace.update";
 pub const REPO_ADD: &str = "repo.add";
 pub const REPO_REMOVE: &str = "repo.remove";
+pub const INBOX_LIST: &str = "inbox.list";
+pub const TASK_GET: &str = "task.get";
+pub const TASK_RESPOND: &str = "task.respond";
 
 /// Every request method name.
-pub const ALL: [&str; 12] = [
+pub const ALL: [&str; 15] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -38,6 +45,9 @@ pub const ALL: [&str; 12] = [
     WORKSPACE_UPDATE,
     REPO_ADD,
     REPO_REMOVE,
+    INBOX_LIST,
+    TASK_GET,
+    TASK_RESPOND,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -59,6 +69,9 @@ pub struct WorkspaceGet;
 pub struct WorkspaceUpdate;
 pub struct RepoAdd;
 pub struct RepoRemove;
+pub struct InboxList;
+pub struct TaskGet;
+pub struct TaskRespond;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -130,6 +143,24 @@ impl Method for RepoRemove {
     const NAME: &'static str = REPO_REMOVE;
     type Params = RepoRemoveParams;
     type Result = RepoRemoveResult;
+}
+
+impl Method for InboxList {
+    const NAME: &'static str = INBOX_LIST;
+    type Params = InboxListParams;
+    type Result = InboxListResult;
+}
+
+impl Method for TaskGet {
+    const NAME: &'static str = TASK_GET;
+    type Params = TaskGetParams;
+    type Result = HumanTaskItem;
+}
+
+impl Method for TaskRespond {
+    const NAME: &'static str = TASK_RESPOND;
+    type Params = TaskRespondParams;
+    type Result = TaskRespondResult;
 }
 
 /// Optional identification of the client.

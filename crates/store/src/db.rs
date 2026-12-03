@@ -10,7 +10,9 @@ use crate::error::StoreError;
 
 /// Highest schema version supported by this binary.
 /// Must be bumped whenever a new migration file is added under `migrations/`.
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 1;
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 2;
+const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 2";
+const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 2);
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -49,9 +51,7 @@ impl Store {
 
         MIGRATOR.run(&pool).await?;
 
-        sqlx::query("PRAGMA user_version = 1")
-            .execute(&pool)
-            .await?;
+        sqlx::query(SET_USER_VERSION_SQL).execute(&pool).await?;
 
         Ok(Self { pool })
     }
@@ -115,6 +115,12 @@ async fn check_schema_version_read_only(path: &Path) -> Result<(), StoreError> {
     }
 
     Ok(())
+}
+
+/// Current UTC timestamp as epoch milliseconds.
+pub(crate) fn now_epoch_ms() -> i64 {
+    let nanos = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
+    i64::try_from(nanos.div_euclid(1_000_000)).unwrap_or(0)
 }
 
 /// Current UTC timestamp formatted as RFC 3339 with millisecond precision.
@@ -191,6 +197,7 @@ mod tests {
             "_sqlx_migrations",
             "feature_events",
             "features",
+            "human_tasks",
             "repositories",
             "time_intervals",
             "workspaces",

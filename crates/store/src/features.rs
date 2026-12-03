@@ -60,19 +60,20 @@ impl From<FeatureEventRow> for FeatureEvent {
 
 #[derive(Debug, FromRow)]
 pub(crate) struct TimeIntervalRow {
-    id: String,
-    feature_id: String,
-    kind: String,
-    started_at: String,
-    ended_at: Option<String>,
-    last_heartbeat_at: Option<String>,
+    pub(crate) id: String,
+    pub(crate) feature_id: String,
+    pub(crate) kind: String,
+    pub(crate) started_at: String,
+    pub(crate) ended_at: Option<String>,
+    pub(crate) last_heartbeat_at: Option<String>,
 }
 
 impl TryFrom<TimeIntervalRow> for TimeInterval {
     type Error = StoreError;
 
     fn try_from(row: TimeIntervalRow) -> Result<Self, Self::Error> {
-        let kind = IntervalKind::from_str(&row.kind)?;
+        let kind = IntervalKind::from_str(&row.kind)
+            .map_err(|err| StoreError::InvalidData(err.to_string()))?;
         Ok(TimeInterval {
             id: row.id,
             feature_id: row.feature_id,
@@ -214,6 +215,178 @@ impl Store {
         .await?;
 
         rows.into_iter().map(TimeInterval::try_from).collect()
+    }
+
+    /// Creates a new feature in `running` status along with its initial open `active`
+    /// time interval and creation event inside a single transaction.
+    pub async fn create_running_feature_at(
+        &self,
+        workspace_id: &str,
+        title: &str,
+        description: &str,
+        initial_step: &str,
+        now_ms: i64,
+    ) -> Result<(Feature, TimeInterval), StoreError> {
+        if title.trim().is_empty() {
+            return Err(StoreError::InvalidData(
+                "feature title must not be empty".to_owned(),
+            ));
+        }
+        if initial_step.trim().is_empty() {
+            return Err(StoreError::InvalidData(
+                "initial step must not be empty".to_owned(),
+            ));
+        }
+
+        let now = kern_core::format_rfc3339_ms(now_ms)
+            .map_err(|err| StoreError::InvalidData(err.to_string()))?;
+
+        let mut tx = self.pool().begin().await?;
+
+        let seq: Option<i64> = sqlx::query_scalar(
+            "UPDATE workspaces
+             SET next_feature_seq = next_feature_seq + 1, updated_at = ?
+             WHERE id = ?
+             RETURNING next_feature_seq - 1",
+        )
+        .bind(&now)
+        .bind(workspace_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some(seq) = seq else {
+            let _ = tx.rollback().await;
+            return Err(StoreError::NotFound(format!("workspace {workspace_id}")));
+        };
+
+        let feature_id = new_ulid();
+        let readable_id = format!("FEAT-{seq:03}");
+        let status = kern_core::FeatureStatus::Running.as_str().to_owned();
+
+        sqlx::query(
+            "INSERT INTO features (
+                id, workspace_id, readable_id, title, description,
+                status, current_step, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&feature_id)
+        .bind(workspace_id)
+        .bind(&readable_id)
+        .bind(title)
+        .bind(description)
+        .bind(&status)
+        .bind(initial_step)
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        let event_id = new_ulid();
+        let payload = serde_json::json!({
+            "status": status,
+            "step": initial_step,
+        })
+        .to_string();
+        sqlx::query(
+            "INSERT INTO feature_events (id, feature_id, seq, kind, payload_json, created_at)
+             VALUES (?, ?, 1, 'feature_started', ?, ?)",
+        )
+        .bind(&event_id)
+        .bind(&feature_id)
+        .bind(&payload)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        let interval_id = new_ulid();
+        sqlx::query(
+            "INSERT INTO time_intervals (
+                id, feature_id, kind, started_at, ended_at, last_heartbeat_at
+             ) VALUES (?, ?, ?, ?, NULL, ?)",
+        )
+        .bind(&interval_id)
+        .bind(&feature_id)
+        .bind(IntervalKind::Active.as_str())
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        let feature = Feature {
+            id: feature_id.clone(),
+            workspace_id: workspace_id.to_owned(),
+            readable_id,
+            title: title.to_owned(),
+            description: description.to_owned(),
+            status,
+            current_step: Some(initial_step.to_owned()),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        let interval = TimeInterval {
+            id: interval_id,
+            feature_id,
+            kind: IntervalKind::Active,
+            started_at: now.clone(),
+            ended_at: None,
+            last_heartbeat_at: Some(now),
+        };
+        Ok((feature, interval))
+    }
+
+    /// Appends a single event to `feature_events` with the next monotonic sequence number.
+    pub async fn append_feature_event(
+        &self,
+        feature_id: &str,
+        kind: &str,
+        payload_json: &str,
+        created_at: Option<&str>,
+    ) -> Result<FeatureEvent, StoreError> {
+        let mut tx = self.pool().begin().await?;
+
+        let exists: Option<String> = sqlx::query_scalar("SELECT id FROM features WHERE id = ?")
+            .bind(feature_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if exists.is_none() {
+            let _ = tx.rollback().await;
+            return Err(StoreError::NotFound(format!("feature {feature_id}")));
+        }
+
+        let next_seq: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM feature_events WHERE feature_id = ?",
+        )
+        .bind(feature_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let now = created_at.map_or_else(now_rfc3339, str::to_owned);
+        let event_id = new_ulid();
+        sqlx::query(
+            "INSERT INTO feature_events (id, feature_id, seq, kind, payload_json, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&event_id)
+        .bind(feature_id)
+        .bind(next_seq)
+        .bind(kind)
+        .bind(payload_json)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(FeatureEvent {
+            id: event_id,
+            feature_id: feature_id.to_owned(),
+            seq: next_seq,
+            kind: kind.to_owned(),
+            payload_json: payload_json.to_owned(),
+            created_at: now,
+        })
     }
 }
 

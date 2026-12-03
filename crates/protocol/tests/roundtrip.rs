@@ -14,6 +14,11 @@ use protocol::methods::{
     ProtocolVersionMismatchData, SubscriptionParams, SubscriptionResult, SystemInfoResult,
 };
 use protocol::notifications::{LogLevel, ServerNotification, SystemLogParams};
+use protocol::tasks::{
+    FeatureStatus, HumanTaskItem, HumanTaskKind, HumanTaskOption, HumanTaskResponse,
+    HumanTaskStatus, InboxListParams, InboxListResult, TaskCreatedParams, TaskGetParams,
+    TaskResolvedParams, TaskRespondParams, TaskRespondResult,
+};
 use protocol::topic::{Topic, TopicError};
 use protocol::workspaces::{
     DetectedRepository, PackageManager, RepoAddParams, RepoCommands, RepoRemoveParams,
@@ -169,6 +174,7 @@ fn error_codes_have_their_integer() {
         (ErrorCode::NotFound, -32003),
         (ErrorCode::AlreadyExists, -32004),
         (ErrorCode::InvalidPath, -32005),
+        (ErrorCode::InvalidState, -32006),
     ];
     assert_eq!(expected.len(), ErrorCode::ALL.len());
     for (code, number) in expected {
@@ -198,6 +204,7 @@ fn error_constructors_use_the_right_codes() {
     assert_eq!(RpcError::not_found("x").code, -32003);
     assert_eq!(RpcError::already_exists("x").code, -32004);
     assert_eq!(RpcError::invalid_path("x").code, -32005);
+    assert_eq!(RpcError::invalid_state("x").code, -32006);
     let mismatch = RpcError::protocol_version_mismatch(9);
     assert_eq!(mismatch.code, -32001);
     assert_eq!(
@@ -422,8 +429,14 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::WorkspaceUpdate::NAME, "workspace.update");
     assert_eq!(methods::RepoAdd::NAME, "repo.add");
     assert_eq!(methods::RepoRemove::NAME, "repo.remove");
-    assert_eq!(methods::ALL.len(), 12);
+    assert_eq!(methods::InboxList::NAME, "inbox.list");
+    assert_eq!(methods::TaskGet::NAME, "task.get");
+    assert_eq!(methods::TaskRespond::NAME, "task.respond");
+    assert_eq!(methods::ALL.len(), 15);
     assert_eq!(notifications::SYSTEM_LOG, "system.log");
+    assert_eq!(notifications::TASK_CREATED, "task.created");
+    assert_eq!(notifications::TASK_RESOLVED, "task.resolved");
+    assert_eq!(notifications::ALL.len(), 3);
 }
 
 #[test]
@@ -676,5 +689,202 @@ fn workspace_and_repo_messages() {
             "repoId":"01ARZ3NDEKTSV4RRFFQ69G5FAV",
             "removed":true
         }),
+    );
+}
+
+#[test]
+fn human_task_messages_and_notifications() {
+    for (status, name) in [
+        (FeatureStatus::Running, "running"),
+        (FeatureStatus::WaitingForUser, "waiting_for_user"),
+        (FeatureStatus::Paused, "paused"),
+        (FeatureStatus::Blocked, "blocked"),
+        (FeatureStatus::Interrupted, "interrupted"),
+        (FeatureStatus::Completed, "completed"),
+        (FeatureStatus::Failed, "failed"),
+        (FeatureStatus::Cancelled, "cancelled"),
+    ] {
+        roundtrip(&status, json!(name));
+    }
+
+    for (kind, name) in [
+        (HumanTaskKind::Question, "question"),
+        (HumanTaskKind::Approval, "approval"),
+        (HumanTaskKind::Permission, "permission"),
+        (HumanTaskKind::MissingSetup, "missing_setup"),
+        (HumanTaskKind::ManualVerification, "manual_verification"),
+        (HumanTaskKind::DeliveryApproval, "delivery_approval"),
+        (HumanTaskKind::TechnicalBlock, "technical_block"),
+    ] {
+        roundtrip(&kind, json!(name));
+    }
+
+    for (status, name) in [
+        (HumanTaskStatus::Pending, "pending"),
+        (HumanTaskStatus::Resolved, "resolved"),
+        (HumanTaskStatus::Cancelled, "cancelled"),
+    ] {
+        roundtrip(&status, json!(name));
+    }
+
+    // InboxListParams accepts null, {}, and optional filters.
+    assert_eq!(
+        serde_json::from_value::<InboxListParams>(Value::Null).unwrap(),
+        InboxListParams::default()
+    );
+    roundtrip(&InboxListParams::default(), json!({}));
+    roundtrip(
+        &InboxListParams {
+            workspace_id: Some("ws1".into()),
+            feature_id: Some("f1".into()),
+        },
+        json!({"workspaceId":"ws1","featureId":"f1"}),
+    );
+    for bad in [json!([]), json!(1), json!({"unknown":true})] {
+        assert!(serde_json::from_value::<InboxListParams>(bad).is_err());
+    }
+
+    let pending_item = HumanTaskItem {
+        id: "t1".into(),
+        feature_id: "f1".into(),
+        step: "plan_approval".into(),
+        kind: HumanTaskKind::Approval,
+        title: "Approve plan".into(),
+        instructions_md: "Review **plan**".into(),
+        options: vec![HumanTaskOption {
+            id: "approve".into(),
+            label: "Approve".into(),
+            description: Some("Proceed to implementation".into()),
+        }],
+        expected_response: "Choose an option".into(),
+        status: HumanTaskStatus::Pending,
+        response: None,
+        created_at: "2026-12-02T16:38:00.000Z".into(),
+        resolved_at: None,
+    };
+    let pending_json = json!({
+        "id":"t1",
+        "featureId":"f1",
+        "step":"plan_approval",
+        "kind":"approval",
+        "title":"Approve plan",
+        "instructionsMd":"Review **plan**",
+        "options":[{
+            "id":"approve",
+            "label":"Approve",
+            "description":"Proceed to implementation"
+        }],
+        "expectedResponse":"Choose an option",
+        "status":"pending",
+        "createdAt":"2026-12-02T16:38:00.000Z"
+    });
+    roundtrip(&pending_item, pending_json.clone());
+
+    roundtrip(
+        &InboxListResult {
+            tasks: vec![pending_item.clone()],
+        },
+        json!({"tasks":[pending_json.clone()]}),
+    );
+
+    roundtrip(&TaskGetParams { id: "t1".into() }, json!({"id":"t1"}));
+
+    roundtrip(
+        &TaskRespondParams {
+            id: "t1".into(),
+            selected_option: Some("approve".into()),
+            text: Some("Looks great".into()),
+            data: Some(json!({"checked":true})),
+        },
+        json!({
+            "id":"t1",
+            "selectedOption":"approve",
+            "text":"Looks great",
+            "data":{"checked":true}
+        }),
+    );
+
+    let resolved_item = HumanTaskItem {
+        status: HumanTaskStatus::Resolved,
+        response: Some(HumanTaskResponse {
+            selected_option: Some("approve".into()),
+            text: Some("Looks great".into()),
+            data: Some(json!({"checked":true})),
+        }),
+        resolved_at: Some("2026-12-02T16:39:00.000Z".into()),
+        ..pending_item.clone()
+    };
+    let resolved_json = json!({
+        "id":"t1",
+        "featureId":"f1",
+        "step":"plan_approval",
+        "kind":"approval",
+        "title":"Approve plan",
+        "instructionsMd":"Review **plan**",
+        "options":[{
+            "id":"approve",
+            "label":"Approve",
+            "description":"Proceed to implementation"
+        }],
+        "expectedResponse":"Choose an option",
+        "status":"resolved",
+        "response":{
+            "selectedOption":"approve",
+            "text":"Looks great",
+            "data":{"checked":true}
+        },
+        "createdAt":"2026-12-02T16:38:00.000Z",
+        "resolvedAt":"2026-12-02T16:39:00.000Z"
+    });
+    roundtrip(&resolved_item, resolved_json.clone());
+
+    let respond_result = TaskRespondResult {
+        task: resolved_item.clone(),
+        feature_status: FeatureStatus::Running,
+        remaining_pending_tasks: 0,
+    };
+    let respond_result_json = json!({
+        "task":resolved_json.clone(),
+        "featureStatus":"running",
+        "remainingPendingTasks":0
+    });
+    roundtrip(&respond_result, respond_result_json);
+
+    let created_params = TaskCreatedParams { task: pending_item };
+    let created_json = json!({"task":pending_json});
+    roundtrip(&created_params, created_json.clone());
+    roundtrip(
+        &ServerNotification::TaskCreated(created_params.clone()),
+        json!({"method":"task.created","params":created_json.clone()}),
+    );
+    let created_env = ServerNotification::TaskCreated(created_params)
+        .into_envelope()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(created_env).unwrap(),
+        json!({"jsonrpc":"2.0","method":"task.created","params":created_json})
+    );
+
+    let resolved_params = TaskResolvedParams {
+        task: resolved_item,
+        feature_status: FeatureStatus::Running,
+        remaining_pending_tasks: 0,
+    };
+    let resolved_params_json = json!({
+        "task":resolved_json,
+        "featureStatus":"running",
+        "remainingPendingTasks":0
+    });
+    roundtrip(&resolved_params, resolved_params_json.clone());
+    roundtrip(
+        &ServerNotification::TaskResolved(resolved_params.clone()),
+        json!({"method":"task.resolved","params":resolved_params_json.clone()}),
+    );
+    let resolved_env = ServerNotification::TaskResolved(resolved_params)
+        .into_envelope()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(resolved_env).unwrap(),
+        json!({"jsonrpc":"2.0","method":"task.resolved","params":resolved_params_json})
     );
 }

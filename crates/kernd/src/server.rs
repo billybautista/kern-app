@@ -10,6 +10,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
 use crate::VERSION;
@@ -17,6 +18,7 @@ use crate::auth::authorize;
 use crate::config::AuthToken;
 use crate::error::KerndError;
 use crate::rpc::{Connection, Outcome, RpcContext};
+use crate::secrets::redact_notification;
 
 /// WebSocket close code 1001: the server is going away.
 const CLOSE_GOING_AWAY: u16 = 1001;
@@ -28,7 +30,7 @@ pub struct AppState {
     pub token: Arc<AuthToken>,
     /// Flips to `true` when open sockets must close.
     pub shutdown_rx: watch::Receiver<bool>,
-    /// Shared RPC context (`ServerInfo` and SQLite `Store`).
+    /// Shared RPC context (`ServerInfo`, SQLite `Store`, `EventBus` and `SecretRegistry`).
     pub rpc: Arc<RpcContext>,
 }
 
@@ -68,6 +70,7 @@ async fn handle_socket(
 ) {
     tracing::debug!("ws connection opened");
     let mut connection = Connection::default();
+    let mut event_rx = rpc.events.subscribe();
     loop {
         tokio::select! {
             changed = shutdown_rx.changed() => {
@@ -81,6 +84,27 @@ async fn handle_socket(
                     tracing::debug!(error = %err, "failed to send close frame");
                 }
                 break;
+            }
+            published = event_rx.recv() => {
+                match published {
+                    Ok(event) => {
+                        if connection.should_receive(&event.topics) {
+                            let safe_notification =
+                                redact_notification(event.notification, &rpc.secrets);
+                            if let Ok(envelope) = safe_notification.into_envelope()
+                                && let Ok(text) = serde_json::to_string(&envelope)
+                                && let Err(err) = socket.send(Message::Text(text.into())).await
+                            {
+                                tracing::debug!(error = %err, "ws notification send failed");
+                                break;
+                            }
+                        }
+                    }
+                    Err(RecvError::Lagged(skipped)) => {
+                        tracing::debug!(skipped, "ws notification receiver lagged");
+                    }
+                    Err(RecvError::Closed) => {}
+                }
             }
             incoming = socket.recv() => {
                 let outcome = match incoming {

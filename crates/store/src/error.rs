@@ -21,6 +21,9 @@ pub enum StoreError {
     #[error("invalid data: {0}")]
     InvalidData(String),
 
+    #[error("invalid state: {0}")]
+    InvalidState(String),
+
     #[error("invalid workspace TOML: {0}")]
     InvalidToml(String),
 
