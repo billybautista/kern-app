@@ -323,7 +323,8 @@ async fn feature_rpc_lifecycle_brief_and_notifications() {
         ],
         "summary": "Investigates module behavior.",
         "useCases": [
-            { "title": "Inspect", "description": "Inspects code safely", "edgeCase": false }
+            { "title": "Inspect", "description": "Inspects code safely", "edgeCase": false },
+            { "title": "Missing module", "description": "Reports that the module is absent", "edgeCase": true }
         ],
         "acceptanceCriteria": [
             { "id": "AC-1", "statement": "Answer delivered", "verification": "manual" }
@@ -515,4 +516,155 @@ async fn feature_rpc_lifecycle_brief_and_notifications() {
     }
     assert!(saw_event, "expected feature.event on feature:<id>");
     assert!(saw_updated, "expected feature.updated on feature:<id>");
+}
+
+#[tokio::test]
+async fn answering_brief_questions_over_rpc_publishes_a_new_brief_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_path = init_temp_repo(dir.path(), "app");
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let events = EventBus::new();
+    let ws = store
+        .create_workspace(NewWorkspace {
+            name: "Brief questions RPC".to_owned(),
+            root_path: Some(dir.path().to_string_lossy().into_owned()),
+            repositories: vec![NewRepository {
+                name: "app".to_owned(),
+                path: repo_path.to_string_lossy().into_owned(),
+                stack: RepoStack::Rust,
+                package_manager: None,
+                commands: RepoCommands::default(),
+                port: None,
+                env_files: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+
+    let brief = |summary: &str, questions: Value| {
+        json!({
+            "affectedRepos": [
+                { "repo": "app", "reason": "Main repo", "changes": ["Add /status"] }
+            ],
+            "summary": summary,
+            "useCases": [
+                { "title": "Status", "description": "Reads the status", "edgeCase": false },
+                { "title": "Down", "description": "Reports a failing dependency", "edgeCase": true }
+            ],
+            "acceptanceCriteria": [
+                { "id": "AC-1", "statement": "Status answers", "verification": "manual" }
+            ],
+            "questions": questions
+        })
+    };
+    let turn = |value: Value| {
+        serde_json::to_string(&AgentEvent::TurnCompleted {
+            session_id: "s-setter".to_owned(),
+            final_text: value.to_string(),
+            structured_output: Some(value),
+        })
+        .unwrap()
+    };
+    let first = turn(brief(
+        "Adds a status endpoint.",
+        json!([{
+            "id": "q1",
+            "question": "Should /status be public?",
+            "why": "Decides the middleware",
+            "options": ["public", "authenticated"]
+        }]),
+    ));
+    let second = turn(brief("Adds a public status endpoint.", json!([])));
+    let fake = FakeProvider::from_jsonl_turns([first, second]).with_id("fake");
+    let ctx = RpcContext::new(
+        ServerInfo {
+            data_dir: dir.path().to_path_buf(),
+            logs_dir: dir.path().join("logs"),
+        },
+        store.clone(),
+        events,
+        SecretRegistry::new(),
+        ProviderRegistry::new(vec![Arc::new(fake)]),
+        git::GitConfig::new(dir.path().join("worktrees")),
+    );
+    let mut conn = handshaken(&ctx).await;
+
+    let created = send_rpc(
+        &mut conn,
+        &ctx,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "feature.create",
+            "params": {
+                "workspaceId": ws.workspace.id,
+                "title": "Status endpoint",
+                "description": "Answering the Setter must produce brief v2"
+            }
+        }),
+    )
+    .await;
+    let feature_id = created["result"]["id"].as_str().unwrap().to_owned();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let question = loop {
+        if let Some(task) = store
+            .find_pending_task(&feature_id, "brief_questions")
+            .await
+            .unwrap()
+        {
+            break task;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for the brief questions task"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+
+    let answered = send_rpc(
+        &mut conn,
+        &ctx,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "task.respond",
+            "params": { "id": question.id, "text": "Public" }
+        }),
+    )
+    .await;
+    assert!(
+        answered["error"].is_null(),
+        "task.respond failed: {answered}"
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let brief = send_rpc(
+            &mut conn,
+            &ctx,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "feature.brief",
+                "params": { "featureId": feature_id }
+            }),
+        )
+        .await;
+        if brief["result"]["version"] == json!(2) {
+            assert!(
+                brief["result"]["brief"]["summary"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("public"),
+                "brief v2 should use the answer: {brief}"
+            );
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "answering the questions did not publish brief v2: {brief}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

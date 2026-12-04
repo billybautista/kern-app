@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use store::{FeatureStepRecord, StepStatus};
+use store::{FeatureStepRecord, RepoTurnStatus, StepStatus};
 
 use crate::workflow_model::{ApprovalKind, StepKind, Workflow};
 
@@ -93,6 +93,31 @@ pub fn plan_next_step(
         }
     }
     PlannerDecision::Complete
+}
+
+/// What to do with one repository turn already stored for this step and cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepoTurnDisposition {
+    /// No confirmed result yet. A read-only `running` turn is retried with its prompt.
+    Start,
+    /// The turn output was committed and must not be sent to the provider again.
+    Reuse,
+    /// The provider failure was committed. Do not send the turn again.
+    Failed,
+    /// A write turn started but its result was never confirmed.
+    BlockUncertain,
+}
+
+/// Decides recovery for one repo turn from its durable status and permission.
+pub fn repo_turn_disposition(status: Option<RepoTurnStatus>, write: bool) -> RepoTurnDisposition {
+    match status {
+        None | Some(RepoTurnStatus::Pending) => RepoTurnDisposition::Start,
+        Some(RepoTurnStatus::Done) => RepoTurnDisposition::Reuse,
+        Some(RepoTurnStatus::Failed) => RepoTurnDisposition::Failed,
+        Some(RepoTurnStatus::Uncertain) => RepoTurnDisposition::BlockUncertain,
+        Some(RepoTurnStatus::Running) if write => RepoTurnDisposition::BlockUncertain,
+        Some(RepoTurnStatus::Running) => RepoTurnDisposition::Start,
+    }
 }
 
 /// Purely evaluates a failure at `failing_step_index` against its `on_failure`
@@ -276,6 +301,38 @@ mod tests {
         assert_eq!(
             plan_next_step(&wf, &records, &cycles),
             PlannerDecision::Complete
+        );
+    }
+
+    #[test]
+    fn repo_turn_disposition_reuses_done_retries_reads_and_blocks_uncertain_writes() {
+        assert_eq!(
+            repo_turn_disposition(None, true),
+            RepoTurnDisposition::Start
+        );
+        assert_eq!(
+            repo_turn_disposition(Some(RepoTurnStatus::Pending), true),
+            RepoTurnDisposition::Start
+        );
+        assert_eq!(
+            repo_turn_disposition(Some(RepoTurnStatus::Running), false),
+            RepoTurnDisposition::Start
+        );
+        assert_eq!(
+            repo_turn_disposition(Some(RepoTurnStatus::Running), true),
+            RepoTurnDisposition::BlockUncertain
+        );
+        assert_eq!(
+            repo_turn_disposition(Some(RepoTurnStatus::Uncertain), false),
+            RepoTurnDisposition::BlockUncertain
+        );
+        assert_eq!(
+            repo_turn_disposition(Some(RepoTurnStatus::Done), true),
+            RepoTurnDisposition::Reuse
+        );
+        assert_eq!(
+            repo_turn_disposition(Some(RepoTurnStatus::Failed), false),
+            RepoTurnDisposition::Failed
         );
     }
 }

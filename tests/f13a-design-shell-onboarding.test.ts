@@ -122,20 +122,23 @@ describe("F-13a design system, shell, and onboarding", () => {
   });
 
   it("does not modify crates/ or packages/protocol-ts and declares radix-ui only in packages/ui", () => {
-    const mergeBase = run("git", ["merge-base", "main", "HEAD"]);
-    const baseRef =
-      mergeBase.status === 0 && mergeBase.stdout.trim().length > 0
-        ? mergeBase.stdout.trim()
-        : "HEAD";
-    const diff = run("git", ["diff", "--name-only", baseRef]);
-    expect(diff.status, diff.stderr).toBe(0);
-    const untracked = run("git", [
-      "ls-files",
-      "--others",
-      "--exclude-standard",
+    // F-13a itself must not touch crates/ or the generated protocol. The
+    // worktree diff against main also contains later features that are
+    // required to edit those trees (F-11d), so the guard stays on the F-13a
+    // commit rather than on every uncommitted file in this checkout.
+    const f13a = run("git", [
+      "log",
+      "--format=%H",
+      "--grep=^feat: F-13a",
+      "-n",
+      "1",
     ]);
-    expect(untracked.status, untracked.stderr).toBe(0);
-    const changedFiles = `${diff.stdout}\n${untracked.stdout}`
+    expect(f13a.status, f13a.stderr).toBe(0);
+    const commit = f13a.stdout.trim();
+    expect(commit, "F-13a commit not found").not.toBe("");
+    const diff = run("git", ["diff", "--name-only", `${commit}^`, commit]);
+    expect(diff.status, diff.stderr).toBe(0);
+    const changedFiles = diff.stdout
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.length > 0);

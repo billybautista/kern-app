@@ -226,6 +226,7 @@ pub struct Feature {
     pub description: String,
     pub status: String,
     pub current_step: Option<String>,
+    pub workflow_started_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }

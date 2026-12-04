@@ -174,6 +174,10 @@ pub struct FeatureBriefMessageRecord {
     pub role: String,
     pub text: String,
     pub created_at: String,
+    /// Human Task that accepted this adjustment, when the text came from one.
+    pub source_task_id: Option<String>,
+    /// Brief version produced from this adjustment. `None` means it is still pending.
+    pub consumed_by_version: Option<u32>,
 }
 
 #[derive(Debug, FromRow)]
@@ -225,7 +229,7 @@ impl TryFrom<FeatureAttachmentRow> for FeatureAttachmentRecord {
 }
 
 #[derive(Debug, FromRow)]
-struct FeatureStepRow {
+pub(crate) struct FeatureStepRow {
     id: String,
     feature_id: String,
     step_index: i64,
@@ -289,7 +293,7 @@ impl From<AgentSessionRow> for AgentSessionRecord {
 }
 
 #[derive(Debug, FromRow)]
-struct FeatureBriefRow {
+pub(crate) struct FeatureBriefRow {
     id: String,
     feature_id: String,
     version: i64,
@@ -317,13 +321,15 @@ impl TryFrom<FeatureBriefRow> for FeatureBriefRecord {
 }
 
 #[derive(Debug, FromRow)]
-struct FeatureBriefMessageRow {
+pub(crate) struct FeatureBriefMessageRow {
     id: String,
     feature_id: String,
     version: i64,
     role: String,
     text: String,
     created_at: String,
+    source_task_id: Option<String>,
+    consumed_by_version: Option<i64>,
 }
 
 impl TryFrom<FeatureBriefMessageRow> for FeatureBriefMessageRecord {
@@ -331,6 +337,12 @@ impl TryFrom<FeatureBriefMessageRow> for FeatureBriefMessageRecord {
 
     fn try_from(r: FeatureBriefMessageRow) -> Result<Self, Self::Error> {
         let version = u32::try_from(r.version).unwrap_or(0);
+        let consumed_by_version = match r.consumed_by_version {
+            Some(value) => Some(u32::try_from(value).map_err(|_| {
+                StoreError::InvalidData(format!("invalid consumed brief version: {value}"))
+            })?),
+            None => None,
+        };
         Ok(Self {
             id: r.id,
             feature_id: r.feature_id,
@@ -338,6 +350,8 @@ impl TryFrom<FeatureBriefMessageRow> for FeatureBriefMessageRecord {
             role: r.role,
             text: r.text,
             created_at: r.created_at,
+            source_task_id: r.source_task_id,
+            consumed_by_version,
         })
     }
 }
@@ -880,7 +894,7 @@ impl Store {
             )));
         };
         if i64::from(version) != latest_ver {
-            return Err(StoreError::InvalidState(format!(
+            return Err(StoreError::BriefVersionStale(format!(
                 "brief version {version} is stale; latest version is {latest_ver}"
             )));
         }
@@ -938,6 +952,8 @@ impl Store {
             role: role.to_owned(),
             text: text.to_owned(),
             created_at: now,
+            source_task_id: None,
+            consumed_by_version: None,
         })
     }
 
@@ -946,7 +962,8 @@ impl Store {
         feature_id: &str,
     ) -> Result<Vec<FeatureBriefMessageRecord>, StoreError> {
         let rows = sqlx::query_as::<_, FeatureBriefMessageRow>(
-            "SELECT id, feature_id, version, role, text, created_at
+            "SELECT id, feature_id, version, role, text, created_at,
+                    source_task_id, consumed_by_version
              FROM feature_brief_messages
              WHERE feature_id = ?
              ORDER BY created_at ASC, id ASC",

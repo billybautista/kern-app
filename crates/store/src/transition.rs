@@ -363,7 +363,7 @@ pub(crate) async fn load_feature_tx(
 ) -> Result<Feature, StoreError> {
     let row = sqlx::query_as::<_, FeatureRow>(
         "SELECT id, workspace_id, readable_id, title, description,
-                status, current_step, created_at, updated_at
+                status, current_step, workflow_started_at, created_at, updated_at
          FROM features
          WHERE id = ?",
     )
@@ -388,7 +388,7 @@ pub(crate) async fn count_pending_human_tasks_tx(
         .map_err(|_| StoreError::InvalidData(format!("invalid pending human task count: {count}")))
 }
 
-async fn apply_feature_command_tx(
+pub(crate) async fn apply_feature_command_tx(
     tx: &mut Transaction<'_, Sqlite>,
     feature_id: &str,
     command: FeatureCommand,
