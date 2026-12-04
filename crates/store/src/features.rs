@@ -15,6 +15,7 @@ pub(crate) struct FeatureRow {
     description: String,
     status: String,
     current_step: Option<String>,
+    workflow_started_at: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -29,6 +30,7 @@ impl From<FeatureRow> for Feature {
             description: row.description,
             status: row.status,
             current_step: row.current_step,
+            workflow_started_at: row.workflow_started_at,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -148,6 +150,7 @@ impl Store {
             description: input.description,
             status: input.status,
             current_step: input.current_step,
+            workflow_started_at: None,
             created_at: now.clone(),
             updated_at: now,
         })
@@ -156,7 +159,7 @@ impl Store {
     pub async fn get_feature(&self, id: &str) -> Result<Feature, StoreError> {
         let row = sqlx::query_as::<_, FeatureRow>(
             "SELECT id, workspace_id, readable_id, title, description,
-                    status, current_step, created_at, updated_at
+                    status, current_step, workflow_started_at, created_at, updated_at
              FROM features
              WHERE id = ?",
         )
@@ -171,7 +174,7 @@ impl Store {
     pub async fn list_features(&self, workspace_id: &str) -> Result<Vec<Feature>, StoreError> {
         let rows = sqlx::query_as::<_, FeatureRow>(
             "SELECT id, workspace_id, readable_id, title, description,
-                    status, current_step, created_at, updated_at
+                    status, current_step, workflow_started_at, created_at, updated_at
              FROM features
              WHERE workspace_id = ?
              ORDER BY created_at ASC, id ASC",
@@ -186,7 +189,7 @@ impl Store {
     pub async fn list_non_terminal_features(&self) -> Result<Vec<Feature>, StoreError> {
         let rows = sqlx::query_as::<_, FeatureRow>(
             "SELECT id, workspace_id, readable_id, title, description,
-                    status, current_step, created_at, updated_at
+                    status, current_step, workflow_started_at, created_at, updated_at
              FROM features
              WHERE status NOT IN ('completed', 'failed', 'cancelled')
              ORDER BY created_at ASC, id ASC",
@@ -336,6 +339,7 @@ impl Store {
             description: description.to_owned(),
             status,
             current_step: Some(initial_step.to_owned()),
+            workflow_started_at: None,
             created_at: now.clone(),
             updated_at: now.clone(),
         };
@@ -359,49 +363,57 @@ impl Store {
         created_at: Option<&str>,
     ) -> Result<FeatureEvent, StoreError> {
         let mut tx = self.begin_write().await?;
-
-        let exists: Option<String> = sqlx::query_scalar("SELECT id FROM features WHERE id = ?")
-            .bind(feature_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if exists.is_none() {
-            let _ = tx.rollback().await;
-            return Err(StoreError::NotFound(format!("feature {feature_id}")));
-        }
-
-        let next_seq: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM feature_events WHERE feature_id = ?",
-        )
-        .bind(feature_id)
-        .fetch_one(&mut *tx)
-        .await?;
-
         let now = created_at.map_or_else(now_rfc3339, str::to_owned);
-        let event_id = new_ulid();
-        sqlx::query(
-            "INSERT INTO feature_events (id, feature_id, seq, kind, payload_json, created_at)
-             VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&event_id)
-        .bind(feature_id)
-        .bind(next_seq)
-        .bind(kind)
-        .bind(payload_json)
-        .bind(&now)
-        .execute(&mut *tx)
-        .await?;
-
+        let ev = append_feature_event_tx(&mut tx, feature_id, kind, payload_json, &now).await?;
         tx.commit().await?;
-
-        Ok(FeatureEvent {
-            id: event_id,
-            feature_id: feature_id.to_owned(),
-            seq: next_seq,
-            kind: kind.to_owned(),
-            payload_json: payload_json.to_owned(),
-            created_at: now,
-        })
+        Ok(ev)
     }
+}
+
+pub(crate) async fn append_feature_event_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    feature_id: &str,
+    kind: &str,
+    payload_json: &str,
+    now: &str,
+) -> Result<FeatureEvent, StoreError> {
+    let exists: Option<String> = sqlx::query_scalar("SELECT id FROM features WHERE id = ?")
+        .bind(feature_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if exists.is_none() {
+        return Err(StoreError::NotFound(format!("feature {feature_id}")));
+    }
+
+    let next_seq: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(seq), 0) + 1 FROM feature_events WHERE feature_id = ?",
+    )
+    .bind(feature_id)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    let event_id = new_ulid();
+    sqlx::query(
+        "INSERT INTO feature_events (id, feature_id, seq, kind, payload_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&event_id)
+    .bind(feature_id)
+    .bind(next_seq)
+    .bind(kind)
+    .bind(payload_json)
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
+
+    Ok(FeatureEvent {
+        id: event_id,
+        feature_id: feature_id.to_owned(),
+        seq: next_seq,
+        kind: kind.to_owned(),
+        payload_json: payload_json.to_owned(),
+        created_at: now.to_owned(),
+    })
 }
 
 #[cfg(test)]

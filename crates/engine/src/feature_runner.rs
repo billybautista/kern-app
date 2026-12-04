@@ -12,8 +12,8 @@ use kern_core::{EnvPolicy, FeatureCommand, HumanTaskKind, HumanTaskOption, Human
 use protocol::{FeatureEventKind, FeatureEventParams};
 use serde_json::{Value, json};
 use store::{
-    NewHumanTask, Repository, StepStatus, UpsertFeatureDelivery, UpsertFeatureStep,
-    UpsertFeatureWorktree, WorktreeState,
+    BeginRepoTurn, NewHumanTask, RepoTurnUpdate, Repository, StepFailureAction, StepStatus,
+    UpsertFeatureDelivery, UpsertFeatureStep, UpsertFeatureWorktree, WorktreeState,
 };
 use tokio::sync::mpsc;
 
@@ -26,18 +26,29 @@ use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::events::{CrashPoint, FeatureNotification, KernStepContext, KernStepRepo, StepResult};
 use crate::setter::{
-    BRIEF_QUESTIONS_STEP, SETTER_STEP, block_feature_with_technical_task, delivery_proposal_json,
-    feature_to_summary, run_setter_turn, task_record_to_protocol,
+    SETTER_STEP, block_feature_with_keyed_technical_task, block_feature_with_technical_task,
+    delivery_proposal_json, ensure_brief_review_task, feature_to_summary, run_setter_turn,
+    task_record_to_protocol,
 };
-use crate::step_planner::{PlannerDecision, plan_after_failure, plan_next_step};
+use crate::step_planner::{
+    PlannerDecision, RepoTurnDisposition, plan_after_failure, plan_next_step, repo_turn_disposition,
+};
 use crate::workflow_model::{
     AgentDef, AgentPermission, ApprovalKind, KernStepKind, Step, StepKind, Workflow,
 };
 
 #[derive(Debug)]
 pub(crate) enum RunnerCommand {
-    TaskResolved { task_id: String },
-    BriefMessage { text: String },
+    /// Wakes a wait. The runner reloads the task from SQLite.
+    TaskResolved {
+        #[allow(dead_code)]
+        task_id: String,
+    },
+    /// Wakes a Setter revision. The accepted text is already stored.
+    BriefMessage {
+        #[allow(dead_code)]
+        text: String,
+    },
     Pause,
     Resume,
     Cancel,
@@ -86,31 +97,48 @@ async fn run_feature_loop_inner(
         }
 
         // Check if we are still in the pre-workflow / Setter phase.
+        // Post-brief steps wait until `feature.start` has been recorded.
         let wf_record = shared.store.get_feature_workflow(feature_id).await?;
         let latest_brief = shared.store.get_feature_brief(feature_id, None).await?;
         let brief_approved = latest_brief
             .as_ref()
             .is_some_and(|b| b.approved_at.is_some());
+        let workflow_started = feature.workflow_started_at.is_some();
 
-        if wf_record.is_none() || !brief_approved {
-            // If no brief exists yet and feature is running in setter, generate initial brief.
-            if latest_brief.is_none() && feature.status == "running" {
-                run_setter_turn(shared, feature_id, None, cmd_rx).await?;
-                continue;
-            }
-            // If a Setter adjustment turn crashed mid-flight, verify its persisted checkout baseline.
-            if let Some(ref brief) = latest_brief
-                && feature.status == "running"
-            {
-                let outside =
-                    verify_persisted_baselines(shared, feature_id, SETTER_STEP, brief.version + 1)
-                        .await?;
-                if !outside.is_empty() {
-                    let reason = format_outside_writes_reason(&outside);
-                    block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason)
-                        .await?;
-                    return Ok(());
+        if wf_record.is_none() || !brief_approved || !workflow_started {
+            if feature.status == "running" {
+                // A durable adjustment is the source of truth, including after a restart
+                // that lost the in-memory command.
+                if let Some(pending) = shared.store.pending_brief_adjustment(feature_id).await? {
+                    run_setter_turn(shared, feature_id, Some(pending.text), cmd_rx).await?;
+                    continue;
                 }
+                if latest_brief.is_none() {
+                    run_setter_turn(shared, feature_id, None, cmd_rx).await?;
+                    continue;
+                }
+                // If a Setter adjustment turn crashed mid-flight, verify its persisted checkout baseline.
+                if let Some(ref brief) = latest_brief {
+                    let outside = verify_persisted_baselines(
+                        shared,
+                        feature_id,
+                        SETTER_STEP,
+                        brief.version + 1,
+                    )
+                    .await?;
+                    if !outside.is_empty() {
+                        let reason = format_outside_writes_reason(&outside);
+                        block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason)
+                            .await?;
+                        return Ok(());
+                    }
+                }
+            }
+            if latest_brief
+                .as_ref()
+                .is_some_and(|brief| brief.approved_at.is_none())
+            {
+                ensure_brief_review_task(shared, feature_id).await?;
             }
             // Wait for brief adjustments, question answers, or workflow start signal.
             let Some(cmd) = cmd_rx.recv().await else {
@@ -118,25 +146,14 @@ async fn run_feature_loop_inner(
             };
             match cmd {
                 RunnerCommand::Cancel => return Ok(()),
-                RunnerCommand::BriefMessage { text } => {
-                    run_setter_turn(shared, feature_id, Some(text), cmd_rx).await?;
-                }
-                RunnerCommand::TaskResolved { task_id } => {
-                    if let Ok(task) = shared.store.get_human_task(&task_id).await
-                        && task.step == BRIEF_QUESTIONS_STEP
-                        && let Some(resp) = task.response
-                        && let Some(text) = resp.text.or(resp.selected_option)
-                    {
-                        let ver = latest_brief.as_ref().map_or(0, |b| b.version);
-                        let safe_text = shared.redactor.redact(&text);
-                        let _ = shared
-                            .store
-                            .add_feature_brief_message(feature_id, ver, "user", &safe_text)
-                            .await;
-                        run_setter_turn(shared, feature_id, Some(safe_text), cmd_rx).await?;
-                    }
-                }
-                RunnerCommand::Pause | RunnerCommand::Resume => {}
+                // Only wake-ups: answering `brief_questions` (or `brief` → revise) already
+                // stored the text as a pending adjustment in the same transaction as the
+                // answer (`respond_human_task_tx`), and `brief_message` stored it through
+                // `accept_brief_adjustment`. The next loop turn reads it from SQLite.
+                RunnerCommand::BriefMessage { text: _ }
+                | RunnerCommand::TaskResolved { task_id: _ }
+                | RunnerCommand::Pause
+                | RunnerCommand::Resume => {}
             }
             continue;
         }
@@ -195,6 +212,12 @@ async fn run_feature_loop_inner(
                 step_id,
                 cycle,
             } => {
+                if let Some(halt) = persisted_halt(shared, feature_id).await? {
+                    match halt {
+                        InternalStepOutcome::Paused => continue,
+                        _ => return Ok(()),
+                    }
+                }
                 let Some(step) = workflow.steps.get(step_index).cloned() else {
                     return Ok(());
                 };
@@ -308,21 +331,47 @@ async fn run_feature_loop_inner(
                         .await?;
                     }
                     InternalStepOutcome::Failed { findings } => {
-                        clear_persisted_baselines(shared, feature_id, &step_id, cycle).await?;
+                        if shared.should_crash(&CrashPoint::BeforeFailureDecision {
+                            step_id: step_id.clone(),
+                            cycle,
+                        }) {
+                            return Ok(());
+                        }
                         let redacted_findings: Vec<String> =
                             findings.iter().map(|f| shared.redactor.redact(f)).collect();
                         let findings_json = serde_json::to_string(&redacted_findings)?;
-                        shared
+                        let latest_cycles = shared.store.get_step_cycles(feature_id).await?;
+                        let expected_count = latest_cycles.get(&step_id).copied().unwrap_or(0);
+                        let decision = plan_after_failure(
+                            &workflow,
+                            step_index,
+                            &latest_cycles,
+                            &redacted_findings,
+                        );
+                        let action = match &decision {
+                            PlannerDecision::Block { reason, .. } => StepFailureAction::Block {
+                                reason: reason.clone(),
+                                logical_key: format!("technical:{step_id}"),
+                            },
+                            PlannerDecision::RunStep { .. } | PlannerDecision::Complete => {
+                                StepFailureAction::Jump { expected_count }
+                            }
+                        };
+                        let receipt = shared
                             .store
-                            .upsert_feature_step(UpsertFeatureStep {
-                                feature_id: feature_id.to_owned(),
-                                step_index: step_idx_i64,
-                                step_id: step_id.clone(),
-                                cycle,
-                                status: StepStatus::Failed,
-                                output_json: None,
-                                findings_json: Some(findings_json),
-                            })
+                            .record_step_failure(
+                                UpsertFeatureStep {
+                                    feature_id: feature_id.to_owned(),
+                                    step_index: step_idx_i64,
+                                    step_id: step_id.clone(),
+                                    cycle,
+                                    status: StepStatus::Failed,
+                                    output_json: None,
+                                    findings_json: Some(findings_json),
+                                },
+                                action,
+                                Some(&shared.redactor),
+                            )
                             .await?;
                         emit_feature_event(
                             shared,
@@ -335,28 +384,25 @@ async fn run_feature_loop_inner(
                             }),
                         )
                         .await?;
-
-                        let latest_cycles = shared.store.get_step_cycles(feature_id).await?;
-                        match plan_after_failure(
-                            &workflow,
-                            step_index,
-                            &latest_cycles,
-                            &redacted_findings,
-                        ) {
-                            PlannerDecision::RunStep { .. } => {
-                                shared
-                                    .store
-                                    .increment_step_cycle(feature_id, &step_id)
-                                    .await?;
+                        clear_persisted_baselines(shared, feature_id, &step_id, cycle).await?;
+                        if shared.should_crash(&CrashPoint::AfterFailureDecision {
+                            step_id: step_id.clone(),
+                            cycle,
+                        }) {
+                            return Ok(());
+                        }
+                        if matches!(decision, PlannerDecision::Block { .. }) {
+                            shared.events.publish(FeatureNotification::FeatureUpdated(
+                                feature_to_summary(&receipt.feature),
+                            ));
+                            if receipt.decision_applied
+                                && let Some(task) = receipt.technical_task
+                            {
+                                shared.events.publish(FeatureNotification::TaskCreated(
+                                    task_record_to_protocol(task),
+                                ));
                             }
-                            PlannerDecision::Block { step_id, reason } => {
-                                block_feature_with_technical_task(
-                                    shared, feature_id, &step_id, &reason,
-                                )
-                                .await?;
-                                return Ok(());
-                            }
-                            PlannerDecision::Complete => return Ok(()),
+                            return Ok(());
                         }
                     }
                     InternalStepOutcome::Blocked { reason } => {
@@ -424,6 +470,11 @@ async fn execute_agent_step(
 
     // Idempotent checkpoint recovery (AC-10): if the turn ALREADY completed before a crash
     // and persisted its `output_json` on the running step record, do NOT re-send it to the provider!
+    // Older databases stored that aggregate before per-repo rows existed.
+    let _ = shared
+        .store
+        .materialize_legacy_repo_turns(feature_id, &step.id, cycle)
+        .await?;
     if let Some(existing_step) = shared
         .store
         .get_feature_step(feature_id, &step.id, cycle)
@@ -505,6 +556,91 @@ async fn execute_agent_step(
             &latest_findings,
             cycle,
         );
+        let write = agent_def.permissions == AgentPermission::Write;
+        let turn = shared
+            .store
+            .ensure_repo_turn(BeginRepoTurn {
+                feature_id: feature_id.to_owned(),
+                step_id: step.id.clone(),
+                cycle,
+                repo_id: repo.id.clone(),
+                repo_name: repo.name.clone(),
+                agent_id: agent_def.id.clone(),
+                permission: if write {
+                    "write".to_owned()
+                } else {
+                    "read".to_owned()
+                },
+                prompt_text: prompt.clone(),
+            })
+            .await?;
+        match repo_turn_disposition(Some(turn.status), write) {
+            RepoTurnDisposition::Reuse => {
+                let parsed = turn
+                    .output_json
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                    .unwrap_or(Value::Null);
+                repo_outputs.push(parsed);
+                continue;
+            }
+            RepoTurnDisposition::Failed => {
+                let findings = turn
+                    .findings_json
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
+                    .unwrap_or_else(|| {
+                        vec![format!(
+                            "El turno de '{}' en el paso '{}' falló.",
+                            repo.name, step.id
+                        )]
+                    });
+                return Ok(InternalStepOutcome::Failed { findings });
+            }
+            RepoTurnDisposition::BlockUncertain => {
+                let _ = shared
+                    .store
+                    .update_repo_turn(
+                        feature_id,
+                        &step.id,
+                        cycle,
+                        &repo.id,
+                        RepoTurnUpdate::Uncertain,
+                    )
+                    .await?;
+                // Block here, keyed per turn, so a repeated recovery reuses the same task
+                // instead of piling up technical blocks.
+                let reason = format!(
+                    "El turno de escritura del repo '{}' en el paso '{}' (ciclo {cycle}) quedó con resultado incierto y no se reenvía.",
+                    repo.name, step.id
+                );
+                let logical_key = format!("technical:{}:{cycle}:{}", step.id, repo.id);
+                block_feature_with_keyed_technical_task(
+                    shared,
+                    feature_id,
+                    &step.id,
+                    &logical_key,
+                    &reason,
+                )
+                .await?;
+                return Ok(InternalStepOutcome::Cancelled);
+            }
+            RepoTurnDisposition::Start => {
+                if let Some(halt) = persisted_halt(shared, feature_id).await? {
+                    return Ok(halt);
+                }
+                shared
+                    .store
+                    .update_repo_turn(
+                        feature_id,
+                        &step.id,
+                        cycle,
+                        &repo.id,
+                        RepoTurnUpdate::Running,
+                    )
+                    .await?;
+            }
+        }
 
         let session_req = SessionRequest {
             role: agent_def.id.clone(),
@@ -571,13 +707,17 @@ async fn execute_agent_step(
                         }
                         Some(RunnerCommand::Pause) => {
                             let _ = provider.interrupt_turn(&session).await;
-                            let outside = verify_against_baselines(&git_cli, &baselines).await;
-                            if !outside.is_empty() {
-                                return Ok(InternalStepOutcome::Blocked {
-                                    reason: format_outside_writes_reason(&outside),
-                                });
-                            }
-                            return Ok(InternalStepOutcome::Paused);
+                            return finish_paused_repo_turn(
+                                shared,
+                                feature_id,
+                                &step.id,
+                                cycle,
+                                &repo.id,
+                                write,
+                                &git_cli,
+                                &baselines,
+                            )
+                            .await;
                         }
                         Some(RunnerCommand::Resume | RunnerCommand::TaskResolved { .. } | RunnerCommand::BriefMessage { .. }) => {}
                     }
@@ -626,28 +766,92 @@ async fn execute_agent_step(
                                     } else {
                                         vec![]
                                     };
-                                    let created = shared
+                                    let logical_key = format!(
+                                        "{}:{}:{cycle}:{}:{request_id}",
+                                        if kind == AgentRequestKind::Permission {
+                                            "permission"
+                                        } else {
+                                            "question"
+                                        },
+                                        step.id,
+                                        repo.id
+                                    );
+                                    let resolved_now = if let Some(existing) = shared
                                         .store
-                                        .create_human_task(
-                                            NewHumanTask {
-                                                feature_id: feature_id.to_owned(),
-                                                step: step.id.clone(),
-                                                kind: task_kind,
-                                                title,
-                                                instructions_md: details.unwrap_or_default(),
-                                                options,
-                                                expected_response: "Responder al pedido del agente.".to_owned(),
-                                            },
-                                            Some(&shared.redactor),
-                                        )
-                                        .await?;
-                                    let task_id = created.task.id.clone();
-                                    shared.events.publish(FeatureNotification::TaskCreated(
-                                        task_record_to_protocol(created.task),
-                                    ));
-                                    shared.events.publish(FeatureNotification::FeatureUpdated(
-                                        feature_to_summary(&created.feature),
-                                    ));
+                                        .find_task_by_logical_key(feature_id, &logical_key)
+                                        .await?
+                                    {
+                                        match existing.status {
+                                            HumanTaskStatus::Resolved => Some(existing),
+                                            HumanTaskStatus::Pending => None,
+                                            HumanTaskStatus::Cancelled => None,
+                                        }
+                                    } else {
+                                        None
+                                    };
+                                    let task_id = if let Some(existing) = shared
+                                        .store
+                                        .find_task_by_logical_key(feature_id, &logical_key)
+                                        .await?
+                                        && existing.status == HumanTaskStatus::Pending
+                                    {
+                                        existing.id
+                                    } else if resolved_now.is_none() {
+                                        let created = shared
+                                            .store
+                                            .create_human_task_with_key(
+                                                NewHumanTask {
+                                                    feature_id: feature_id.to_owned(),
+                                                    step: step.id.clone(),
+                                                    kind: task_kind,
+                                                    title,
+                                                    instructions_md: details.unwrap_or_default(),
+                                                    options,
+                                                    expected_response: "Responder al pedido del agente.".to_owned(),
+                                                },
+                                                Some(&logical_key),
+                                                Some(&shared.redactor),
+                                            )
+                                            .await?;
+                                        let id = created.task.id.clone();
+                                        shared.events.publish(FeatureNotification::TaskCreated(
+                                            task_record_to_protocol(created.task),
+                                        ));
+                                        shared.events.publish(FeatureNotification::FeatureUpdated(
+                                            feature_to_summary(&created.feature),
+                                        ));
+                                        id
+                                    } else {
+                                        resolved_now
+                                            .as_ref()
+                                            .map(|task| task.id.clone())
+                                            .unwrap_or_default()
+                                    };
+
+                                    if let Some(existing) = resolved_now {
+                                        let resp = existing.response.unwrap_or_default();
+                                        let decision = match (kind, resp.selected_option.as_deref()) {
+                                            (AgentRequestKind::Permission, Some("deny" | "reject")) => {
+                                                AgentRequestDecision::Deny
+                                            }
+                                            (AgentRequestKind::Permission, _) => {
+                                                AgentRequestDecision::Approve
+                                            }
+                                            (AgentRequestKind::Question, _) => AgentRequestDecision::Answer,
+                                        };
+                                        provider
+                                            .respond_to_request(
+                                                &session,
+                                                AgentRequestResponse {
+                                                    request_id,
+                                                    decision,
+                                                    text: resp.text,
+                                                    payload: resp.data,
+                                                },
+                                            )
+                                            .await?;
+                                        continue;
+                                    }
 
                                     match wait_for_task_resolution(shared, &task_id, cmd_rx).await? {
                                         TaskWaitOutcome::Resolved(resolved_task) => {
@@ -682,15 +886,17 @@ async fn execute_agent_step(
                                         }
                                         TaskWaitOutcome::Paused => {
                                             let _ = provider.interrupt_turn(&session).await;
-                                            let outside =
-                                                verify_against_baselines(&git_cli, &baselines)
-                                                    .await;
-                                            if !outside.is_empty() {
-                                                return Ok(InternalStepOutcome::Blocked {
-                                                    reason: format_outside_writes_reason(&outside),
-                                                });
-                                            }
-                                            return Ok(InternalStepOutcome::Paused);
+                                            return finish_paused_repo_turn(
+                                                shared,
+                                                feature_id,
+                                                &step.id,
+                                                cycle,
+                                                &repo.id,
+                                                write,
+                                                &git_cli,
+                                                &baselines,
+                                            )
+                                            .await;
                                         }
                                     }
                                 }
@@ -727,9 +933,19 @@ async fn execute_agent_step(
                                             reason: format_outside_writes_reason(&outside),
                                         });
                                     }
-                                    return Ok(InternalStepOutcome::Failed {
-                                        findings: vec![message],
-                                    });
+                                    let findings = vec![message];
+                                    let findings_json = serde_json::to_string(&findings)?;
+                                    shared
+                                        .store
+                                        .update_repo_turn(
+                                            feature_id,
+                                            &step.id,
+                                            cycle,
+                                            &repo.id,
+                                            RepoTurnUpdate::Failed { findings_json },
+                                        )
+                                        .await?;
+                                    return Ok(InternalStepOutcome::Failed { findings });
                                 }
                                 _ => {}
                             }
@@ -741,9 +957,19 @@ async fn execute_agent_step(
                                     reason: format_outside_writes_reason(&outside),
                                 });
                             }
-                            return Ok(InternalStepOutcome::Failed {
-                                findings: vec![err.to_string()],
-                            });
+                            let findings = vec![err.to_string()];
+                            let findings_json = serde_json::to_string(&findings)?;
+                            shared
+                                .store
+                                .update_repo_turn(
+                                    feature_id,
+                                    &step.id,
+                                    cycle,
+                                    &repo.id,
+                                    RepoTurnUpdate::Failed { findings_json },
+                                )
+                                .await?;
+                            return Ok(InternalStepOutcome::Failed { findings });
                         }
                     }
                 }
@@ -798,12 +1024,31 @@ async fn execute_agent_step(
             }
         }
 
-        repo_outputs.push(json!({
+        let repo_output = json!({
             "repoId": repo.id,
             "repoName": repo.name,
             "finalText": shared.redactor.redact(&final_text),
             "structuredOutput": structured_output.map(|v| shared.redactor.redact_json(&v)),
-        }));
+        });
+        let output_json = serde_json::to_string(&repo_output)?;
+        shared
+            .store
+            .update_repo_turn(
+                feature_id,
+                &step.id,
+                cycle,
+                &repo.id,
+                RepoTurnUpdate::Done { output_json },
+            )
+            .await?;
+        if shared.should_crash(&CrashPoint::AfterRepoTurnPersisted {
+            step_id: step.id.clone(),
+            cycle,
+            repo_id: repo.id.clone(),
+        }) {
+            return Ok(InternalStepOutcome::Crashed);
+        }
+        repo_outputs.push(repo_output);
     }
 
     let step_output = json!({ "repos": repo_outputs });
@@ -847,73 +1092,109 @@ async fn execute_approval_step(
     cycle: u32,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<InternalStepOutcome, EngineError> {
-    // Reuse an already-pending Human Task for this step (idempotent restart, AC-10).
-    let task_id =
-        if let Some(existing) = shared.store.find_pending_task(feature_id, &step.id).await? {
-            existing.id
-        } else {
-            let new_task = build_approval_task(
-                shared,
-                feature_id,
-                step,
-                approval,
-                custom_title,
-                custom_instructions,
-            )
-            .await?;
-            let created = shared
-                .store
-                .create_human_task(new_task, Some(&shared.redactor))
-                .await?;
-            let id = created.task.id.clone();
-            shared
-                .events
-                .publish(FeatureNotification::TaskCreated(task_record_to_protocol(
-                    created.task,
-                )));
-            shared
-                .events
-                .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
-                    &created.feature,
-                )));
-            id
-        };
-
-    if shared.should_crash(&CrashPoint::AfterApprovalTaskCreated {
-        step_id: step.id.clone(),
-    }) {
-        return Ok(InternalStepOutcome::Crashed);
-    }
-
-    match wait_for_task_resolution(shared, &task_id, cmd_rx).await? {
-        TaskWaitOutcome::Resolved(resolved_task) => {
-            let resp = resolved_task.response.unwrap_or_default();
-            if matches!(resp.selected_option.as_deref(), Some("reject" | "deny")) {
-                let note = resp
-                    .text
-                    .unwrap_or_else(|| "Aprobación rechazada por el usuario.".to_owned());
-                return Ok(InternalStepOutcome::Failed {
-                    findings: vec![note],
-                });
+    // Reuse the approval for this step and cycle, including one that was already resolved
+    // before the step checkpoint was written.
+    let logical_key = format!("approval:{}:{cycle}", step.id);
+    let waited = if let Some(existing) = shared
+        .store
+        .find_task_by_logical_key(feature_id, &logical_key)
+        .await?
+    {
+        match existing.status {
+            HumanTaskStatus::Resolved => ApprovalWait::Ready(Box::new(existing)),
+            HumanTaskStatus::Pending => {
+                wait_after_approval_created(shared, step, &existing.id, false, cmd_rx).await?
             }
-
-            // Persist user-approved (and possibly edited!) delivery texts (AC-14).
-            if approval == ApprovalKind::Delivery {
-                save_approved_delivery_texts(shared, feature_id, cycle, resp.data.as_ref()).await?;
-            }
-
-            Ok(InternalStepOutcome::Passed {
-                output: Some(json!({
-                    "taskId": task_id,
-                    "selectedOption": resp.selected_option,
-                    "text": resp.text,
-                    "data": resp.data,
-                })),
-            })
+            HumanTaskStatus::Cancelled => ApprovalWait::Stop,
         }
-        TaskWaitOutcome::Cancelled => Ok(InternalStepOutcome::Cancelled),
-        TaskWaitOutcome::Paused => Ok(InternalStepOutcome::Paused),
+    } else if let Some(existing) = shared.store.find_pending_task(feature_id, &step.id).await? {
+        wait_after_approval_created(shared, step, &existing.id, false, cmd_rx).await?
+    } else {
+        let new_task = build_approval_task(
+            shared,
+            feature_id,
+            step,
+            approval,
+            custom_title,
+            custom_instructions,
+        )
+        .await?;
+        let created = shared
+            .store
+            .create_human_task_with_key(new_task, Some(&logical_key), Some(&shared.redactor))
+            .await?;
+        let id = created.task.id.clone();
+        shared
+            .events
+            .publish(FeatureNotification::TaskCreated(task_record_to_protocol(
+                created.task,
+            )));
+        shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &created.feature,
+            )));
+        wait_after_approval_created(shared, step, &id, true, cmd_rx).await?
+    };
+    let resolved_task = match waited {
+        ApprovalWait::Ready(task) => *task,
+        ApprovalWait::Paused => return Ok(InternalStepOutcome::Paused),
+        ApprovalWait::Stop => return Ok(InternalStepOutcome::Cancelled),
+    };
+
+    let task_id = resolved_task.id.clone();
+    let resp = resolved_task.response.unwrap_or_default();
+    if matches!(resp.selected_option.as_deref(), Some("reject" | "deny")) {
+        let note = resp
+            .text
+            .unwrap_or_else(|| "Aprobación rechazada por el usuario.".to_owned());
+        return Ok(InternalStepOutcome::Failed {
+            findings: vec![note],
+        });
     }
+
+    // Persist user-approved (and possibly edited!) delivery texts (AC-14).
+    if approval == ApprovalKind::Delivery {
+        save_approved_delivery_texts(shared, feature_id, cycle, resp.data.as_ref()).await?;
+    }
+
+    Ok(InternalStepOutcome::Passed {
+        output: Some(json!({
+            "taskId": task_id,
+            "selectedOption": resp.selected_option,
+            "text": resp.text,
+            "data": resp.data,
+        })),
+    })
+}
+
+enum ApprovalWait {
+    Ready(Box<store::HumanTaskRecord>),
+    Paused,
+    Stop,
+}
+
+async fn wait_after_approval_created(
+    shared: &EngineShared,
+    step: &Step,
+    task_id: &str,
+    just_created: bool,
+    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+) -> Result<ApprovalWait, EngineError> {
+    if just_created
+        && shared.should_crash(&CrashPoint::AfterApprovalTaskCreated {
+            step_id: step.id.clone(),
+        })
+    {
+        return Ok(ApprovalWait::Stop);
+    }
+    Ok(
+        match wait_for_task_resolution(shared, task_id, cmd_rx).await? {
+            TaskWaitOutcome::Resolved(task) => ApprovalWait::Ready(task),
+            TaskWaitOutcome::Paused => ApprovalWait::Paused,
+            TaskWaitOutcome::Cancelled => ApprovalWait::Stop,
+        },
+    )
 }
 
 async fn build_approval_task(
@@ -1109,14 +1390,22 @@ async fn execute_kern_step(
         KernStepKind::Commit => execute_commit_step(shared, feature_id, step, cycle).await,
         KernStepKind::PullRequest => execute_pr_step(shared, feature_id, step, cycle).await,
         KernStepKind::ManualVerification => {
+            let manual_key = format!("manual:{}:{cycle}", step.id);
             let task_id =
                 if let Some(existing) = shared.store.find_pending_task(feature_id, &step.id).await?
+                {
+                    existing.id
+                } else if let Some(existing) = shared
+                    .store
+                    .find_task_by_logical_key(feature_id, &manual_key)
+                    .await?
+                    && existing.status == HumanTaskStatus::Pending
                 {
                     existing.id
                 } else {
                     let created = shared
                         .store
-                        .create_human_task(
+                        .create_human_task_with_key(
                             NewHumanTask {
                                 feature_id: feature_id.to_owned(),
                                 step: step.id.clone(),
@@ -1139,6 +1428,7 @@ async fn execute_kern_step(
                                 ],
                                 expected_response: "Confirmá o reportá hallazgos.".to_owned(),
                             },
+                            Some(&manual_key),
                             Some(&shared.redactor),
                         )
                         .await?;
@@ -1237,6 +1527,23 @@ async fn execute_commit_step(
             manifest_fingerprint: wt_rec.manifest_fingerprint.clone(),
             installed: true,
         };
+
+        if let Some(existing) = shared
+            .store
+            .get_feature_delivery(feature_id, &repo.id, &step_key)
+            .await?
+            && (existing.pushed_sha.is_some() || existing.stage == "nothing_to_commit")
+        {
+            let item = json!({
+                "repoId": repo.id,
+                "repoName": repo.name,
+                "commitSha": existing.commit_sha,
+                "pushedSha": existing.pushed_sha,
+                "reused": true,
+            });
+            summary_items.push(item);
+            continue;
+        }
 
         let planned = shared
             .store
@@ -1353,6 +1660,37 @@ async fn execute_pr_step(
         let Some(repo) = ws.repositories.iter().find(|r| r.id == wt_rec.repo_id) else {
             continue;
         };
+        if let Some(existing) = shared
+            .store
+            .get_feature_delivery(feature_id, &repo.id, &step_key)
+            .await?
+            && let (Some(number), Some(url)) = (existing.pr_number, existing.pr_url.clone())
+        {
+            let pr = PrRef {
+                repo_name: repo.name.clone(),
+                repo_path: PathBuf::from(&wt_rec.path),
+                number,
+                url: url.clone(),
+                reused: true,
+            };
+            emit_feature_event(
+                shared,
+                feature_id,
+                FeatureEventKind::Delivery,
+                json!({
+                    "repoId": repo.id,
+                    "repoName": repo.name,
+                    "prNumber": number,
+                    "prUrl": url,
+                    "reused": true,
+                }),
+            )
+            .await?;
+            prs.push(pr.clone());
+            pr_records.push((repo.id.clone(), pr));
+            continue;
+        }
+
         let planned = shared
             .store
             .get_feature_delivery(feature_id, &repo.id, "delivery_plan")
@@ -1432,6 +1770,50 @@ async fn execute_pr_step(
     Ok(InternalStepOutcome::Passed {
         output: Some(json!({ "prs": prs })),
     })
+}
+
+async fn persisted_halt(
+    shared: &EngineShared,
+    feature_id: &str,
+) -> Result<Option<InternalStepOutcome>, EngineError> {
+    let feature = shared.store.get_feature(feature_id).await?;
+    Ok(match feature.status.as_str() {
+        "paused" => Some(InternalStepOutcome::Paused),
+        "cancelled" | "blocked" | "completed" | "failed" => Some(InternalStepOutcome::Cancelled),
+        _ => None,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finish_paused_repo_turn(
+    shared: &EngineShared,
+    feature_id: &str,
+    step_id: &str,
+    cycle: u32,
+    repo_id: &str,
+    write: bool,
+    git_cli: &GitCli,
+    baselines: &[crate::checkout_guard::RepoCheckoutBaseline],
+) -> Result<InternalStepOutcome, EngineError> {
+    let outside = verify_against_baselines(git_cli, baselines).await;
+    if !outside.is_empty() {
+        return Ok(InternalStepOutcome::Blocked {
+            reason: format_outside_writes_reason(&outside),
+        });
+    }
+    // The baseline check only sees writes outside the allowed area: an interrupted
+    // write turn may already have edited its worktree, so it must never be resent.
+    // Read turns have no effects and can be retried on resume.
+    let update = if write {
+        RepoTurnUpdate::Uncertain
+    } else {
+        RepoTurnUpdate::Pending
+    };
+    shared
+        .store
+        .update_repo_turn(feature_id, step_id, cycle, repo_id, update)
+        .await?;
+    Ok(InternalStepOutcome::Paused)
 }
 
 enum TaskWaitOutcome {

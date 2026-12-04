@@ -10,9 +10,9 @@ use crate::error::StoreError;
 
 /// Highest schema version supported by this binary.
 /// Must be bumped whenever a new migration file is added under `migrations/`.
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 5;
-const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 5";
-const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 5);
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 6;
+const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 6";
+const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 6);
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -214,6 +214,7 @@ mod tests {
             "feature_deliveries",
             "feature_events",
             "feature_step_cycles",
+            "feature_step_repo_turns",
             "feature_steps",
             "feature_workflows",
             "feature_worktrees",
