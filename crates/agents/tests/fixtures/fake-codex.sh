@@ -166,7 +166,7 @@ while IFS= read -r line; do
           printf '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"%s","turn":{"id":"%s","status":"completed"}}}\n' "$THREAD_ID" "$TURN_ID"
           ;;
         *"SCENARIO_SLOW"*)
-          sleep 0.3
+          sleep 3
           printf '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"id":"msg-slow-%s","type":"agentMessage","text":"slow turn %s completed"}}}\n' "$TURN_COUNT" "$TURN_COUNT"
           printf '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"%s","turn":{"id":"%s","status":"completed"}}}\n' "$THREAD_ID" "$TURN_ID"
           ;;

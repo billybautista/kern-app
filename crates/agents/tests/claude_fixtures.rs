@@ -670,9 +670,11 @@ async fn claude_fixtures_short_timeout_on_fast_turn_does_not_abort_subsequent_tu
         .await
         .unwrap();
 
-    // Turn 1 finishes quickly with a short timeout (100ms).
+    // Turn 1 is the fixture's fast path. 100ms is shorter than shell startup
+    // when `cargo test --workspace` schedules this beside the other crates,
+    // so the budget covers that delay without being the slow turn's budget.
     let mut turn1_input = TurnInput::new("Fast first turn");
-    turn1_input.timeout = Some(Duration::from_millis(100));
+    turn1_input.timeout = Some(Duration::from_secs(2));
     let turn1_events = provider
         .start_turn(&handle, turn1_input)
         .await
@@ -687,10 +689,10 @@ async fn claude_fixtures_short_timeout_on_fast_turn_does_not_abort_subsequent_tu
         "turn 1 should complete normally: {turn1_events:?}"
     );
 
-    // Turn 2 runs for ~300ms (longer than turn 1's 100ms timeout) with a 5s timeout.
+    // Turn 2 sleeps longer than turn 1's budget, with a timeout of its own.
     // Turn 1's timer must NOT wake up and abort/interrupt turn 2.
     let mut turn2_input = TurnInput::new("SCENARIO_SLOW");
-    turn2_input.timeout = Some(Duration::from_secs(5));
+    turn2_input.timeout = Some(Duration::from_secs(15));
     let turn2_events = provider
         .start_turn(&handle, turn2_input)
         .await
