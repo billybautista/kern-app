@@ -141,7 +141,7 @@ while IFS= read -r line; do
           ;;
         *"SCENARIO_SLOW"*)
           printf '{"type":"system","subtype":"init","session_id":"%s","model":"%s"}\n' "$SESSION_ID" "$MODEL"
-          sleep 0.3
+          sleep 3
           printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"slow turn %s completed","usage":{"input_tokens":90,"output_tokens":15},"total_cost_usd":0.0015}\n' "$SESSION_ID" "$TURN_COUNT"
           ;;
         *"SCENARIO_RATE_LIMIT"*)
