@@ -770,10 +770,18 @@ Al cerrar esta ola, `kernd` ejecuta el modo Builder completo por API (**H2**).
 
 ### F-12c · Reviewer, verificación manual y reporte
 
-**Toca:** `crates/engine` (pasos de review, verificación manual y reporte), `crates/store` (migración del registro de rendimiento), `prompts/reviewer.md` y los pedidos de manual, cambios y reporte.
+**Toca:** `crates/engine` (pasos de review, escalado, verificación manual y reporte), `crates/store` (migraciones del registro de rendimiento y del seguimiento de hallazgos), el modelo de workflow (campo `escalate_to`), `prompts/reviewer.md`, `prompts/developer.md` (respuesta por hallazgo) y los pedidos de hallazgos, manual, cambios y reporte.
 
 **Pedido para Kern:**
 > **Reviewer.** Sesión nueva y de solo lectura por repo y por ciclo que revisa brief, plan, diff real, checks, tests y reporte de QA. Hallazgos con severidad (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`), archivo y línea. Los bloqueantes (configurable; por defecto `CRITICAL` y `HIGH`) vuelven al Developer y se repiten checks, tests y review. Marca como `HIGH` los tests debilitados para que pasen. Prompt en `prompts/reviewer.md`.
+>
+> **Hallazgos que no se cierran.** Una feature no se frena solo porque un hallazgo sobrevivió a los ciclos: antes de bloquear, Kern intenta resolverlo con el mismo agente y después con otro.
+> - **Seguimiento.** Cada hallazgo tiene un id estable (repo, archivo, categoría y título normalizado) para reconocerlo entre ciclos. El Developer responde cada hallazgo bloqueante con `corregido` (y el cambio) o `discutido` (y el motivo). El Reviewer del ciclo siguiente lo confirma o lo reabre. Un hallazgo discutido dos veces pasa a una Human Task para que decida el usuario.
+> - **Cuándo escala.** Cuando un mismo hallazgo bloqueante sigue abierto después de dos ciclos, o al llegar a `max_cycles` con bloqueantes abiertos. Los no bloqueantes nunca escalan.
+> - **1) Intento enfocado.** El mismo Developer, en sesión nueva, recibe solo los hallazgos abiertos, lo que probó cada intento anterior y por qué el Reviewer lo reabrió. Primero escribe un test que reproduzca el problema; después lo corrige.
+> - **2) Rescate.** Si sigue abierto, otro agente con escritura en ese repo trabaja en el mismo worktree con el mismo contexto: el de `on_failure.escalate_to` o, si no hay, un Developer con provider o modelo distinto al original. Después se repiten checks, tests y review como en cualquier ciclo.
+> - **3) Bloqueo con diagnóstico.** Recién si el rescate tampoco lo cierra, la feature pasa a `blocked` con una Human Task `technical_block` que lista cada hallazgo abierto, qué probó cada intento y qué recomienda el Reviewer.
+> - Los intentos de escalado no cuentan como ciclo, pero quedan como eventos y aparecen en el reporte y en el registro de rendimiento. La validación del workflow rechaza un `escalate_to` que apunte a un agente de solo lectura o sin acceso al repo. Pedido: `feature.findings` (estado de cada hallazgo por ciclo).
 >
 > **Verificación manual, cambios y reporte.** Después de los PRs, si hay criterios solo verificables a mano, Human Task `manual_verification` con checklist. Mientras no se confirme, cada PR empieza con un aviso de "no mergear" que nombra esos criterios; al confirmar se quita. Rechazar un criterio (`AC-n: qué falló`) vuelve a desarrollo. El usuario puede pedir un **cambio** (`feature.request_change`): sigue el camino de un fallo pero no cuenta como ciclo. Al completar, **reporte**: Execution Time, tiempo por paso, intervenciones humanas, ciclos, costo y tokens por agente, PRs y criterios con evidencia. Pedidos: `feature.confirm_manual`, `feature.reject_criterion`, `feature.request_change`, `feature.report`, `feature.complete_as_is`, `feature.reopen`.
 >
@@ -784,6 +792,8 @@ Al cerrar esta ola, `kernd` ejecuta el modo Builder completo por API (**H2**).
 - AC-2 Checklist manual, rechazo que vuelve a desarrollo, cambio que no suma ciclo, confirmación que quita el aviso del PR (tests).
 - AC-3 El reporte suma bien tiempos y costos de un caso conocido (test).
 - AC-4 Una feature completa con el provider falso deja una fila de rendimiento por paso de agente, sin prompts, código ni secretos (tests).
+- AC-5 Un hallazgo `HIGH` abierto dos ciclos dispara el intento enfocado y después el rescate con otro agente. Si el rescate lo cierra, la feature sigue hasta los PRs sin bloquearse; si no, queda `blocked` con el resumen de intentos. Los intentos no suman ciclo (tests con el provider falso).
+- AC-6 Un hallazgo discutido dos veces crea una Human Task; un `MEDIUM` repetido no escala; un `escalate_to` de solo lectura falla la validación con línea y campo (tests).
 
 **Nota:** Corre con el `FakeProvider`. Puede trabajar al mismo tiempo que F-12b porque solo necesita el ejecutor de F-11d; los pasos nuevos van en archivos propios dentro de `crates/engine`.
 
@@ -947,7 +957,7 @@ Arranca después de **H4**: necesita el ciclo de una feature funcionando de punt
 >
 > **Reglas de gobierno.** `.kern/governance.yaml`: modelo mínimo por tipo o riesgo de tarea, providers permitidos o prohibidos por repo, "review con un provider distinto al del Developer", presupuesto por feature y por mes, y qué pasos requieren aprobación. Las garantías de Kern siguen sin poder apagarse.
 >
-> **En el ejecutor.** La asignación se calcula al aprobar el plan y se muestra en esa aprobación; el usuario puede cambiar cualquier asignación (queda registrado). Mientras corre: si un provider llega al límite, la tarea se reasigna a otro modelo que cumpla las reglas o espera al reset, lo que termine antes según la estimación; si una tarea falla la verificación dos veces, sube un nivel de modelo. Antes de pasar el presupuesto, Human Task para aprobar o frenar; nunca se pasa sin aviso. Cada asignación, reasignación y cambio manual es un evento con motivo. Pedidos: `governance.get`, `governance.validate`, `feature.assignments`, `feature.override_assignment`.
+> **En el ejecutor.** La asignación se calcula al aprobar el plan y se muestra en esa aprobación; el usuario puede cambiar cualquier asignación (queda registrado). Mientras corre: si un provider llega al límite, la tarea se reasigna a otro modelo que cumpla las reglas o espera al reset, lo que termine antes según la estimación; si una tarea falla la verificación dos veces, sube un nivel de modelo. El agente de rescate de F-12c también se asigna con estas reglas, prefiriendo un provider distinto al del Developer que no pudo cerrar el hallazgo. Antes de pasar el presupuesto, Human Task para aprobar o frenar; nunca se pasa sin aviso. Cada asignación, reasignación y cambio manual es un evento con motivo. Pedidos: `governance.get`, `governance.validate`, `feature.assignments`, `feature.override_assignment`.
 
 **Criterios de aceptación:**
 - AC-1 Asignador: regla de modelo mínimo, provider prohibido en un repo, review con provider distinto y sin modelo posible (error con la regla), con salida determinista (tests).
@@ -1111,6 +1121,7 @@ Además de la [Fase 5](#fase-5-gobierno-y-proyectos), por orden de valor estimad
 | Los agentes de Cursor no tienen red en su sandbox | No pueden compilar con dependencias nuevas | F-01 declara casi todas las dependencias; Kern reinstala al cambiar manifiestos. |
 | Features en paralelo que chocan | Conflictos al mergear | Cada feature tiene su zona (**Toca**), el protocolo se suma en módulos propios y las migraciones se renumeran al mergear. |
 | Features demasiado grandes para un solo ciclo | Muchos ciclos de fallo o resultados flojos | Desde la Fase 4 las features son chicas (2 a 6 criterios) y `max_fix_cycles` es 5. Si una se bloquea, partirla con `/reject` y cargar el resto como feature nueva. |
+| Un hallazgo bloqueante que el Developer no logra cerrar | La feature se frena en review y hay que arreglarla a mano | Kern sigue cada hallazgo entre ciclos y, antes de bloquear, prueba un intento enfocado del mismo Developer y un rescate con otro agente; si se bloquea igual, deja el diagnóstico de cada intento (F-12c). |
 | Kern no verifica ventanas de Electron | Lo específico de escritorio queda sin prueba automática | El renderer corre como web (`dev:web`) para tests de browser; lo nativo va en verificación manual. |
 | Protocolos de las CLIs de los agentes cambian | Un adapter deja de funcionar | Fixtures grabadas, capabilities honestas y chequeo de versión mínima por provider. |
 | Firma y notarización de Apple | Instalador con advertencia de seguridad | Funciona sin firmar para pruebas internas; cuenta Apple Developer antes de distribuir. |
