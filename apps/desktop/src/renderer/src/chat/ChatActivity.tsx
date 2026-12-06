@@ -1,0 +1,239 @@
+import { useState } from "react";
+import { Badge, Button } from "ui";
+import type { I18nKey } from "../i18n";
+import { useI18n } from "../i18n";
+import type { FileEntry, LiveTurn, MetricsState, ToolEntry } from "./live-turn";
+
+function metricValue(value: number | null, missing: string): string {
+  return value === null ? missing : String(value);
+}
+
+function MetricsBlock({ metrics }: { metrics: MetricsState }) {
+  const { t } = useI18n();
+  const missing = t("chat.metrics.notReported");
+  const cost =
+    metrics.costUsd === null ? missing : `USD ${String(metrics.costUsd)}`;
+
+  return (
+    <section
+      aria-label={t("chat.metrics.heading")}
+      className="flex flex-wrap gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+    >
+      <span>
+        {t("chat.metrics.inputTokens", {
+          value: metricValue(metrics.inputTokens, missing),
+        })}
+      </span>
+      <span>
+        {t("chat.metrics.outputTokens", {
+          value: metricValue(metrics.outputTokens, missing),
+        })}
+      </span>
+      <span>
+        {t("chat.metrics.cacheReadTokens", {
+          value: metricValue(metrics.cacheReadTokens, missing),
+        })}
+      </span>
+      <span>
+        {t("chat.metrics.cacheWriteTokens", {
+          value: metricValue(metrics.cacheWriteTokens, missing),
+        })}
+      </span>
+      <span>{t("chat.metrics.costUsd", { value: cost })}</span>
+    </section>
+  );
+}
+
+function ToolBlock({ tool }: { tool: ToolEntry }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const statusKey: I18nKey =
+    tool.status === "running"
+      ? "chat.tools.running"
+      : tool.status === "error"
+        ? "chat.tools.error"
+        : "chat.tools.done";
+
+  return (
+    <div className="rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)]">
+      <Button
+        size="sm"
+        variant="ghost"
+        className="w-full justify-between"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="truncate">{tool.name}</span>
+        <span className="text-[var(--kern-color-text-muted)]">
+          {t(statusKey)}
+        </span>
+      </Button>
+      {open ? (
+        <div className="flex flex-col gap-[var(--kern-space-2)] px-[var(--kern-space-3)] pb-[var(--kern-space-3)]">
+          {tool.inputText !== null ? (
+            <pre className="overflow-x-auto whitespace-pre-wrap font-[family-name:var(--kern-font-mono)] text-[length:var(--kern-font-size-xs)]">
+              {t("chat.tools.input")}
+              {"\n"}
+              {tool.inputText}
+            </pre>
+          ) : null}
+          {tool.outputText !== null ? (
+            <pre className="overflow-x-auto whitespace-pre-wrap font-[family-name:var(--kern-font-mono)] text-[length:var(--kern-font-size-xs)]">
+              {t("chat.tools.output")}
+              {"\n"}
+              {tool.outputText}
+            </pre>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const FILE_KIND_KEYS: Record<FileEntry["kind"], I18nKey> = {
+  created: "chat.files.created",
+  modified: "chat.files.modified",
+  deleted: "chat.files.deleted",
+  renamed: "chat.files.renamed",
+};
+
+export interface ChatActivityProps {
+  live: LiveTurn;
+  respondingId: string | null;
+  onRespond: (requestId: string, decision: "allow" | "deny") => void;
+}
+
+export function ChatActivity({
+  live,
+  respondingId,
+  onRespond,
+}: ChatActivityProps) {
+  const { t } = useI18n();
+  const showMetrics =
+    live.metrics.inputTokens !== null ||
+    live.metrics.outputTokens !== null ||
+    live.metrics.cacheReadTokens !== null ||
+    live.metrics.cacheWriteTokens !== null ||
+    live.metrics.costUsd !== null;
+
+  if (
+    live.draftText.length === 0 &&
+    live.tools.length === 0 &&
+    live.files.length === 0 &&
+    live.permissions.length === 0 &&
+    live.failedMessage === null &&
+    !showMetrics
+  ) {
+    return null;
+  }
+
+  return (
+    <section
+      aria-label={t("chat.activity.heading")}
+      className="flex flex-col gap-[var(--kern-space-3)] border-t border-[var(--kern-color-border)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]"
+    >
+      {live.draftText.length > 0 ? (
+        <p data-testid="chat-streaming-draft" className="whitespace-pre-wrap">
+          <span className="sr-only">{t("chat.streaming.label")}</span>
+          {live.draftText}
+        </p>
+      ) : null}
+
+      {live.failedMessage !== null ? (
+        <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]">
+          {t("chat.turnFailed.label")} {live.failedMessage}
+        </p>
+      ) : null}
+
+      {live.tools.length > 0 ? (
+        <div className="flex flex-col gap-[var(--kern-space-2)]">
+          <h3 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+            {t("chat.tools.heading")}
+          </h3>
+          {live.tools.map((tool) => (
+            <ToolBlock key={tool.callId} tool={tool} />
+          ))}
+        </div>
+      ) : null}
+
+      {live.files.length > 0 ? (
+        <div className="flex flex-col gap-[var(--kern-space-1)]">
+          <h3 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+            {t("chat.files.heading")}
+          </h3>
+          <ul className="flex flex-col gap-[var(--kern-space-1)]">
+            {live.files.map((file) => (
+              <li
+                key={`${file.path}:${file.kind}`}
+                className="flex items-center justify-between gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
+              >
+                <span className="truncate font-[family-name:var(--kern-font-mono)]">
+                  {file.path}
+                </span>
+                <Badge tone="neutral">{t(FILE_KIND_KEYS[file.kind])}</Badge>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {live.permissions.map((permission) => {
+        const heading =
+          permission.kind === "question"
+            ? t("chat.permission.questionHeading")
+            : t("chat.permission.heading");
+        const busy = respondingId === permission.requestId;
+        return (
+          <article
+            key={permission.requestId}
+            data-testid="chat-permission-card"
+            className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-3)]"
+          >
+            <h3 className="text-[length:var(--kern-font-size-sm)] font-medium">
+              {heading}
+            </h3>
+            <p>{permission.title}</p>
+            {permission.details !== null ? (
+              <p className="whitespace-pre-wrap text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+                {permission.details}
+              </p>
+            ) : null}
+            {permission.decision === "allow" ? (
+              <p>{t("chat.permission.allowed")}</p>
+            ) : null}
+            {permission.decision === "deny" ? (
+              <p>{t("chat.permission.denied")}</p>
+            ) : null}
+            {permission.decision === null ? (
+              <div className="flex gap-[var(--kern-space-2)]">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => onRespond(permission.requestId, "allow")}
+                >
+                  {t("chat.permission.allow")}
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => onRespond(permission.requestId, "deny")}
+                >
+                  {t("chat.permission.deny")}
+                </Button>
+              </div>
+            ) : null}
+            {permission.error ? (
+              <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-danger)]">
+                {t("errors.generic")}
+              </p>
+            ) : null}
+          </article>
+        );
+      })}
+
+      {showMetrics ? <MetricsBlock metrics={live.metrics} /> : null}
+    </section>
+  );
+}

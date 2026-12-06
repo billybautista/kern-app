@@ -21,6 +21,8 @@ electron.vite.config.*.mjs
 
 # logs
 *.log
+test-results/
+playwright-report/
 
 # OS / editors
 .DS_Store

@@ -28,6 +28,10 @@ export function mapKerndErrorToI18nKey(error: unknown): I18nKey {
         return "errors.invalidPath";
       case ErrorCode.InvalidParams:
         return "errors.invalidParams";
+      case ErrorCode.InvalidState:
+        return "errors.invalidState";
+      case ErrorCode.ChatBusy:
+        return "errors.chatBusy";
       default:
         return "errors.generic";
     }
