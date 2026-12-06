@@ -395,6 +395,67 @@ async fn engine_state_steps_cycles_sessions_briefs_and_attachments() {
 }
 
 #[tokio::test]
+async fn brief_review_task_is_not_opened_once_the_version_is_settled() {
+    let (_dir, store, _ws, _repo, feature_id) = setup_store_with_feature().await;
+    let review = |version: u32| {
+        let store = store.clone();
+        let feature_id = feature_id.clone();
+        async move {
+            store
+                .create_brief_review_task(
+                    NewHumanTask {
+                        feature_id,
+                        step: "brief".to_owned(),
+                        kind: HumanTaskKind::Approval,
+                        title: format!("Aprobar brief (v{version})"),
+                        instructions_md: "Resumen".to_owned(),
+                        options: vec![],
+                        expected_response: "Aprobar".to_owned(),
+                    },
+                    &format!("approval:brief:{version}"),
+                    version,
+                    None,
+                )
+                .await
+                .unwrap()
+        }
+    };
+    store
+        .create_feature_brief(&feature_id, r#"{"summary":"v1"}"#)
+        .await
+        .unwrap();
+    assert!(review(1).await.is_some());
+
+    let adjustment = store
+        .accept_brief_adjustment(&feature_id, "make it smaller", None, None)
+        .await
+        .unwrap();
+    assert!(review(1).await.is_none(), "an adjustment is pending");
+    store
+        .publish_brief_version(
+            &feature_id,
+            r#"{"summary":"v2"}"#,
+            Some(&adjustment.message.id),
+        )
+        .await
+        .unwrap();
+    assert!(review(1).await.is_none(), "version 1 was replaced");
+
+    store
+        .approve_brief_for_start(&feature_id, 2, None)
+        .await
+        .unwrap();
+    assert!(review(2).await.is_none(), "version 2 is already approved");
+    assert!(
+        store
+            .find_pending_task(&feature_id, "brief")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn brief_adjustment_start_gate_and_logical_task_are_idempotent() {
     let (_dir, store, _ws, _repo, feature_id) = setup_store_with_feature().await;
     store

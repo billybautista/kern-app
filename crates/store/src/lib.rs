@@ -1,5 +1,6 @@
 //! SQLite persistence layer for Kern.
 
+pub mod activity;
 pub mod chats;
 pub mod db;
 pub mod deliveries;
@@ -10,11 +11,13 @@ pub mod features;
 pub mod human_tasks;
 pub mod models;
 pub mod repositories;
+pub mod role_settings;
 pub mod transition;
 pub mod workspace_toml;
 pub mod workspaces;
 pub mod worktrees;
 
+pub use activity::ActivityFeatureRecord;
 pub use chats::{
     ChatEventRecord, ChatMessagePage, ChatMessageRecord, ChatMessageRole, ChatMessageState,
     ChatPermission, ChatRecord, ChatStatus, NewChat,
@@ -40,6 +43,7 @@ pub use models::{
     RepoCommands, RepoStack, Repository, TimeInterval, UpdateRepository, UpdateWorkspace,
     Workspace, WorkspaceSummary, WorkspaceWithRepos, validate_env_file_name,
 };
+pub use role_settings::{FeatureRoleAssignment, RoleSettingRecord};
 pub use transition::{
     DomainTransitionReceipt, OrphanRecoveryRecord, StateTransition, TransitionReceipt,
 };

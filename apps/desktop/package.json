@@ -16,14 +16,20 @@
     "client": "workspace:*",
     "electron-updater": "6.8.11",
     "protocol-ts": "workspace:*",
+    "@xterm/addon-fit": "catalog:",
+    "@xterm/addon-search": "catalog:",
+    "@xterm/addon-webgl": "catalog:",
+    "@xterm/xterm": "catalog:",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "ui": "workspace:*"
+    "ui": "workspace:*",
+    "ws": "^8.18.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.17",
     "@testing-library/react": "^16.3.0",
     "@types/node": "^22.19.1",
+    "@types/ws": "^8.18.1",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^4.7.0",

@@ -15,7 +15,10 @@ pub mod incoming;
 pub mod methods;
 pub mod notifications;
 pub mod providers;
+pub mod settings;
+pub mod system;
 pub mod tasks;
+pub mod terminal;
 pub mod topic;
 pub mod workflows;
 pub mod workspaces;
@@ -49,23 +52,38 @@ pub use methods::{
     FeatureBriefMessage, FeatureBriefVersions, FeatureCancel, FeatureCreate, FeatureGet,
     FeatureList, FeaturePause, FeatureResume, FeatureStart, Handshake, HandshakeParams,
     HandshakeResult, InboxList, Method, Ping, Pong, ProtocolVersionMismatchData, ProvidersList,
-    ProvidersRefresh, RepoAdd, RepoRemove, Subscribe, SubscriptionParams, SubscriptionResult,
-    SystemInfo, SystemInfoResult, TaskGet, TaskRespond, Unsubscribe, WorkflowSaveTemplate,
-    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
-    WorkspaceList, WorkspaceUpdate,
+    ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet, SettingsUpdate, Subscribe,
+    SubscriptionParams, SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet,
+    TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
+    TerminalWrite, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
+    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceUpdate,
 };
 pub use notifications::{
-    ChatEvent, ChatUpdated, FeatureEvent, FeatureUpdated, LogLevel, NotificationSpec,
-    ProvidersChanged, ServerNotification, SystemLog, SystemLogParams, TaskCreated, TaskResolved,
+    ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
+    NotificationSpec, ProvidersChanged, ServerNotification, SystemActivityChanged, SystemLog,
+    SystemLogParams, TaskCreated, TaskResolved,
 };
 pub use providers::{
     ProviderAuthState, ProviderCapabilitiesInfo, ProviderInfo, ProviderModelInfo,
     ProviderStatusNoteInfo, ProvidersChangedParams, ProvidersListResult, ProvidersRefreshResult,
 };
+pub use settings::{
+    RolePermission, RoleSetting, SettingsGetParams, SettingsResult, SettingsUpdateParams,
+};
+pub use system::{
+    ActivityFeatureSummary, SystemActivityChangedParams, SystemActivityResult,
+    SystemFeatureFinishedParams,
+};
 pub use tasks::{
     FeatureStatus, HumanTaskItem, HumanTaskKind, HumanTaskOption, HumanTaskResponse,
     HumanTaskStatus, InboxListParams, InboxListResult, TaskCreatedParams, TaskGetParams,
     TaskResolvedParams, TaskRespondParams, TaskRespondResult,
+};
+pub use terminal::{
+    TerminalChunk, TerminalCloseParams, TerminalListParams, TerminalListResult, TerminalOkResult,
+    TerminalOpenParams, TerminalOpenResult, TerminalReadParams, TerminalReadResult,
+    TerminalResizeParams, TerminalSessionInfo, TerminalSessionKind, TerminalSessionStatus,
+    TerminalWriteParams,
 };
 pub use topic::{Topic, TopicError};
 pub use workflows::{

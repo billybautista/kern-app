@@ -8,6 +8,7 @@ pub mod engine_handle;
 pub mod error;
 pub mod events;
 pub mod feature_runner;
+pub mod role_assignments;
 pub mod setter;
 pub mod step_planner;
 pub mod workflow_model;
@@ -21,10 +22,12 @@ pub use builtin_templates::{
 };
 pub use engine_handle::{CrashHook, EngineConfig, EngineHandle};
 pub use error::EngineError;
+pub use events::{AgentTurnObserver, NoopAgentTurnObserver};
 pub use events::{
     CrashPoint, DefaultKernStepRunner, EngineEvents, FeatureNotification, KernStepContext,
     KernStepRepo, KernStepRunner, NoopEngineEvents, StepResult,
 };
+pub use role_assignments::read_only_builtin_roles;
 pub use step_planner::{
     PlannerDecision, RepoTurnDisposition, plan_after_failure, plan_next_step,
     post_brief_start_index, repo_turn_disposition, required_cycle_for_step,

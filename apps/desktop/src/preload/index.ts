@@ -3,6 +3,8 @@ import type {
   KernApi,
   KerndEndpoint,
   KerndStatusEvent,
+  NativeLocale,
+  OpenFeatureTarget,
 } from "../shared/kern-api";
 
 const kernApi: KernApi = {
@@ -33,6 +35,26 @@ const kernApi: KernApi = {
   dialog: {
     pickFolder(): Promise<string | null> {
       return ipcRenderer.invoke("dialog:pick-folder");
+    },
+  },
+  system: {
+    setLocale(locale: NativeLocale): void {
+      ipcRenderer.send("system:set-locale", locale);
+    },
+    consumeOpenFeature(): Promise<OpenFeatureTarget | null> {
+      return ipcRenderer.invoke("system:consume-open-feature");
+    },
+    onOpenFeature(listener: (target: OpenFeatureTarget) => void): () => void {
+      const wrapper = (
+        _event: Electron.IpcRendererEvent,
+        payload: OpenFeatureTarget,
+      ) => {
+        listener(payload);
+      };
+      ipcRenderer.on("system:open-feature", wrapper);
+      return () => {
+        ipcRenderer.removeListener("system:open-feature", wrapper);
+      };
     },
   },
 };

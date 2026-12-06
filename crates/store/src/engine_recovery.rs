@@ -20,8 +20,8 @@ use crate::engine_state::{
 };
 use crate::error::StoreError;
 use crate::human_tasks::{
-    HumanTaskRecord, NewHumanTask, cancel_human_task_tx, create_human_task_tx,
-    insert_technical_block_task_tx, respond_human_task_tx,
+    CreateHumanTaskReceipt, HumanTaskRecord, NewHumanTask, cancel_human_task_tx,
+    create_human_task_tx, insert_technical_block_task_tx, respond_human_task_tx,
 };
 use crate::models::Feature;
 use crate::transition::{apply_feature_command_tx, load_feature_tx};
@@ -725,6 +725,40 @@ impl Store {
                 brief,
                 created: true,
             })
+        }
+        .await;
+        finish_tx(tx, result).await
+    }
+
+    /// Opens the review task for brief `version`, or returns `None` when that
+    /// version was approved, replaced or is being adjusted. The check shares the
+    /// insert transaction so a concurrent approval cannot leave a stale task.
+    pub async fn create_brief_review_task(
+        &self,
+        input: NewHumanTask,
+        logical_key: &str,
+        version: u32,
+        redactor: Option<&Redactor>,
+    ) -> Result<Option<CreateHumanTaskReceipt>, StoreError> {
+        let now = now_rfc3339_ms()?;
+        let mut tx = self.begin_write().await?;
+        let result = async {
+            let pending_adjustments: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM feature_brief_messages
+                 WHERE feature_id = ? AND role = 'user' AND consumed_by_version IS NULL",
+            )
+            .bind(&input.feature_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            let reviewable = load_latest_brief_tx(&mut tx, &input.feature_id)
+                .await?
+                .is_some_and(|brief| brief.version == version && brief.approved_at.is_none());
+            if pending_adjustments > 0 || !reviewable {
+                return Ok(None);
+            }
+            create_human_task_tx(&mut tx, input, Some(logical_key), &now, redactor)
+                .await
+                .map(Some)
         }
         .await;
         finish_tx(tx, result).await

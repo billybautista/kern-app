@@ -3,11 +3,13 @@ import { CommandPalette } from "./commands/CommandPalette";
 import { registerCommand } from "./commands/command-registry";
 import { ShortcutsDialog } from "./commands/ShortcutsDialog";
 import { useGlobalShortcuts } from "./commands/use-global-shortcuts";
+import { FeatureFocusView } from "./features/FeatureFocusView";
 import { useI18n } from "./i18n";
 import { useWorkspaces } from "./kernd-data";
 import { WelcomeView } from "./onboarding";
 import { RightPanel } from "./shell/RightPanel";
 import { Sidebar } from "./shell/Sidebar";
+import { registerSurface } from "./shell/surface-registry";
 import { type ShellView, TopBar } from "./shell/TopBar";
 import { WorkspaceHomeView } from "./shell/WorkspaceHomeView";
 import {
@@ -25,10 +27,11 @@ import {
   toggleTheme,
   useThemeSync,
 } from "./state/theme-store";
+import { TerminalSurface } from "./terminal/TerminalSurface";
 import { CreateWorkspaceView, WorkspaceSettingsView } from "./workspaces";
 
 export function App() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   useThemeSync();
 
   const platform = window.kern?.platform;
@@ -46,6 +49,7 @@ export function App() {
   const rightPanelOpen = useRightPanelOpen();
 
   const [explicitView, setExplicitView] = useState<ShellView | null>(null);
+  const [focusedFeatureId, setFocusedFeatureId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [capturingShortcut, setCapturingShortcut] = useState(false);
@@ -83,6 +87,41 @@ export function App() {
   const currentView: ShellView = explicitView ?? defaultView;
 
   useGlobalShortcuts(capturingShortcut);
+
+  useEffect(() => {
+    window.kern?.system?.setLocale(locale);
+  }, [locale]);
+
+  useEffect(() => {
+    const system = window.kern?.system;
+    if (system === undefined) {
+      return;
+    }
+    const open = (target: { workspaceId: string; featureId: string }): void => {
+      setActiveWorkspaceId(target.workspaceId);
+      setFocusedFeatureId(target.featureId);
+      setExplicitView("feature");
+    };
+    void system.consumeOpenFeature().then((target) => {
+      if (target !== null) {
+        open(target);
+      }
+    });
+    return system.onOpenFeature(open);
+  }, []);
+
+  useEffect(() => {
+    return registerSurface({
+      id: "terminal",
+      titleKey: "shell.surface.terminal",
+      render: () => (
+        <TerminalSurface
+          workspaceId={effectiveWorkspaceId}
+          featureId={currentView === "feature" ? focusedFeatureId : null}
+        />
+      ),
+    });
+  }, [currentView, effectiveWorkspaceId, focusedFeatureId]);
 
   useEffect(() => {
     const cleanups: Array<() => void> = [
@@ -210,6 +249,16 @@ export function App() {
         );
       case "workspace-home":
         return (
+          <WorkspaceHomeView
+            workspace={activeWorkspace}
+            onOpenSettings={() => setExplicitView("workspace-settings")}
+            onCreateWorkspace={() => setExplicitView("workspace-create")}
+          />
+        );
+      case "feature":
+        return focusedFeatureId !== null ? (
+          <FeatureFocusView featureId={focusedFeatureId} />
+        ) : (
           <WorkspaceHomeView
             workspace={activeWorkspace}
             onOpenSettings={() => setExplicitView("workspace-settings")}

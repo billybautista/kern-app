@@ -12,6 +12,8 @@ use protocol::{
 };
 use serde_json::{Value, json};
 
+use crate::activity::publish_feature_transition;
+use crate::energy::EnergySupervisor;
 use crate::events::EventBus;
 use crate::rpc::{RpcContext, map_store_error, parse_params, to_value};
 use crate::secrets::{SecretRegistry, redact_task_item};
@@ -22,11 +24,20 @@ use crate::workflow_rpc::validate_template_slug;
 pub struct BusEngineEvents {
     events: EventBus,
     secrets: SecretRegistry,
+    energy: std::sync::Arc<EnergySupervisor>,
 }
 
 impl BusEngineEvents {
-    pub fn new(events: EventBus, secrets: SecretRegistry) -> Self {
-        Self { events, secrets }
+    pub fn new(
+        events: EventBus,
+        secrets: SecretRegistry,
+        energy: std::sync::Arc<EnergySupervisor>,
+    ) -> Self {
+        Self {
+            events,
+            secrets,
+            energy,
+        }
     }
 }
 
@@ -42,6 +53,12 @@ impl EngineEvents for BusEngineEvents {
             FeatureNotification::FeatureUpdated(mut feature) => {
                 feature.title = self.secrets.redact(&feature.title);
                 let topic = Topic::Feature(feature.id.clone());
+                publish_feature_transition(
+                    &self.events,
+                    &self.energy,
+                    feature.clone(),
+                    &self.secrets,
+                );
                 self.events.publish(
                     vec![topic],
                     ServerNotification::FeatureUpdated(FeatureUpdatedParams { feature }),
@@ -50,6 +67,7 @@ impl EngineEvents for BusEngineEvents {
             FeatureNotification::TaskCreated(task) => {
                 self.events
                     .publish_task_created(redact_task_item(task, &self.secrets));
+                self.events.publish_activity_changed();
             }
             FeatureNotification::TaskResolved {
                 task,
@@ -61,6 +79,7 @@ impl EngineEvents for BusEngineEvents {
                     feature_status,
                     remaining_pending_tasks,
                 );
+                self.events.publish_activity_changed();
             }
         }
     }

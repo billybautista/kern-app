@@ -34,6 +34,25 @@ impl EngineEvents for NoopEngineEvents {
     fn publish(&self, _notification: FeatureNotification) {}
 }
 
+/// Signals the start and end of a Setter or executor agent turn.
+///
+/// `kernd` combines these with the feature status to decide whether sleep
+/// assertion should stay on. The observer must return quickly; process
+/// waiting belongs on the caller's own worker.
+pub trait AgentTurnObserver: Send + Sync {
+    fn agent_turn_started(&self, feature_id: &str);
+    fn agent_turn_finished(&self, feature_id: &str);
+}
+
+/// Observer used when nothing is tracking agent turns.
+#[derive(Debug, Default)]
+pub struct NoopAgentTurnObserver;
+
+impl AgentTurnObserver for NoopAgentTurnObserver {
+    fn agent_turn_started(&self, _feature_id: &str) {}
+    fn agent_turn_finished(&self, _feature_id: &str) {}
+}
+
 /// Repository context passed to a [`KernStepRunner`].
 #[derive(Debug, Clone)]
 pub struct KernStepRepo {

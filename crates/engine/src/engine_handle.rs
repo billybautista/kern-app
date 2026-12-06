@@ -27,10 +27,13 @@ use tokio::task::JoinHandle;
 use crate::builtin_templates::find_builtin_template;
 use crate::error::EngineError;
 use crate::events::{
-    CrashPoint, DefaultKernStepRunner, EngineEvents, FeatureNotification, KernStepRunner,
-    NoopEngineEvents,
+    AgentTurnObserver, CrashPoint, DefaultKernStepRunner, EngineEvents, FeatureNotification,
+    KernStepRunner, NoopAgentTurnObserver, NoopEngineEvents,
 };
 use crate::feature_runner::{RunnerCommand, emit_feature_event, run_feature_loop};
+use crate::role_assignments::{
+    overlay_role_settings, persist_workflow_assignments, snapshot_setter_assignment,
+};
 use crate::setter::{
     SETTER_STEP, approve_brief_version, core_status_to_protocol, feature_to_summary,
     task_record_to_protocol,
@@ -52,6 +55,7 @@ pub struct EngineConfig {
     pub redactor: Redactor,
     pub setter_provider: Option<String>,
     pub crash_hook: Option<CrashHook>,
+    pub agent_turns: Arc<dyn AgentTurnObserver>,
 }
 
 impl EngineConfig {
@@ -65,6 +69,7 @@ impl EngineConfig {
             redactor: Redactor::new(),
             setter_provider: None,
             crash_hook: None,
+            agent_turns: Arc::new(NoopAgentTurnObserver),
         }
     }
 }
@@ -79,6 +84,28 @@ pub(crate) struct EngineShared {
     pub(crate) redactor: Redactor,
     pub(crate) setter_provider: Option<String>,
     pub(crate) crash_hook: Option<CrashHook>,
+    pub(crate) agent_turns: Arc<dyn AgentTurnObserver>,
+}
+
+pub(crate) struct AgentTurnGuard {
+    observer: Arc<dyn AgentTurnObserver>,
+    feature_id: String,
+}
+
+impl AgentTurnGuard {
+    pub(crate) fn start(observer: Arc<dyn AgentTurnObserver>, feature_id: &str) -> Self {
+        observer.agent_turn_started(feature_id);
+        Self {
+            observer,
+            feature_id: feature_id.to_owned(),
+        }
+    }
+}
+
+impl Drop for AgentTurnGuard {
+    fn drop(&mut self) {
+        self.observer.agent_turn_finished(&self.feature_id);
+    }
 }
 
 impl EngineShared {
@@ -145,6 +172,7 @@ impl EngineHandle {
                 redactor: config.redactor,
                 setter_provider: config.setter_provider,
                 crash_hook: config.crash_hook,
+                agent_turns: config.agent_turns,
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
             lifecycle: Arc::new(Mutex::new(HashMap::new())),
@@ -213,6 +241,7 @@ impl EngineHandle {
                 &feature,
             )));
 
+        snapshot_setter_assignment(&self.shared, &feature).await?;
         self.ensure_runner_spawned(&feature.id);
         self.get_feature(&feature.id).await
     }
@@ -254,8 +283,17 @@ impl EngineHandle {
             known_providers: None,
         };
 
-        let workflow =
+        let mut workflow =
             parse_and_validate_workflow(&yaml, Some(&ctx)).map_err(EngineError::WorkflowInvalid)?;
+        if source == "builtin" {
+            let settings = self
+                .shared
+                .store
+                .list_workspace_role_settings(&feature.workspace_id)
+                .await?;
+            overlay_role_settings(&mut workflow, &settings);
+            persist_workflow_assignments(&self.shared, &params.feature_id, &workflow).await?;
+        }
         let model_json = serde_json::to_string(&workflow)?;
 
         self.shared

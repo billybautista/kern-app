@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useCallback, useContext } from "react";
+import { useLocale } from "../state/locale-store";
 import type { I18nKey, Locale, TranslateVars } from "./i18n-keys";
 import { translate } from "./translate";
 
@@ -21,13 +22,15 @@ export interface I18nProviderProps {
   children: ReactNode;
 }
 
-export function I18nProvider({ locale = "es", children }: I18nProviderProps) {
+export function I18nProvider({ locale, children }: I18nProviderProps) {
+  const stored = useLocale();
+  const effective = locale ?? stored;
   const t = useCallback<TranslateFn>(
-    (key, vars) => translate(key, vars, locale),
-    [locale],
+    (key, vars) => translate(key, vars, effective),
+    [effective],
   );
 
-  return <I18nContext value={{ locale, t }}>{children}</I18nContext>;
+  return <I18nContext value={{ locale: effective, t }}>{children}</I18nContext>;
 }
 
 export function useI18n(): I18nContextValue {

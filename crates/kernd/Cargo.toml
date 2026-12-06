@@ -21,6 +21,8 @@ engine = { workspace = true }
 futures = { workspace = true }
 git = { workspace = true }
 kern-core = { workspace = true }
+nix = { workspace = true }
+portable-pty = { workspace = true }
 protocol = { workspace = true }
 store = { workspace = true }
 tokio = { workspace = true }

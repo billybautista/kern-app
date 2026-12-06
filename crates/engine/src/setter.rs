@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use agents::{AgentEvent, PermissionMode, SessionHandle, SessionRequest, TurnInput};
 use git::GitCli;
@@ -27,6 +28,7 @@ use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::events::{CrashPoint, FeatureNotification};
 use crate::feature_runner::RunnerCommand;
+use crate::role_assignments::resolve_feature_setter;
 
 pub const SETTER_STEP: &str = "setter";
 pub const BRIEF_STEP: &str = "brief";
@@ -70,7 +72,7 @@ pub(crate) async fn run_setter_turn(
         return Ok(());
     }
 
-    let provider = shared.resolve_setter_provider()?;
+    let (provider, setter_model) = resolve_feature_setter(shared, feature_id).await?;
     let provider_id = provider.id().to_owned();
 
     let working_dir = resolve_setter_working_dir(&ws.workspace.root_path, &ws.repositories, shared);
@@ -85,7 +87,7 @@ pub(crate) async fn run_setter_turn(
         env_overrides: Default::default(),
         instructions: PROMPT_SETTER_MD.to_owned(),
         output_schema: Some(brief_json_schema()),
-        model: None,
+        model: setter_model,
         timeout: agents::DEFAULT_TURN_TIMEOUT,
         redactor: shared.redactor.clone(),
     };
@@ -383,10 +385,18 @@ pub(crate) async fn ensure_brief_review_task(
                 "Respondé con las aclaraciones para generar una nueva versión del brief.".to_owned(),
         }
     };
-    let receipt = shared
+    let Some(receipt) = shared
         .store
-        .create_human_task_with_key(task_input, Some(&logical_key), Some(&shared.redactor))
-        .await?;
+        .create_brief_review_task(
+            task_input,
+            &logical_key,
+            record.version,
+            Some(&shared.redactor),
+        )
+        .await?
+    else {
+        return Ok(());
+    };
     shared
         .events
         .publish(FeatureNotification::TaskCreated(task_record_to_protocol(
@@ -482,6 +492,8 @@ async fn execute_and_validate_setter_turn(
         Ok(s) => s,
         Err(e) => return SetterTurnOutcome::Invalid(vec![e.to_string()]),
     };
+    let _agent_turn =
+        crate::engine_handle::AgentTurnGuard::start(Arc::clone(&shared.agent_turns), feature_id);
 
     let mut final_text = String::new();
     let mut structured_output: Option<Value> = None;
