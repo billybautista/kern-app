@@ -58,7 +58,10 @@ async fn missing_chromium_is_blocked_without_running_an_installer() {
     };
     spec.env
         .insert("KERN_ARGV_FILE".to_owned(), argv.display().to_string());
-    let ctx = context(root.path(), redactor_with(&[]));
+    let mut ctx = context(root.path(), redactor_with(&[]));
+    // The default 3 s health window is too tight for a cold python3 start
+    // while the rest of `cargo test --workspace` loads the CI runner.
+    ctx.health_timeout = Duration::from_secs(10);
     let report = run_browser_tests(&spec, &ctx).await.unwrap();
     assert_eq!(
         report.status,

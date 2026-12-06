@@ -1252,8 +1252,8 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-13a Design system, shell y onboarding (ola 1) | ✅ | #16 | | | |
 | F-11d Ejecutor y Setter (ola 2) | ✅ | #18 | | | Arranca en #15 |
 | F-12a Biblioteca de verificación: checks y servicios (ola 2) | ✅ | #20 | | | |
-| F-13b Composer y modo Chat (UI) (ola 2) | ⬜ | | | | |
-| F-14a Terminal y sistema (ola 2) | ⬜ | | | | |
+| F-13b Composer y modo Chat (UI) (ola 2) | ✅ | #29 | | | |
+| F-14a Terminal y sistema (ola 2) | ✅ | #30 | | | |
 | F-14b Actualizaciones y release (ola 2) | ✅ | #22 | | | |
 | F-12b Arquitecto, Developers y verificación en el ejecutor (ola 3) | ⬜ | | | | |
 | F-12c Reviewer, verificación manual y reporte (ola 3) | ⬜ | | | | |
