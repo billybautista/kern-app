@@ -1195,15 +1195,15 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-08 Estados, reloj, Human Tasks y secretos | ✅ | #10 | | | |
 | F-09 Contrato de agentes, transportes y Cursor | ✅ | #11 | | | |
 | F-10 Claude, Codex y providers | ✅ | #13 | | | |
-| F-11a Worktrees y entrega (ola 1) | ⬜ | | | | |
-| F-11b Modo Chat (backend) (ola 1) | ⬜ | | | | |
-| F-11c Modelo de workflow y plantillas (ola 1) | ⬜ | | | | |
-| F-13a Design system, shell y onboarding (ola 1) | ⬜ | | | | |
-| F-11d Ejecutor y Setter (ola 2) | ⬜ | | | | |
-| F-12a Biblioteca de verificación: checks y servicios (ola 2) | ⬜ | | | | |
+| F-11a Worktrees y entrega (ola 1) | ✅ | #15 | | | Entregada junto con F-11b y F-11c (F-11) |
+| F-11b Modo Chat (backend) (ola 1) | ✅ | #15 | | | Entregada junto con F-11a y F-11c (F-11) |
+| F-11c Modelo de workflow y plantillas (ola 1) | ✅ | #15 | | | Entregada junto con F-11a y F-11b (F-11) |
+| F-13a Design system, shell y onboarding (ola 1) | ✅ | #16 | | | |
+| F-11d Ejecutor y Setter (ola 2) | ✅ | #18 | | | Arranca en #15 |
+| F-12a Biblioteca de verificación: checks y servicios (ola 2) | ✅ | #20 | | | |
 | F-13b Composer y modo Chat (UI) (ola 2) | ⬜ | | | | |
 | F-14a Terminal y sistema (ola 2) | ⬜ | | | | |
-| F-14b Actualizaciones y release (ola 2) | ⬜ | | | | |
+| F-14b Actualizaciones y release (ola 2) | ✅ | #22 | | | |
 | F-12b Arquitecto, Developers y verificación en el ejecutor (ola 3) | ⬜ | | | | |
 | F-12c Reviewer, verificación manual y reporte (ola 3) | ⬜ | | | | |
 | F-13c Builder en la app: composer, Setter y editor de workflow (ola 3) | ⬜ | | | | |
