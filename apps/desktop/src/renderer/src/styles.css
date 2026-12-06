@@ -28,3 +28,48 @@ body {
 .app-no-drag {
   -webkit-app-region: no-drag;
 }
+
+.kern-markdown pre {
+  overflow-x: auto;
+  margin: 0;
+  padding: var(--kern-space-3);
+  border: 1px solid var(--kern-color-border);
+  border-radius: var(--kern-radius-md);
+  background: var(--kern-color-bg-sunken);
+}
+
+.kern-markdown code {
+  font-family: var(--kern-font-mono);
+  font-size: var(--kern-font-size-xs);
+}
+
+.kern-markdown p,
+.kern-markdown ul,
+.kern-markdown ol {
+  margin: 0;
+}
+
+.kern-markdown .hljs-keyword,
+.kern-markdown .hljs-built_in,
+.kern-markdown .hljs-selector-tag {
+  color: var(--kern-color-accent);
+}
+
+.kern-markdown .hljs-string,
+.kern-markdown .hljs-attr {
+  color: var(--kern-color-success);
+}
+
+.kern-markdown .hljs-number,
+.kern-markdown .hljs-literal {
+  color: var(--kern-color-warning);
+}
+
+.kern-markdown .hljs-comment {
+  color: var(--kern-color-text-muted);
+}
+
+.kern-markdown .hljs-title,
+.kern-markdown .hljs-function {
+  color: var(--kern-color-info);
+}

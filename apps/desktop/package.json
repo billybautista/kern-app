@@ -13,11 +13,14 @@
     "lint": "biome check ."
   },
   "dependencies": {
+    "@tanstack/react-virtual": "^3.13.0",
     "client": "workspace:*",
     "electron-updater": "6.8.11",
+    "highlight.js": "^11.11.1",
     "protocol-ts": "workspace:*",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
     "ui": "workspace:*"
   },
   "devDependencies": {

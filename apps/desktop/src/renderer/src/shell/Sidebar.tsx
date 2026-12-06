@@ -2,6 +2,13 @@ import type { WorkspaceSummary } from "protocol-ts";
 import { type KeyboardEvent, useRef, useState } from "react";
 import { Button } from "ui";
 import { useI18n } from "../i18n";
+import { useChats } from "../kernd-data";
+import {
+  requestChatHistoryReset,
+  setSidebarChatFilter,
+  useActiveChatId,
+  useSidebarChatFilter,
+} from "../state/active-chat-store";
 
 export interface SidebarProps {
   workspaces: readonly WorkspaceSummary[];
@@ -9,6 +16,7 @@ export interface SidebarProps {
   onSelectWorkspace: (workspaceId: string) => void;
   onCreateWorkspace: () => void;
   onOpenSettings: () => void;
+  onOpenChat: (chatId: string | null) => void;
   "data-testid"?: string | undefined;
 }
 
@@ -18,9 +26,15 @@ export function Sidebar({
   onSelectWorkspace,
   onCreateWorkspace,
   onOpenSettings,
+  onOpenChat,
   "data-testid": testId,
 }: SidebarProps) {
   const { t } = useI18n();
+  const chatFilter = useSidebarChatFilter();
+  const activeChatId = useActiveChatId();
+  const chats = useChats(activeWorkspaceId, chatFilter === "archived");
+  const visibleChats =
+    chatFilter === "archived" ? chats.archivedChats : chats.activeChats;
   const [focusedIndex, setFocusedIndex] = useState(0);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -131,9 +145,116 @@ export function Sidebar({
         ) : null}
       </section>
 
+      {activeWorkspaceId !== null ? (
+        <section
+          aria-labelledby="sidebar-chats-heading"
+          className="flex min-h-0 flex-1 flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
+        >
+          <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
+            <h2
+              id="sidebar-chats-heading"
+              className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]"
+            >
+              {t("shell.sidebar.chats")}
+            </h2>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="sidebar-new-chat"
+              onClick={() => {
+                requestChatHistoryReset();
+                onOpenChat(null);
+              }}
+            >
+              + {t("shell.sidebar.newChat")}
+            </Button>
+          </div>
+          <div className="flex gap-[var(--kern-space-1)]">
+            <Button
+              size="sm"
+              variant={chatFilter === "active" ? "secondary" : "ghost"}
+              aria-pressed={chatFilter === "active"}
+              onClick={() => setSidebarChatFilter("active")}
+            >
+              {t("shell.sidebar.activeChats")}
+            </Button>
+            <Button
+              size="sm"
+              variant={chatFilter === "archived" ? "secondary" : "ghost"}
+              aria-pressed={chatFilter === "archived"}
+              onClick={() => setSidebarChatFilter("archived")}
+            >
+              {t("shell.sidebar.archivedChats")}
+            </Button>
+          </div>
+          {chats.loading ? (
+            <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+              {t("shell.sidebar.loadingChats")}
+            </p>
+          ) : null}
+          {chats.error !== null ? (
+            <p
+              role="alert"
+              className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-danger)]"
+            >
+              {t(chats.error)}
+            </p>
+          ) : null}
+          {!chats.loading && visibleChats.length === 0 ? (
+            <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+              {chatFilter === "archived"
+                ? t("shell.sidebar.noArchivedChats")
+                : t("shell.sidebar.noActiveChats")}
+            </p>
+          ) : (
+            <ul className="flex min-h-0 flex-1 flex-col gap-[var(--kern-space-1)] overflow-y-auto">
+              {visibleChats.map((chat) => {
+                const selected = chat.id === activeChatId;
+                return (
+                  <li
+                    key={chat.id}
+                    className="flex items-center gap-[var(--kern-space-1)]"
+                  >
+                    <button
+                      type="button"
+                      data-testid="sidebar-chat-button"
+                      aria-current={selected ? "page" : undefined}
+                      onClick={() => {
+                        requestChatHistoryReset();
+                        onOpenChat(chat.id);
+                      }}
+                      className={`kern-focus-ring min-w-0 flex-1 truncate rounded-[var(--kern-radius-md)] px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-left text-[length:var(--kern-font-size-sm)] ${
+                        selected
+                          ? "bg-[var(--kern-color-surface)] font-medium text-[var(--kern-color-text)]"
+                          : "text-[var(--kern-color-text-muted)] hover:bg-[var(--kern-color-surface)] hover:text-[var(--kern-color-text)]"
+                      }`}
+                    >
+                      {chat.title}
+                    </button>
+                    {chat.status !== "archived" ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={t("shell.sidebar.archiveChatAria", {
+                          title: chat.title,
+                        })}
+                        disabled={chats.archivingId === chat.id}
+                        onClick={() => void chats.archiveChat(chat.id)}
+                      >
+                        {t("shell.sidebar.archiveChat")}
+                      </Button>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      ) : null}
+
       <section
         aria-labelledby="sidebar-features-heading"
-        className="flex flex-1 flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
+        className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
       >
         <h2
           id="sidebar-features-heading"

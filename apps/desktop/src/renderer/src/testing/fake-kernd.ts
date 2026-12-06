@@ -1,10 +1,15 @@
 import {
+  ConnectionLostError,
   type ConnectionStatus,
   type KerndClient,
   NotConnectedError,
   RpcRequestError,
 } from "client";
 import {
+  type ChatMessage,
+  type ChatMessageState,
+  type ChatSteerDelivery,
+  type ChatSummary,
   type DetectedRepository,
   ErrorCode,
   type MethodMap,
@@ -51,6 +56,17 @@ export interface FakeKerndClient extends KerndClient {
   setCreateError(code: ErrorCode | null): void;
   emit<N extends NotificationName>(name: N, params: NotificationMap[N]): void;
   getWorkspacesSnapshot(): WorkspaceDetail[];
+  seedChat(summary: ChatSummary, messages: ChatMessage[]): void;
+  setMessageState(
+    chatId: string,
+    messageId: string,
+    state: ChatMessageState,
+  ): void;
+  setSteerDelivery(delivery: ChatSteerDelivery): void;
+  failNextWithConnectionLoss(method: MethodName, apply?: boolean): void;
+  failNextRespond(): void;
+  holdMethod(method: MethodName): void;
+  releaseMethod(method: MethodName): void;
 }
 
 function clone<T>(value: T): T {
@@ -111,6 +127,41 @@ export function createFakeKerndClient(
 
   let workspaceCounter = workspaces.size;
   let repoCounter = 0;
+  let chatCounter = 0;
+  let clock = Date.parse("2026-01-01T00:00:00.000Z");
+  let steerDelivery: ChatSteerDelivery = "steered";
+  let failRespond = false;
+  let scheduledDrop: { method: MethodName; apply: boolean } | null = null;
+  const heldMethods = new Set<MethodName>();
+  const heldWaiters = new Map<MethodName, Array<() => void>>();
+  const chats = new Map<string, ChatSummary>();
+  const topics = new Set<string>();
+  const chatMessages = new Map<string, ChatMessage[]>();
+
+  function nextTimestamp(): string {
+    clock += 1000;
+    return new Date(clock).toISOString();
+  }
+
+  function pageMessages(
+    all: readonly ChatMessage[],
+    beforeSeq: number | null,
+    limit: number,
+  ): { messages: ChatMessage[]; nextBeforeSeq: number | null } {
+    const sorted = [...all].sort((a, b) => a.seq - b.seq);
+    const filtered =
+      beforeSeq === null
+        ? sorted
+        : sorted.filter((message) => message.seq < beforeSeq);
+    const hasMore = filtered.length > limit;
+    const start = Math.max(0, filtered.length - limit);
+    const messages = filtered.slice(start);
+    const oldest = messages[0];
+    return {
+      messages,
+      nextBeforeSeq: hasMore && oldest !== undefined ? oldest.seq : null,
+    };
+  }
 
   const requests: RecordedRequest[] = [];
   const activeTopics = new Set<Topic>();
@@ -208,6 +259,49 @@ export function createFakeKerndClient(
       return Array.from(workspaces.values()).map((ws) => clone(ws));
     },
 
+    seedChat(summary, messages) {
+      chats.set(summary.id, clone(summary));
+      chatMessages.set(summary.id, clone(messages));
+    },
+
+    setMessageState(chatId, messageId, state) {
+      const messages = chatMessages.get(chatId);
+      if (messages === undefined) {
+        return;
+      }
+      chatMessages.set(
+        chatId,
+        messages.map((message) =>
+          message.id === messageId ? { ...message, state } : message,
+        ),
+      );
+    },
+
+    setSteerDelivery(delivery) {
+      steerDelivery = delivery;
+    },
+
+    failNextWithConnectionLoss(method, apply = false) {
+      scheduledDrop = { method, apply };
+    },
+
+    failNextRespond() {
+      failRespond = true;
+    },
+
+    holdMethod(method) {
+      heldMethods.add(method);
+    },
+
+    releaseMethod(method) {
+      heldMethods.delete(method);
+      const waiters = heldWaiters.get(method) ?? [];
+      heldWaiters.delete(method);
+      for (const resume of waiters) {
+        resume();
+      }
+    },
+
     subscribe(topic) {
       activeTopics.add(topic);
       return () => {
@@ -236,11 +330,36 @@ export function createFakeKerndClient(
     ): Promise<MethodMap[M]["result"]> {
       requests.push({ method, params: clone(params) });
 
+      if (heldMethods.has(method)) {
+        await new Promise<void>((resolve) => {
+          const waiters = heldWaiters.get(method) ?? [];
+          waiters.push(resolve);
+          heldWaiters.set(method, waiters);
+        });
+      }
+
       if (status !== "connected") {
         throw new NotConnectedError();
       }
 
+      const drop = scheduledDrop?.method === method ? scheduledDrop : null;
+      if (drop !== null) {
+        scheduledDrop = null;
+      }
+      if (drop !== null && !drop.apply) {
+        client.setStatus("reconnecting");
+        throw new ConnectionLostError();
+      }
+
       const now = "2026-01-01T00:00:00Z";
+
+      const finish = <T>(result: T): T => {
+        if (drop?.apply) {
+          client.setStatus("reconnecting");
+          throw new ConnectionLostError();
+        }
+        return result;
+      };
 
       switch (method) {
         case "system.info":
@@ -429,6 +548,215 @@ export function createFakeKerndClient(
           };
           workspaces.set(next.id, next);
           return clone(next) as MethodMap[M]["result"];
+        }
+
+        case "chat.list": {
+          const listParams = params as {
+            workspaceId?: string | null;
+            includeArchived?: boolean | null;
+          };
+          const includeArchived = listParams.includeArchived === true;
+          const workspaceFilter =
+            listParams.workspaceId === undefined
+              ? undefined
+              : listParams.workspaceId;
+          const listed = Array.from(chats.values()).filter((item) => {
+            if (!includeArchived && item.status === "archived") {
+              return false;
+            }
+            if (
+              workspaceFilter !== undefined &&
+              (item.workspaceId ?? null) !== workspaceFilter
+            ) {
+              return false;
+            }
+            return true;
+          });
+          listed.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+          return finish({ chats: clone(listed) }) as MethodMap[M]["result"];
+        }
+
+        case "chat.get": {
+          const getParams = params as {
+            chatId: string;
+            beforeSeq?: number | null;
+            limit?: number | null;
+          };
+          const found = chats.get(getParams.chatId);
+          if (found === undefined) {
+            throw new RpcRequestError(ErrorCode.NotFound, "Chat not found");
+          }
+          const limit = Math.min(200, Math.max(1, getParams.limit ?? 50));
+          const page = pageMessages(
+            chatMessages.get(found.id) ?? [],
+            getParams.beforeSeq ?? null,
+            limit,
+          );
+          return finish({
+            chat: clone(found),
+            messages: clone(page.messages),
+            nextBeforeSeq: page.nextBeforeSeq,
+          }) as MethodMap[M]["result"];
+        }
+
+        case "chat.create": {
+          const createParams = params as {
+            workspaceId?: string | null;
+            repoId?: string | null;
+            provider: string;
+            model?: string | null;
+            permission: ChatSummary["permission"];
+            title?: string | null;
+          };
+          const repoId = createParams.repoId ?? null;
+          if (repoId === null && createParams.permission !== "read_only") {
+            throw new RpcRequestError(
+              ErrorCode.InvalidParams,
+              "write permissions require a repository",
+            );
+          }
+          chatCounter += 1;
+          const createdAt = nextTimestamp();
+          const summary: ChatSummary = {
+            id: `chat-${chatCounter}`,
+            workspaceId: createParams.workspaceId ?? null,
+            repoId,
+            provider: createParams.provider,
+            model: createParams.model ?? null,
+            permission: createParams.permission,
+            status: "idle",
+            title:
+              createParams.title !== undefined &&
+              createParams.title !== null &&
+              createParams.title.trim().length > 0
+                ? createParams.title
+                : "Nuevo chat",
+            workingDir: `/fake/chats/chat-${chatCounter}`,
+            createdAt,
+            updatedAt: createdAt,
+          };
+          chats.set(summary.id, summary);
+          chatMessages.set(summary.id, []);
+          client.emit("chat.updated", { chat: clone(summary) });
+          return finish(clone(summary)) as MethodMap[M]["result"];
+        }
+
+        case "chat.send": {
+          const sendParams = params as { chatId: string; text: string };
+          const found = chats.get(sendParams.chatId);
+          if (found === undefined) {
+            throw new RpcRequestError(ErrorCode.NotFound, "Chat not found");
+          }
+          if (found.status === "archived") {
+            throw new RpcRequestError(ErrorCode.InvalidState, "Chat archived");
+          }
+          if (found.status === "running") {
+            throw new RpcRequestError(ErrorCode.ChatBusy, "Chat busy");
+          }
+          const existing = chatMessages.get(found.id) ?? [];
+          const seq = (existing[existing.length - 1]?.seq ?? 0) + 1;
+          const message: ChatMessage = {
+            id: `msg-${found.id}-${seq}`,
+            seq,
+            role: "user",
+            text: sendParams.text,
+            state: "final",
+            createdAt: nextTimestamp(),
+          };
+          chatMessages.set(found.id, [...existing, message]);
+          const updated: ChatSummary = {
+            ...found,
+            status: "running",
+            updatedAt: nextTimestamp(),
+          };
+          chats.set(found.id, updated);
+          client.emit("chat.updated", { chat: clone(updated) });
+          return finish({
+            messageId: message.id,
+            turnId: `turn-${found.id}-${seq}`,
+          }) as MethodMap[M]["result"];
+        }
+
+        case "chat.steer": {
+          const steerParams = params as { chatId: string; text: string };
+          const found = chats.get(steerParams.chatId);
+          if (found === undefined) {
+            throw new RpcRequestError(ErrorCode.NotFound, "Chat not found");
+          }
+          if (found.status !== "running") {
+            throw new RpcRequestError(ErrorCode.InvalidState, "Chat is idle");
+          }
+          const existing = chatMessages.get(found.id) ?? [];
+          const seq = (existing[existing.length - 1]?.seq ?? 0) + 1;
+          const message: ChatMessage = {
+            id: `msg-${found.id}-${seq}`,
+            seq,
+            role: "user",
+            text: steerParams.text,
+            state: steerDelivery === "queued" ? "queued" : "sent",
+            createdAt: nextTimestamp(),
+          };
+          chatMessages.set(found.id, [...existing, message]);
+          return finish({
+            messageId: message.id,
+            delivery: steerDelivery,
+          }) as MethodMap[M]["result"];
+        }
+
+        case "chat.respond": {
+          if (failRespond) {
+            failRespond = false;
+            throw new RpcRequestError(ErrorCode.InvalidState, "Respond failed");
+          }
+          return finish({}) as MethodMap[M]["result"];
+        }
+
+        case "chat.interrupt": {
+          const interruptParams = params as { chatId: string };
+          const found = chats.get(interruptParams.chatId);
+          if (found === undefined) {
+            throw new RpcRequestError(ErrorCode.NotFound, "Chat not found");
+          }
+          const updated: ChatSummary = {
+            ...found,
+            status: "idle",
+            updatedAt: nextTimestamp(),
+          };
+          chats.set(found.id, updated);
+          client.emit("chat.updated", { chat: clone(updated) });
+          return finish({}) as MethodMap[M]["result"];
+        }
+
+        case "chat.archive": {
+          const archiveParams = params as { chatId: string };
+          const found = chats.get(archiveParams.chatId);
+          if (found === undefined) {
+            throw new RpcRequestError(ErrorCode.NotFound, "Chat not found");
+          }
+          const updated: ChatSummary = {
+            ...found,
+            status: "archived",
+            updatedAt: nextTimestamp(),
+          };
+          chats.set(found.id, updated);
+          client.emit("chat.updated", { chat: clone(updated) });
+          return finish(clone(updated)) as MethodMap[M]["result"];
+        }
+
+        case "subscribe": {
+          const subscribeParams = params as { topic: string };
+          topics.add(subscribeParams.topic);
+          return finish({
+            topics: [...topics].sort(),
+          }) as MethodMap[M]["result"];
+        }
+
+        case "unsubscribe": {
+          const unsubscribeParams = params as { topic: string };
+          topics.delete(unsubscribeParams.topic);
+          return finish({
+            topics: [...topics].sort(),
+          }) as MethodMap[M]["result"];
         }
 
         default:

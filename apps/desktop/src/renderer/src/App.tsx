@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChatView } from "./chat/ChatView";
 import { CommandPalette } from "./commands/CommandPalette";
 import { registerCommand } from "./commands/command-registry";
 import { ShortcutsDialog } from "./commands/ShortcutsDialog";
@@ -10,6 +11,11 @@ import { RightPanel } from "./shell/RightPanel";
 import { Sidebar } from "./shell/Sidebar";
 import { type ShellView, TopBar } from "./shell/TopBar";
 import { WorkspaceHomeView } from "./shell/WorkspaceHomeView";
+import {
+  requestChatHistoryReset,
+  setActiveChatId,
+  setSidebarChatFilter,
+} from "./state/active-chat-store";
 import {
   activeWorkspaceStore,
   setActiveWorkspaceId,
@@ -149,6 +155,27 @@ export function App() {
         section: "commands.section.general",
         run: () => setShortcutsOpen(true),
       }),
+      registerCommand({
+        id: "chat.new",
+        titleKey: "commands.chat.new",
+        section: "commands.section.chat",
+        when: () => effectiveWorkspaceId !== null,
+        run: () => {
+          requestChatHistoryReset();
+          setActiveChatId(null);
+          setExplicitView("chat");
+        },
+      }),
+      registerCommand({
+        id: "chat.archived",
+        titleKey: "commands.chat.archived",
+        section: "commands.section.chat",
+        when: () => effectiveWorkspaceId !== null,
+        run: () => {
+          setSidebarChatFilter("archived");
+          setExplicitView("chat");
+        },
+      }),
     ];
 
     for (const ws of workspaces) {
@@ -216,6 +243,16 @@ export function App() {
             onCreateWorkspace={() => setExplicitView("workspace-create")}
           />
         );
+      case "chat":
+        return effectiveWorkspaceId !== null ? (
+          <ChatView workspaceId={effectiveWorkspaceId} />
+        ) : (
+          <WorkspaceHomeView
+            workspace={null}
+            onOpenSettings={() => setExplicitView("workspace-settings")}
+            onCreateWorkspace={() => setExplicitView("workspace-create")}
+          />
+        );
     }
   }
 
@@ -243,11 +280,19 @@ export function App() {
           }}
           onCreateWorkspace={() => setExplicitView("workspace-create")}
           onOpenSettings={() => setExplicitView("workspace-settings")}
+          onOpenChat={(chatId) => {
+            setActiveChatId(chatId);
+            setExplicitView("chat");
+          }}
         />
 
         <main
           data-testid="center-panel"
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--kern-color-bg)]"
+          className={`min-h-0 min-w-0 flex-1 bg-[var(--kern-color-bg)] ${
+            currentView === "chat"
+              ? "flex flex-col overflow-hidden"
+              : "overflow-y-auto"
+          }`}
         >
           {renderCenterView()}
         </main>

@@ -22,7 +22,9 @@
       "!!**/pnpm-lock.yaml",
       "!!**/Cargo.lock",
       "!!**/package-lock.json",
-      "!!**/packages/protocol-ts/src/generated.ts"
+      "!!**/packages/protocol-ts/src/generated.ts",
+      "!!**/test-results",
+      "!!**/playwright-report"
     ]
   },
   "formatter": {

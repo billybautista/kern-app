@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
+    "@playwright/test": "^1.50.1",
     "@types/ws": "^8.18.1",
     "client": "workspace:*",
     "protocol-ts": "workspace:*",
