@@ -3,6 +3,13 @@ productName: Kern
 directories:
   output: dist
   buildResources: build
+# Writes the public GitHub feed into the .app before it is signed. No-ops
+# unless publish.owner is set, so `pnpm dist:mac` stays a DMG-only installer.
+afterPack: ../../scripts/write-mac-update-config.cjs
+# The plain installer publishes nothing. With electron-updater installed,
+# electron-builder otherwise computes update info for the DMG and fails on the
+# missing feed. electron-builder.release.yml sets the GitHub feed for releases.
+publish: null
 files:
   - out/**
   - package.json

@@ -1,0 +1,17 @@
+# Release packaging. scripts/dist-mac.ts --release passes this file when it
+# builds the DMG and ZIP from the already signed app, and injects
+# publish.owner / publish.repo from the repository that pushed the tag.
+extends: electron-builder.yml
+publish:
+  provider: github
+mac:
+  # ArchiveTarget reads zip names from mac.artifactName. A root `zip` key is
+  # rejected by electron-builder 25. The DMG keeps dmg.artifactName.
+  artifactName: Kern-${version}-universal-mac.${ext}
+  target:
+    - target: dmg
+      arch:
+        - universal
+    - target: zip
+      arch:
+        - universal

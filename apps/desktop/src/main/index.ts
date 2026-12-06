@@ -9,10 +9,15 @@ import {
   type WebContents,
 } from "electron";
 import { buildAppMenu } from "./app-menu";
+import { createDesktopUpdater } from "./desktop-updater";
 import { registerFolderDialogIpc } from "./folder-dialog-ipc";
 import { resolveKerndBinaryPath } from "./kernd-binary-path";
 import { registerKerndIpc } from "./kernd-ipc";
+import { createKerndShutdown, handleBeforeQuit } from "./kernd-shutdown";
 import { KerndSupervisor } from "./kernd-supervisor";
+import { queryFeatureActivity } from "./update-activity";
+import { showNativeUpdateDialog } from "./update-dialog";
+import { createUpdateInstallFlow } from "./update-install";
 import {
   isAllowedExternalUrl,
   isAllowedRendererNavigation,
@@ -35,6 +40,21 @@ let kerndSupervisor: KerndSupervisor | null = null;
 let unregisterKerndIpc: (() => void) | null = null;
 let unregisterFolderDialogIpc: (() => void) | null = null;
 let isQuitting = false;
+
+const kerndShutdown = createKerndShutdown({
+  stop: async () => {
+    const supervisor = kerndSupervisor;
+    if (supervisor !== null && supervisor.getState().state !== "stopped") {
+      await supervisor.stop();
+    }
+    unregisterFolderDialogIpc?.();
+    unregisterFolderDialogIpc = null;
+    unregisterKerndIpc?.();
+    unregisterKerndIpc = null;
+    kerndSupervisor = null;
+    isQuitting = true;
+  },
+});
 
 function openExternalIfAllowed(url: string): void {
   if (!isAllowedExternalUrl(url)) {
@@ -157,8 +177,6 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
-    Menu.setApplicationMenu(buildAppMenu());
-
     const binaryPath = resolveKerndBinaryPath({
       isPackaged: app.isPackaged,
       resourcesPath: process.resourcesPath,
@@ -200,7 +218,48 @@ if (!gotSingleInstanceLock) {
     });
     kerndSupervisor.start();
 
+    const userDataPath = app.getPath("userData");
+    const desktopUpdater = createDesktopUpdater({
+      version: app.getVersion(),
+      platform: process.platform,
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      userDataPath,
+      cachePath: join(userDataPath, "updater-cache"),
+    });
+    const updates = createUpdateInstallFlow({
+      updater: desktopUpdater,
+      queryActivity: () =>
+        queryFeatureActivity({
+          endpoint: kerndSupervisor?.getConnection() ?? null,
+        }),
+      showDialog: (kind, version) =>
+        showNativeUpdateDialog(mainWindow, kind, version),
+      shutdownOnce: () => kerndShutdown.shutdownOnce(),
+    });
+    const renderMenu = (): void => {
+      Menu.setApplicationMenu(
+        buildAppMenu(
+          desktopUpdater.enabled
+            ? {
+                updatesEnabled: true,
+                pendingVersion: desktopUpdater.pendingVersion(),
+                onCheckForUpdates: () => {
+                  void updates.checkFromMenu();
+                },
+                onInstallPending: () => {
+                  void updates.offerInstall();
+                },
+              }
+            : undefined,
+        ),
+      );
+    };
+    desktopUpdater.onStatus(renderMenu);
+    renderMenu();
+
     mainWindow = createMainWindow();
+    void updates.start();
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -218,26 +277,18 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on("before-quit", (event) => {
-    if (isQuitting) {
+    if (isQuitting || kerndShutdown.isComplete()) {
       return;
     }
     const supervisor = kerndSupervisor;
-    if (supervisor === null) {
-      return;
-    }
-    if (supervisor.getState().state === "stopped") {
-      return;
-    }
-    event.preventDefault();
-    void (async () => {
-      await supervisor.stop();
-      unregisterFolderDialogIpc?.();
-      unregisterFolderDialogIpc = null;
-      unregisterKerndIpc?.();
-      unregisterKerndIpc = null;
-      kerndSupervisor = null;
-      isQuitting = true;
-      app.quit();
-    })();
+    handleBeforeQuit(event, {
+      shutdownComplete: kerndShutdown.isComplete(),
+      supervisorRunning:
+        supervisor !== null && supervisor.getState().state !== "stopped",
+      shutdownOnce: () => kerndShutdown.shutdownOnce(),
+      quit: () => {
+        app.quit();
+      },
+    });
   });
 }

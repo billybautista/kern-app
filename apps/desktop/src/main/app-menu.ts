@@ -1,7 +1,43 @@
 import { Menu, type MenuItemConstructorOptions } from "electron";
+import { updateMenuCopy } from "./update-copy";
 
-export function buildAppMenu(): Menu {
+export type AppMenuActions = {
+  updatesEnabled: boolean;
+  pendingVersion: string | null;
+  onCheckForUpdates: () => void;
+  onInstallPending: () => void;
+};
+
+function updateItems(
+  actions: AppMenuActions | undefined,
+): MenuItemConstructorOptions[] {
+  if (actions?.updatesEnabled !== true) {
+    return [];
+  }
+  const items: MenuItemConstructorOptions[] = [
+    {
+      label: updateMenuCopy.check,
+      click: () => {
+        actions.onCheckForUpdates();
+      },
+    },
+  ];
+  if (actions.pendingVersion !== null) {
+    items.push({
+      label: updateMenuCopy.install,
+      click: () => {
+        actions.onInstallPending();
+      },
+    });
+  }
+  return items;
+}
+
+export function appMenuTemplate(
+  actions?: AppMenuActions,
+): MenuItemConstructorOptions[] {
   const isMac = process.platform === "darwin";
+  const updates = updateItems(actions);
 
   const template: MenuItemConstructorOptions[] = [
     ...(isMac
@@ -10,6 +46,7 @@ export function buildAppMenu(): Menu {
             label: "Kern",
             submenu: [
               { role: "about" as const },
+              ...updates,
               { type: "separator" as const },
               { role: "services" as const },
               { type: "separator" as const },
@@ -21,7 +58,14 @@ export function buildAppMenu(): Menu {
             ],
           },
         ]
-      : []),
+      : updates.length > 0
+        ? [
+            {
+              label: "Kern",
+              submenu: updates,
+            },
+          ]
+        : []),
     {
       label: "Edit",
       submenu: [
@@ -75,5 +119,9 @@ export function buildAppMenu(): Menu {
     },
   ];
 
-  return Menu.buildFromTemplate(template);
+  return template;
+}
+
+export function buildAppMenu(actions?: AppMenuActions): Menu {
+  return Menu.buildFromTemplate(appMenuTemplate(actions));
 }

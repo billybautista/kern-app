@@ -458,7 +458,11 @@ impl AgentProvider for CodexProvider {
             let rpc_timeout = rpc.clone();
             let active_turn_timeout = Arc::clone(&active_turn_slot);
             tokio::spawn(async move {
+                // Prefer a completion that is already visible. Without `biased`,
+                // a timer task that is polled only after both the turn finished
+                // and the sleep elapsed can report a timeout at random.
                 let timed_out = tokio::select! {
+                    biased;
                     () = wait_turn_done(&mut done_rx) => false,
                     () = tokio::time::sleep(effective_timeout) => true,
                 };

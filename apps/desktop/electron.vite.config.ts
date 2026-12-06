@@ -14,7 +14,14 @@ const appVersionDefine = {
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    // Bundle these into out/main. electron-builder.yml only packs `out/**`,
+    // so a runtime require() of electron-updater or the workspace client
+    // would be missing from the packaged app. `electron` stays external.
+    plugins: [
+      externalizeDepsPlugin({
+        exclude: ["electron-updater", "client", "protocol-ts"],
+      }),
+    ],
     define: appVersionDefine,
   },
   preload: {
