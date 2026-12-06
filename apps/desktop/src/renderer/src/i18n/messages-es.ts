@@ -312,4 +312,38 @@ export const messagesEs = {
     "No hay conexión con kernd. Revisá el estado de conexión.",
   "errors.generic":
     "Ocurrió un error al comunicarse con kernd. Intentá nuevamente.",
+
+  "shell.view.feature": "Feature",
+  "shell.surface.terminal": "Terminal",
+  "terminal.new": "Nueva terminal",
+  "terminal.worktree": "Worktree {name} · {branch}",
+  "terminal.worktreeTab": "{name} · worktree",
+  "terminal.openNotFound":
+    "No se encontró el worktree de la feature o el repositorio.",
+  "terminal.directoryUnavailable":
+    "El directorio de la terminal no está disponible: el worktree o el checkout ya no existe.",
+  "terminal.checkout": "Checkout {name}",
+  "terminal.close": "Cerrar pestaña",
+  "terminal.search": "Buscar en la terminal",
+  "terminal.copy": "Copiar",
+  "terminal.paste": "Pegar",
+  "terminal.empty": "Elegí un workspace para abrir una terminal.",
+  "terminal.unavailable":
+    "Esta sesión ya no está disponible. Podés abrir otra.",
+  "terminal.readonly": "La verificación es de solo lectura.",
+  "settings.roles.title": "Roles",
+  "settings.roles.provider": "Proveedor",
+  "settings.roles.model": "Modelo",
+  "settings.roles.permission": "Permiso",
+  "settings.roles.read": "Lectura",
+  "settings.roles.write": "Escritura",
+  "settings.roles.save": "Guardar roles",
+  "settings.roles.saved": "Ajustes de roles guardados.",
+  "settings.roles.invalid": "Kern rechazó esa combinación. No se cambió nada.",
+  "settings.locale": "Idioma",
+  "settings.locale.es": "Español",
+  "settings.locale.en": "Inglés",
+  "settings.shortcuts.open": "Atajos de teclado",
+  "feature.focus.loading": "Abriendo la feature…",
+  "feature.focus.missing": "No se encontró la feature.",
 } as const;

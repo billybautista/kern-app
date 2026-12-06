@@ -663,6 +663,34 @@ async fn recv_text_json(client: &mut Client) -> Value {
     }
 }
 
+/// F-14a publishes `system.activity_changed` after each task notice so the menu reloads.
+async fn expect_activity_changed(client: &mut Client) {
+    let notice = recv_text_json(client).await;
+    assert_eq!(notice["method"], json!("system.activity_changed"));
+    assert!(notice.get("id").is_none());
+}
+
+/// `task.resolved` and the following activity notice can arrive before the RPC reply.
+async fn take_resolved_and_activity(client: &mut Client, pending: Vec<Value>) -> Value {
+    let mut pending = pending.into_iter();
+    let mut resolved = None;
+    let mut saw_activity = false;
+    loop {
+        let notice = match pending.next() {
+            Some(notice) => notice,
+            None => recv_text_json(client).await,
+        };
+        match notice.get("method").and_then(|method| method.as_str()) {
+            Some("task.resolved") if resolved.is_none() => resolved = Some(notice),
+            Some("system.activity_changed") if !saw_activity => saw_activity = true,
+            _ => panic!("unexpected notification: {notice}"),
+        }
+        if saw_activity && let Some(found) = resolved {
+            return found;
+        }
+    }
+}
+
 async fn request_skipping_notifications(
     client: &mut Client,
     text: &str,
@@ -723,7 +751,7 @@ async fn human_tasks_rpc_flow_notifications_and_invalid_state_errors() {
     .await;
     assert!(sub2.get("result").is_some());
 
-    // Create two Human Tasks and confirm each emits exactly one `task.created` notification.
+    // Each task emits one deduped `task.created`, then `system.activity_changed`.
     let c1 = create_human_task_and_notify(
         &server.rpc,
         store::NewHumanTask {
@@ -747,6 +775,7 @@ async fn human_tasks_rpc_flow_notifications_and_invalid_state_errors() {
     assert_eq!(n1["method"], json!("task.created"));
     assert_eq!(n1["params"]["task"]["id"], json!(c1.task.id));
     assert!(n1.get("id").is_none());
+    expect_activity_changed(&mut client).await;
 
     // Ensure a small distinct timestamp ordering for second task.
     tokio::time::sleep(Duration::from_millis(5)).await;
@@ -768,6 +797,7 @@ async fn human_tasks_rpc_flow_notifications_and_invalid_state_errors() {
     let n2 = recv_text_json(&mut client).await;
     assert_eq!(n2["method"], json!("task.created"));
     assert_eq!(n2["params"]["task"]["id"], json!(c2.task.id));
+    expect_activity_changed(&mut client).await;
 
     // inbox.list (with no params) returns oldest -> newest, and confirms no duplicate notification arrived.
     let (inbox_reply, stray) = request_skipping_notifications(
@@ -801,7 +831,7 @@ async fn human_tasks_rpc_flow_notifications_and_invalid_state_errors() {
     assert_eq!(get_reply["result"]["status"], json!("pending"));
 
     // Resolve first task: feature remains waiting_for_user with 1 task remaining.
-    let (r1, mut r1_notifs) = request_skipping_notifications(
+    let (r1, r1_notifs) = request_skipping_notifications(
         &mut client,
         &json!({
             "jsonrpc": "2.0",
@@ -821,14 +851,11 @@ async fn human_tasks_rpc_flow_notifications_and_invalid_state_errors() {
     assert_eq!(r1["result"]["remainingPendingTasks"], json!(1));
     assert_eq!(r1["result"]["task"]["status"], json!("resolved"));
 
-    if r1_notifs.is_empty() {
-        r1_notifs.push(recv_text_json(&mut client).await);
-    }
-    assert_eq!(r1_notifs.len(), 1);
-    assert_eq!(r1_notifs[0]["method"], json!("task.resolved"));
-    assert_eq!(r1_notifs[0]["params"]["task"]["id"], json!(c1.task.id));
+    let resolved = take_resolved_and_activity(&mut client, r1_notifs).await;
+    assert_eq!(resolved["method"], json!("task.resolved"));
+    assert_eq!(resolved["params"]["task"]["id"], json!(c1.task.id));
     assert_eq!(
-        r1_notifs[0]["params"]["featureStatus"],
+        resolved["params"]["featureStatus"],
         json!("waiting_for_user")
     );
 
@@ -856,7 +883,7 @@ async fn human_tasks_rpc_flow_notifications_and_invalid_state_errors() {
     );
 
     // Resolve the last task: feature returns to running and clock switches back to active.
-    let (r2, mut r2_notifs) = request_skipping_notifications(
+    let (r2, r2_notifs) = request_skipping_notifications(
         &mut client,
         &json!({
             "jsonrpc": "2.0",
@@ -874,12 +901,9 @@ async fn human_tasks_rpc_flow_notifications_and_invalid_state_errors() {
     assert_eq!(r2["result"]["featureStatus"], json!("running"));
     assert_eq!(r2["result"]["remainingPendingTasks"], json!(0));
 
-    if r2_notifs.is_empty() {
-        r2_notifs.push(recv_text_json(&mut client).await);
-    }
-    assert_eq!(r2_notifs.len(), 1);
-    assert_eq!(r2_notifs[0]["method"], json!("task.resolved"));
-    assert_eq!(r2_notifs[0]["params"]["featureStatus"], json!("running"));
+    let resolved = take_resolved_and_activity(&mut client, r2_notifs).await;
+    assert_eq!(resolved["method"], json!("task.resolved"));
+    assert_eq!(resolved["params"]["featureStatus"], json!("running"));
 
     // Inbox is now empty and open interval is active.
     let (inbox_after, stray2) = request_skipping_notifications(

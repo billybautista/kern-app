@@ -692,6 +692,10 @@ async fn execute_agent_step(
         let mut stream = provider
             .start_turn(&session, TurnInput::new(prompt))
             .await?;
+        let _agent_turn = crate::engine_handle::AgentTurnGuard::start(
+            std::sync::Arc::clone(&shared.agent_turns),
+            feature_id,
+        );
 
         let mut final_text = String::new();
         let mut structured_output: Option<Value> = None;

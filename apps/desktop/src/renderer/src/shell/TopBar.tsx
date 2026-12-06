@@ -14,7 +14,8 @@ export type ShellView =
   | "workspace-home"
   | "workspace-settings"
   | "workspace-create"
-  | "chat";
+  | "chat"
+  | "feature";
 
 const VIEW_LABEL_KEYS: Record<ShellView, I18nKey> = {
   welcome: "shell.view.welcome",
@@ -22,6 +23,7 @@ const VIEW_LABEL_KEYS: Record<ShellView, I18nKey> = {
   "workspace-settings": "shell.view.workspaceSettings",
   "workspace-create": "shell.view.workspaceCreate",
   chat: "shell.view.chat",
+  feature: "shell.view.feature",
 };
 
 export interface TopBarProps {

@@ -1,4 +1,5 @@
 import { type BrowserWindow, dialog } from "electron";
+import { usableDialogParent } from "./system-dialog";
 import {
   choiceFromDialogResponse,
   type UpdateDialogChoice,
@@ -22,9 +23,10 @@ export async function showNativeUpdateDialog(
     detail: spec.detail,
     noLink: true,
   };
+  const usable = usableDialogParent(parent);
   const result =
-    parent !== null && !parent.isDestroyed()
-      ? await dialog.showMessageBox(parent, options)
+    usable !== null
+      ? await dialog.showMessageBox(usable, options)
       : await dialog.showMessageBox(options);
   return choiceFromDialogResponse(result.response);
 }

@@ -150,7 +150,7 @@ flowchart LR
 |---|---|
 | Núcleo | Rust (edition 2024), tokio, axum (WebSocket), sqlx + SQLite (WAL), serde, tracing, thiserror |
 | Contratos | crate `protocol` + specta → tipos TypeScript generados |
-| Agentes | `tokio::process`; JSONL y JSON-RPC por stdio; stream-json de Claude; app-server de Codex; `cursor-agent`; ACP |
+| Agentes | `tokio::process`; JSONL y JSON-RPC por stdio; stream-json de Claude; app-server de Codex; `cursor-agent`; ACP de Antigravity (`agy acp`) |
 | Terminal | `portable-pty` en `kernd`, xterm.js en la UI |
 | Archivos | `notify` (watcher) |
 | Desktop | Electron + electron-vite + electron-builder + electron-updater |
@@ -273,9 +273,9 @@ kern agents set reviewer cursor <otro-modelo>
 - **Respetar las dependencias.** Hasta F-10 se hizo una feature por vez; desde la Fase 4 corren varias en paralelo por olas. Las dependencias están marcadas en cada bloque.
 - **Cómo cuenta Kern la evidencia de un criterio.** Hay dos caminos:
   1. Un `` verify: `comando` `` cuenta **solo si el comando es idéntico** a uno de los comandos del workspace (`lint`, `typecheck`, `test`, `build` del TOML). Comandos como `` `cargo test -p store` `` **no** coinciden y no cuentan solos.
-  2. Un test cuyo título lleva `@AC-n` y que pasa dentro de la corrida de `test` de Kern. Es el camino normal: QA escribe tests en `tests/` (Vitest) que corren los comandos del criterio (por ejemplo `cargo test -p store`) o chequean archivos. Los tests de Rust no sirven para esto, porque `cargo test` no imprime `@AC-n` en sus nombres.
+  2. Un test cuyo título lleva `@AC-n` y que pasa dentro de la corrida de `test` de Kern. Es el camino normal: el Developer escribe tests en `tests/` (Vitest) que corren los comandos del criterio (por ejemplo `cargo test -p store`) o chequean archivos. Los tests de Rust no sirven para esto, porque `cargo test` no imprime `@AC-n` en sus nombres.
 
-  Por eso el comando `test` **del workspace de Kern** (no el script de `package.json`) termina con `pnpm exec vitest run --dir tests --reporter=verbose --passWithNoTests`: corre la suite de aceptación de `tests/` e imprime cada test con su `@AC-n`. El script `test` del repo queda como `pnpm -r --if-present test`. Los tests de aceptación **no** van dentro de crates de Rust (`crates/core` es puro). Los `verify:` de los criterios del plan sirven como guía para QA sobre qué comando correr.
+  Por eso el comando `test` **del workspace de Kern** (no el script de `package.json`) termina con `pnpm exec vitest run --dir tests --reporter=verbose --passWithNoTests`: corre la suite de aceptación de `tests/` e imprime cada test con su `@AC-n`. El script `test` del repo queda como `pnpm -r --if-present test`. Los tests de aceptación **no** van dentro de crates de Rust (`crates/core` es puro). Los `verify:` de los criterios del plan sirven como guía para el Developer sobre qué comando correr.
 - **Dependencias declaradas de antemano.** Los agentes de Cursor escriben sin red. Kern reinstala cuando cambia un manifiesto (`package.json`, `Cargo.toml`), pero el agente no puede compilar con una dependencia nueva hasta ese momento. Por eso F-01 declara casi todas las dependencias del proyecto.
 - **Si una feature se complica, partirla.** Con `/reject` se puede pedir un alcance más chico, y la parte restante se carga como feature aparte.
 - **Medir:** `kern feature report F-xx` al terminar cada una; anotar el Execution Time en [Seguimiento](#seguimiento).
@@ -752,9 +752,20 @@ Al cerrar esta ola, `kernd` ejecuta el modo Builder completo por API (**H2**).
 **Pedido para Kern:**
 > **Sugerencia de workflow.** Con el brief aprobado, el Setter elige la plantilla más adecuada según repos y tipo de cambio, crea un agente Dev por repo afectado, propone IA y modelo por agente (solo providers instalados y logueados, según las preferencias del workspace) y explica en una línea por qué. Es un borrador editable por API antes de aplicarlo, y se valida antes de aplicarse. Pedidos: `feature.suggest_workflow`, `feature.update_workflow_draft`, `feature.apply_workflow`.
 >
-> **Arquitecto y Developers.** **Arquitecto** (solo lectura): plan técnico estructurado por repo (pasos, archivos probables, variables de entorno necesarias por nombre, setup externo, riesgos). **Developer** (escritura en su worktree): implementa el plan de su repo con sesión viva, pregunta ante decisiones o cambios de alcance y retoma desde su checkpoint. Si necesita un comando con el entorno del proyecto (migración, levantar la app), lo pide a Kern: Human Task `permission` con el comando exacto, nombres de variables y host de la base; Kern lo corre con el `.env` solo si el usuario lo permite (esta vez o para el resto de la feature en ese repo) y devuelve la salida redactada. Los comandos que podrían filtrar valores (red, imprimir el entorno, `$VAR`) siempre piden permiso. Prompts en `prompts/architect.md` y `prompts/developer.md`.
+> **Arquitecto y Developers.** **Arquitecto** (solo lectura): plan técnico estructurado por repo (pasos, archivos probables, variables de entorno necesarias por nombre, setup externo, riesgos). **Developer** (escritura en su worktree): implementa el plan de su repo con sesión viva, pregunta ante decisiones o cambios de alcance y retoma desde su checkpoint. Si necesita un comando con el entorno del proyecto (migración, levantar la app), lo pide a Kern: Human Task `permission` con el comando exacto, nombres de variables y host de la base; Kern lo corre con el `.env` solo si el usuario lo permite (esta vez o para el resto de la feature en ese repo) y devuelve la salida redactada. Los comandos que podrían filtrar valores (red, imprimir el entorno, `$VAR`) siempre piden permiso. Si el comando no necesita variables del proyecto y solo choca con el sandbox (abrir una PTY, escuchar en un puerto, usar el llavero: el agente lo marca, o Kern lo detecta por `EPERM`/`Operation not permitted` en su salida), Kern lo corre en el worktree **sin el `.env` y sin pedir permiso**, con el mismo límite de tiempo y redacción, y le devuelve la salida al Developer. Pedir el `.env` para algo que no lo usa expone secretos sin motivo. Prompts en `prompts/architect.md` y `prompts/developer.md`.
+>
+> **Setup local: lo hace Kern, avisando.** El Arquitecto separa el setup del plan en dos tipos. **Local** es todo lo que Kern puede resolver en la máquina sin cuentas ni credenciales: Chromium de Playwright (`browser.install`), targets de Rust, dependencias del repo, herramientas que se instalan en el directorio de datos de Kern. Kern lo ejecuta solo antes del paso que lo necesita, lo muestra como evento en el timeline ("Instalando Chromium de Playwright…") con su log redactado, y si falla lo vuelve un `technical_block` con el error. Solo pide permiso (Human Task `permission`) cuando el comando escribe fuera del directorio de datos y del worktree, necesita `sudo` o descarga algo que el plan no nombra. **Externo** es lo que requiere al usuario: cuentas, credenciales, pagos, configuración de servicios de terceros. Eso sigue siendo `missing_setup`, con cómo verificarlo. Un setup local nunca deja la feature esperando al usuario.
 >
 > **Verificación en el ejecutor.** Conectar `crates/verify` (F-12a) al ejecutor: los fallos de checks vuelven al Developer de ese repo con el log, según `on_failure`; un criterio cuya verificación nombra comandos entre comillas invertidas cuenta como verificado cuando todos pasaron en la corrida de Kern. Agente **QA** que escribe tests de Playwright por criterio (`@AC-n`) para repos web sin e2e propio, guardados fuera del repo; QA solo puede tocar archivos de test y cualquier otro cambio se revierte. Antes de la primera corrida, Human Task `permission` para levantar las apps mostrando el host de la base. Un criterio obligatorio sin evidencia no deja avanzar la feature. Pedidos: `browser.install` (Playwright + Chromium en el directorio de datos) y gestión de usuarios de prueba (`<workspace>.test.env`, modo 0600).
+>
+> **Los fallos los resuelve el Developer, no el usuario.** `max_cycles` frena a un agente trabado, no a uno que avanza.
+> - **Avance.** Kern compara los fallos de cada ciclo (repo, check y error, sin números ni orden) con los de los ciclos anteriores del mismo paso. Si son otros, el arreglo anterior funcionó y el tope pasa a ser `max_cycles` × 3. Si se repiten, vale `max_cycles`.
+> - **Retomar.** `feature.resume` sobre una feature bloqueada por el tope da un juego nuevo de ciclos y le manda los fallos al Developer; nunca repite los checks para volver a bloquear. El número de ciclo no se reinicia (logs y checkpoints dependen de él). Retomar solo tras un reinicio de `kernd` no renueva el tope.
+> - **Todos los checks.** El pedido de arreglo incluye la lista completa de checks del repo: el Developer corre los que su sandbox permita antes de reportar, no solo los que fallaron.
+> - **Instalación sin terminal.** Si pnpm se niega a recrear `node_modules` (`ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`), Kern borra los `node_modules` del worktree y reinstala, sin gastar un ciclo. No usa `CI=true`, que congela el lockfile y falla si el Developer agregó una dependencia.
+> **Verificación en el ejecutor.** Conectar `crates/verify` (F-12a) al ejecutor: los fallos de checks vuelven al Developer de ese repo con el log, según `on_failure`; un criterio cuya verificación nombra comandos entre comillas invertidas cuenta como verificado cuando todos pasaron en la corrida de Kern. Los tests de cada criterio los escribe el Developer junto con el código. Un criterio obligatorio sin evidencia vuelve al Developer para que agregue el test, según `on_failure`; nunca prende QA por su cuenta. Antes de la primera corrida de las apps, Human Task `permission` para levantar las apps mostrando el host de la base. Un criterio obligatorio sin evidencia no deja avanzar la feature. Pedidos: `browser.install` (Playwright + Chromium en el directorio de datos) y gestión de usuarios de prueba (`<workspace>.test.env`, modo 0600).
+>
+> **QA es opcional.** Es un paso de agente del workflow, apagado por defecto: ninguna plantilla incorporada lo trae prendido y una feature llega a sus PRs sin él. El usuario lo prende por workflow o por feature, y tiene sentido en features con pantalla: QA escribe tests de Playwright por criterio (`@AC-n`) que usan la app como una persona, guardados fuera del repo. Solo puede tocar archivos de test y cualquier otro cambio se revierte. Con QA apagado no se abre ninguna sesión suya ni se piden usuarios de prueba para él; los checks, los tests del repo y el review corren igual.
 
 **Criterios de aceptación:**
 - AC-1 Sugerencia: brief de un repo backend → "Solo back"; brief de tres repos → "Completo" con tres Dev; solo providers disponibles; el borrador editado se valida (tests).
@@ -762,6 +773,11 @@ Al cerrar esta ola, `kernd` ejecuta el modo Builder completo por API (**H2**).
 - AC-3 La salida del comando con entorno llega redactada al agente y a la base, y un comando con `$VAR` siempre pide permiso (tests).
 - AC-4 Un fallo vuelve al Developer del repo correcto con el log, y un criterio con comando entre comillas invertidas queda verificado cuando el comando pasó (tests).
 - AC-5 Puerto ocupado → error claro sin matar el proceso ajeno; un cambio de QA fuera de archivos de test se revierte; criterio obligatorio sin evidencia → la feature no avanza (tests).
+- AC-6 Un plan que pide Chromium de Playwright lo instala Kern sin Human Task y deja el evento en el timeline; un setup que pide una cuenta crea `missing_setup`; un comando local que escribe fuera del directorio de datos pide `permission` (tests con el provider falso).
+- AC-7 Un test que el sandbox bloquea (`openpty EPERM`) y no usa variables lo corre Kern sin `.env` ni Human Task y el Developer recibe la salida; uno que nombra variables del proyecto pide `permission` (tests con el provider falso).
+- AC-8 Con `max_cycles: 1`, tres fallos distintos seguidos se arreglan sin bloquear; el mismo fallo repetido bloquea, y `feature.resume` lo devuelve al Developer con ciclos nuevos (tests con el provider falso).
+- AC-9 Una instalación que falla por falta de terminal se reintenta limpia y no suma ciclo (test con un comando falso).
+- AC-8 Con QA apagado (valor por defecto) la feature llega a la entrega sin abrir sesiones de QA, y un criterio sin evidencia vuelve al Developer; con QA prendido corre después del Developer y sus tests cuentan como evidencia (tests con el provider falso).
 
 **Nota:** Corre con el `FakeProvider` y repos temporales. Ningún test lee un `.env` real: los valores se arman en tiempo de ejecución.
 
@@ -774,7 +790,7 @@ Al cerrar esta ola, `kernd` ejecuta el modo Builder completo por API (**H2**).
 **Toca:** `crates/engine` (pasos de review, escalado, verificación manual y reporte), `crates/store` (migraciones del registro de rendimiento y del seguimiento de hallazgos), el modelo de workflow (campo `escalate_to`), `prompts/reviewer.md`, `prompts/developer.md` (respuesta por hallazgo) y los pedidos de hallazgos, manual, cambios y reporte.
 
 **Pedido para Kern:**
-> **Reviewer.** Sesión nueva y de solo lectura por repo y por ciclo que revisa brief, plan, diff real, checks, tests y reporte de QA. Hallazgos con severidad (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`), archivo y línea. Los bloqueantes (configurable; por defecto `CRITICAL` y `HIGH`) vuelven al Developer y se repiten checks, tests y review. Marca como `HIGH` los tests debilitados para que pasen. Prompt en `prompts/reviewer.md`.
+> **Reviewer.** Sesión nueva y de solo lectura por repo y por ciclo que revisa brief, plan, diff real, checks, tests y, si corrió, el reporte de QA. Hallazgos con severidad (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`), archivo y línea. Los bloqueantes (configurable; por defecto `CRITICAL` y `HIGH`) vuelven al Developer y se repiten checks, tests y review. Marca como `HIGH` los tests debilitados para que pasen. Prompt en `prompts/reviewer.md`.
 >
 > **Hallazgos que no se cierran.** Una feature no se frena solo porque un hallazgo sobrevivió a los ciclos: antes de bloquear, Kern intenta resolverlo con el mismo agente y después con otro.
 > - **Seguimiento.** Cada hallazgo tiene un id estable (repo, archivo, categoría y título normalizado) para reconocerlo entre ciclos. El Developer responde cada hallazgo bloqueante con `corregido` (y el cambio) o `discutido` (y el motivo). El Reviewer del ciclo siguiente lo confirma o lo reabre. Un hallazgo discutido dos veces pasa a una Human Task para que decida el usuario.
@@ -842,6 +858,40 @@ Al cerrar esta ola, `kernd` ejecuta el modo Builder completo por API (**H2**).
 **Nota:** El test que mata `kernd` usa solo el PID que lanzó el propio test. El paquete de diagnóstico se prueba con valores de `.env` sembrados en tiempo de ejecución.
 
 **Depende de:** F-11d.
+
+---
+
+### F-10b · Actividad en vivo de los agentes y Antigravity
+
+**Toca:** `crates/agents` (eventos, adapters, supervisor), `crates/protocol` (avisos nuevos) y la vista del turno en el renderer de `apps/desktop`.
+
+**Pedido para Kern:**
+> **Qué hace el agente, mientras lo hace.** Cada turno se ve en vivo, como una conversación: "Trabajando · 18 s", el resumen de lo que el agente está pensando (en gris, colapsable), el texto de su respuesta mientras lo escribe, y las herramientas, comandos y archivos tocados a medida que pasan. Nunca hay un turno vivo sin señal en pantalla.
+>
+> **Eventos.** El contrato de F-09 suma `reasoning_delta` y `reasoning` (resumen del razonamiento cuando el provider lo da, nunca el razonamiento crudo si no lo expone), `command_output_delta` y `plan_updated`. `kernd` lleva por turno `started_at` y `last_event_at` y los publica en el aviso `turn.activity`, así la UI muestra el tiempo sin calcularlo.
+>
+> **Cada provider por su vía más rica** (sin SDKs de Node: todo desde Rust, sobre los mismos CLIs):
+> - **Claude:** la sesión viva de F-10 suma `--include-partial-messages`, que trae los deltas de texto y de razonamiento.
+> - **Codex:** `codex app-server` ya da deltas de mensaje, de resumen de razonamiento, de salida de comandos y actualizaciones de plan; se mapean todos.
+> - **Cursor:** `--stream-partial-output` para los deltas de texto.
+> - **Antigravity (nuevo):** adapter sobre `agy acp` con `StdioJsonRpc`: `initialize`, `session/new` y `session/load`, `session/prompt`, `session/cancel`; los `session/update` (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`) se vuelven eventos normalizados y `session/request_permission` se vuelve `request`. Un 429 o `RESOURCE_EXHAUSTED` es `turn_failed` con clase límite de uso y la hora de reset cuando viene en el mensaje. Salida estructurada: el schema va en el prompt y se valida la respuesta final, como en Cursor.
+>
+> **Un turno trabado no se esconde.** Un solo turno vivo por sesión: `start_turn` con un turno vivo falla con `TurnAlreadyActive`, y el motor nunca lanza dos turnos para el mismo paso. Si un turno pasa `idle_warn` (2 min) sin eventos, aviso `turn.idle` y la UI muestra "Sin actividad hace 3 min"; si pasa `idle_timeout` (10 min, configurable por workspace), Kern lo interrumpe y lo cuenta como fallo transitorio, que el motor reintenta según su política. Un límite de uso pausa la feature en el momento, con la hora de reset.
+>
+> **Guardar sin inflar la base.** Los eventos se guardan a medida que llegan, en lotes cortos dentro de una transacción. Los deltas viajan en vivo a la UI pero no se guardan uno por uno: se guarda el mensaje o razonamiento completo al cerrarse. El redactor trabaja sobre el stream: un secreto partido entre dos deltas también se tapa (guarda la cola del delta anterior hasta poder decidir).
+
+**Criterios de aceptación:**
+- AC-1 Con fixtures de cada provider, un turno emite `reasoning_delta`, `message_delta`, herramientas y `turn_completed` en orden (tests).
+- AC-2 Antigravity con fixtures: turno, cancelación, permiso aprobado y negado, salida estructurada válida e inválida, y límite de uso con hora de reset (tests).
+- AC-3 Un segundo `start_turn` con un turno vivo falla con `TurnAlreadyActive` (test).
+- AC-4 Un turno sin eventos emite `turn.idle` al pasar `idle_warn` y se interrumpe al pasar `idle_timeout`, sin dejar procesos vivos (test con reloj falso y supervisor espía).
+- AC-5 Un secreto partido entre dos deltas no aparece en ningún evento, aviso ni fila de la base (test).
+- AC-6 Un turno de 5.000 deltas guarda los mensajes completos, no 5.000 filas (test).
+- AC-7 La vista del turno muestra el tiempo trabajando, el razonamiento colapsable y el texto en vivo con el provider falso (test de browser).
+
+**Verificación manual:** `cargo run -p kernd -- debug-agent antigravity "decí hola"` muestra el stream de un turno real, y en la app un chat con Claude muestra el razonamiento y la respuesta mientras se escriben.
+
+**Depende de:** F-10, F-11b, F-13b.
 
 ---
 
@@ -1134,7 +1184,7 @@ Ningún valor se guarda en el repo ni lo ven los agentes: solo los secretos del 
 Además de la [Fase 5](#fase-5-gobierno-y-proyectos), por orden de valor estimado:
 
 1. **Aprobar desde el teléfono:** `kernd` con autenticación para conexiones de otra máquina (por Tailscale o SSH, sin relay propio) y una app mobile chica: inbox, aprobaciones de brief, plan, roadmap y entrega, permisos y evidencia. No es una terminal remota. Toda aprobación remota queda auditada y los secretos siguen sin salir de `kernd`.
-2. **Adapter ACP genérico:** suma muchos agentes con un solo adapter.
+2. **Adapter ACP genérico:** suma muchos agentes con un solo adapter. Parte de la base ya existe por F-10b (Antigravity habla ACP).
 3. **Agente genérico de terminal:** un paso que lanza cualquier CLI de agente en el worktree, lee su estado si lo reporta por secuencias de escape (OSC) y, al terminar, verifica igual con `git diff`, checks y criterios. Kern no necesita conocer al agente para garantizar el resultado.
 4. **Arrancar liviano:** Chat como puerta de entrada, "Chat → Builder" en un clic (la conversación pasa al Setter como contexto) y una plantilla **Rápido** sin aprobación de plan, con todas las garantías prendidas.
 5. **Ciclo de PR:** un check fallido o un comentario de review en el PR vuelve al workflow de la feature como un ciclo nuevo, con el log o el comentario como contexto.
@@ -1158,6 +1208,7 @@ Además de la [Fase 5](#fase-5-gobierno-y-proyectos), por orden de valor estimad
 | Los agentes de Cursor no tienen red en su sandbox | No pueden compilar con dependencias nuevas | F-01 declara casi todas las dependencias; Kern reinstala al cambiar manifiestos. |
 | Features en paralelo que chocan | Conflictos al mergear | Cada feature tiene su zona (**Toca**), el protocolo se suma en módulos propios y las migraciones se renumeran al mergear. |
 | Features demasiado grandes para un solo ciclo | Muchos ciclos de fallo o resultados flojos | Desde la Fase 4 las features son chicas (2 a 6 criterios) y `max_fix_cycles` es 5. Si una se bloquea, partirla con `/reject` y cargar el resto como feature nueva. |
+| Un ciclo de arreglo destapa otro fallo y se agota el tope | La feature se bloquea por errores chicos que el Developer podía resolver | El tope solo frena fallos repetidos; con fallos nuevos se extiende, y retomar da ciclos nuevos (F-12b). |
 | Un hallazgo bloqueante que el Developer no logra cerrar | La feature se frena en review y hay que arreglarla a mano | Kern sigue cada hallazgo entre ciclos y, antes de bloquear, prueba un intento enfocado del mismo Developer y un rescate con otro agente; si se bloquea igual, deja el diagnóstico de cada intento (F-12c). |
 | Kern no verifica ventanas de Electron | Lo específico de escritorio queda sin prueba automática | El renderer corre como web (`dev:web`) para tests de browser; lo nativo va en verificación manual. |
 | Protocolos de las CLIs de los agentes cambian | Un adapter deja de funcionar | Fixtures grabadas, capabilities honestas y chequeo de versión mínima por provider. |
@@ -1195,19 +1246,20 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-08 Estados, reloj, Human Tasks y secretos | ✅ | #10 | | | |
 | F-09 Contrato de agentes, transportes y Cursor | ✅ | #11 | | | |
 | F-10 Claude, Codex y providers | ✅ | #13 | | | |
-| F-11a Worktrees y entrega (ola 1) | ⬜ | | | | |
-| F-11b Modo Chat (backend) (ola 1) | ⬜ | | | | |
-| F-11c Modelo de workflow y plantillas (ola 1) | ⬜ | | | | |
-| F-13a Design system, shell y onboarding (ola 1) | ⬜ | | | | |
-| F-11d Ejecutor y Setter (ola 2) | ⬜ | | | | |
-| F-12a Biblioteca de verificación: checks y servicios (ola 2) | ⬜ | | | | |
+| F-11a Worktrees y entrega (ola 1) | ✅ | #15 | | | Entregada junto con F-11b y F-11c (F-11) |
+| F-11b Modo Chat (backend) (ola 1) | ✅ | #15 | | | Entregada junto con F-11a y F-11c (F-11) |
+| F-11c Modelo de workflow y plantillas (ola 1) | ✅ | #15 | | | Entregada junto con F-11a y F-11b (F-11) |
+| F-13a Design system, shell y onboarding (ola 1) | ✅ | #16 | | | |
+| F-11d Ejecutor y Setter (ola 2) | ✅ | #18 | | | Arranca en #15 |
+| F-12a Biblioteca de verificación: checks y servicios (ola 2) | ✅ | #20 | | | |
 | F-13b Composer y modo Chat (UI) (ola 2) | ⬜ | | | | |
 | F-14a Terminal y sistema (ola 2) | ⬜ | | | | |
-| F-14b Actualizaciones y release (ola 2) | ⬜ | | | | |
+| F-14b Actualizaciones y release (ola 2) | ✅ | #22 | | | |
 | F-12b Arquitecto, Developers y verificación en el ejecutor (ola 3) | ⬜ | | | | |
 | F-12c Reviewer, verificación manual y reporte (ola 3) | ⬜ | | | | |
 | F-13c Builder en la app: composer, Setter y editor de workflow (ola 3) | ⬜ | | | | |
 | F-14c Recuperación, diagnóstico y CLI (ola 3) | ⬜ | | | | |
+| F-10b Actividad en vivo de los agentes y Antigravity (ola 3) | ⬜ | | | | |
 | F-13d Tablero, inbox, documentos, evidencia, entrega y performance (ola 4) | ⬜ | | | | |
 | F-14d Diff, archivos y navegador integrado (ola 4) | ⬜ | | | | |
 | F-15a Plan en tareas, catálogo de modelos y cuota (ola 5) | ⬜ | | | | |

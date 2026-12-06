@@ -5,8 +5,9 @@
 //! and `feature:<id>`) receives the notification exactly once.
 
 use protocol::{
-    FeatureStatus, HumanTaskItem, ProviderInfo, ProvidersChangedParams, ServerNotification,
-    SystemLogParams, TaskCreatedParams, TaskResolvedParams, Topic,
+    FeatureStatus, FeatureSummary, HumanTaskItem, ProviderInfo, ProvidersChangedParams,
+    ServerNotification, SystemActivityChangedParams, SystemFeatureFinishedParams, SystemLogParams,
+    TaskCreatedParams, TaskResolvedParams, Topic,
 };
 use tokio::sync::broadcast;
 
@@ -76,6 +77,22 @@ impl EventBus {
                 feature_status,
                 remaining_pending_tasks,
             }),
+        );
+    }
+
+    /// Asks subscribers to reload [`system.activity`].
+    pub fn publish_activity_changed(&self) {
+        self.publish(
+            vec![Topic::System],
+            ServerNotification::ActivityChanged(SystemActivityChangedParams {}),
+        );
+    }
+
+    /// Publishes one terminal transition. `event_id` stays stable for redelivery.
+    pub fn publish_feature_finished(&self, feature: FeatureSummary, event_id: String) {
+        self.publish(
+            vec![Topic::System],
+            ServerNotification::FeatureFinished(SystemFeatureFinishedParams { feature, event_id }),
         );
     }
 

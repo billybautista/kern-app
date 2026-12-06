@@ -15,6 +15,9 @@ import { resolveKerndBinaryPath } from "./kernd-binary-path";
 import { registerKerndIpc } from "./kernd-ipc";
 import { createKerndShutdown, handleBeforeQuit } from "./kernd-shutdown";
 import { KerndSupervisor } from "./kernd-supervisor";
+import { hideIfAlive } from "./system-dialog";
+import { attachDesktopPresence } from "./system-host";
+import type { SystemPresence } from "./system-presence";
 import { queryFeatureActivity } from "./update-activity";
 import { showNativeUpdateDialog } from "./update-dialog";
 import { createUpdateInstallFlow } from "./update-install";
@@ -40,6 +43,11 @@ let kerndSupervisor: KerndSupervisor | null = null;
 let unregisterKerndIpc: (() => void) | null = null;
 let unregisterFolderDialogIpc: (() => void) | null = null;
 let isQuitting = false;
+let systemPresence: SystemPresence | null = null;
+let onWindowClose: (
+  event: { preventDefault(): void },
+  window: BrowserWindow,
+) => void = () => {};
 
 const kerndShutdown = createKerndShutdown({
   stop: async () => {
@@ -140,7 +148,10 @@ function createMainWindow(): BrowserWindow {
 
   window.on("resize", persistBounds);
   window.on("move", persistBounds);
-  window.on("close", persistBounds);
+  window.on("close", (event) => {
+    persistBounds();
+    onWindowClose(event, window);
+  });
 
   window.on("ready-to-show", () => {
     window.show();
@@ -160,6 +171,15 @@ function createMainWindow(): BrowserWindow {
   return window;
 }
 
+/** Focus alone does not bring back a window hidden in the background. */
+function revealWindow(window: BrowserWindow): void {
+  if (window.isMinimized()) {
+    window.restore();
+  }
+  window.show();
+  window.focus();
+}
+
 app.setPath("userData", resolveUserDataPath(app.getPath("appData")));
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -170,10 +190,11 @@ if (!gotSingleInstanceLock) {
     if (mainWindow === null) {
       return;
     }
-    if (mainWindow.isMinimized()) {
-      mainWindow.restore();
+    if (mainWindow.isDestroyed()) {
+      mainWindow = createMainWindow();
+    } else {
+      revealWindow(mainWindow);
     }
-    mainWindow.focus();
   });
 
   app.whenReady().then(() => {
@@ -217,6 +238,44 @@ if (!gotSingleInstanceLock) {
       },
     });
     kerndSupervisor.start();
+    const desktopPresence = attachDesktopPresence({
+      supervisor: kerndSupervisor,
+      getWindow: () => mainWindow,
+      showWindow: () => {
+        if (mainWindow === null || mainWindow.isDestroyed()) {
+          mainWindow = createMainWindow();
+        }
+        return mainWindow;
+      },
+      iconPath: join(app.getAppPath(), "build/icon.png"),
+    });
+    systemPresence = desktopPresence.presence;
+    ipcMain.on("system:set-locale", (_event, locale: unknown) => {
+      if (locale === "es" || locale === "en") {
+        desktopPresence.setLocale(locale);
+      }
+    });
+    ipcMain.handle("system:consume-open-feature", () =>
+      desktopPresence.presence.consumeOpenFeature(),
+    );
+    onWindowClose = (event, window) => {
+      if (isQuitting || systemPresence === null) {
+        return;
+      }
+      event.preventDefault();
+      void systemPresence.requestClose("window").then((action) => {
+        if (action === "close") {
+          window.destroy();
+        } else if (action === "hide") {
+          hideIfAlive(window);
+        } else if (action === "quit") {
+          isQuitting = true;
+          void kerndShutdown.shutdownOnce().then(() => {
+            app.quit();
+          });
+        }
+      });
+    };
 
     const userDataPath = app.getPath("userData");
     const desktopUpdater = createDesktopUpdater({
@@ -262,10 +321,10 @@ if (!gotSingleInstanceLock) {
     void updates.start();
 
     app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
+      if (mainWindow === null || mainWindow.isDestroyed()) {
         mainWindow = createMainWindow();
-      } else if (mainWindow !== null) {
-        mainWindow.focus();
+      } else {
+        revealWindow(mainWindow);
       }
     });
   });
@@ -280,15 +339,37 @@ if (!gotSingleInstanceLock) {
     if (isQuitting || kerndShutdown.isComplete()) {
       return;
     }
-    const supervisor = kerndSupervisor;
-    handleBeforeQuit(event, {
-      shutdownComplete: kerndShutdown.isComplete(),
-      supervisorRunning:
-        supervisor !== null && supervisor.getState().state !== "stopped",
-      shutdownOnce: () => kerndShutdown.shutdownOnce(),
-      quit: () => {
-        app.quit();
-      },
-    });
+    if (systemPresence === null) {
+      const supervisor = kerndSupervisor;
+      handleBeforeQuit(event, {
+        shutdownComplete: kerndShutdown.isComplete(),
+        supervisorRunning:
+          supervisor !== null && supervisor.getState().state !== "stopped",
+        shutdownOnce: () => kerndShutdown.shutdownOnce(),
+        quit: () => {
+          app.quit();
+        },
+      });
+      return;
+    }
+    event.preventDefault();
+    void systemPresence
+      .requestClose("quit")
+      .then((action) => {
+        if (action === "quit") {
+          isQuitting = true;
+          void kerndShutdown.shutdownOnce().then(() => {
+            app.quit();
+          });
+        } else if (action === "hide") {
+          hideIfAlive(mainWindow);
+        }
+      })
+      .catch(() => {
+        isQuitting = true;
+        void kerndShutdown.shutdownOnce().then(() => {
+          app.quit();
+        });
+      });
   });
 }

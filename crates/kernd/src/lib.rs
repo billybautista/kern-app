@@ -2,12 +2,14 @@
 //! startup recovery and in-memory secret redaction.
 //! The `kernd` binary is a thin wrapper around [`run_with_runtime`].
 
+pub mod activity;
 pub mod auth;
 pub mod chat;
 pub mod chat_rpc;
 pub mod cli;
 pub mod config;
 pub mod debug_agent;
+pub mod energy;
 pub mod error;
 pub mod events;
 pub mod feature_rpc;
@@ -15,7 +17,10 @@ pub mod logging;
 pub mod rpc;
 pub mod secrets;
 pub mod server;
+pub mod settings_rpc;
 pub mod shutdown;
+pub mod terminal;
+pub mod terminal_rpc;
 pub mod workflow_rpc;
 pub mod workspace_detect;
 
@@ -186,6 +191,7 @@ pub async fn run_with_runtime(
         }
     }
 
+    let rpc_for_shutdown = Arc::clone(&rpc);
     let state = server::AppState {
         token: Arc::new(config.token),
         shutdown_rx,
@@ -203,6 +209,7 @@ pub async fn run_with_runtime(
         served = &mut serving => {
             let _ = shutdown_tx.send(true);
             let _ = heartbeat_handle.await;
+            rpc_for_shutdown.shutdown_children().await;
             store.close().await;
             return served.map_err(|err| std::io::Error::other(err.to_string()))?;
         }
@@ -219,6 +226,7 @@ pub async fn run_with_runtime(
         }
     };
     let _ = tokio::time::timeout(SHUTDOWN_GRACE, heartbeat_handle).await;
+    rpc_for_shutdown.shutdown_children().await;
     store.close().await;
     serve_result
 }

@@ -70,9 +70,18 @@ pub const FEATURE_BRIEF: &str = "feature.brief";
 pub const FEATURE_BRIEF_VERSIONS: &str = "feature.brief_versions";
 pub const FEATURE_BRIEF_MESSAGE: &str = "feature.brief_message";
 pub const FEATURE_BRIEF_APPROVE: &str = "feature.brief_approve";
+pub const TERMINAL_OPEN: &str = "terminal.open";
+pub const TERMINAL_LIST: &str = "terminal.list";
+pub const TERMINAL_READ: &str = "terminal.read";
+pub const TERMINAL_WRITE: &str = "terminal.write";
+pub const TERMINAL_RESIZE: &str = "terminal.resize";
+pub const TERMINAL_CLOSE: &str = "terminal.close";
+pub const SYSTEM_ACTIVITY: &str = "system.activity";
+pub const SETTINGS_GET: &str = "settings.get";
+pub const SETTINGS_UPDATE: &str = "settings.update";
 
 /// Every request method name.
-pub const ALL: [&str; 40] = [
+pub const ALL: [&str; 49] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -113,6 +122,15 @@ pub const ALL: [&str; 40] = [
     FEATURE_BRIEF_VERSIONS,
     FEATURE_BRIEF_MESSAGE,
     FEATURE_BRIEF_APPROVE,
+    TERMINAL_OPEN,
+    TERMINAL_LIST,
+    TERMINAL_READ,
+    TERMINAL_WRITE,
+    TERMINAL_RESIZE,
+    TERMINAL_CLOSE,
+    SYSTEM_ACTIVITY,
+    SETTINGS_GET,
+    SETTINGS_UPDATE,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -162,6 +180,15 @@ pub struct FeatureBrief;
 pub struct FeatureBriefVersions;
 pub struct FeatureBriefMessage;
 pub struct FeatureBriefApprove;
+pub struct TerminalOpen;
+pub struct TerminalList;
+pub struct TerminalRead;
+pub struct TerminalWrite;
+pub struct TerminalResize;
+pub struct TerminalClose;
+pub struct SystemActivity;
+pub struct SettingsGet;
+pub struct SettingsUpdate;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -401,6 +428,60 @@ impl Method for FeatureBriefApprove {
     const NAME: &'static str = FEATURE_BRIEF_APPROVE;
     type Params = FeatureBriefApproveParams;
     type Result = BriefVersion;
+}
+
+impl Method for TerminalOpen {
+    const NAME: &'static str = TERMINAL_OPEN;
+    type Params = crate::terminal::TerminalOpenParams;
+    type Result = crate::terminal::TerminalOpenResult;
+}
+
+impl Method for TerminalList {
+    const NAME: &'static str = TERMINAL_LIST;
+    type Params = crate::terminal::TerminalListParams;
+    type Result = crate::terminal::TerminalListResult;
+}
+
+impl Method for TerminalRead {
+    const NAME: &'static str = TERMINAL_READ;
+    type Params = crate::terminal::TerminalReadParams;
+    type Result = crate::terminal::TerminalReadResult;
+}
+
+impl Method for TerminalWrite {
+    const NAME: &'static str = TERMINAL_WRITE;
+    type Params = crate::terminal::TerminalWriteParams;
+    type Result = crate::terminal::TerminalOkResult;
+}
+
+impl Method for TerminalResize {
+    const NAME: &'static str = TERMINAL_RESIZE;
+    type Params = crate::terminal::TerminalResizeParams;
+    type Result = crate::terminal::TerminalOkResult;
+}
+
+impl Method for TerminalClose {
+    const NAME: &'static str = TERMINAL_CLOSE;
+    type Params = crate::terminal::TerminalCloseParams;
+    type Result = crate::terminal::TerminalOkResult;
+}
+
+impl Method for SystemActivity {
+    const NAME: &'static str = SYSTEM_ACTIVITY;
+    type Params = EmptyParams;
+    type Result = crate::system::SystemActivityResult;
+}
+
+impl Method for SettingsGet {
+    const NAME: &'static str = SETTINGS_GET;
+    type Params = crate::settings::SettingsGetParams;
+    type Result = crate::settings::SettingsResult;
+}
+
+impl Method for SettingsUpdate {
+    const NAME: &'static str = SETTINGS_UPDATE;
+    type Params = crate::settings::SettingsUpdateParams;
+    type Result = crate::settings::SettingsResult;
 }
 
 /// Optional identification of the client.
