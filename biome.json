@@ -14,6 +14,7 @@
       "**/*.json",
       "**/*.jsonc",
       "!!**/node_modules",
+      "!!**/.pnpm-store",
       "!!**/target",
       "!!**/dist",
       "!!**/out",
