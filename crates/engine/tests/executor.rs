@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use agents::{
     AgentError, AgentEvent, AgentProvider, AgentRequestKind, AgentRequestResponse, AuthState,
-    BoxFuture, FakeProvider, ProviderCapabilities, ProviderModel, ProviderRegistry, ProviderStatus,
-    RedactedEventSender, SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
+    BoxFuture, FakeProvider, PermissionMode, ProviderCapabilities, ProviderModel, ProviderRegistry,
+    ProviderStatus, RedactedEventSender, SessionHandle, SessionId, SessionRequest, TurnInput,
+    TurnStream,
 };
 use engine::{
     CrashPoint, EngineConfig, EngineEvents, EngineHandle, FeatureNotification, KernStepContext,
@@ -80,7 +81,8 @@ fn valid_brief_jsonl(repo_name: &str) -> String {
         ],
         "summary": "Implements requested feature cleanly.",
         "useCases": [
-            {"title": "Primary flow", "description": "Works end to end", "edgeCase": false}
+            {"title": "Primary flow", "description": "Works end to end", "edgeCase": false},
+            {"title": "Empty input", "description": "Rejects an empty request", "edgeCase": true}
         ],
         "acceptanceCriteria": [
             {"id": "AC-1", "statement": "Feature passes all checks", "verification": "integration"}
@@ -124,6 +126,14 @@ fn permission_then_complete_jsonl(text: &str) -> String {
 
 type OnTurnHook = Arc<dyn Fn(&str, &Path, usize) + Send + Sync>;
 
+#[derive(Clone, Debug)]
+struct SessionMeta {
+    role: String,
+    instructions: String,
+    writable_roots: Vec<PathBuf>,
+    permission: PermissionMode,
+}
+
 /// Programmable spy provider that wraps `FakeProvider` and executes an optional
 /// side-effect callback (`on_turn`) with the session's `working_dir` and `role`.
 #[derive(Clone)]
@@ -131,6 +141,7 @@ struct ProgrammableProvider {
     inner: FakeProvider,
     session_dirs: Arc<Mutex<std::collections::HashMap<String, (String, PathBuf)>>>,
     turn_log: Arc<Mutex<Vec<(String, String)>>>,
+    session_log: Arc<Mutex<Vec<SessionMeta>>>,
     on_turn: Option<OnTurnHook>,
 }
 
@@ -140,6 +151,7 @@ impl ProgrammableProvider {
             inner,
             session_dirs: Arc::new(Mutex::new(std::collections::HashMap::new())),
             turn_log: Arc::new(Mutex::new(Vec::new())),
+            session_log: Arc::new(Mutex::new(Vec::new())),
             on_turn: None,
         }
     }
@@ -147,6 +159,16 @@ impl ProgrammableProvider {
     fn with_on_turn(mut self, f: impl Fn(&str, &Path, usize) + Send + Sync + 'static) -> Self {
         self.on_turn = Some(Arc::new(f));
         self
+    }
+
+    fn sessions_for_role(&self, role: &str) -> Vec<SessionMeta> {
+        self.session_log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|meta| meta.role == role)
+            .cloned()
+            .collect()
     }
 
     fn turns_for_role(&self, role: &str) -> Vec<String> {
@@ -191,11 +213,19 @@ impl AgentProvider for ProgrammableProvider {
     ) -> BoxFuture<'_, Result<SessionHandle, AgentError>> {
         let role = request.role.clone();
         let dir = request.working_dir.clone();
+        let meta = SessionMeta {
+            role: role.clone(),
+            instructions: request.instructions.clone(),
+            writable_roots: request.writable_roots.clone(),
+            permission: request.permission_mode,
+        };
         let map = Arc::clone(&self.session_dirs);
+        let session_log = Arc::clone(&self.session_log);
         let fut = self.inner.open_session(request);
         Box::pin(async move {
             let handle = fut.await?;
             map.lock().unwrap().insert(handle.id.clone(), (role, dir));
+            session_log.lock().unwrap().push(meta);
             Ok(handle)
         })
     }
@@ -206,11 +236,19 @@ impl AgentProvider for ProgrammableProvider {
     ) -> BoxFuture<'_, Result<SessionHandle, AgentError>> {
         let role = request.role.clone();
         let dir = request.working_dir.clone();
+        let meta = SessionMeta {
+            role: role.clone(),
+            instructions: request.instructions.clone(),
+            writable_roots: request.writable_roots.clone(),
+            permission: request.permission_mode,
+        };
         let map = Arc::clone(&self.session_dirs);
+        let session_log = Arc::clone(&self.session_log);
         let fut = self.inner.resume_session(session_id, request);
         Box::pin(async move {
             let handle = fut.await?;
             map.lock().unwrap().insert(handle.id.clone(), (role, dir));
+            session_log.lock().unwrap().push(meta);
             Ok(handle)
         })
     }
@@ -1555,6 +1593,7 @@ struct HoldingRogueProvider {
     filename: String,
     dirty_done: Arc<tokio::sync::Notify>,
     interrupt_notify: Arc<tokio::sync::Notify>,
+    turns: Arc<AtomicUsize>,
 }
 
 impl AgentProvider for HoldingRogueProvider {
@@ -1628,6 +1667,7 @@ impl AgentProvider for HoldingRogueProvider {
         let filename = self.filename.clone();
         let dirty_done = Arc::clone(&self.dirty_done);
         let interrupt_notify = Arc::clone(&self.interrupt_notify);
+        self.turns.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             let (mut sender, stream) = RedactedEventSender::channel(kern_core::Redactor::new(), 16);
             tokio::spawn(async move {
@@ -1729,6 +1769,7 @@ steps:
         filename: "escaped_on_pause.txt".to_owned(),
         dirty_done: Arc::clone(&dirty_done),
         interrupt_notify: Arc::new(tokio::sync::Notify::new()),
+        turns: Arc::new(AtomicUsize::new(0)),
     };
     let setter_p = ProgrammableProvider::new(
         FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
@@ -1965,5 +2006,682 @@ steps:
             .contains("escaped_before_crash.txt"),
         "technical_block should name escaped_before_crash.txt: {}",
         block_crash.instructions_md
+    );
+}
+
+fn brief_turn_for_repos(repos: &[&str]) -> String {
+    let affected: Vec<Value> = repos
+        .iter()
+        .map(|name| {
+            json!({
+                "repo": name,
+                "reason": "Implements feature",
+                "changes": ["Add feature file"]
+            })
+        })
+        .collect();
+    let brief = json!({
+        "affectedRepos": affected,
+        "summary": "Implements requested feature cleanly.",
+        "useCases": [
+            {"title": "Primary flow", "description": "Works end to end", "edgeCase": false},
+            {"title": "Empty input", "description": "Rejects an empty request", "edgeCase": true}
+        ],
+        "acceptanceCriteria": [
+            {"id": "AC-1", "statement": "Feature passes all checks", "verification": "integration"}
+        ],
+        "questions": []
+    });
+    serde_json::to_string(&AgentEvent::TurnCompleted {
+        session_id: "s-setter".to_owned(),
+        final_text: brief.to_string(),
+        structured_output: Some(brief),
+    })
+    .unwrap()
+}
+
+const SHORT_DEV_WF: &str = "\
+name: Short Dev
+description: Setter, brief and one developer step.
+repos: setter
+agents:
+  - id: setter
+    name: Setter
+    provider: setter_p
+    permissions: read
+    responsibility: Brief.
+    deliverable: brief
+  - id: developer
+    name: Developer
+    provider: dev_p
+    permissions: write
+    responsibility: Implement the feature.
+    deliverable: code
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: developer
+    agent: developer
+";
+
+#[tokio::test]
+async fn repo_turn_crash_reuses_first_repo_and_runs_only_the_second() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_a = init_temp_repo(dir.path(), "api");
+    let repo_b = init_temp_repo(dir.path(), "web");
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let ws = store
+        .create_workspace(NewWorkspace {
+            name: "Two repos".to_owned(),
+            root_path: Some(dir.path().to_string_lossy().into_owned()),
+            repositories: vec![
+                NewRepository {
+                    name: "api".to_owned(),
+                    path: repo_a.to_string_lossy().into_owned(),
+                    stack: RepoStack::Rust,
+                    package_manager: None,
+                    commands: RepoCommands::default(),
+                    port: None,
+                    env_files: vec![],
+                },
+                NewRepository {
+                    name: "web".to_owned(),
+                    path: repo_b.to_string_lossy().into_owned(),
+                    stack: RepoStack::Node,
+                    package_manager: None,
+                    commands: RepoCommands::default(),
+                    port: None,
+                    env_files: vec![],
+                },
+            ],
+        })
+        .await
+        .unwrap();
+    let setter = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(brief_turn_for_repos(&["api", "web"])).with_id("setter_p"),
+    );
+    let dev_turn = simple_turn_jsonl("implemented");
+    let dev = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_turns([dev_turn.clone(), dev_turn]).with_id("dev_p"),
+    );
+    let providers = ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]);
+    let crashed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&crashed);
+    let mut cfg = EngineConfig::new(
+        store.clone(),
+        providers.clone(),
+        test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
+    );
+    cfg.setter_provider = Some("setter_p".to_owned());
+    cfg.crash_hook = Some(Arc::new(move |point| {
+        matches!(point, CrashPoint::AfterRepoTurnPersisted { step_id, .. } if step_id == "developer")
+            && !flag.swap(true, Ordering::SeqCst)
+    }));
+    let engine = EngineHandle::new(cfg);
+    let feat = engine
+        .create_feature(FeatureCreateParams {
+            workspace_id: ws.workspace.id,
+            title: "Two repo recovery".to_owned(),
+            description: "Resume between repositories".to_owned(),
+            attachments: None,
+        })
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(5), || async {
+        store
+            .find_pending_task(&feat.id, "brief")
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    engine.brief_approve(&feat.id, 1).await.unwrap();
+    engine
+        .apply_workflow(FeatureApplyWorkflowParams {
+            feature_id: feat.id.clone(),
+            yaml: Some(SHORT_DEV_WF.to_owned()),
+            template_id: None,
+        })
+        .await
+        .unwrap();
+    engine.start_feature(&feat.id).await.unwrap();
+    wait_until(Duration::from_secs(5), || async {
+        crashed.load(Ordering::SeqCst)
+    })
+    .await;
+    assert_eq!(dev.turns_for_role("developer").len(), 1);
+    drop(engine);
+
+    let mut cfg2 = EngineConfig::new(
+        store.clone(),
+        providers,
+        test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
+    );
+    cfg2.setter_provider = Some("setter_p".to_owned());
+    let engine2 = EngineHandle::new(cfg2);
+    engine2.resume_all_on_startup().await.unwrap();
+    wait_until(Duration::from_secs(8), || async {
+        engine2.get_feature(&feat.id).await.unwrap().status == FeatureStatus::Completed
+    })
+    .await;
+    assert_eq!(dev.turns_for_role("developer").len(), 2);
+    let sessions = dev.sessions_for_role("developer");
+    assert_eq!(sessions.len(), 2);
+    for session in sessions {
+        assert!(session.instructions.contains("Kern Workflow Agent"));
+        assert_eq!(session.permission, PermissionMode::WorkspaceWrite);
+        assert_eq!(session.writable_roots.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn uncertain_write_turn_blocks_without_resending() {
+    assert_uncertain_write_turn_blocks(false).await;
+}
+
+#[tokio::test]
+async fn uncertain_write_turn_blocks_even_with_a_pending_question() {
+    assert_uncertain_write_turn_blocks(true).await;
+}
+
+async fn assert_uncertain_write_turn_blocks(with_pending_question: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_temp_repo(dir.path(), "app");
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let ws = store
+        .create_workspace(NewWorkspace {
+            name: "Uncertain".to_owned(),
+            root_path: Some(dir.path().to_string_lossy().into_owned()),
+            repositories: vec![NewRepository {
+                name: "app".to_owned(),
+                path: repo.to_string_lossy().into_owned(),
+                stack: RepoStack::Rust,
+                package_manager: None,
+                commands: RepoCommands::default(),
+                port: None,
+                env_files: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+    let setter = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
+    );
+    let dev = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(simple_turn_jsonl("wrote inside")).with_id("dev_p"),
+    )
+    .with_on_turn(|role, working_dir, _| {
+        if role == "developer" {
+            std::fs::write(working_dir.join("inside.txt"), "unconfirmed\n").unwrap();
+        }
+    });
+    let providers = ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]);
+    let crashed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&crashed);
+    let mut cfg = EngineConfig::new(
+        store.clone(),
+        providers.clone(),
+        test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
+    );
+    cfg.setter_provider = Some("setter_p".to_owned());
+    cfg.crash_hook = Some(Arc::new(move |point| {
+        if matches!(point, CrashPoint::MidAgentTurnBeforeCheckoutGuard { step_id, .. } if step_id == "developer")
+        {
+            flag.store(true, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    }));
+    let engine = EngineHandle::new(cfg);
+    let feat = engine
+        .create_feature(FeatureCreateParams {
+            workspace_id: ws.workspace.id,
+            title: "Uncertain write".to_owned(),
+            description: "Do not resend an unconfirmed write".to_owned(),
+            attachments: None,
+        })
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(5), || async {
+        store
+            .find_pending_task(&feat.id, "brief")
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    engine.brief_approve(&feat.id, 1).await.unwrap();
+    engine
+        .apply_workflow(FeatureApplyWorkflowParams {
+            feature_id: feat.id.clone(),
+            yaml: Some(SHORT_DEV_WF.to_owned()),
+            template_id: None,
+        })
+        .await
+        .unwrap();
+    engine.start_feature(&feat.id).await.unwrap();
+    wait_until(Duration::from_secs(5), || async {
+        crashed.load(Ordering::SeqCst)
+    })
+    .await;
+    assert_eq!(dev.turns_for_role("developer").len(), 1);
+    drop(engine);
+
+    if with_pending_question {
+        // The agent asked something mid-turn right before kernd died.
+        let receipt = store
+            .create_human_task(
+                store::NewHumanTask {
+                    feature_id: feat.id.clone(),
+                    step: "developer".to_owned(),
+                    kind: HumanTaskKind::Question,
+                    title: "Pregunta del developer".to_owned(),
+                    instructions_md: "¿Sigo?".to_owned(),
+                    options: vec![],
+                    expected_response: "Respuesta".to_owned(),
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(receipt.feature.status, "waiting_for_user");
+    }
+
+    let mut cfg2 = EngineConfig::new(
+        store.clone(),
+        providers,
+        test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
+    );
+    cfg2.setter_provider = Some("setter_p".to_owned());
+    let engine2 = EngineHandle::new(cfg2);
+    engine2.resume_all_on_startup().await.unwrap();
+    wait_until(Duration::from_secs(8), || async {
+        engine2.get_feature(&feat.id).await.unwrap().status == FeatureStatus::Blocked
+    })
+    .await;
+    assert_eq!(dev.turns_for_role("developer").len(), 1);
+    let inbox = store
+        .list_inbox(store::InboxFilter {
+            workspace_id: None,
+            feature_id: Some(feat.id.clone()),
+        })
+        .await
+        .unwrap();
+    let block = inbox
+        .iter()
+        .find(|task| task.kind == HumanTaskKind::TechnicalBlock)
+        .expect("technical block");
+    assert!(
+        block.instructions_md.contains("incierto"),
+        "block should describe the uncertain write: {}",
+        block.instructions_md
+    );
+    let pending: Vec<_> = inbox
+        .iter()
+        .filter(|task| task.status == kern_core::HumanTaskStatus::Pending)
+        .collect();
+    assert_eq!(
+        pending.len(),
+        1,
+        "only the technical block may stay pending: {pending:?}"
+    );
+    assert_eq!(pending[0].kind, HumanTaskKind::TechnicalBlock);
+
+    // Repeating the block reuses the same task and keeps the feature blocked.
+    let again = store
+        .block_feature_with_technical_task(
+            &block.feature_id,
+            &block.step,
+            block.logical_key.as_deref().expect("keyed technical block"),
+            "otra vez",
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(!again.status_changed);
+    assert!(again.cancelled_tasks.is_empty());
+    assert_eq!(again.task.id, block.id);
+    assert_eq!(again.feature.status, "blocked");
+}
+
+#[tokio::test]
+async fn failure_cut_counts_once_and_repeated_start_runs_one_developer() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_temp_repo(dir.path(), "app");
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let ws = store
+        .create_workspace(NewWorkspace {
+            name: "Cycles".to_owned(),
+            root_path: Some(dir.path().to_string_lossy().into_owned()),
+            repositories: vec![NewRepository {
+                name: "app".to_owned(),
+                path: repo.to_string_lossy().into_owned(),
+                stack: RepoStack::Rust,
+                package_manager: None,
+                commands: RepoCommands::default(),
+                port: None,
+                env_files: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+    let wf = "\
+name: Retry
+description: Checks jump back to the developer.
+repos: setter
+agents:
+  - id: setter
+    name: Setter
+    provider: setter_p
+    permissions: read
+    responsibility: Brief.
+    deliverable: brief
+  - id: developer
+    name: Developer
+    provider: dev_p
+    permissions: write
+    responsibility: Implement the feature.
+    deliverable: code
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: developer
+    agent: developer
+  - id: checks
+    kern: checks
+    on_failure:
+      go_to: developer
+      max_cycles: 2
+";
+    let setter = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
+    );
+    let turn = simple_turn_jsonl("fix");
+    let dev = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_turns([turn.clone(), turn.clone(), turn]).with_id("dev_p"),
+    );
+    let kern = Arc::new(StubKernRunner {
+        pass: false,
+        finding: "check failed".to_owned(),
+        calls: AtomicUsize::new(0),
+    });
+    let providers = ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]);
+    let crashed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&crashed);
+    let mut cfg = EngineConfig::new(
+        store.clone(),
+        providers.clone(),
+        test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
+    );
+    cfg.setter_provider = Some("setter_p".to_owned());
+    cfg.kern_runner = kern.clone();
+    cfg.crash_hook = Some(Arc::new(move |point| {
+        matches!(point, CrashPoint::BeforeFailureDecision { step_id, .. } if step_id == "checks")
+            && !flag.swap(true, Ordering::SeqCst)
+    }));
+    let engine = EngineHandle::new(cfg);
+    let feat = engine
+        .create_feature(FeatureCreateParams {
+            workspace_id: ws.workspace.id.clone(),
+            title: "Failure cut".to_owned(),
+            description: "Count the jump once".to_owned(),
+            attachments: None,
+        })
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(5), || async {
+        store
+            .find_pending_task(&feat.id, "brief")
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    engine.brief_approve(&feat.id, 1).await.unwrap();
+    engine
+        .apply_workflow(FeatureApplyWorkflowParams {
+            feature_id: feat.id.clone(),
+            yaml: Some(wf.to_owned()),
+            template_id: None,
+        })
+        .await
+        .unwrap();
+    engine.start_feature(&feat.id).await.unwrap();
+    wait_until(Duration::from_secs(5), || async {
+        crashed.load(Ordering::SeqCst)
+    })
+    .await;
+    let cycles = store.get_step_cycles(&feat.id).await.unwrap();
+    assert_eq!(cycles.get("checks").copied().unwrap_or(0), 0);
+    let steps = store.list_feature_steps(&feat.id).await.unwrap();
+    let checks = steps
+        .iter()
+        .find(|step| step.step_id == "checks")
+        .expect("checks step");
+    assert_eq!(checks.status, store::StepStatus::Running);
+    drop(engine);
+
+    let mut cfg2 = EngineConfig::new(
+        store.clone(),
+        providers,
+        test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
+    );
+    cfg2.setter_provider = Some("setter_p".to_owned());
+    cfg2.kern_runner = kern.clone();
+    let engine2 = EngineHandle::new(cfg2);
+    engine2.resume_all_on_startup().await.unwrap();
+    wait_until(Duration::from_secs(8), || async {
+        engine2.get_feature(&feat.id).await.unwrap().status == FeatureStatus::Blocked
+    })
+    .await;
+    assert_eq!(dev.turns_for_role("developer").len(), 3);
+    assert_eq!(
+        store
+            .get_step_cycles(&feat.id)
+            .await
+            .unwrap()
+            .get("checks")
+            .copied()
+            .unwrap_or(0),
+        2
+    );
+    assert_eq!(kern.calls.load(Ordering::SeqCst), 4);
+
+    let setter2 = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
+    );
+    let dev2 = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(simple_turn_jsonl("once")).with_id("dev_p"),
+    );
+    let providers2 = ProviderRegistry::new(vec![Arc::new(setter2), Arc::new(dev2.clone())]);
+    let mut cfg3 = EngineConfig::new(
+        store.clone(),
+        providers2,
+        test_git_config(&dir.path().join("wt2"), &dir.path().join("gh2")),
+    );
+    cfg3.setter_provider = Some("setter_p".to_owned());
+    cfg3.kern_runner = Arc::new(StubKernRunner {
+        pass: true,
+        finding: String::new(),
+        calls: AtomicUsize::new(0),
+    });
+    let engine3 = EngineHandle::new(cfg3);
+    let feat2 = engine3
+        .create_feature(FeatureCreateParams {
+            workspace_id: ws.workspace.id,
+            title: "Single start".to_owned(),
+            description: "Two starts share one runner".to_owned(),
+            attachments: None,
+        })
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(5), || async {
+        store
+            .find_pending_task(&feat2.id, "brief")
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    engine3.brief_approve(&feat2.id, 1).await.unwrap();
+    engine3
+        .apply_workflow(FeatureApplyWorkflowParams {
+            feature_id: feat2.id.clone(),
+            yaml: Some(SHORT_DEV_WF.to_owned()),
+            template_id: None,
+        })
+        .await
+        .unwrap();
+    let (first, second) = tokio::join!(
+        engine3.start_feature(&feat2.id),
+        engine3.start_feature(&feat2.id),
+    );
+    first.expect("first start");
+    second.expect("second start");
+    wait_until(Duration::from_secs(8), || async {
+        engine3.get_feature(&feat2.id).await.unwrap().status == FeatureStatus::Completed
+    })
+    .await;
+    assert_eq!(dev2.turns_for_role("developer").len(), 1);
+}
+
+#[tokio::test]
+async fn pausing_a_write_turn_blocks_on_resume_instead_of_resending() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_path = init_temp_repo(dir.path(), "app");
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let ws = store
+        .create_workspace(NewWorkspace {
+            name: "Pause write".to_owned(),
+            root_path: Some(dir.path().to_string_lossy().into_owned()),
+            repositories: vec![NewRepository {
+                name: "app".to_owned(),
+                path: repo_path.to_string_lossy().into_owned(),
+                stack: RepoStack::Rust,
+                package_manager: None,
+                commands: RepoCommands::default(),
+                port: None,
+                env_files: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+    let wf = "\
+name: Pause Write Flow
+description: A paused write turn must not be resent.
+repos: [app]
+agents:
+  - id: setter
+    name: Setter
+    provider: setter_p
+    permissions: read
+    responsibility: Brief
+    deliverable: brief
+  - id: developer
+    name: Developer
+    provider: hold_writer
+    permissions: write
+    responsibility: Code
+    deliverable: code
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: developer
+    agent: developer
+";
+    // The write lands outside the user's checkout, so the checkout guard stays quiet
+    // and only the write-turn rule can stop the resend.
+    let scratch = dir.path().join("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let dirty_done = Arc::new(tokio::sync::Notify::new());
+    let turns = Arc::new(AtomicUsize::new(0));
+    let writer = HoldingRogueProvider {
+        id: "hold_writer".to_owned(),
+        checkout_path: scratch,
+        filename: "partial.txt".to_owned(),
+        dirty_done: Arc::clone(&dirty_done),
+        interrupt_notify: Arc::new(tokio::sync::Notify::new()),
+        turns: Arc::clone(&turns),
+    };
+    let setter = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
+    );
+    let mut cfg = EngineConfig::new(
+        store.clone(),
+        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(writer)]),
+        test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
+    );
+    cfg.setter_provider = Some("setter_p".to_owned());
+    let engine = EngineHandle::new(cfg);
+    let feat = engine
+        .create_feature(FeatureCreateParams {
+            workspace_id: ws.workspace.id,
+            title: "Pause write".to_owned(),
+            description: "Pause during a write turn".to_owned(),
+            attachments: None,
+        })
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(5), || async {
+        store
+            .find_pending_task(&feat.id, "brief")
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    engine.brief_approve(&feat.id, 1).await.unwrap();
+    engine
+        .apply_workflow(FeatureApplyWorkflowParams {
+            feature_id: feat.id.clone(),
+            yaml: Some(wf.to_owned()),
+            template_id: None,
+        })
+        .await
+        .unwrap();
+    engine.start_feature(&feat.id).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), dirty_done.notified())
+        .await
+        .expect("write turn should start");
+
+    engine.pause_feature(&feat.id).await.unwrap();
+    wait_until(Duration::from_secs(5), || async {
+        store
+            .list_repo_turns(&feat.id, "developer", 1)
+            .await
+            .unwrap()
+            .iter()
+            .any(|turn| turn.status == store::RepoTurnStatus::Uncertain)
+    })
+    .await;
+
+    engine.resume_feature(&feat.id).await.unwrap();
+    wait_until(Duration::from_secs(8), || async {
+        engine.get_feature(&feat.id).await.unwrap().status == FeatureStatus::Blocked
+    })
+    .await;
+    assert_eq!(turns.load(Ordering::SeqCst), 1, "write turn was resent");
+    let inbox = store
+        .list_inbox(store::InboxFilter {
+            workspace_id: None,
+            feature_id: Some(feat.id.clone()),
+        })
+        .await
+        .unwrap();
+    let block = inbox
+        .iter()
+        .find(|task| task.kind == HumanTaskKind::TechnicalBlock)
+        .expect("technical block");
+    assert!(
+        block.instructions_md.contains("incierto"),
+        "block should describe the uncertain write: {}",
+        block.instructions_md
     );
 }

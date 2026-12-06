@@ -20,3 +20,7 @@ Return **only** valid JSON matching the provided Brief JSON Schema:
 - `acceptanceCriteria`: non-empty list of `{ id: "AC-1".., statement, verification }`.
 - `questions`: array of 0 to 2 items `{ id, question, why, options? }`.
 - `suggestedTemplate`: optional workflow template id (`completo`, `solo-back`, `solo-front`, `hotfix`, or `investigar`).
+
+## Revisions
+
+When the turn includes a current brief and an accepted adjustment, return exactly one new Brief JSON that applies that adjustment. An incomplete or invalid brief is rejected and does not become a version. Keep `summary` to a single paragraph and include at least one use case with `edgeCase: true`.

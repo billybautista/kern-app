@@ -105,4 +105,22 @@ pub enum CrashPoint {
     AfterCommitAndPushBeforePr {
         step_id: String,
     },
+    /// One repo turn is durable and the next repo has not started.
+    AfterRepoTurnPersisted {
+        step_id: String,
+        cycle: u32,
+        repo_id: String,
+    },
+    /// The step failed in memory and the failure decision is not committed yet.
+    BeforeFailureDecision {
+        step_id: String,
+        cycle: u32,
+    },
+    /// The failure row and its jump or block are durable.
+    AfterFailureDecision {
+        step_id: String,
+        cycle: u32,
+    },
+    /// A Setter adjustment is durable and the follow-up provider call has not started.
+    BeforeSetterFollowupTurn,
 }

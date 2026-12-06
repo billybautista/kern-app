@@ -26,8 +26,8 @@ pub use events::{
     KernStepRepo, KernStepRunner, NoopEngineEvents, StepResult,
 };
 pub use step_planner::{
-    PlannerDecision, plan_after_failure, plan_next_step, post_brief_start_index,
-    required_cycle_for_step,
+    PlannerDecision, RepoTurnDisposition, plan_after_failure, plan_next_step,
+    post_brief_start_index, repo_turn_disposition, required_cycle_for_step,
 };
 pub use workflow_model::{
     AgentDef, AgentPermission, ApprovalKind, Deliverable, KernStepKind, OnFailure, Step, StepKind,

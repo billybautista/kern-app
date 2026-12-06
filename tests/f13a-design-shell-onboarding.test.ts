@@ -121,7 +121,38 @@ describe("F-13a design system, shell, and onboarding", () => {
     expect(output).toMatch(/@AC-4/);
   });
 
-  it("declares radix-ui only in packages/ui", () => {
+  it("does not modify crates/ or packages/protocol-ts and declares radix-ui only in packages/ui", () => {
+    // F-13a itself must not touch crates/ or the generated protocol. The
+    // worktree diff against main also contains later features that are
+    // required to edit those trees (F-11d), so the guard stays on the F-13a
+    // commit rather than on every uncommitted file in this checkout.
+    const f13a = run("git", [
+      "log",
+      "--format=%H",
+      "--grep=^feat: F-13a",
+      "-n",
+      "1",
+    ]);
+    expect(f13a.status, f13a.stderr).toBe(0);
+    const commit = f13a.stdout.trim();
+    expect(commit, "F-13a commit not found").not.toBe("");
+    const diff = run("git", ["diff", "--name-only", `${commit}^`, commit]);
+    expect(diff.status, diff.stderr).toBe(0);
+    const changedFiles = diff.stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+
+    for (const file of changedFiles) {
+      expect(file.startsWith("crates/"), `unexpected edit in ${file}`).toBe(
+        false,
+      );
+      expect(
+        file.startsWith("packages/protocol-ts/"),
+        `unexpected edit in ${file}`,
+      ).toBe(false);
+    }
+
     const uiPkg = parsePackageJson("packages/ui/package.json");
     expect(uiPkg.dependencies?.["radix-ui"]).toBeTruthy();
 

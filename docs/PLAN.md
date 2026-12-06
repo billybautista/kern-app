@@ -19,15 +19,18 @@
 10. [Ola 2](#ola-2)
 11. [Ola 3](#ola-3)
 12. [Ola 4](#ola-4)
-13. [Después del MVP](#después-del-mvp)
-14. [Riesgos y cómo cubrirlos](#riesgos-y-cómo-cubrirlos)
-15. [Seguimiento](#seguimiento)
+13. [Fase 5: gobierno y proyectos](#fase-5-gobierno-y-proyectos)
+14. [Después del MVP](#después-del-mvp)
+15. [Riesgos y cómo cubrirlos](#riesgos-y-cómo-cubrirlos)
+16. [Seguimiento](#seguimiento)
 
 ---
 
 ## 1. Qué vamos a construir
 
 **Kern App** es una app de escritorio para macOS que trata a la IA como un **equipo con roles**. Le pasás una feature en lenguaje natural y la lleva por un **workflow** que vos armás y controlás, hasta terminar en **pull requests verificados**.
+
+> **Posicionamiento: un orquestador para gobernar la IA.** Otras herramientas te muestran a tus agentes trabajando; Kern te entrega el trabajo terminado y verificado contra criterios que vos aprobaste. Sabe qué providers tenés conectados, cuánta cuota te queda y qué modelo rinde mejor en cada tipo de tarea, y con eso organiza el trabajo y asigna modelos. Las decisiones las toma con reglas; la IA solo propone contenido.
 
 ### Principios
 
@@ -37,6 +40,17 @@
 4. **Tu checkout no se toca.** Cada repo trabaja en su propio worktree.
 5. **Rápido.** Toda la lógica vive en un núcleo Rust; la UI solo dibuja. La performance se mide desde el día 1.
 6. **Usa tus suscripciones.** Maneja las CLIs de los agentes que ya tenés instaladas (Claude Code, Codex, Cursor) con tu login. No revende tokens.
+7. **Gobierna con reglas.** Qué modelo para qué, qué datos van a qué provider, cuánto se puede gastar y quién aprueba qué. Cada asignación y cada cambio de modelo queda registrado con su motivo.
+
+### Los tres niveles
+
+| Nivel | Qué es | Quién lo gobierna |
+|---|---|---|
+| **Proyecto** | Un objetivo (por ejemplo un MVP) partido en features | Orquestador de proyecto: roadmap, olas, cola e integración |
+| **Feature** | Del pedido a los PRs verificados | Workflow de la feature |
+| **Tarea** | Una parte del plan de una feature, con su tipo, riesgo y criterios | Asignador de modelos |
+
+El MVP de Kern trabaja a nivel feature. Los niveles de tarea y proyecto llegan en la [Fase 5](#fase-5-gobierno-y-proyectos) y reusan todo lo de abajo: cada feature de un proyecto corre su propio workflow, y cada tarea de una feature recibe su modelo del asignador.
 
 ### Los dos modos
 
@@ -82,6 +96,15 @@ flowchart LR
 | Human Task | Algo que espera al usuario: pregunta, aprobación, permiso, verificación manual. |
 | Garantías | Reglas de Kern que ningún workflow puede apagar (worktree, secretos, verificación). |
 | Execution Time | Tiempo en que los agentes y Kern trabajaron, sin contar la espera humana. |
+| Tarea | Parte del plan de una feature: repo, zona, tipo, complejidad, riesgo, dependencias y criterios que cubre. |
+| Asignador | Código de Kern que elige provider y modelo para cada tarea y explica por qué. |
+| Reglas de gobierno | Políticas del workspace: modelos por tipo de tarea, providers permitidos por repo, presupuesto, aprobaciones. |
+| Historial de rendimiento | Qué modelo pasó la verificación en cada tipo de tarea y repo, guardado solo en tu máquina. |
+| Proyecto | Objetivo grande (por ejemplo un MVP) partido en features con dependencias. |
+| Roadmap | Salida del Setter de proyecto: features, zonas, dependencias y orden. Versionado y aprobable. |
+| Zona | Repos, carpetas y módulos que una feature puede tocar. |
+| Ola | Grupo de features sin dependencias pendientes entre sí y con zonas que no se pisan. Corren en paralelo. |
+| Rama de integración | Rama del proyecto donde se mergean las features de a una, verificando lo ya integrado después de cada merge. |
 
 > Los nombres "Setter", "agentes" y "plantillas" son provisorios. Todo texto visible va por i18n para poder cambiarlos sin tocar código.
 
@@ -747,17 +770,30 @@ Al cerrar esta ola, `kernd` ejecuta el modo Builder completo por API (**H2**).
 
 ### F-12c · Reviewer, verificación manual y reporte
 
-**Toca:** `crates/engine` (pasos de review, verificación manual y reporte), `prompts/reviewer.md` y los pedidos de manual, cambios y reporte.
+**Toca:** `crates/engine` (pasos de review, escalado, verificación manual y reporte), `crates/store` (migraciones del registro de rendimiento y del seguimiento de hallazgos), el modelo de workflow (campo `escalate_to`), `prompts/reviewer.md`, `prompts/developer.md` (respuesta por hallazgo) y los pedidos de hallazgos, manual, cambios y reporte.
 
 **Pedido para Kern:**
 > **Reviewer.** Sesión nueva y de solo lectura por repo y por ciclo que revisa brief, plan, diff real, checks, tests y reporte de QA. Hallazgos con severidad (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`), archivo y línea. Los bloqueantes (configurable; por defecto `CRITICAL` y `HIGH`) vuelven al Developer y se repiten checks, tests y review. Marca como `HIGH` los tests debilitados para que pasen. Prompt en `prompts/reviewer.md`.
 >
+> **Hallazgos que no se cierran.** Una feature no se frena solo porque un hallazgo sobrevivió a los ciclos: antes de bloquear, Kern intenta resolverlo con el mismo agente y después con otro.
+> - **Seguimiento.** Cada hallazgo tiene un id estable (repo, archivo, categoría y título normalizado) para reconocerlo entre ciclos. El Developer responde cada hallazgo bloqueante con `corregido` (y el cambio) o `discutido` (y el motivo). El Reviewer del ciclo siguiente lo confirma o lo reabre. Un hallazgo discutido dos veces pasa a una Human Task para que decida el usuario.
+> - **Cuándo escala.** Cuando un mismo hallazgo bloqueante sigue abierto después de dos ciclos, o al llegar a `max_cycles` con bloqueantes abiertos. Los no bloqueantes nunca escalan.
+> - **1) Intento enfocado.** El mismo Developer, en sesión nueva, recibe solo los hallazgos abiertos, lo que probó cada intento anterior y por qué el Reviewer lo reabrió. Primero escribe un test que reproduzca el problema; después lo corrige.
+> - **2) Rescate.** Si sigue abierto, otro agente con escritura en ese repo trabaja en el mismo worktree con el mismo contexto: el de `on_failure.escalate_to` o, si no hay, un Developer con provider o modelo distinto al original. Después se repiten checks, tests y review como en cualquier ciclo.
+> - **3) Bloqueo con diagnóstico.** Recién si el rescate tampoco lo cierra, la feature pasa a `blocked` con una Human Task `technical_block` que lista cada hallazgo abierto, qué probó cada intento y qué recomienda el Reviewer.
+> - Los intentos de escalado no cuentan como ciclo, pero quedan como eventos y aparecen en el reporte y en el registro de rendimiento. La validación del workflow rechaza un `escalate_to` que apunte a un agente de solo lectura o sin acceso al repo. Pedido: `feature.findings` (estado de cada hallazgo por ciclo).
+>
 > **Verificación manual, cambios y reporte.** Después de los PRs, si hay criterios solo verificables a mano, Human Task `manual_verification` con checklist. Mientras no se confirme, cada PR empieza con un aviso de "no mergear" que nombra esos criterios; al confirmar se quita. Rechazar un criterio (`AC-n: qué falló`) vuelve a desarrollo. El usuario puede pedir un **cambio** (`feature.request_change`): sigue el camino de un fallo pero no cuenta como ciclo. Al completar, **reporte**: Execution Time, tiempo por paso, intervenciones humanas, ciclos, costo y tokens por agente, PRs y criterios con evidencia. Pedidos: `feature.confirm_manual`, `feature.reject_criterion`, `feature.request_change`, `feature.report`, `feature.complete_as_is`, `feature.reopen`.
+>
+> **Registro de rendimiento.** Al cerrar cada paso de agente se guarda una fila: provider, modelo, rol, repo, tipo de cambio (según el plan), si pasó la verificación y el review al primer intento, ciclos, Execution Time, tokens y costo. En el MVP no se usa para decidir nada: se junta para que la Fase 5 arranque con datos. Nunca guarda prompts, código ni secretos, y no sale de la máquina.
 
 **Criterios de aceptación:**
 - AC-1 Reviewer con el provider falso: sin hallazgos avanza, `HIGH` vuelve al Developer, cada ciclo abre una sesión nueva (tests).
 - AC-2 Checklist manual, rechazo que vuelve a desarrollo, cambio que no suma ciclo, confirmación que quita el aviso del PR (tests).
 - AC-3 El reporte suma bien tiempos y costos de un caso conocido (test).
+- AC-4 Una feature completa con el provider falso deja una fila de rendimiento por paso de agente, sin prompts, código ni secretos (tests).
+- AC-5 Un hallazgo `HIGH` abierto dos ciclos dispara el intento enfocado y después el rescate con otro agente. Si el rescate lo cierra, la feature sigue hasta los PRs sin bloquearse; si no, queda `blocked` con el resumen de intentos. Los intentos no suman ciclo (tests con el provider falso).
+- AC-6 Un hallazgo discutido dos veces crea una Human Task; un `MEDIUM` repetido no escala; un `escalate_to` de solo lectura falla la validación con línea y campo (tests).
 
 **Nota:** Corre con el `FakeProvider`. Puede trabajar al mismo tiempo que F-12b porque solo necesita el ejecutor de F-11d; los pasos nuevos van en archivos propios dentro de `crates/engine`.
 
@@ -863,17 +899,218 @@ Al cerrar esta ola, todo se usa desde la app (**H3**) y el MVP está completo (*
 
 ---
 
+## Fase 5: gobierno y proyectos
+
+Objetivo: que Kern pase de ejecutar features a **gobernar** el trabajo. Dos líneas que avanzan juntas:
+- **Gobierno (F-15):** el plan de una feature se parte en tareas y Kern asigna a cada una el provider y el modelo según lo conectado, la cuota, el presupuesto, las reglas del workspace y el historial de qué modelo pasa la verificación en cada tipo de tarea.
+- **Proyectos (F-16):** un objetivo grande (un MVP) se parte en features con zonas y dependencias; Kern arma olas, corre en paralelo lo que no choca, encola el resto e integra de a una feature, verificando lo ya integrado. Es lo que este plan hace a mano, convertido en producto.
+
+Arranca después de **H4**: necesita el ciclo de una feature funcionando de punta a punta. Mismas reglas de trabajo en paralelo que la Fase 4.
+
+| Ola | Features | Depende de |
+|---|---|---|
+| 5 | F-15a · Plan en tareas, catálogo de modelos y cuota | F-12b |
+| 5 | F-16a · Modelo de proyecto, roadmap y olas | F-11d |
+| 6 | F-15b · Asignador de modelos y reglas de gobierno | F-15a |
+| 6 | F-16b · Setter de proyecto y aprobación del roadmap | F-16a |
+| 6 | F-16d · Integración del proyecto | F-16a, F-12b |
+| 7 | F-15c · Historial de rendimiento | F-15b |
+| 7 | F-16c · Planificador de ejecución del proyecto | F-16a, F-15b |
+| 8 | F-16e · Gobierno y proyectos en la app | F-15c, F-16b, F-16c, F-16d, F-13d |
+
+> **Decisiones son código:** en toda esta fase la IA propone (tareas, roadmap, estimaciones) y `crates/core` decide (asignación, olas, cola, orden de merge) con funciones puras y testeadas. Toda decisión se guarda como evento con su motivo.
+
+---
+
+### F-15a · Plan en tareas, catálogo de modelos y cuota
+
+**Toca:** `crates/core` (módulos nuevos `task_plan`, `model_catalog`, `quota`), `prompts/architect.md` y el schema del plan.
+
+**Pedido para Kern:**
+> **Plan en tareas.** El plan del Arquitecto pasa a ser una lista de **tareas** por repo: id, repo, zona (carpetas o módulos), tipo (`backend`, `frontend`, `migration`, `tests`, `docs`, `research`, `infra`), complejidad (`low`, `medium`, `high`), riesgo (`low`, `medium`, `high`), dependencias entre tareas y criterios `AC-n` que cubre. La validación rechaza dependencias cíclicas, tareas sin criterio y criterios sin tarea. Las tareas sin dependencias pendientes pueden correr en paralelo dentro de la feature.
+>
+> **Catálogo de modelos.** Tabla por provider y modelo con nivel (`fast`, `balanced`, `top`), capacidades (salida estructurada, contexto largo, imágenes) y tipos de tarea recomendados. Viene incorporada, el usuario la puede ajustar en el workspace y se cruza con `providers.list` para usar solo lo instalado y logueado.
+>
+> **Cuota.** Estado puro por provider armado con los eventos `usage` y los errores de límite de uso: consumo en la ventana actual, último límite alcanzado y hora de reset. Si el provider no informa cuánto queda, se estima con el consumo y se marca como estimado.
+
+**Criterios de aceptación:**
+- AC-1 Un plan con tareas válido parsea; dependencias cíclicas, tareas sin criterio y criterios sin tarea son rechazados con mensaje claro (tests).
+- AC-2 El catálogo filtrado por `providers.list` solo devuelve modelos instalados y logueados (tests).
+- AC-3 La cuota con una secuencia grabada de `usage` y un límite alcanzado devuelve consumo, reset y si es estimada (tests).
+
+**Nota:** Todo en `crates/core`, sin IO. Convive con F-16a en módulos distintos del mismo crate.
+
+**Depende de:** F-12b.
+
+---
+
+### F-15b · Asignador de modelos y reglas de gobierno
+
+**Toca:** `crates/core` (módulo `assigner`), `crates/engine` (aplicar y reasignar), `.kern/governance.yaml` (formato y validación), `docs/governance.md` y los pedidos `governance.*` en un módulo propio de `crates/protocol`.
+
+**Pedido para Kern:**
+> **Asignador.** Función pura: entra una tarea, el catálogo, la cuota, el presupuesto restante, las reglas y (cuando exista) el historial; sale provider, modelo y **motivo** concreto en una línea ("migración de riesgo alto → modelo top por regla"; "pasó 9 de 10 tareas de front en este repo, con un tercio de la cuota"). Nunca un motivo genérico como "recomendado". Es determinista: la misma entrada da la misma salida. Si ningún modelo cumple las reglas, devuelve un error que explica qué regla lo impide.
+>
+> **Qué optimiza, en orden.** 1) Que la tarea pase la verificación. 2) Que no se agote la cuota de un provider en medio de la feature: con suscripciones, la ventana de uso es el recurso escaso. 3) El costo en dinero, que pesa solo con API keys o cuando hay presupuesto configurado. Las reglas del usuario están por encima de los tres.
+>
+> **Recomienda, no decide.** En esta feature el asignador solo **recomienda**: la asignación se aprueba con el plan y el usuario puede cambiarla. El modo automático llega en F-15c, cuando haya historial que lo respalde.
+>
+> **Reglas de gobierno.** `.kern/governance.yaml`: modelo mínimo por tipo o riesgo de tarea, providers permitidos o prohibidos por repo, "review con un provider distinto al del Developer", presupuesto por feature y por mes, y qué pasos requieren aprobación. Las garantías de Kern siguen sin poder apagarse.
+>
+> **En el ejecutor.** La asignación se calcula al aprobar el plan y se muestra en esa aprobación; el usuario puede cambiar cualquier asignación (queda registrado). Mientras corre: si un provider llega al límite, la tarea se reasigna a otro modelo que cumpla las reglas o espera al reset, lo que termine antes según la estimación; si una tarea falla la verificación dos veces, sube un nivel de modelo. El agente de rescate de F-12c también se asigna con estas reglas, prefiriendo un provider distinto al del Developer que no pudo cerrar el hallazgo. Antes de pasar el presupuesto, Human Task para aprobar o frenar; nunca se pasa sin aviso. Cada asignación, reasignación y cambio manual es un evento con motivo. Pedidos: `governance.get`, `governance.validate`, `feature.assignments`, `feature.override_assignment`.
+
+**Criterios de aceptación:**
+- AC-1 Asignador: regla de modelo mínimo, provider prohibido en un repo, review con provider distinto y sin modelo posible (error con la regla), con salida determinista (tests).
+- AC-2 Con suscripciones y un provider cerca del límite, el asignador prefiere otro modelo que cumpla las reglas antes que el más barato en dinero; todo motivo nombra la regla o el dato que lo justifica (tests).
+- AC-3 Límite de uso a mitad de una tarea → reasignación o espera según el reset; dos fallos de verificación → sube de nivel (tests con el provider falso).
+- AC-4 Presupuesto: al llegar al tope se crea la Human Task y la feature no sigue sin respuesta (tests).
+- AC-5 Cada asignación y cambio queda como evento con motivo y aparece en el reporte (tests); existe `docs/governance.md`.
+
+**Depende de:** F-15a.
+
+---
+
+### F-15c · Historial de rendimiento
+
+**Toca:** `crates/store` (ampliar el registro de rendimiento de F-12c), `crates/core` (puntaje), `crates/engine` (registrar por tarea) y los pedidos `governance.performance` y `governance.autopilot`.
+
+**Pedido para Kern:**
+> **Registro por tarea.** El registro de rendimiento de F-12c pasa de paso de agente a **tarea**: suma tipo, complejidad y riesgo de la tarea y el nivel del modelo. Las filas viejas se conservan y cuentan como tareas de tipo desconocido. Solo datos de la máquina; nunca sale de ella.
+>
+> **Puntaje justo.** Por modelo × tipo × riesgo × complejidad × repo: tasa de éxito al primer intento, cuota y costo medios, y tiempo medio. Se compara siempre dentro del mismo tipo, riesgo y complejidad: si el modelo top recibe las tareas difíciles, su tasa no se compara contra la del modelo rápido en las fáciles. Mínimo de muestras para contar; por debajo, pesa el catálogo. Las reglas siempre ganan sobre el historial.
+>
+> **Modelos nuevos.** Un modelo sin muestras propias hereda el puntaje de su nivel en el catálogo hasta juntar el mínimo. El catálogo incorporado se actualiza con la app.
+>
+> **Probar a propósito (opt-in).** Si el usuario lo activa en las reglas de gobierno, en tareas de riesgo bajo el asignador puede recomendar de vez en cuando un modelo de nivel menor para juntar datos, marcado como prueba en el motivo y en el reporte. Apagado por defecto; nunca en riesgo medio o alto.
+>
+> **Modo automático (opt-in).** Recién con historial suficiente: para tareas de riesgo bajo cuyo puntaje supera el umbral con el mínimo de muestras, el usuario puede dejar que Kern aplique la asignación sin pedir aprobación. Riesgo medio y alto siempre se aprueban. Toda asignación automática queda como evento con su motivo y aparece en el reporte. Apagado por defecto.
+
+**Criterios de aceptación:**
+- AC-1 Cerrar tareas con el provider falso guarda los registros esperados, y las filas de F-12c siguen legibles después de la migración (tests).
+- AC-2 Con historial sembrado, el asignador elige el modelo más barato en cuota que supera el umbral de éxito; bajo el mínimo de muestras usa el catálogo; una regla le gana al historial (tests).
+- AC-3 Historial sesgado (top solo con tareas difíciles, rápido solo con fáciles) no hace que el rápido gane en tareas difíciles (test).
+- AC-4 Un modelo nuevo hereda el puntaje de su nivel; la prueba a propósito solo ocurre si está activada, solo en riesgo bajo y queda marcada (tests).
+- AC-5 Modo automático: apagado por defecto; activado, aplica sin aprobación solo en riesgo bajo con muestras suficientes y deja el evento (tests).
+- AC-6 Los registros no contienen prompts, código ni secretos (test).
+
+**Depende de:** F-15b.
+
+---
+
+### F-16a · Modelo de proyecto, roadmap y olas
+
+**Toca:** `crates/core` (módulos nuevos `project`, `roadmap`, `waves`), `crates/store` (migración y repositorio de proyectos) y los pedidos `project.*` en un módulo propio de `crates/protocol`.
+
+**Pedido para Kern:**
+> **Proyecto.** Un proyecto tiene nombre, objetivo, workspace, rama de integración y un **roadmap**: features con brief resumido, criterios, **zona** (repos y rutas), dependencias y tamaño estimado. Cada feature del proyecto es una feature normal de Kern con un `project_id`.
+>
+> **Olas.** Función pura: con dependencias y zonas calcula olas (features sin dependencias pendientes y con zonas que no se pisan) y la ruta crítica. Rechaza ciclos y dependencias a features inexistentes. Recalcula cuando una feature termina, se bloquea o cambia el roadmap. Pedidos: `project.create`, `project.get`, `project.list`, `project.roadmap`, `project.waves`.
+
+**Criterios de aceptación:**
+- AC-1 Grafo válido → olas y ruta crítica esperadas; ciclo o dependencia inexistente → error claro (tests).
+- AC-2 Dos features sin dependencias pero con zonas que se pisan van en olas distintas (tests).
+- AC-3 Proyecto y roadmap se guardan y se leen por API; la migración corre sobre una base existente (tests).
+
+**Depende de:** F-11d.
+
+---
+
+### F-16b · Setter de proyecto y aprobación del roadmap
+
+**Toca:** `crates/engine` (paso de proyecto), `prompts/project-setter.md` y los pedidos `project.roadmap_*`.
+
+**Pedido para Kern:**
+> **Setter de proyecto.** Agente de solo lectura que recibe objetivo y adjuntos (documentos, links, un PRD), lee los repos y propone el roadmap: features con brief resumido, criterios, zona, dependencias y tamaño. Parte toda feature que supere el máximo de criterios del workspace (por defecto 6). Pregunta solo lo que no puede deducir.
+>
+> **Aprobación.** El roadmap es versionado y aprobable, igual que el brief: el usuario puede sacar, agregar, reordenar, cambiar dependencias o marcar "esta primero", y cada ajuste es una versión nueva. Al aprobar, cada feature del roadmap se crea con su brief inicial y entra al planificador. Pedidos: `project.roadmap_message`, `project.roadmap_versions`, `project.roadmap_approve`.
+
+**Criterios de aceptación:**
+- AC-1 Con el provider falso: roadmap completo, roadmap con preguntas, ajuste que crea versión y aprobación que crea las features (tests).
+- AC-2 Una feature con más criterios que el máximo se parte; el schema rechaza features sin zona (tests).
+- AC-3 El Setter de proyecto corre con solo lectura (test).
+
+**Depende de:** F-16a.
+
+---
+
+### F-16c · Planificador de ejecución del proyecto
+
+**Toca:** `crates/core` (módulo `scheduler`), `crates/engine` (lanzar y encolar features de un proyecto).
+
+**Pedido para Kern:**
+> **Cuántas a la vez.** Función pura que decide qué features del proyecto arrancan ahora según: olas, `max_parallel_features`, cuota por provider (no lanza varias features que van a depender del mismo provider casi sin cuota), presupuesto restante del proyecto y Human Tasks pendientes (si el usuario tiene muchas sin responder, no arranca más). Las demás quedan en cola con el motivo visible.
+>
+> **Bloqueos.** Si una feature queda `blocked`, las que dependen de ella esperan y el resto sigue; la ruta crítica se recalcula. Las features en cola arrancan desde la rama de integración actualizada, no desde una vieja.
+
+**Criterios de aceptación:**
+- AC-1 Planificador: respeta concurrencia, olas, cuota, presupuesto y Human Tasks pendientes, con el motivo de cada feature encolada (tests).
+- AC-2 Feature bloqueada → sus dependientes esperan y las demás siguen (tests con el provider falso).
+- AC-3 Una feature encolada arranca desde la punta actual de la rama de integración (test con repos temporales).
+
+**Depende de:** F-16a, F-15b.
+
+---
+
+### F-16d · Integración del proyecto
+
+**Toca:** `crates/git` (rama de integración y merge en orden), `crates/engine` (paso de integración) y `crates/verify` (verificar lo integrado).
+
+**Pedido para Kern:**
+> **Merge de a una.** Cuando una feature del proyecto termina, se mergea a la rama de integración en orden de dependencias. Después de cada merge se vuelven a correr los checks y los criterios de las features ya integradas. Un conflicto o algo que antes pasaba y ahora falla vuelve al desarrollo de esa feature con el error como contexto (cuenta como ciclo de fallo).
+>
+> **Zonas y archivos compartidos.** Antes del merge, Kern compara el `git diff` de la feature con su zona; tocar fuera de ella es una Human Task con los archivos. Archivos que todos tocan tienen reglas: migraciones se renumeran al siguiente número libre, lockfiles se regeneran, tipos generados se regeneran; nunca se editan a mano. Las reglas por archivo se configuran en el workspace.
+>
+> **Entrega.** Al final, un PR por feature contra la rama base o un PR de integración, según elija el usuario, con reporte del proyecto: features, criterios con evidencia, Execution Time total y por ola, costo por feature y por modelo.
+
+**Criterios de aceptación:**
+- AC-1 Tres features mergeadas en orden de dependencias; después de cada merge se verifican las anteriores (tests con repos temporales).
+- AC-2 Un merge que rompe un criterio ya integrado vuelve a la feature con el log y suma ciclo (tests).
+- AC-3 Cambio fuera de la zona → Human Task con los archivos; dos migraciones con el mismo número → la segunda se renumera (tests).
+- AC-4 El reporte del proyecto suma bien tiempos y costos de un caso conocido (test).
+
+**Nota:** Puede trabajar al mismo tiempo que F-16c porque toca `crates/git` y `crates/verify`, y en `crates/engine` un paso en archivo propio.
+
+**Depende de:** F-16a, F-12b.
+
+---
+
+### F-16e · Gobierno y proyectos en la app
+
+**Toca:** el renderer de `apps/desktop` (pantallas de gobierno y proyecto). No toca `crates/`.
+
+**Pedido para Kern:**
+> **Gobierno.** En la aprobación del plan, cada tarea con su modelo asignado, el motivo y un selector para cambiarlo. Editor de reglas de gobierno con validación en vivo. Presupuesto de la feature y del mes con consumo actual. Vista de cuota por provider (marcando lo estimado). **Historial de rendimiento** por modelo, tipo y riesgo de tarea en tu repo: se muestra desde el primer día, aunque todavía no influya, para que el usuario vea en qué se basan las recomendaciones antes de confiar en ellas. Interruptores de "probar a propósito" y "modo automático", apagados por defecto, con lo que habilita cada uno; las asignaciones de prueba y las automáticas se marcan en el plan y en el reporte.
+>
+> **Proyecto.** Composer en modo Proyecto (objetivo y adjuntos). Roadmap del Setter con versiones, diff, chat para ajustar y Aprobar. Tablero del proyecto: olas, features en curso, cola con motivo, bloqueadas, ruta crítica y Execution Time total. Estado de la rama de integración y reporte del proyecto.
+
+**Criterios de aceptación:**
+- AC-1 Cambiar una asignación en la aprobación del plan llega a `kernd` y queda en el reporte (tests de browser).
+- AC-2 Una regla inválida muestra el error y no se guarda; los interruptores de prueba y modo automático arrancan apagados y las asignaciones marcadas se ven como tales (tests de browser).
+- AC-3 Crear un proyecto, ajustar y aprobar el roadmap, y ver las olas y la cola en el tablero con el engine y el provider falso (tests de browser).
+
+**Depende de:** F-15c, F-16b, F-16c, F-16d, F-13d.
+
+---
+
 ## Después del MVP
 
-Por orden de valor estimado:
+Además de la [Fase 5](#fase-5-gobierno-y-proyectos), por orden de valor estimado:
 
-1. **Adapter ACP genérico:** suma muchos agentes con un solo adapter.
-2. **Acceso remoto y app mobile:** `kernd` con autenticación para conexiones de otra máquina; aprobar desde el teléfono.
-3. **GitLab y otros forges**, más issues de Linear y Jira como origen de features.
-4. **Dispositivos:** iOS Simulator y Android Emulator para features mobile, con tests y evidencia.
-5. **Plantillas compartidas** entre equipos (catálogo de workflows).
-6. **Automatizaciones:** features disparadas por un issue nuevo, un check fallido o un horario.
-7. **Métricas de equipo:** Execution Time por feature, por tipo de workflow y por agente, a lo largo del tiempo.
+1. **Aprobar desde el teléfono:** `kernd` con autenticación para conexiones de otra máquina (por Tailscale o SSH, sin relay propio) y una app mobile chica: inbox, aprobaciones de brief, plan, roadmap y entrega, permisos y evidencia. No es una terminal remota. Toda aprobación remota queda auditada y los secretos siguen sin salir de `kernd`.
+2. **Adapter ACP genérico:** suma muchos agentes con un solo adapter.
+3. **Agente genérico de terminal:** un paso que lanza cualquier CLI de agente en el worktree, lee su estado si lo reporta por secuencias de escape (OSC) y, al terminar, verifica igual con `git diff`, checks y criterios. Kern no necesita conocer al agente para garantizar el resultado.
+4. **Arrancar liviano:** Chat como puerta de entrada, "Chat → Builder" en un clic (la conversación pasa al Setter como contexto) y una plantilla **Rápido** sin aprobación de plan, con todas las garantías prendidas.
+5. **Ciclo de PR:** un check fallido o un comentario de review en el PR vuelve al workflow de la feature como un ciclo nuevo, con el log o el comentario como contexto.
+6. **Checkpoints por paso:** volver una feature al último estado verificado, y traspasar contexto entre providers al reasignar una tarea.
+7. **Secretos pedidos en el momento:** un agente pide un secreto por nombre, el usuario lo carga en una tarjeta privada (o desde un gestor de contraseñas) y el valor nunca entra al historial ni al prompt.
+8. **Varias máquinas:** correr un paso o una feature en otro host (un devbox o servidor Linux) con worktree y verificación allá y resultado acá.
+9. **API pública y CLI estable:** la API de `kernd` documentada y versionada para disparar features o proyectos desde CI, scripts o issues.
+10. **GitLab y otros forges**, más issues de Linear y Jira como origen de features y proyectos.
+11. **Dispositivos:** iOS Simulator y Android Emulator para features mobile, con tests y evidencia.
+12. **Galería de plantillas** compartidas entre equipos (workflows y reglas de gobierno).
+13. **Automatizaciones:** features disparadas por un issue nuevo, un check fallido o un horario.
+14. **Métricas de equipo:** Execution Time, costo y tasa de éxito por feature, por tipo de workflow, por agente y por modelo, a lo largo del tiempo.
+15. **Windows y Linux** para la app.
 
 ---
 
@@ -884,12 +1121,22 @@ Por orden de valor estimado:
 | Los agentes de Cursor no tienen red en su sandbox | No pueden compilar con dependencias nuevas | F-01 declara casi todas las dependencias; Kern reinstala al cambiar manifiestos. |
 | Features en paralelo que chocan | Conflictos al mergear | Cada feature tiene su zona (**Toca**), el protocolo se suma en módulos propios y las migraciones se renumeran al mergear. |
 | Features demasiado grandes para un solo ciclo | Muchos ciclos de fallo o resultados flojos | Desde la Fase 4 las features son chicas (2 a 6 criterios) y `max_fix_cycles` es 5. Si una se bloquea, partirla con `/reject` y cargar el resto como feature nueva. |
+| Un hallazgo bloqueante que el Developer no logra cerrar | La feature se frena en review y hay que arreglarla a mano | Kern sigue cada hallazgo entre ciclos y, antes de bloquear, prueba un intento enfocado del mismo Developer y un rescate con otro agente; si se bloquea igual, deja el diagnóstico de cada intento (F-12c). |
 | Kern no verifica ventanas de Electron | Lo específico de escritorio queda sin prueba automática | El renderer corre como web (`dev:web`) para tests de browser; lo nativo va en verificación manual. |
 | Protocolos de las CLIs de los agentes cambian | Un adapter deja de funcionar | Fixtures grabadas, capabilities honestas y chequeo de versión mínima por provider. |
 | Firma y notarización de Apple | Instalador con advertencia de seguridad | Funciona sin firmar para pruebas internas; cuenta Apple Developer antes de distribuir. |
 | Deriva de arquitectura entre features | Lógica en el lugar equivocado | `AGENTS.md` con reglas claras; el Reviewer las chequea; revisar el plan de cada feature antes de aprobar. |
 | Tipos de la API desincronizados | Errores en tiempo de ejecución | Tipos generados y chequeo en CI (F-04). |
 | Copiar identidad de otros productos | Problemas legales y de marca | Fase 0 saca la investigación del repo; F-13a define una identidad propia. |
+| La cuota de las suscripciones se ve solo en parte | El asignador manda trabajo a un provider casi sin cuota | F-15a estima con el consumo y lo marca como estimado; F-15b reacciona al límite reasignando o esperando el reset. |
+| El Arquitecto estima mal complejidad o riesgo | Modelo flojo en una tarea difícil | El usuario aprueba las asignaciones con el plan; dos fallos de verificación suben de nivel (F-15b). |
+| Sin historial al principio | Asignaciones poco finas | F-12c registra rendimiento desde el MVP; el catálogo y las reglas deciden hasta juntar muestras suficientes (F-15c). |
+| Historial sesgado | El modelo top parece peor porque recibe las tareas difíciles | Comparación dentro del mismo tipo, riesgo y complejidad, con mínimo de muestras (F-15c). |
+| Modelos nuevos cada pocas semanas | Catálogo viejo y modelos sin datos | Un modelo nuevo hereda el puntaje de su nivel; el catálogo se actualiza con la app (F-15c). |
+| Asignaciones malas en silencio | El usuario deja de confiar en la función | Recomendar y aprobar por defecto; modo automático opcional, solo en riesgo bajo y con historial (F-15b, F-15c). |
+| Gasto que se dispara con varias features en paralelo | Costo inesperado | Presupuesto por feature, proyecto y mes, con Human Task antes del tope (F-15b, F-16c). |
+| Features que pasan solas pero rompen al juntarse | Proyecto que no funciona integrado | Merge de a una en la rama de integración y nueva verificación de lo ya integrado (F-16d). |
+| Una feature se sale de su zona | Choques con features en paralelo | Comparación del `git diff` contra la zona antes del merge (F-16d). |
 
 ---
 
@@ -926,6 +1173,14 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-14c Recuperación, diagnóstico y CLI (ola 3) | ⬜ | | | | |
 | F-13d Tablero, inbox, documentos, evidencia, entrega y performance (ola 4) | ⬜ | | | | |
 | F-14d Diff, archivos y navegador integrado (ola 4) | ⬜ | | | | |
+| F-15a Plan en tareas, catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
+| F-16a Modelo de proyecto, roadmap y olas (ola 5) | ⬜ | | | | |
+| F-15b Asignador de modelos y reglas de gobierno (ola 6) | ⬜ | | | | |
+| F-16b Setter de proyecto y aprobación del roadmap (ola 6) | ⬜ | | | | |
+| F-16d Integración del proyecto (ola 6) | ⬜ | | | | |
+| F-15c Historial de rendimiento (ola 7) | ⬜ | | | | |
+| F-16c Planificador de ejecución del proyecto (ola 7) | ⬜ | | | | |
+| F-16e Gobierno y proyectos en la app (ola 8) | ⬜ | | | | |
 
 ### Hitos
 
@@ -935,5 +1190,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | **H2: Builder por API** | F-12b y F-12c | Una feature completa de punta a punta, controlada por API y tests. |
 | **H3: Builder en la app** | F-13d | Chat con agentes, crear una feature, Setter, workflow, ejecución, inbox y entrega desde la app. |
 | **H4: MVP y release** | todas las de la ola 4, más F-14a a F-14c | Todo lo anterior más diff, terminal, browser y sistema; firmado, notarizado y con auto-actualización. |
+| **H5: Gobierno** | F-15c | Kern recomienda modelo por tarea con reglas, cuota, presupuesto e historial, explica cada decisión y, si lo activás, aplica solo en tareas de riesgo bajo. |
+| **H6: Proyectos** | F-16e | Pasar un MVP entero: roadmap aprobado, features en olas paralelas, cola, integración verificada y reporte del proyecto. |
 
 A partir de **H3** se puede empezar a construir Kern App **con Kern App** en vez de con Kern terminal.
