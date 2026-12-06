@@ -150,7 +150,7 @@ flowchart LR
 |---|---|
 | Núcleo | Rust (edition 2024), tokio, axum (WebSocket), sqlx + SQLite (WAL), serde, tracing, thiserror |
 | Contratos | crate `protocol` + specta → tipos TypeScript generados |
-| Agentes | `tokio::process`; JSONL y JSON-RPC por stdio; stream-json de Claude; app-server de Codex; `cursor-agent`; ACP |
+| Agentes | `tokio::process`; JSONL y JSON-RPC por stdio; stream-json de Claude; app-server de Codex; `cursor-agent`; ACP de Antigravity (`agy acp`) |
 | Terminal | `portable-pty` en `kernd`, xterm.js en la UI |
 | Archivos | `notify` (watcher) |
 | Desktop | Electron + electron-vite + electron-builder + electron-updater |
@@ -845,6 +845,40 @@ Al cerrar esta ola, `kernd` ejecuta el modo Builder completo por API (**H2**).
 
 ---
 
+### F-10b · Actividad en vivo de los agentes y Antigravity
+
+**Toca:** `crates/agents` (eventos, adapters, supervisor), `crates/protocol` (avisos nuevos) y la vista del turno en el renderer de `apps/desktop`.
+
+**Pedido para Kern:**
+> **Qué hace el agente, mientras lo hace.** Cada turno se ve en vivo, como una conversación: "Trabajando · 18 s", el resumen de lo que el agente está pensando (en gris, colapsable), el texto de su respuesta mientras lo escribe, y las herramientas, comandos y archivos tocados a medida que pasan. Nunca hay un turno vivo sin señal en pantalla.
+>
+> **Eventos.** El contrato de F-09 suma `reasoning_delta` y `reasoning` (resumen del razonamiento cuando el provider lo da, nunca el razonamiento crudo si no lo expone), `command_output_delta` y `plan_updated`. `kernd` lleva por turno `started_at` y `last_event_at` y los publica en el aviso `turn.activity`, así la UI muestra el tiempo sin calcularlo.
+>
+> **Cada provider por su vía más rica** (sin SDKs de Node: todo desde Rust, sobre los mismos CLIs):
+> - **Claude:** la sesión viva de F-10 suma `--include-partial-messages`, que trae los deltas de texto y de razonamiento.
+> - **Codex:** `codex app-server` ya da deltas de mensaje, de resumen de razonamiento, de salida de comandos y actualizaciones de plan; se mapean todos.
+> - **Cursor:** `--stream-partial-output` para los deltas de texto.
+> - **Antigravity (nuevo):** adapter sobre `agy acp` con `StdioJsonRpc`: `initialize`, `session/new` y `session/load`, `session/prompt`, `session/cancel`; los `session/update` (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`) se vuelven eventos normalizados y `session/request_permission` se vuelve `request`. Un 429 o `RESOURCE_EXHAUSTED` es `turn_failed` con clase límite de uso y la hora de reset cuando viene en el mensaje. Salida estructurada: el schema va en el prompt y se valida la respuesta final, como en Cursor.
+>
+> **Un turno trabado no se esconde.** Un solo turno vivo por sesión: `start_turn` con un turno vivo falla con `TurnAlreadyActive`, y el motor nunca lanza dos turnos para el mismo paso. Si un turno pasa `idle_warn` (2 min) sin eventos, aviso `turn.idle` y la UI muestra "Sin actividad hace 3 min"; si pasa `idle_timeout` (10 min, configurable por workspace), Kern lo interrumpe y lo cuenta como fallo transitorio, que el motor reintenta según su política. Un límite de uso pausa la feature en el momento, con la hora de reset.
+>
+> **Guardar sin inflar la base.** Los eventos se guardan a medida que llegan, en lotes cortos dentro de una transacción. Los deltas viajan en vivo a la UI pero no se guardan uno por uno: se guarda el mensaje o razonamiento completo al cerrarse. El redactor trabaja sobre el stream: un secreto partido entre dos deltas también se tapa (guarda la cola del delta anterior hasta poder decidir).
+
+**Criterios de aceptación:**
+- AC-1 Con fixtures de cada provider, un turno emite `reasoning_delta`, `message_delta`, herramientas y `turn_completed` en orden (tests).
+- AC-2 Antigravity con fixtures: turno, cancelación, permiso aprobado y negado, salida estructurada válida e inválida, y límite de uso con hora de reset (tests).
+- AC-3 Un segundo `start_turn` con un turno vivo falla con `TurnAlreadyActive` (test).
+- AC-4 Un turno sin eventos emite `turn.idle` al pasar `idle_warn` y se interrumpe al pasar `idle_timeout`, sin dejar procesos vivos (test con reloj falso y supervisor espía).
+- AC-5 Un secreto partido entre dos deltas no aparece en ningún evento, aviso ni fila de la base (test).
+- AC-6 Un turno de 5.000 deltas guarda los mensajes completos, no 5.000 filas (test).
+- AC-7 La vista del turno muestra el tiempo trabajando, el razonamiento colapsable y el texto en vivo con el provider falso (test de browser).
+
+**Verificación manual:** `cargo run -p kernd -- debug-agent antigravity "decí hola"` muestra el stream de un turno real, y en la app un chat con Claude muestra el razonamiento y la respuesta mientras se escriben.
+
+**Depende de:** F-10, F-11b, F-13b.
+
+---
+
 ## Ola 4
 
 Al cerrar esta ola, todo se usa desde la app (**H3**) y el MVP está completo (**H4**).
@@ -1134,7 +1168,7 @@ Ningún valor se guarda en el repo ni lo ven los agentes: solo los secretos del 
 Además de la [Fase 5](#fase-5-gobierno-y-proyectos), por orden de valor estimado:
 
 1. **Aprobar desde el teléfono:** `kernd` con autenticación para conexiones de otra máquina (por Tailscale o SSH, sin relay propio) y una app mobile chica: inbox, aprobaciones de brief, plan, roadmap y entrega, permisos y evidencia. No es una terminal remota. Toda aprobación remota queda auditada y los secretos siguen sin salir de `kernd`.
-2. **Adapter ACP genérico:** suma muchos agentes con un solo adapter.
+2. **Adapter ACP genérico:** suma muchos agentes con un solo adapter. Parte de la base ya existe por F-10b (Antigravity habla ACP).
 3. **Agente genérico de terminal:** un paso que lanza cualquier CLI de agente en el worktree, lee su estado si lo reporta por secuencias de escape (OSC) y, al terminar, verifica igual con `git diff`, checks y criterios. Kern no necesita conocer al agente para garantizar el resultado.
 4. **Arrancar liviano:** Chat como puerta de entrada, "Chat → Builder" en un clic (la conversación pasa al Setter como contexto) y una plantilla **Rápido** sin aprobación de plan, con todas las garantías prendidas.
 5. **Ciclo de PR:** un check fallido o un comentario de review en el PR vuelve al workflow de la feature como un ciclo nuevo, con el log o el comentario como contexto.
@@ -1208,6 +1242,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-12c Reviewer, verificación manual y reporte (ola 3) | ⬜ | | | | |
 | F-13c Builder en la app: composer, Setter y editor de workflow (ola 3) | ⬜ | | | | |
 | F-14c Recuperación, diagnóstico y CLI (ola 3) | ⬜ | | | | |
+| F-10b Actividad en vivo de los agentes y Antigravity (ola 3) | ⬜ | | | | |
 | F-13d Tablero, inbox, documentos, evidencia, entrega y performance (ola 4) | ⬜ | | | | |
 | F-14d Diff, archivos y navegador integrado (ola 4) | ⬜ | | | | |
 | F-15a Plan en tareas, catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
