@@ -153,6 +153,9 @@ pub(crate) fn map_store_error(err: store::StoreError, secrets: &SecretRegistry) 
         store::StoreError::NotFound(msg) => RpcError::not_found(secrets.redact(&msg)),
         store::StoreError::AlreadyExists(msg) => RpcError::already_exists(secrets.redact(&msg)),
         store::StoreError::InvalidState(msg) => RpcError::invalid_state(secrets.redact(&msg)),
+        store::StoreError::BriefVersionStale(msg) => {
+            RpcError::brief_version_stale(secrets.redact(&msg))
+        }
         store::StoreError::InvalidData(msg) | store::StoreError::InvalidToml(msg) => {
             RpcError::invalid_params(secrets.redact(&msg))
         }

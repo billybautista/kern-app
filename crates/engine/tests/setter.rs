@@ -8,7 +8,7 @@ use agents::{
     PermissionMode, ProviderCapabilities, ProviderModel, ProviderRegistry, ProviderStatus,
     SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
-use engine::{EngineConfig, EngineError, EngineHandle};
+use engine::{CrashPoint, EngineConfig, EngineError, EngineHandle};
 use git::GitConfig;
 use kern_core::{HumanTaskKind, HumanTaskResponse};
 use protocol::{FeatureCreateParams, FeatureStatus};
@@ -252,6 +252,10 @@ async fn setter_complete_brief_questions_adjustment_approval_and_readonly_enforc
         assert_eq!(req.permission_mode, PermissionMode::ReadOnly);
         assert!(req.writable_roots.is_empty());
         assert!(req.output_schema.is_some());
+        assert!(
+            req.instructions.contains("exactly one new Brief JSON"),
+            "setter instructions must require a single revised brief"
+        );
     }
 
     let inbox_v1 = store
@@ -424,4 +428,236 @@ async fn setter_rejects_incomplete_brief_retries_once_and_blocks_on_second_failu
         .unwrap();
     assert_eq!(inbox.len(), 1);
     assert_eq!(inbox[0].kind, HumanTaskKind::TechnicalBlock);
+}
+
+#[tokio::test]
+async fn setter_adjustment_survives_restart_and_repeat_approve_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("api");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let ws = store
+        .create_workspace(NewWorkspace {
+            name: "Restart Setter".to_owned(),
+            root_path: Some(dir.path().to_string_lossy().into_owned()),
+            repositories: vec![NewRepository {
+                name: "api".to_owned(),
+                path: repo_dir.to_string_lossy().into_owned(),
+                stack: RepoStack::Rust,
+                package_manager: None,
+                commands: RepoCommands::default(),
+                port: None,
+                env_files: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+
+    let first = turn_jsonl_with_structured(valid_brief("Initial public summary", json!([])));
+    let second = turn_jsonl_with_structured(valid_brief("Adjusted public summary", json!([])));
+    let spy = SpyProvider::new(FakeProvider::from_jsonl_turns([first, second]).with_id("fake"));
+    let providers = ProviderRegistry::new(vec![Arc::new(spy.clone())]);
+
+    let crashed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&crashed);
+    let mut cfg = EngineConfig::new(
+        store.clone(),
+        providers.clone(),
+        GitConfig::new(dir.path().join("wt")),
+    );
+    cfg.setter_provider = Some("fake".to_owned());
+    cfg.crash_hook = Some(Arc::new(move |point| {
+        if matches!(point, CrashPoint::BeforeSetterFollowupTurn) {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    }));
+    let engine = EngineHandle::new(cfg);
+    let created = engine
+        .create_feature(FeatureCreateParams {
+            workspace_id: ws.workspace.id.clone(),
+            title: "Restart brief".to_owned(),
+            description: "Keep the accepted adjustment".to_owned(),
+            attachments: None,
+        })
+        .await
+        .unwrap();
+
+    wait_for(Duration::from_secs(5), || async {
+        store
+            .find_pending_task(&created.id, "brief")
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+
+    engine
+        .brief_message(&created.id, "Mention the public API".to_owned())
+        .await
+        .unwrap();
+    wait_for(Duration::from_secs(5), || async {
+        crashed.load(std::sync::atomic::Ordering::SeqCst)
+    })
+    .await;
+    assert_eq!(
+        engine.list_brief_versions(&created.id).await.unwrap().len(),
+        1
+    );
+    assert!(
+        store
+            .pending_brief_adjustment(&created.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    drop(engine);
+
+    let mut cfg_hold = EngineConfig::new(
+        store.clone(),
+        providers.clone(),
+        GitConfig::new(dir.path().join("wt")),
+    );
+    cfg_hold.setter_provider = Some("fake".to_owned());
+    cfg_hold.crash_hook = Some(Arc::new(|point| {
+        matches!(point, CrashPoint::BeforeSetterFollowupTurn)
+    }));
+    let held = EngineHandle::new(cfg_hold);
+    let stale = held.brief_approve(&created.id, 1).await.unwrap_err();
+    assert!(matches!(stale, EngineError::BriefVersionStale(_)));
+    drop(held);
+
+    let mut cfg2 = EngineConfig::new(
+        store.clone(),
+        providers,
+        GitConfig::new(dir.path().join("wt")),
+    );
+    cfg2.setter_provider = Some("fake".to_owned());
+    let engine2 = EngineHandle::new(cfg2);
+    engine2.resume_all_on_startup().await.unwrap();
+    wait_for(Duration::from_secs(5), || async {
+        store
+            .get_feature_brief(&created.id, Some(2))
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    assert!(
+        store
+            .pending_brief_adjustment(&created.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let versions = engine2.list_brief_versions(&created.id).await.unwrap();
+    assert_eq!(versions.len(), 2);
+    let followup = spy.turn_inputs();
+    assert_eq!(followup.len(), 2);
+    assert!(followup[1].prompt.contains("Mention the public API"));
+    assert!(followup[1].prompt.contains("Initial public summary"));
+
+    let approved = engine2.brief_approve(&created.id, 2).await.unwrap();
+    let again = engine2.brief_approve(&created.id, 2).await.unwrap();
+    assert_eq!(approved.approved_at, again.approved_at);
+    let workflow_tasks = store
+        .list_inbox(store::InboxFilter {
+            workspace_id: None,
+            feature_id: Some(created.id.clone()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(workflow_tasks.len(), 1);
+    assert_eq!(workflow_tasks[0].step, "workflow");
+}
+
+#[tokio::test]
+async fn setter_approve_and_adjustment_cannot_both_win() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("api");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let ws = store
+        .create_workspace(NewWorkspace {
+            name: "Race Setter".to_owned(),
+            root_path: Some(dir.path().to_string_lossy().into_owned()),
+            repositories: vec![NewRepository {
+                name: "api".to_owned(),
+                path: repo_dir.to_string_lossy().into_owned(),
+                stack: RepoStack::Rust,
+                package_manager: None,
+                commands: RepoCommands::default(),
+                port: None,
+                env_files: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+    let v1 = turn_jsonl_with_structured(valid_brief("Race summary", json!([])));
+    let v2 = turn_jsonl_with_structured(valid_brief("Race summary revised", json!([])));
+    let spy = SpyProvider::new(FakeProvider::from_jsonl_turns([v1, v2]).with_id("fake"));
+    let mut cfg = EngineConfig::new(
+        store.clone(),
+        ProviderRegistry::new(vec![Arc::new(spy)]),
+        GitConfig::new(dir.path().join("wt")),
+    );
+    cfg.setter_provider = Some("fake".to_owned());
+    let engine = EngineHandle::new(cfg);
+    let created = engine
+        .create_feature(FeatureCreateParams {
+            workspace_id: ws.workspace.id,
+            title: "Race brief".to_owned(),
+            description: "Approve or adjust".to_owned(),
+            attachments: None,
+        })
+        .await
+        .unwrap();
+    wait_for(Duration::from_secs(5), || async {
+        store
+            .find_pending_task(&created.id, "brief")
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+
+    let (approved, adjusted) = tokio::join!(
+        engine.brief_approve(&created.id, 1),
+        engine.brief_message(&created.id, "race adjustment".to_owned()),
+    );
+    match (approved, adjusted) {
+        (Ok(version), Err(EngineError::InvalidState(_))) => {
+            assert_eq!(version.version, 1);
+            assert!(version.approved_at.is_some());
+            assert!(
+                store
+                    .get_feature_brief(&created.id, Some(2))
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        (Err(EngineError::BriefVersionStale(_)), Ok(())) => {
+            wait_for(Duration::from_secs(5), || async {
+                store
+                    .get_feature_brief(&created.id, Some(2))
+                    .await
+                    .unwrap()
+                    .is_some()
+            })
+            .await;
+            let current = store
+                .get_feature_brief(&created.id, None)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(current.version, 2);
+            assert!(current.approved_at.is_none());
+        }
+        (approved, adjusted) => panic!("unexpected race outcome: {approved:?} {adjusted:?}"),
+    }
+    let versions = engine.list_brief_versions(&created.id).await.unwrap();
+    assert!(versions.len() <= 2);
 }

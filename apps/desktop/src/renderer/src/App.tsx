@@ -11,6 +11,7 @@ import { Sidebar } from "./shell/Sidebar";
 import { type ShellView, TopBar } from "./shell/TopBar";
 import { WorkspaceHomeView } from "./shell/WorkspaceHomeView";
 import {
+  activeWorkspaceStore,
   setActiveWorkspaceId,
   useActiveWorkspaceId,
 } from "./state/active-workspace-store";
@@ -56,10 +57,16 @@ export function App() {
   const effectiveWorkspaceId = activeWorkspace?.id ?? null;
 
   useEffect(() => {
-    if (workspacesLoading) {
+    if (workspacesLoading || workspaces.length === 0) {
       return;
     }
-    if (workspaces.length > 0 && effectiveWorkspaceId !== storedWorkspaceId) {
+    // Re-read the store so a passive effect from a stale render does not
+    // overwrite a workspace selection made before passive effects flushed.
+    const currentStoredId = activeWorkspaceStore.get();
+    if (currentStoredId !== storedWorkspaceId) {
+      return;
+    }
+    if (effectiveWorkspaceId !== currentStoredId) {
       setActiveWorkspaceId(effectiveWorkspaceId);
     }
   }, [

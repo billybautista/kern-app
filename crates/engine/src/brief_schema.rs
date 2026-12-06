@@ -132,6 +132,16 @@ pub fn validate_brief_output(
         ));
     }
 
+    if !brief.use_cases.iter().any(|use_case| use_case.edge_case) {
+        semantic_errors
+            .push("$.useCases: at least one edge case (edgeCase: true) is required".to_owned());
+    }
+
+    if brief.summary.contains("\n\n") {
+        semantic_errors
+            .push("$.summary: must be a single paragraph without blank lines".to_owned());
+    }
+
     if !workspace_repo_names.is_empty() {
         for (idx, affected) in brief.affected_repos.iter().enumerate() {
             if !workspace_repo_names.iter().any(|r| r == &affected.repo) {
@@ -160,7 +170,10 @@ mod tests {
         let valid = json!({
             "affectedRepos": [{"repo": "api", "reason": "needs route", "changes": ["add endpoint"]}],
             "summary": "Adds health endpoint.",
-            "useCases": [{"title": "Check", "description": "Returns ok", "edgeCase": false}],
+            "useCases": [
+                {"title": "Check", "description": "Returns ok", "edgeCase": false},
+                {"title": "Down", "description": "Returns 503", "edgeCase": true}
+            ],
             "acceptanceCriteria": [
                 {"id": "AC-1", "statement": "Returns 200", "verification": "integration"},
                 {"id": "AC-2", "statement": "Logs cleanly", "verification": "unit"}
@@ -185,5 +198,15 @@ mod tests {
 
         // Unknown workspace repo rejected.
         assert!(validate_brief_output(Some(&valid), "", &["web".to_owned()]).is_err());
+
+        let mut no_edge = valid.clone();
+        no_edge["useCases"] = json!([
+            {"title": "Check", "description": "Returns ok", "edgeCase": false}
+        ]);
+        assert!(validate_brief_output(Some(&no_edge), "", &["api".to_owned()]).is_err());
+
+        let mut multi_paragraph = valid.clone();
+        multi_paragraph["summary"] = json!("First paragraph.\n\nSecond paragraph.");
+        assert!(validate_brief_output(Some(&multi_paragraph), "", &["api".to_owned()]).is_err());
     }
 }

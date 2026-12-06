@@ -3,6 +3,7 @@
 pub mod chats;
 pub mod db;
 pub mod deliveries;
+pub mod engine_recovery;
 pub mod engine_state;
 pub mod error;
 pub mod features;
@@ -20,6 +21,11 @@ pub use chats::{
 };
 pub use db::{SUPPORTED_SCHEMA_VERSION, Store};
 pub use deliveries::{FeatureDeliveryRecord, UpsertFeatureDelivery};
+pub use engine_recovery::{
+    BeginRepoTurn, BriefAdjustmentReceipt, BriefApprovalReceipt, EnableWorkflowReceipt,
+    FeatureStepRepoTurnRecord, PublishedBrief, RepoTurnStatus, RepoTurnUpdate, StepFailureAction,
+    StepFailureReceipt, TechnicalBlockReceipt,
+};
 pub use engine_state::{
     AgentSessionRecord, AttachmentKind, FeatureAttachmentRecord, FeatureBriefMessageRecord,
     FeatureBriefRecord, FeatureStepRecord, FeatureWorkflowRecord, NewFeatureAttachment, StepStatus,
