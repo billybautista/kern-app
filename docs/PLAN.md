@@ -20,9 +20,10 @@
 11. [Ola 3](#ola-3)
 12. [Ola 4](#ola-4)
 13. [Fase 5: gobierno y proyectos](#fase-5-gobierno-y-proyectos)
-14. [Después del MVP](#después-del-mvp)
-15. [Riesgos y cómo cubrirlos](#riesgos-y-cómo-cubrirlos)
-16. [Seguimiento](#seguimiento)
+14. [Fase 6: deploy](#fase-6-deploy)
+15. [Después del MVP](#después-del-mvp)
+16. [Riesgos y cómo cubrirlos](#riesgos-y-cómo-cubrirlos)
+17. [Seguimiento](#seguimiento)
 
 ---
 
@@ -727,14 +728,14 @@ Cada feature arranca apenas se mergean sus dependencias, sin esperar al resto de
 **Toca:** el main de Electron (updater), `.github/workflows/release.yml` y `docs/release.md`.
 
 **Pedido para Kern:**
-> **Actualizaciones y firma en CI.** electron-updater desde GitHub Releases (estable y beta). `.github/workflows/release.yml`: en un tag `v*` compila `kernd` universal, empaqueta, firma y notariza con los secretos del repo y publica el `.dmg` y los archivos de actualización. Con features corriendo, la actualización espera o pregunta. Las migraciones se aplican al arrancar la versión nueva. `docs/release.md` actualizado.
+> **Actualizaciones y release en CI.** electron-updater desde GitHub Releases (estable y beta). `.github/workflows/release.yml`: en un tag `v*` compila `kernd` universal, empaqueta, firma y publica el `.dmg` y los archivos de actualización. Firma ad-hoc; si los secretos de Apple existen, los usa para firmar con Developer ID y notarizar, pero conseguirlos y probar esa ruta es parte de la [Fase 6](#fase-6-deploy). Con features corriendo, la actualización espera o pregunta. Las migraciones se aplican al arrancar la versión nueva. `docs/release.md` actualizado.
 
 **Criterios de aceptación:**
 - AC-1 Existe `release.yml` que publica en un tag `v*`, y el flujo de actualización pasa contra un servidor de actualizaciones falso (test).
 
 **Verificación manual:** publicar una `v0.1.1` de prueba e instalar la actualización desde una `v0.1.0`.
 
-**Nota:** Puede arrancar apenas haya lugar en Kern: no depende de nada de la ola 1. Sin credenciales de Apple firma ad-hoc, igual que F-06; los tests no necesitan secretos.
+**Nota:** Puede arrancar apenas haya lugar en Kern: no depende de nada de la ola 1. Firma ad-hoc, igual que F-06; los tests no necesitan secretos. La cuenta Apple Developer, los secretos del repo y la primera versión pública quedan para la [Fase 6](#fase-6-deploy).
 
 **Depende de:** F-10.
 
@@ -1092,6 +1093,42 @@ Arranca después de **H4**: necesita el ciclo de una feature funcionando de punt
 
 ---
 
+## Fase 6: deploy
+
+Es el último paso: pasar de "funciona en mi Mac" a "cualquiera lo instala y se actualiza solo". Hasta acá, el `.dmg` y las actualizaciones usan firma ad-hoc (F-06, F-14b), que alcanza para probar internamente pero en otra Mac muestra la advertencia de Gatekeeper ("no se puede verificar el desarrollador"), y las actualizaciones automáticas no son confiables porque macOS compara la firma de la versión nueva con la instalada.
+
+Si querés distribuir el MVP antes de terminar la Fase 5, esta fase puede correr apenas se llegue a **H4**: no depende de gobierno ni de proyectos.
+
+### 6.0 Preparación (a mano)
+
+1. **Cuenta Apple Developer** (USD 99 por año) a nombre de quien firma.
+2. **Certificado Developer ID Application:** crearlo, exportarlo como `.p12` con contraseña. Van a GitHub como `CSC_LINK` (el `.p12` en base64) y `CSC_KEY_PASSWORD`.
+3. **Notarización:** contraseña específica de app para el Apple ID y el Team ID. Van como `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` y `APPLE_TEAM_ID`.
+4. **GitHub:** Actions habilitadas, permiso `contents: write` para el job que publica y releases públicos, para que las instalaciones lean el feed de actualizaciones sin autenticación.
+
+Ningún valor se guarda en el repo ni lo ven los agentes: solo los secretos del repo en GitHub.
+
+### F-17 · Firma, notarización y primera versión pública
+
+**Toca:** `.github/workflows/release.yml` (verificaciones de firma), `scripts/verify-mac-release.ts`, `docs/release.md`. No toca `crates/` ni el renderer.
+
+**Pedido para Kern:**
+> **Release firmado y verificado.** Cuando los secretos de Apple existen, el workflow de release no puede terminar con una versión ad-hoc: firma con Developer ID, notariza, engrapa el ticket (`stapler`) al `.app` y al `.dmg`, y verifica con `codesign --verify --deep --strict`, `spctl --assess --type execute` y `xcrun stapler validate`. Si falta una sola de las variables, el job falla nombrando cuál falta (sin mostrar ningún valor) en lugar de publicar sin firma. Las versiones beta usan la misma firma. `docs/release.md` explica cómo renovar el certificado y qué hacer si Apple rechaza la notarización.
+
+**Criterios de aceptación:**
+- AC-1 Con un conjunto incompleto de variables de Apple, el workflow falla antes de compilar y el mensaje nombra la variable que falta sin su valor (tests del script).
+- AC-2 Las verificaciones de firma y notarización corren sobre el `.app` y el `.dmg`, y un bundle sin ticket hace fallar el release (tests del script con un bundle de prueba).
+- AC-3 `docs/release.md` cubre preparación, renovación del certificado y rechazo de notarización.
+
+**Verificación manual:**
+1. Publicar `v1.0.0` desde un tag e instalarla en una Mac que nunca tuvo Kern: abre sin advertencia de Gatekeeper.
+2. Publicar `v1.0.1` y comprobar que la `v1.0.0` instalada se actualiza sola, también con una feature corriendo (espera o pregunta).
+3. Una beta (`v1.1.0-beta.1`) llega solo a quien eligió el canal beta.
+
+**Depende de:** F-14b y la preparación 6.0.
+
+---
+
 ## Después del MVP
 
 Además de la [Fase 5](#fase-5-gobierno-y-proyectos), por orden de valor estimado:
@@ -1124,7 +1161,7 @@ Además de la [Fase 5](#fase-5-gobierno-y-proyectos), por orden de valor estimad
 | Un hallazgo bloqueante que el Developer no logra cerrar | La feature se frena en review y hay que arreglarla a mano | Kern sigue cada hallazgo entre ciclos y, antes de bloquear, prueba un intento enfocado del mismo Developer y un rescate con otro agente; si se bloquea igual, deja el diagnóstico de cada intento (F-12c). |
 | Kern no verifica ventanas de Electron | Lo específico de escritorio queda sin prueba automática | El renderer corre como web (`dev:web`) para tests de browser; lo nativo va en verificación manual. |
 | Protocolos de las CLIs de los agentes cambian | Un adapter deja de funcionar | Fixtures grabadas, capabilities honestas y chequeo de versión mínima por provider. |
-| Firma y notarización de Apple | Instalador con advertencia de seguridad | Funciona sin firmar para pruebas internas; cuenta Apple Developer antes de distribuir. |
+| Firma y notarización de Apple | Instalador con advertencia de seguridad y actualizaciones poco confiables | Firma ad-hoc para pruebas internas; la cuenta Apple Developer, la notarización y la primera versión pública son la Fase 6, antes de distribuir. |
 | Deriva de arquitectura entre features | Lógica en el lugar equivocado | `AGENTS.md` con reglas claras; el Reviewer las chequea; revisar el plan de cada feature antes de aprobar. |
 | Tipos de la API desincronizados | Errores en tiempo de ejecución | Tipos generados y chequeo en CI (F-04). |
 | Copiar identidad de otros productos | Problemas legales y de marca | Fase 0 saca la investigación del repo; F-13a define una identidad propia. |
@@ -1181,6 +1218,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-15c Historial de rendimiento (ola 7) | ⬜ | | | | |
 | F-16c Planificador de ejecución del proyecto (ola 7) | ⬜ | | | | |
 | F-16e Gobierno y proyectos en la app (ola 8) | ⬜ | | | | |
+| F-17 Firma, notarización y primera versión pública (deploy) | ⬜ | | | | |
 
 ### Hitos
 
@@ -1189,8 +1227,9 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | **H1: instalable** | F-06 | Instalar `Kern.dmg` y ver la app conectada a `kernd`. |
 | **H2: Builder por API** | F-12b y F-12c | Una feature completa de punta a punta, controlada por API y tests. |
 | **H3: Builder en la app** | F-13d | Chat con agentes, crear una feature, Setter, workflow, ejecución, inbox y entrega desde la app. |
-| **H4: MVP y release** | todas las de la ola 4, más F-14a a F-14c | Todo lo anterior más diff, terminal, browser y sistema; firmado, notarizado y con auto-actualización. |
+| **H4: MVP y release** | todas las de la ola 4, más F-14a a F-14c | Todo lo anterior más diff, terminal, browser y sistema, con release y auto-actualización (firma ad-hoc, para uso interno). |
 | **H5: Gobierno** | F-15c | Kern recomienda modelo por tarea con reglas, cuota, presupuesto e historial, explica cada decisión y, si lo activás, aplica solo en tareas de riesgo bajo. |
 | **H6: Proyectos** | F-16e | Pasar un MVP entero: roadmap aprobado, features en olas paralelas, cola, integración verificada y reporte del proyecto. |
+| **H7: Deploy** | F-17 | Kern firmado y notarizado: cualquiera lo instala sin advertencias y se actualiza solo. |
 
 A partir de **H3** se puede empezar a construir Kern App **con Kern App** en vez de con Kern terminal.
