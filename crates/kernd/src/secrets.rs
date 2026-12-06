@@ -244,6 +244,11 @@ pub fn redact_notification(
             params.feature.title = secrets.redact(&params.feature.title);
             ServerNotification::FeatureUpdated(params)
         }
+        ServerNotification::ActivityChanged(params) => ServerNotification::ActivityChanged(params),
+        ServerNotification::FeatureFinished(mut params) => {
+            params.feature.title = secrets.redact(&params.feature.title);
+            ServerNotification::FeatureFinished(params)
+        }
     }
 }
 

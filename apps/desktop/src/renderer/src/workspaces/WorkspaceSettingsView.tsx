@@ -15,6 +15,7 @@ import {
   type RepoFormDraft,
   validatePort,
 } from "./repo-form";
+import { WorkspacePreferences } from "./WorkspacePreferences";
 
 export interface WorkspaceSettingsViewProps {
   workspaceId: string;
@@ -197,6 +198,7 @@ export function WorkspaceSettingsView({
           </Button>
         </div>
       </form>
+      <WorkspacePreferences workspaceId={workspace.id} />
     </div>
   );
 }

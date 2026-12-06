@@ -6,6 +6,7 @@ use specta::Type;
 use crate::chat::{ChatEventParams, ChatUpdatedParams};
 use crate::features::{FeatureEventParams, FeatureUpdatedParams};
 use crate::providers::ProvidersChangedParams;
+use crate::system::{SystemActivityChangedParams, SystemFeatureFinishedParams};
 use crate::tasks::{TaskCreatedParams, TaskResolvedParams};
 
 pub const SYSTEM_LOG: &str = "system.log";
@@ -16,9 +17,11 @@ pub const CHAT_EVENT: &str = "chat.event";
 pub const CHAT_UPDATED: &str = "chat.updated";
 pub const FEATURE_EVENT: &str = "feature.event";
 pub const FEATURE_UPDATED: &str = "feature.updated";
+pub const SYSTEM_ACTIVITY_CHANGED: &str = "system.activity_changed";
+pub const SYSTEM_FEATURE_FINISHED: &str = "system.feature_finished";
 
 /// Every notification method name.
-pub const ALL: [&str; 8] = [
+pub const ALL: [&str; 10] = [
     SYSTEM_LOG,
     TASK_CREATED,
     TASK_RESOLVED,
@@ -27,6 +30,8 @@ pub const ALL: [&str; 8] = [
     CHAT_UPDATED,
     FEATURE_EVENT,
     FEATURE_UPDATED,
+    SYSTEM_ACTIVITY_CHANGED,
+    SYSTEM_FEATURE_FINISHED,
 ];
 
 /// A server notification: its wire name and its params type.
@@ -43,6 +48,8 @@ pub struct ChatEvent;
 pub struct ChatUpdated;
 pub struct FeatureEvent;
 pub struct FeatureUpdated;
+pub struct SystemActivityChanged;
+pub struct FeatureFinished;
 
 impl NotificationSpec for SystemLog {
     const NAME: &'static str = SYSTEM_LOG;
@@ -82,6 +89,16 @@ impl NotificationSpec for FeatureEvent {
 impl NotificationSpec for FeatureUpdated {
     const NAME: &'static str = FEATURE_UPDATED;
     type Params = FeatureUpdatedParams;
+}
+
+impl NotificationSpec for SystemActivityChanged {
+    const NAME: &'static str = SYSTEM_ACTIVITY_CHANGED;
+    type Params = SystemActivityChangedParams;
+}
+
+impl NotificationSpec for FeatureFinished {
+    const NAME: &'static str = SYSTEM_FEATURE_FINISHED;
+    type Params = SystemFeatureFinishedParams;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -125,6 +142,10 @@ pub enum ServerNotification {
     FeatureEvent(FeatureEventParams),
     #[serde(rename = "feature.updated")]
     FeatureUpdated(FeatureUpdatedParams),
+    #[serde(rename = "system.activity_changed")]
+    ActivityChanged(SystemActivityChangedParams),
+    #[serde(rename = "system.feature_finished")]
+    FeatureFinished(SystemFeatureFinishedParams),
 }
 
 impl ServerNotification {
@@ -152,6 +173,12 @@ impl ServerNotification {
             }
             ServerNotification::FeatureUpdated(params) => {
                 (FEATURE_UPDATED, serde_json::to_value(params)?)
+            }
+            ServerNotification::ActivityChanged(params) => {
+                (SYSTEM_ACTIVITY_CHANGED, serde_json::to_value(params)?)
+            }
+            ServerNotification::FeatureFinished(params) => {
+                (SYSTEM_FEATURE_FINISHED, serde_json::to_value(params)?)
             }
         };
         Ok(crate::envelope::Notification {

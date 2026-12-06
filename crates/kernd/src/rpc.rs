@@ -23,11 +23,13 @@ use serde_json::Value;
 
 use crate::VERSION;
 use crate::chat::ChatService;
+use crate::energy::EnergySupervisor;
 use crate::events::EventBus;
 use crate::feature_rpc::BusEngineEvents;
 use crate::secrets::{SecretRegistry, redact_rpc_error, redact_task_item};
+use crate::terminal::TerminalService;
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
-use crate::{chat_rpc, feature_rpc, workflow_rpc};
+use crate::{chat_rpc, feature_rpc, settings_rpc, terminal_rpc, workflow_rpc};
 
 /// Used when serializing a response fails, so the client still gets valid JSON.
 const SERIALIZE_FALLBACK: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"failed to serialize response"}}"#;
@@ -50,6 +52,8 @@ pub struct RpcContext {
     pub git_config: git::GitConfig,
     pub chats: ChatService,
     pub engine: engine::EngineHandle,
+    pub terminals: std::sync::Arc<TerminalService>,
+    pub energy: std::sync::Arc<EnergySupervisor>,
 }
 
 impl RpcContext {
@@ -71,11 +75,17 @@ impl RpcContext {
             git_config.clone(),
             info.data_dir.clone(),
         );
+        let terminals = TerminalService::new(secrets.redactor());
+        let energy = EnergySupervisor::system(std::process::id());
         let mut engine_cfg =
             engine::EngineConfig::new(store.clone(), providers.clone(), git_config.clone());
-        engine_cfg.events =
-            std::sync::Arc::new(BusEngineEvents::new(events.clone(), secrets.clone()));
+        engine_cfg.events = std::sync::Arc::new(BusEngineEvents::new(
+            events.clone(),
+            secrets.clone(),
+            std::sync::Arc::clone(&energy),
+        ));
         engine_cfg.redactor = secrets.redactor();
+        engine_cfg.agent_turns = energy.clone();
         let engine = engine::EngineHandle::new(engine_cfg);
 
         Self {
@@ -87,7 +97,15 @@ impl RpcContext {
             git_config,
             chats,
             engine,
+            terminals,
+            energy,
         }
+    }
+
+    /// Stops PTY children and the sleep-assertion process, waiting for each PID.
+    pub async fn shutdown_children(&self) {
+        self.terminals.shutdown().await;
+        self.energy.shutdown();
     }
 }
 
@@ -235,6 +253,7 @@ pub async fn create_human_task_and_notify(
     let receipt = ctx.store.create_human_task(input, Some(&redactor)).await?;
     let safe_task = redact_task_item(task_item_from_store(receipt.task.clone()), &ctx.secrets);
     ctx.events.publish_task_created(safe_task);
+    ctx.events.publish_activity_changed();
     Ok(receipt)
 }
 
@@ -733,6 +752,7 @@ impl Connection {
                     feature_status,
                     receipt.remaining_pending_tasks,
                 );
+                ctx.events.publish_activity_changed();
                 ctx.engine
                     .notify_task_resolved(&task_item.feature_id, &task_item.id);
                 to_value(&TaskRespondResult {
@@ -808,6 +828,18 @@ impl Connection {
             methods::FEATURE_BRIEF_APPROVE => {
                 feature_rpc::handle_brief_approve(params, ctx).await?
             }
+            methods::TERMINAL_OPEN => terminal_rpc::handle_open(params, ctx).await?,
+            methods::TERMINAL_LIST => terminal_rpc::handle_list(params, ctx).await?,
+            methods::TERMINAL_READ => terminal_rpc::handle_read(params, ctx).await?,
+            methods::TERMINAL_WRITE => terminal_rpc::handle_write(params, ctx).await?,
+            methods::TERMINAL_RESIZE => terminal_rpc::handle_resize(params, ctx).await?,
+            methods::TERMINAL_CLOSE => terminal_rpc::handle_close(params, ctx).await?,
+            methods::SYSTEM_ACTIVITY => {
+                parse_params::<protocol::methods::EmptyParams>(params)?;
+                to_value(&crate::activity::activity_snapshot(ctx).await?)?
+            }
+            methods::SETTINGS_GET => settings_rpc::handle_get(params, ctx).await?,
+            methods::SETTINGS_UPDATE => settings_rpc::handle_update(params, ctx).await?,
             other => return Err(RpcError::method_not_found(other)),
         };
         Ok(Dispatched::Ok(result))
@@ -1516,6 +1548,13 @@ mod tests {
             ev_created.notification,
             protocol::ServerNotification::TaskCreated(_)
         ));
+        // F-14a also asks the menu to reload. That notice follows the task event.
+        let ev_activity = rx.recv().await.unwrap();
+        assert!(connection.should_receive(&ev_activity.topics));
+        assert!(matches!(
+            ev_activity.notification,
+            protocol::ServerNotification::ActivityChanged(_)
+        ));
 
         let inbox = send(
             &mut connection,
@@ -1555,6 +1594,12 @@ mod tests {
         assert!(matches!(
             ev_resolved.notification,
             protocol::ServerNotification::TaskResolved(_)
+        ));
+        let ev_activity_resolved = rx.recv().await.unwrap();
+        assert!(connection.should_receive(&ev_activity_resolved.topics));
+        assert!(matches!(
+            ev_activity_resolved.notification,
+            protocol::ServerNotification::ActivityChanged(_)
         ));
 
         // Second response fails with InvalidState (-32006).

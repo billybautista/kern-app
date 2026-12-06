@@ -112,6 +112,7 @@ export function createFakeKerndClient(
   let workspaceCounter = workspaces.size;
   let repoCounter = 0;
 
+  const roleSettings = new Map<string, Record<string, unknown>>();
   const requests: RecordedRequest[] = [];
   const activeTopics = new Set<Topic>();
   const statusListeners = new Set<(next: ConnectionStatus) => void>();
@@ -430,6 +431,80 @@ export function createFakeKerndClient(
           workspaces.set(next.id, next);
           return clone(next) as MethodMap[M]["result"];
         }
+
+        case "settings.get": {
+          const workspaceId = (params as { workspaceId: string }).workspaceId;
+          return {
+            roles: roleSettings.get(workspaceId) ?? {},
+          } as MethodMap[M]["result"];
+        }
+
+        case "settings.update": {
+          const body = params as {
+            workspaceId: string;
+            roles: Record<
+              string,
+              { providerId: string; permissions?: string | null }
+            >;
+          };
+          if (body.roles.setter?.permissions === "write") {
+            throw new RpcRequestError(ErrorCode.InvalidState, "read only");
+          }
+          roleSettings.set(body.workspaceId, body.roles);
+          return { roles: body.roles } as MethodMap[M]["result"];
+        }
+
+        case "terminal.list":
+          return { sessions: [] } as MethodMap[M]["result"];
+
+        case "terminal.read":
+          return {
+            session: {
+              id: (params as { sessionId: string }).sessionId,
+              workspaceId: "ws",
+              repoId: "repo",
+              kind: "pty",
+              label: "shell",
+              status: "closed",
+            },
+            chunks: [],
+            nextSeq: 0,
+            truncated: false,
+            hasMore: false,
+          } as MethodMap[M]["result"];
+
+        case "terminal.open": {
+          const body = params as {
+            workspaceId: string;
+            repoId: string;
+            featureId?: string | null;
+          };
+          return {
+            session: {
+              id: "term-1",
+              workspaceId: body.workspaceId,
+              repoId: body.repoId,
+              featureId: body.featureId ?? null,
+              kind: "pty",
+              label: "shell",
+              status: "running",
+            },
+          } as MethodMap[M]["result"];
+        }
+
+        case "terminal.write":
+        case "terminal.resize":
+        case "terminal.close":
+          return { ok: true } as MethodMap[M]["result"];
+
+        case "system.activity":
+          return {
+            runningFeatures: [],
+            pendingFeatures: [],
+          } as MethodMap[M]["result"];
+
+        case "feature.get":
+          throw new RpcRequestError(ErrorCode.NotFound, "missing feature");
 
         default:
           throw new RpcRequestError(

@@ -514,7 +514,16 @@ fn method_names_are_lowercase_with_dots() {
     );
     assert_eq!(methods::FeatureBriefMessage::NAME, "feature.brief_message");
     assert_eq!(methods::FeatureBriefApprove::NAME, "feature.brief_approve");
-    assert_eq!(methods::ALL.len(), 40);
+    assert_eq!(methods::TerminalOpen::NAME, "terminal.open");
+    assert_eq!(methods::TerminalList::NAME, "terminal.list");
+    assert_eq!(methods::TerminalRead::NAME, "terminal.read");
+    assert_eq!(methods::TerminalWrite::NAME, "terminal.write");
+    assert_eq!(methods::TerminalResize::NAME, "terminal.resize");
+    assert_eq!(methods::TerminalClose::NAME, "terminal.close");
+    assert_eq!(methods::SystemActivity::NAME, "system.activity");
+    assert_eq!(methods::SettingsGet::NAME, "settings.get");
+    assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
+    assert_eq!(methods::ALL.len(), 49);
     assert_eq!(notifications::SYSTEM_LOG, "system.log");
     assert_eq!(notifications::TASK_CREATED, "task.created");
     assert_eq!(notifications::TASK_RESOLVED, "task.resolved");
@@ -523,7 +532,15 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(notifications::CHAT_UPDATED, "chat.updated");
     assert_eq!(notifications::FEATURE_EVENT, "feature.event");
     assert_eq!(notifications::FEATURE_UPDATED, "feature.updated");
-    assert_eq!(notifications::ALL.len(), 8);
+    assert_eq!(
+        notifications::SYSTEM_ACTIVITY_CHANGED,
+        "system.activity_changed"
+    );
+    assert_eq!(
+        notifications::SYSTEM_FEATURE_FINISHED,
+        "system.feature_finished"
+    );
+    assert_eq!(notifications::ALL.len(), 10);
 }
 
 #[test]

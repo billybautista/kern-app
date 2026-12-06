@@ -14,6 +14,13 @@ export type KerndStatusEvent =
   | { state: "failed" }
   | { state: "stopped" };
 
+export interface OpenFeatureTarget {
+  workspaceId: string;
+  featureId: string;
+}
+
+export type NativeLocale = "es" | "en";
+
 export interface KernApi {
   platform: string;
   versions: KernVersions;
@@ -23,5 +30,10 @@ export interface KernApi {
   };
   dialog: {
     pickFolder(): Promise<string | null>;
+  };
+  system?: {
+    setLocale(locale: NativeLocale): void;
+    consumeOpenFeature(): Promise<OpenFeatureTarget | null>;
+    onOpenFeature(listener: (target: OpenFeatureTarget) => void): () => void;
   };
 }

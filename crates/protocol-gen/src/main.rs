@@ -13,13 +13,15 @@ use protocol::methods::{
     FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove, FeatureBriefMessage,
     FeatureBriefVersions, FeatureCancel, FeatureCreate, FeatureGet, FeatureList, FeaturePause,
     FeatureResume, FeatureStart, Handshake, InboxList, Method, Ping, ProtocolVersionMismatchData,
-    ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, Subscribe, SystemInfo, TaskGet,
-    TaskRespond, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
-    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceUpdate,
+    ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet, SettingsUpdate, Subscribe,
+    SystemActivity, SystemInfo, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen,
+    TerminalRead, TerminalResize, TerminalWrite, Unsubscribe, WorkflowSaveTemplate,
+    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
+    WorkspaceList, WorkspaceUpdate,
 };
 use protocol::notifications::{
-    ChatEvent, ChatUpdated, FeatureEvent, FeatureUpdated, NotificationSpec, ProvidersChanged,
-    SystemLog, TaskCreated, TaskResolved,
+    ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
+    ProvidersChanged, SystemActivityChanged, SystemLog, TaskCreated, TaskResolved,
 };
 use protocol::{
     ClientInfo, ErrorCode, ErrorResponse, JsonRpcVersion, LogLevel, Notification, PROTOCOL_VERSION,
@@ -135,6 +137,15 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(FeatureBriefVersions);
     method!(FeatureBriefMessage);
     method!(FeatureBriefApprove);
+    method!(TerminalOpen);
+    method!(TerminalList);
+    method!(TerminalRead);
+    method!(TerminalWrite);
+    method!(TerminalResize);
+    method!(TerminalClose);
+    method!(SystemActivity);
+    method!(SettingsGet);
+    method!(SettingsUpdate);
 
     let mut notifications = Vec::new();
     macro_rules! notification {
@@ -152,6 +163,8 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     notification!(ChatUpdated);
     notification!(FeatureEvent);
     notification!(FeatureUpdated);
+    notification!(SystemActivityChanged);
+    notification!(FeatureFinished);
 
     (types, methods, notifications)
 }
