@@ -7,8 +7,7 @@ use std::str::FromStr;
 use agents::{AgentEvent, PermissionMode, SessionHandle, SessionRequest, TurnInput};
 use git::GitCli;
 use kern_core::{
-    EnvPolicy, FeatureCommand, FeatureStatus as CoreFeatureStatus, HumanTaskKind, HumanTaskOption,
-    HumanTaskResponse,
+    EnvPolicy, FeatureStatus as CoreFeatureStatus, HumanTaskKind, HumanTaskOption, HumanTaskStatus,
 };
 use protocol::{
     Brief, BriefVersion, FeatureEventKind, FeatureEventParams, FeatureStatus, FeatureSummary,
@@ -122,9 +121,24 @@ pub(crate) async fn run_setter_turn(
         )
         .await?;
 
-    let prompt = match user_feedback {
+    let pending = shared.store.pending_brief_adjustment(feature_id).await?;
+    let current_brief_json = shared
+        .store
+        .get_feature_brief(feature_id, None)
+        .await?
+        .map(|brief| brief.brief_json);
+    let feedback = pending
+        .as_ref()
+        .map(|message| message.text.clone())
+        .or(user_feedback);
+    // The accepted adjustment is already durable. A crash here leaves it pending
+    // so the next session can rebuild the revision without a second message.
+    if feedback.is_some() && shared.should_crash(&CrashPoint::BeforeSetterFollowupTurn) {
+        return Ok(());
+    }
+    let prompt = match &feedback {
         None => build_initial_setter_prompt(&feature, &ws.repositories, &attachments),
-        Some(feedback) => build_followup_setter_prompt(&feature, &feedback),
+        Some(text) => build_followup_setter_prompt(&feature, current_brief_json.as_deref(), text),
     };
 
     // Attempt 1 + at most 1 schema-repair retry on invalid output.
@@ -228,62 +242,94 @@ pub(crate) async fn run_setter_turn(
 
     let brief_json = serde_json::to_string(&brief)?;
     let safe_brief_json = shared.redactor.redact(&brief_json);
-    let record = shared
+    let adjustment_id = pending.as_ref().map(|message| message.id.clone());
+    let published = shared
         .store
-        .create_feature_brief(feature_id, &safe_brief_json)
+        .publish_brief_version(feature_id, &safe_brief_json, adjustment_id.as_deref())
         .await?;
 
-    let parsed_brief: Brief = serde_json::from_str(&record.brief_json)?;
-    let brief_version = BriefVersion {
-        version: record.version,
-        brief: parsed_brief.clone(),
-        created_at: record.created_at.clone(),
-        approved_at: record.approved_at.clone(),
+    if published.created {
+        let parsed_brief: Brief = serde_json::from_str(&published.brief.brief_json)?;
+        let brief_version = BriefVersion {
+            version: published.brief.version,
+            brief: parsed_brief,
+            created_at: published.brief.created_at.clone(),
+            approved_at: published.brief.approved_at.clone(),
+        };
+        let ev_payload = serde_json::to_value(&brief_version)?;
+        let ev_row = shared
+            .store
+            .append_feature_event(feature_id, "brief_version", &ev_payload.to_string(), None)
+            .await?;
+        shared
+            .events
+            .publish(FeatureNotification::FeatureEvent(FeatureEventParams {
+                feature_id: feature_id.to_owned(),
+                seq: Some(ev_row.seq),
+                kind: FeatureEventKind::BriefVersion,
+                payload: ev_payload,
+            }));
+    }
+
+    ensure_brief_review_task(shared, feature_id).await?;
+    Ok(())
+}
+
+/// Opens the question or approval task for the current brief when one is not
+/// already pending or resolved for that version.
+pub(crate) async fn ensure_brief_review_task(
+    shared: &EngineShared,
+    feature_id: &str,
+) -> Result<(), EngineError> {
+    if shared
+        .store
+        .pending_brief_adjustment(feature_id)
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let Some(record) = shared.store.get_feature_brief(feature_id, None).await? else {
+        return Ok(());
     };
-
-    let ev_payload = serde_json::to_value(&brief_version)?;
-    let ev_row = shared
-        .store
-        .append_feature_event(feature_id, "brief_version", &ev_payload.to_string(), None)
-        .await?;
-    shared
-        .events
-        .publish(FeatureNotification::FeatureEvent(FeatureEventParams {
-            feature_id: feature_id.to_owned(),
-            seq: Some(ev_row.seq),
-            kind: FeatureEventKind::BriefVersion,
-            payload: ev_payload,
-        }));
-
-    // If the Setter asked questions (<= 2), create a `question` Human Task;
-    // otherwise create a `brief` `approval` Human Task.
-    let task_input = if !parsed_brief.questions.is_empty() {
-        let mut md = format!(
-            "## Preguntas del Setter (Brief v{})\n\n{}\n\n",
-            record.version, parsed_brief.summary
-        );
-        for q in &parsed_brief.questions {
-            md.push_str(&format!("- **{}**: {}\n  _{}_\n", q.id, q.question, q.why));
-            if let Some(opts) = &q.options
-                && !opts.is_empty()
-            {
-                md.push_str(&format!("  Opciones: {}\n", opts.join(" | ")));
-            }
-        }
-        NewHumanTask {
-            feature_id: feature_id.to_owned(),
-            step: BRIEF_QUESTIONS_STEP.to_owned(),
-            kind: HumanTaskKind::Question,
-            title: format!("Responder preguntas del brief (v{})", record.version),
-            instructions_md: md,
-            options: vec![],
-            expected_response:
-                "Respondé con las aclaraciones para generar una nueva versión del brief.".to_owned(),
-        }
+    if record.approved_at.is_some() {
+        return Ok(());
+    }
+    let parsed_brief: Brief = serde_json::from_str(&record.brief_json)?;
+    let (step, logical_key) = if parsed_brief.questions.is_empty() {
+        (BRIEF_STEP, format!("approval:brief:{}", record.version))
     } else {
+        (
+            BRIEF_QUESTIONS_STEP,
+            format!("question:brief:{}", record.version),
+        )
+    };
+    if let Some(existing) = shared
+        .store
+        .find_task_by_logical_key(feature_id, &logical_key)
+        .await?
+        && existing.status != HumanTaskStatus::Cancelled
+    {
+        return Ok(());
+    }
+    if shared
+        .store
+        .find_pending_task(feature_id, BRIEF_STEP)
+        .await?
+        .is_some()
+        || shared
+            .store
+            .find_pending_task(feature_id, BRIEF_QUESTIONS_STEP)
+            .await?
+            .is_some()
+    {
+        return Ok(());
+    }
+
+    let task_input = if parsed_brief.questions.is_empty() {
         NewHumanTask {
             feature_id: feature_id.to_owned(),
-            step: BRIEF_STEP.to_owned(),
+            step: step.to_owned(),
             kind: HumanTaskKind::Approval,
             title: format!("Aprobar brief (v{})", record.version),
             instructions_md: format!(
@@ -313,11 +359,33 @@ pub(crate) async fn run_setter_turn(
             expected_response: "Aprobá el brief o enviá un ajuste con feature.brief_message."
                 .to_owned(),
         }
+    } else {
+        let mut md = format!(
+            "## Preguntas del Setter (Brief v{})\n\n{}\n\n",
+            record.version, parsed_brief.summary
+        );
+        for q in &parsed_brief.questions {
+            md.push_str(&format!("- **{}**: {}\n  _{}_\n", q.id, q.question, q.why));
+            if let Some(opts) = &q.options
+                && !opts.is_empty()
+            {
+                md.push_str(&format!("  Opciones: {}\n", opts.join(" | ")));
+            }
+        }
+        NewHumanTask {
+            feature_id: feature_id.to_owned(),
+            step: step.to_owned(),
+            kind: HumanTaskKind::Question,
+            title: format!("Responder preguntas del brief (v{})", record.version),
+            instructions_md: md,
+            options: vec![],
+            expected_response:
+                "Respondé con las aclaraciones para generar una nueva versión del brief.".to_owned(),
+        }
     };
-
     let receipt = shared
         .store
-        .create_human_task(task_input, Some(&shared.redactor))
+        .create_human_task_with_key(task_input, Some(&logical_key), Some(&shared.redactor))
         .await?;
     shared
         .events
@@ -329,7 +397,6 @@ pub(crate) async fn run_setter_turn(
         .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
             &receipt.feature,
         )));
-
     Ok(())
 }
 
@@ -340,119 +407,52 @@ pub(crate) async fn approve_brief_version(
     feature_id: &str,
     version: u32,
 ) -> Result<BriefVersion, EngineError> {
-    let record = match shared
+    let receipt = match shared
         .store
-        .approve_feature_brief(feature_id, version)
+        .approve_brief_for_start(feature_id, version, Some(&shared.redactor))
         .await
     {
-        Ok(r) => r,
-        Err(store::StoreError::InvalidState(msg)) => {
+        Ok(receipt) => receipt,
+        Err(store::StoreError::BriefVersionStale(msg)) => {
             return Err(EngineError::BriefVersionStale(msg));
         }
         Err(store::StoreError::NotFound(msg)) => return Err(EngineError::NotFound(msg)),
         Err(other) => return Err(EngineError::Store(other)),
     };
 
-    // Resolve pending brief approval or cancel pending brief question task.
-    if let Some(pending) = shared
-        .store
-        .find_pending_task(feature_id, BRIEF_STEP)
-        .await?
-    {
-        let resolved = shared
-            .store
-            .respond_human_task(
-                &pending.id,
-                HumanTaskResponse {
-                    selected_option: Some("approve".to_owned()),
-                    text: Some(format!("Brief v{version} aprobado")),
-                    data: None,
-                },
-                Some(&shared.redactor),
-            )
-            .await?;
+    if let Some(resolved) = receipt.resolved_task {
         shared.events.publish(FeatureNotification::TaskResolved {
             task: task_record_to_protocol(resolved.task),
             feature_status: core_status_to_protocol(resolved.feature_status),
             remaining_pending_tasks: resolved.remaining_pending_tasks,
         });
-    } else if let Some(pending_q) = shared
-        .store
-        .find_pending_task(feature_id, BRIEF_QUESTIONS_STEP)
-        .await?
-    {
-        let cancelled = shared
-            .store
-            .cancel_human_task(&pending_q.id, Some(&shared.redactor))
-            .await?;
+    }
+    if let Some(cancelled) = receipt.cancelled_task {
         shared.events.publish(FeatureNotification::TaskResolved {
             task: task_record_to_protocol(cancelled.task),
             feature_status: core_status_to_protocol(cancelled.feature_status),
             remaining_pending_tasks: cancelled.remaining_pending_tasks,
         });
     }
-
-    // Advance step to `workflow` if currently running.
-    let current = shared.store.get_feature(feature_id).await?;
-    if current.status == "running" {
-        let _ = shared
-            .store
-            .apply_feature_command(
-                feature_id,
-                FeatureCommand::AdvanceStep {
-                    step: WORKFLOW_STEP.to_owned(),
-                },
-                Some(&shared.redactor),
-            )
-            .await;
-    }
-
-    // Open the `"workflow"` Human Task if not already pending.
-    if shared
-        .store
-        .find_pending_task(feature_id, WORKFLOW_STEP)
-        .await?
-        .is_none()
-    {
-        let wf_task = shared
-            .store
-            .create_human_task(
-                NewHumanTask {
-                    feature_id: feature_id.to_owned(),
-                    step: WORKFLOW_STEP.to_owned(),
-                    kind: HumanTaskKind::Approval,
-                    title: "Elegir workflow e iniciar ejecución".to_owned(),
-                    instructions_md:
-                        "El brief fue aprobado. Aplicá un workflow con `feature.apply_workflow` e iniciá la feature con `feature.start`."
-                            .to_owned(),
-                    options: vec![HumanTaskOption {
-                        id: "start".to_owned(),
-                        label: "Iniciar workflow".to_owned(),
-                        description: None,
-                    }],
-                    expected_response: "Aplicar workflow e iniciar ejecución.".to_owned(),
-                },
-                Some(&shared.redactor),
-            )
-            .await?;
+    if let Some(task) = receipt.opened_workflow_task {
         shared
             .events
             .publish(FeatureNotification::TaskCreated(task_record_to_protocol(
-                wf_task.task,
+                task,
             )));
         shared
             .events
             .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
-                &wf_task.feature,
+                &receipt.feature,
             )));
     }
 
-    let brief: Brief = serde_json::from_str(&record.brief_json)?;
+    let brief: Brief = serde_json::from_str(&receipt.brief.brief_json)?;
     Ok(BriefVersion {
-        version: record.version,
+        version: receipt.brief.version,
         brief,
-        created_at: record.created_at,
-        approved_at: record.approved_at,
+        created_at: receipt.brief.created_at,
+        approved_at: receipt.brief.approved_at,
     })
 }
 
@@ -620,9 +620,14 @@ fn build_initial_setter_prompt(
     out
 }
 
-fn build_followup_setter_prompt(feature: &Feature, feedback: &str) -> String {
+fn build_followup_setter_prompt(
+    feature: &Feature,
+    current_brief_json: Option<&str>,
+    feedback: &str,
+) -> String {
+    let current = current_brief_json.unwrap_or("{}");
     format!(
-        "# User Clarification / Adjustment for {} ({})\n\n{}\n\nUpdate the Brief JSON incorporating this feedback and return ONLY valid Brief JSON.",
+        "# User Clarification / Adjustment for {} ({})\n\n{}\n\n# Current Brief\n\n```json\n{current}\n```\n\nProduce exactly one new Brief JSON that incorporates the accepted adjustment. Return ONLY valid Brief JSON.",
         feature.readable_id, feature.title, feedback
     )
 }
@@ -633,71 +638,52 @@ pub(crate) async fn block_feature_with_technical_task(
     step: &str,
     reason: &str,
 ) -> Result<(), EngineError> {
+    let logical_key = format!("technical:{step}");
+    block_feature_with_keyed_technical_task(shared, feature_id, step, &logical_key, reason).await
+}
+
+/// Blocks the feature from any live status (including `waiting_for_user`) in one
+/// store transaction: pending Human Tasks are cancelled, the feature lands in
+/// `blocked`, and the `technical_block` task for `logical_key` is created or reused.
+pub(crate) async fn block_feature_with_keyed_technical_task(
+    shared: &EngineShared,
+    feature_id: &str,
+    step: &str,
+    logical_key: &str,
+    reason: &str,
+) -> Result<(), EngineError> {
     let safe_reason = shared.redactor.redact(reason);
+    let receipt = shared
+        .store
+        .block_feature_with_technical_task(
+            feature_id,
+            step,
+            logical_key,
+            &safe_reason,
+            Some(&shared.redactor),
+        )
+        .await?;
 
-    // Ensure feature reaches `running` before calling `Block` (e.g. if a checkout
-    // violation was detected while pausing or resuming from `paused`/`interrupted`).
-    let mut current = shared.store.get_feature(feature_id).await?;
-    if matches!(current.status.as_str(), "paused" | "interrupted") {
-        let orphan_perms = shared
-            .store
-            .list_pending_tasks_by_kind(feature_id, HumanTaskKind::Permission)
-            .await?;
-        for task in orphan_perms {
-            let _ = shared
-                .store
-                .cancel_human_task(&task.id, Some(&shared.redactor))
-                .await;
-        }
-        let resumed = shared
-            .store
-            .apply_feature_command(feature_id, FeatureCommand::Resume, Some(&shared.redactor))
-            .await?;
-        current = resumed.feature;
+    for cancelled in receipt.cancelled_tasks {
+        shared.events.publish(FeatureNotification::TaskResolved {
+            task: task_record_to_protocol(cancelled.task),
+            feature_status: core_status_to_protocol(CoreFeatureStatus::Blocked),
+            remaining_pending_tasks: 0,
+        });
     }
-
-    if current.status == "running" {
-        let receipt = shared
-            .store
-            .apply_feature_command(
-                feature_id,
-                FeatureCommand::Block {
-                    reason: safe_reason.clone(),
-                },
-                Some(&shared.redactor),
-            )
-            .await?;
+    if receipt.status_changed {
         shared
             .events
             .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
                 &receipt.feature,
             )));
     }
-
-    // Persist a `technical_block` Human Task record directly so the user sees it in inbox.
-    let task = create_technical_block_task_record(shared, feature_id, step, &safe_reason).await?;
     shared
         .events
-        .publish(FeatureNotification::TaskCreated(task));
-
+        .publish(FeatureNotification::TaskCreated(task_record_to_protocol(
+            receipt.task,
+        )));
     Ok(())
-}
-
-/// Inserts a `technical_block` Human Task when the feature is already in `blocked` status
-/// (note: `create_human_task` transitions `running -> waiting_for_user`, whereas a technical
-/// block leaves the feature in `blocked` with a visible task in the inbox).
-pub(crate) async fn create_technical_block_task_record(
-    shared: &EngineShared,
-    feature_id: &str,
-    step: &str,
-    reason: &str,
-) -> Result<HumanTaskItem, EngineError> {
-    let title = format!("Bloqueo técnico en paso '{step}'");
-    let record = shared
-        .store
-        .create_technical_block_task(feature_id, step, &title, reason, Some(&shared.redactor))
-        .await?;
-    Ok(task_record_to_protocol(record))
 }
 
 pub(crate) fn core_status_to_protocol(status: CoreFeatureStatus) -> FeatureStatus {

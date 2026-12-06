@@ -1,7 +1,9 @@
 //! Wrapper around the GitHub CLI (`gh`) for idempotent pull request creation
 //! and multi-repo PR cross-linking.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use agents::SpawnSpec;
 use serde::{Deserialize, Serialize};
@@ -229,18 +231,33 @@ impl Drop for TempBodyFile {
     }
 }
 
+static PR_BODY_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Writes the PR body to a new file. The clock is not unique enough when two
+/// features open a pull request in the same process, and a shared path lets one
+/// body replace the other before `gh` reads it.
 fn write_temp_body_file(content: &str) -> Result<TempBodyFile, GitError> {
-    let unique = format!(
-        "kern-pr-body-{}-{}.md",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    );
-    let path = std::env::temp_dir().join(unique);
-    std::fs::write(&path, content)?;
-    Ok(TempBodyFile { path })
+    for _ in 0..8 {
+        let seq = PR_BODY_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("kern-pr-body-{}-{seq}.md", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(content.as_bytes())?;
+                return Ok(TempBodyFile { path });
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Err(GitError::Io(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not allocate a unique PR body file",
+    )))
 }
 
 pub fn render_related_prs_block(others: &[&PrRef]) -> String {
@@ -299,5 +316,28 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.matches(RELATED_PRS_START).count(), 1);
         assert_eq!(first.matches(RELATED_PRS_END).count(), 1);
+    }
+
+    #[test]
+    fn concurrent_pr_body_files_keep_their_own_contents() {
+        let handles: Vec<_> = (0..32)
+            .map(|i| {
+                std::thread::spawn(move || {
+                    let body = format!("body-{i}");
+                    let file = write_temp_body_file(&body).unwrap();
+                    let read = std::fs::read_to_string(file.path()).unwrap();
+                    let path = file.path().to_path_buf();
+                    drop(file);
+                    (path, read, body)
+                })
+            })
+            .collect();
+        let mut paths = std::collections::BTreeSet::new();
+        for handle in handles {
+            let (path, read, body) = handle.join().unwrap();
+            assert_eq!(read, body);
+            assert!(paths.insert(path));
+        }
+        assert_eq!(paths.len(), 32);
     }
 }

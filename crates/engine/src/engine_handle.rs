@@ -8,8 +8,7 @@ use std::sync::{Arc, Mutex};
 use agents::{AgentProvider, ProviderRegistry};
 use git::{CleanupResult, GitConfig, WorktreeInfo, WorktreeManager, WorktreeSpec};
 use kern_core::{
-    ClockInterval, FeatureCommand, HumanTaskKind, HumanTaskResponse, Redactor, compute_durations,
-    parse_rfc3339_ms,
+    ClockInterval, FeatureCommand, HumanTaskKind, Redactor, compute_durations, parse_rfc3339_ms,
 };
 use protocol::{
     AttachmentKindInfo, Brief, BriefVersion, FeatureApplyWorkflowParams, FeatureAttachmentInput,
@@ -22,7 +21,7 @@ use store::{
     AttachmentKind, NewFeatureAttachment, StepStatus, Store, UpsertFeatureStep,
     UpsertFeatureWorktree, WorktreeState,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::builtin_templates::find_builtin_template;
@@ -33,8 +32,8 @@ use crate::events::{
 };
 use crate::feature_runner::{RunnerCommand, emit_feature_event, run_feature_loop};
 use crate::setter::{
-    BRIEF_QUESTIONS_STEP, BRIEF_STEP, SETTER_STEP, WORKFLOW_STEP, approve_brief_version,
-    core_status_to_protocol, feature_to_summary, task_record_to_protocol,
+    SETTER_STEP, approve_brief_version, core_status_to_protocol, feature_to_summary,
+    task_record_to_protocol,
 };
 use crate::step_planner::{post_brief_start_index, required_cycle_for_step};
 use crate::workflow_model::{Workflow, WorkflowRepos, WorkflowValidationContext};
@@ -117,6 +116,9 @@ struct FeatureTaskEntry {
 pub struct EngineHandle {
     shared: EngineShared,
     tasks: Arc<Mutex<HashMap<String, FeatureTaskEntry>>>,
+    /// Serializes start, pause, resume and cancel for one feature so a second
+    /// command observes the committed checkpoint before it starts external effects.
+    lifecycle: Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>,
 }
 
 impl fmt::Debug for EngineHandle {
@@ -145,7 +147,22 @@ impl EngineHandle {
                 crash_hook: config.crash_hook,
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
+            lifecycle: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    async fn lifecycle_gate(&self, feature_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let gate = {
+            let mut guard = match self.lifecycle.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard
+                .entry(feature_id.to_owned())
+                .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+                .clone()
+        };
+        gate.lock_owned().await
     }
 
     pub fn store(&self) -> &Store {
@@ -258,6 +275,7 @@ impl EngineHandle {
     /// Ensures isolated worktrees for the feature's repositories, resolves the pending
     /// `workflow` approval task, marks Setter & Brief steps done, and starts execution.
     pub async fn start_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
+        let _gate = self.lifecycle_gate(feature_id).await;
         let feature = self.shared.store.get_feature(feature_id).await?;
         let brief_rec = self
             .shared
@@ -307,6 +325,19 @@ impl EngineHandle {
             })
             .collect();
 
+        // A repeated start must not rebuild worktrees or rewrite completed prelude steps.
+        if feature.workflow_started_at.is_some() {
+            let receipt = self
+                .shared
+                .store
+                .enable_workflow_execution(feature_id, &[], Some(&self.shared.redactor))
+                .await?;
+            self.publish_workflow_gate_resolution(receipt);
+            self.ensure_runner_spawned(feature_id);
+            self.send_cmd(feature_id, RunnerCommand::Resume);
+            return self.get_feature(feature_id).await;
+        }
+
         // Ensure isolated worktrees for all target git repositories.
         let wt_manager = WorktreeManager::new(self.shared.git_config.clone());
         for repo in target_repos {
@@ -353,43 +384,38 @@ impl EngineHandle {
             .await?;
         }
 
-        // Mark setter + approval: brief steps as done (already fulfilled by approved brief).
+        // Mark setter + approval: brief steps as done only the first time start is accepted.
         let start_idx = post_brief_start_index(&workflow);
-        for (idx, step) in workflow.steps.iter().take(start_idx).enumerate() {
-            self.shared
-                .store
-                .upsert_feature_step(UpsertFeatureStep {
-                    feature_id: feature_id.to_owned(),
-                    step_index: i64::try_from(idx).unwrap_or(0),
-                    step_id: step.id.clone(),
-                    cycle: 1,
-                    status: StepStatus::Done,
-                    output_json: None,
-                    findings_json: None,
-                })
-                .await?;
-        }
-
-        // Resolve the pending `"workflow"` Human Task so feature transitions back to `running`.
-        if let Some(wf_task) = self
+        let prelude: Vec<UpsertFeatureStep> = workflow
+            .steps
+            .iter()
+            .take(start_idx)
+            .enumerate()
+            .map(|(idx, step)| UpsertFeatureStep {
+                feature_id: feature_id.to_owned(),
+                step_index: i64::try_from(idx).unwrap_or(0),
+                step_id: step.id.clone(),
+                cycle: 1,
+                status: StepStatus::Done,
+                output_json: None,
+                findings_json: None,
+            })
+            .collect();
+        let receipt = self
             .shared
             .store
-            .find_pending_task(feature_id, WORKFLOW_STEP)
-            .await?
-        {
-            let resolved = self
-                .shared
-                .store
-                .respond_human_task(
-                    &wf_task.id,
-                    HumanTaskResponse {
-                        selected_option: Some("start".to_owned()),
-                        text: Some("Workflow iniciado".to_owned()),
-                        data: None,
-                    },
-                    Some(&self.shared.redactor),
-                )
-                .await?;
+            .enable_workflow_execution(feature_id, &prelude, Some(&self.shared.redactor))
+            .await?;
+        self.publish_workflow_gate_resolution(receipt);
+
+        self.ensure_runner_spawned(feature_id);
+        self.send_cmd(feature_id, RunnerCommand::Resume);
+
+        self.get_feature(feature_id).await
+    }
+
+    fn publish_workflow_gate_resolution(&self, receipt: store::EnableWorkflowReceipt) {
+        if let Some(resolved) = receipt.resolved_task {
             self.shared
                 .events
                 .publish(FeatureNotification::TaskResolved {
@@ -400,17 +426,13 @@ impl EngineHandle {
             self.shared
                 .events
                 .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
-                    &resolved.feature,
+                    &receipt.feature,
                 )));
         }
-
-        self.ensure_runner_spawned(feature_id);
-        self.send_cmd(feature_id, RunnerCommand::Resume);
-
-        self.get_feature(feature_id).await
     }
 
     pub async fn pause_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
+        let _gate = self.lifecycle_gate(feature_id).await;
         let receipt = self
             .shared
             .store
@@ -430,6 +452,7 @@ impl EngineHandle {
     }
 
     pub async fn resume_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
+        let _gate = self.lifecycle_gate(feature_id).await;
         let receipt = self
             .shared
             .store
@@ -454,6 +477,7 @@ impl EngineHandle {
         feature_id: &str,
         reason: Option<String>,
     ) -> Result<FeatureDetail, EngineError> {
+        let _gate = self.lifecycle_gate(feature_id).await;
         // Stop active feature task first.
         let handle = {
             let mut guard = match self.tasks.lock() {
@@ -760,38 +784,35 @@ impl EngineHandle {
             ));
         }
 
-        // Cancel pending brief approval or question task via `cancel_human_task`.
-        for step_name in [BRIEF_STEP, BRIEF_QUESTIONS_STEP] {
-            if let Some(pending) = self
-                .shared
-                .store
-                .find_pending_task(feature_id, step_name)
-                .await?
-            {
-                let cancelled = self
-                    .shared
-                    .store
-                    .cancel_human_task(&pending.id, Some(&self.shared.redactor))
-                    .await?;
-                self.shared
-                    .events
-                    .publish(FeatureNotification::TaskResolved {
-                        task: task_record_to_protocol(cancelled.task),
-                        feature_status: core_status_to_protocol(cancelled.feature_status),
-                        remaining_pending_tasks: cancelled.remaining_pending_tasks,
-                    });
+        let receipt = match self
+            .shared
+            .store
+            .accept_brief_adjustment(feature_id, &text, None, Some(&self.shared.redactor))
+            .await
+        {
+            Ok(receipt) => receipt,
+            Err(store::StoreError::InvalidState(msg)) => {
+                return Err(EngineError::InvalidState(msg));
             }
+            Err(other) => return Err(other.into()),
+        };
+        for cancelled in receipt.cancelled_tasks {
+            self.shared
+                .events
+                .publish(FeatureNotification::TaskResolved {
+                    task: task_record_to_protocol(cancelled.task),
+                    feature_status: core_status_to_protocol(cancelled.feature_status),
+                    remaining_pending_tasks: cancelled.remaining_pending_tasks,
+                });
         }
 
-        let ver = latest.as_ref().map_or(0, |b| b.version);
-        let safe_text = self.shared.redactor.redact(&text);
-        self.shared
-            .store
-            .add_feature_brief_message(feature_id, ver, "user", &safe_text)
-            .await?;
-
         self.ensure_runner_spawned(feature_id);
-        self.send_cmd(feature_id, RunnerCommand::BriefMessage { text: safe_text });
+        self.send_cmd(
+            feature_id,
+            RunnerCommand::BriefMessage {
+                text: receipt.message.text,
+            },
+        );
         Ok(())
     }
 
