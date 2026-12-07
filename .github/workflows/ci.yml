@@ -9,8 +9,11 @@ jobs:
   check:
     runs-on: macos-latest
     steps:
+      # Acceptance tests inspect feature commits (git log), so they need full history.
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # rustup reads rust-toolchain.toml, so the version has a single source.
       - name: Install Rust toolchain
