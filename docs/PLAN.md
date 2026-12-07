@@ -776,7 +776,7 @@ Al cerrar esta ola, `kernd` ejecuta el modo Builder completo por API (**H2**).
 - AC-2 Con el provider falso: plan por repo, desarrollo en dos repos, pregunta del developer, comando con entorno aprobado y negado (tests).
 - AC-3 La salida del comando con entorno llega redactada al agente y a la base, y un comando con `$VAR` siempre pide permiso (tests).
 - AC-4 Un fallo vuelve al Developer del repo correcto con el log, y un criterio con comando entre comillas invertidas queda verificado cuando el comando pasó (tests).
-- AC-5 Puerto ocupado → error claro sin matar el proceso ajeno; un cambio de QA fuera de archivos de test se revierte; criterio obligatorio sin evidencia → la feature no avanza (tests).
+- AC-5 Puerto ocupado → error claro sin matar el proceso ajeno; con QA prendido, un cambio suyo fuera de archivos de test se revierte; criterio obligatorio sin evidencia → la feature no avanza (tests).
 - AC-6 Un plan que pide Chromium de Playwright lo instala Kern sin Human Task y deja el evento en el timeline; un setup que pide una cuenta crea `missing_setup`; un comando local que escribe fuera del directorio de datos pide `permission` (tests con el provider falso).
 - AC-7 Un test que el sandbox bloquea (`openpty EPERM`) y no usa variables lo corre Kern sin `.env` ni Human Task y el Developer recibe la salida; uno que necesita variables del proyecto no se corre ni pide `permission` (ver AC-11) (tests con el provider falso).
 - AC-8 Con `max_cycles: 1`, tres fallos distintos seguidos se arreglan sin bloquear; el mismo fallo repetido bloquea, y `feature.resume` lo devuelve al Developer con ciclos nuevos (tests con el provider falso).
