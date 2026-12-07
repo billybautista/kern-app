@@ -188,12 +188,14 @@ describe("composer and chat session", () => {
     });
     const description = screen.getByRole("textbox", { name: "Descripción" });
     fireEvent.change(title, { target: { value: "Buscador" } });
-    fireEvent.change(description, { target: { value: "Detalle" } });
     fireEvent.keyDown(description, { key: "Enter" });
     expect(requests(fake, "chat.create")).toHaveLength(0);
-    expect(
-      screen.getByRole("button", { name: "Crear feature (próximamente)" }),
-    ).toBeTruthy();
+    expect(requests(fake, "feature.create")).toHaveLength(0);
+    expect(screen.getByTestId("composer-builder-error").textContent).toContain(
+      "nombre",
+    );
+    expect(screen.getByRole("button", { name: "Crear feature" })).toBeTruthy();
+    expect((title as HTMLInputElement).value).toBe("Buscador");
 
     const builderTab = screen.getByRole("tab", { name: "Builder" });
     builderTab.focus();

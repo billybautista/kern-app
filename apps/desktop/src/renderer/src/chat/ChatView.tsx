@@ -1,15 +1,25 @@
-import { useEffect } from "react";
+import type { ProviderInfo } from "protocol-ts";
+import { useCallback, useEffect, useMemo } from "react";
 import { Badge, Button } from "ui";
 import { useI18n } from "../i18n";
+import { getKerndClient } from "../kernd-connection";
 import { useProviders, useWorkspace } from "../kernd-data";
 import { ChatActivity } from "./ChatActivity";
 import { ChatHistory } from "./ChatHistory";
 import { Composer, type LockedChatConfig } from "./Composer";
+import {
+  createFeatureFromBuilder,
+  lookupUncertainFeatures,
+  type UncertainFeatureMatch,
+} from "./create-feature";
 import { useChatSession } from "./use-chat-session";
 
 export interface ChatViewProps {
   workspaceId: string;
+  onOpenFeature: (featureId: string) => void;
 }
+
+const NO_PROVIDERS: readonly ProviderInfo[] = [];
 
 function statusKey(status: "idle" | "running" | "archived" | null) {
   if (status === "running") {
@@ -21,7 +31,7 @@ function statusKey(status: "idle" | "running" | "archived" | null) {
   return "chat.status.idle" as const;
 }
 
-export function ChatView({ workspaceId }: ChatViewProps) {
+export function ChatView({ workspaceId, onOpenFeature }: ChatViewProps) {
   const { t } = useI18n();
   const providers = useProviders();
   const workspace = useWorkspace(workspaceId);
@@ -36,15 +46,68 @@ export function ChatView({ workspaceId }: ChatViewProps) {
 
   const archived = session.chat?.status === "archived";
   const running = session.chat?.status === "running" || session.turnActive;
-  const locked: LockedChatConfig | null =
-    session.chat === null
-      ? null
-      : {
-          provider: session.chat.provider,
-          model: session.chat.model ?? null,
-          repoId: session.chat.repoId ?? null,
-          permission: session.chat.permission,
-        };
+  const chatProvider = session.chat?.provider ?? null;
+  const chatModel = session.chat?.model ?? null;
+  const chatRepoId = session.chat?.repoId ?? null;
+  const chatPermission = session.chat?.permission ?? null;
+  const locked = useMemo<LockedChatConfig | null>(() => {
+    if (chatProvider === null || chatPermission === null) {
+      return null;
+    }
+    return {
+      provider: chatProvider,
+      model: chatModel,
+      repoId: chatRepoId,
+      permission: chatPermission,
+    };
+  }, [chatModel, chatPermission, chatProvider, chatRepoId]);
+  const repositories = useMemo(
+    () =>
+      (workspace.data?.repositories ?? []).map((repo) => ({
+        id: repo.id,
+        name: repo.name,
+      })),
+    [workspace.data?.repositories],
+  );
+  const createFeature = useCallback(
+    (
+      input: Parameters<typeof createFeatureFromBuilder>[2],
+      signal?: AbortSignal,
+    ) =>
+      createFeatureFromBuilder(getKerndClient(), workspaceId, input, {
+        ...(signal !== undefined ? { signal } : {}),
+      }),
+    [workspaceId],
+  );
+  const resolveUncertainFeature = useCallback(
+    (title: string, onResolved: (matches: UncertainFeatureMatch[]) => void) => {
+      const client = getKerndClient();
+      let cancelled = false;
+      const run = async () => {
+        const matches = await lookupUncertainFeatures(
+          client,
+          workspaceId,
+          title,
+        );
+        if (!cancelled && matches !== null) {
+          onResolved(matches);
+        }
+      };
+      if (client.getStatus() === "connected") {
+        void run();
+      }
+      const off = client.onStatus((status) => {
+        if (status === "connected") {
+          void run();
+        }
+      });
+      return () => {
+        cancelled = true;
+        off();
+      };
+    },
+    [workspaceId],
+  );
 
   const draftStored = session.messages.some(
     (message) =>
@@ -139,17 +202,17 @@ export function ChatView({ workspaceId }: ChatViewProps) {
         }
       />
       <Composer
-        providers={providers.data ?? []}
-        repositories={(workspace.data?.repositories ?? []).map((repo) => ({
-          id: repo.id,
-          name: repo.name,
-        }))}
+        providers={providers.data ?? NO_PROVIDERS}
+        repositories={repositories}
         lockedConfig={locked}
         running={running}
         disabled={archived}
         sending={session.sending}
         onSubmit={session.submit}
         onStartNewChat={session.startNewChat}
+        onCreateFeature={createFeature}
+        onResolveUncertainFeature={resolveUncertainFeature}
+        onOpenFeature={onOpenFeature}
       />
     </div>
   );
