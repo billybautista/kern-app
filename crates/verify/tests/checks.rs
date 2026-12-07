@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use verify::{CheckKind, OutcomeStatus, run_checks};
 
-use common::{alive, assert_dead, context, read_pid, redactor_with, repo};
+use common::{alive, assert_dead, context, read_pid, redactor_with, repo, wait_for_pid_file};
 
 #[tokio::test]
 async fn checks_cover_pass_fail_blocked_and_not_run_without_stopping_early() {
@@ -93,14 +93,9 @@ async fn cancel_stops_remaining_checks_and_kills_the_leader() {
     let cancel = ctx.cancel.clone();
     let pid_watch = pidfile.clone();
     tokio::spawn(async move {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !pid_watch.exists() {
-            if Instant::now() > deadline {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        if wait_for_pid_file(&pid_watch, Duration::from_secs(3)).await {
+            cancel.cancel();
         }
-        cancel.cancel();
     });
 
     let report = run_checks(std::slice::from_ref(&spec), &ctx).await.unwrap();
