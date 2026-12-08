@@ -45,6 +45,10 @@ impl WorkKind {
     }
 }
 
+/// Most agents and heavy jobs a user can allow at once.
+pub const MAX_AGENTS: usize = 8;
+pub const MAX_HEAVY: usize = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkLimits {
     pub agents: usize,
@@ -243,6 +247,14 @@ impl WorkQueue {
         self.lock().limits
     }
 
+    /// Changes how many slots there are. Raising hands slots out at once;
+    /// lowering never interrupts what runs: the extra slots close as they are released.
+    pub fn set_limits(&self, limits: WorkLimits) {
+        let mut state = self.lock();
+        state.limits = limits;
+        state.dispatch();
+    }
+
     /// Asks for a slot. The request is in line from this call on; it leaves
     /// the line when the ticket is dropped.
     pub fn enqueue(&self, kind: WorkKind, feature_id: &str, remaining: u32) -> Ticket {
@@ -402,7 +414,7 @@ async fn remaining_work(shared: &EngineShared, feature_id: &str) -> u32 {
     u32::try_from(remaining).unwrap_or(u32::MAX).max(1)
 }
 
-async fn publish_queue_change(shared: &EngineShared, feature_id: &str) {
+pub(crate) async fn publish_queue_change(shared: &EngineShared, feature_id: &str) {
     if let Ok(feature) = shared.store.get_feature(feature_id).await {
         shared.events.publish(FeatureNotification::FeatureUpdated(
             crate::setter::feature_to_summary(&feature),
@@ -752,5 +764,29 @@ mod tests {
         drop(next);
         assert_eq!(queue.running(WorkKind::Agent), 0);
         assert!(queue.enqueue(WorkKind::Agent, "c", 1).is_ready());
+    }
+
+    #[tokio::test]
+    async fn ac_5_raising_the_limits_hands_slots_out_at_once_and_lowering_interrupts_nothing() {
+        let queue = WorkQueue::new(WorkLimits::new(2, 1));
+        let first = queue.enqueue(WorkKind::Agent, "a", 1).wait().await.unwrap();
+        let second = queue.enqueue(WorkKind::Agent, "b", 1).wait().await.unwrap();
+
+        queue.set_limits(WorkLimits::new(1, 1));
+        assert_eq!(queue.running(WorkKind::Agent), 2, "what runs keeps running");
+        let third = queue.enqueue(WorkKind::Agent, "c", 1);
+        assert!(!third.is_ready());
+        drop(first);
+        assert!(
+            !third.is_ready(),
+            "one is still running and the limit is now one"
+        );
+
+        queue.set_limits(WorkLimits::new(2, 1));
+        assert!(third.is_ready(), "raising dispatches at once");
+        let third = third.wait().await.unwrap();
+        assert_eq!(queue.running(WorkKind::Agent), 2);
+        drop((second, third));
+        assert_eq!(queue.running(WorkKind::Agent), 0);
     }
 }

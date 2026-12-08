@@ -782,11 +782,11 @@ pub(crate) async fn execute_agent_step(
         .await;
     }
 
-    let Some(provider) = shared.providers.get(&agent_def.provider) else {
+    if shared.providers.get(&agent_def.provider).is_none() {
         return Ok(InternalStepOutcome::Blocked {
             reason: format!("Provider '{}' no registrado en kernd.", agent_def.provider),
         });
-    };
+    }
 
     let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
 
@@ -1105,10 +1105,16 @@ pub(crate) async fn execute_agent_step(
             Some(state) => (state.plan_text, state.tasks, state.rows),
             None => (None, Vec::new(), Vec::new()),
         };
-        let units: Vec<Option<usize>> = if tasked {
+        let mut units: std::collections::VecDeque<Option<usize>> = if tasked {
             (0..planned_tasks.len()).map(Some).collect()
         } else {
-            vec![None]
+            std::collections::VecDeque::from([None])
+        };
+        // Why the unit at the front runs again: a usage limit or a failed attempt.
+        let mut rerun: Option<crate::task_attempts::UnitRetry> = None;
+        let mut used_model = crate::task_models::ModelRef {
+            provider: agent_def.provider.clone(),
+            model: agent_def.model.clone(),
         };
         let turn_started = std::time::Instant::now();
         let mut step_usage: Option<UsageAccumulator> = None;
@@ -1116,7 +1122,8 @@ pub(crate) async fn execute_agent_step(
         let mut structured_output: Option<Value> = None;
         let mut task_summaries: Vec<String> = Vec::new();
 
-        for unit in units {
+        while let Some(unit) = units.pop_front() {
+            let rerun_now = rerun.take();
             let task = unit.map(|index| &planned_tasks[index]);
             if let Some(index) = unit
                 && task_rows[index].status == store::FeatureTaskStatus::Done
@@ -1131,6 +1138,59 @@ pub(crate) async fn execute_agent_step(
             }
             let interrupted_task = unit
                 .is_some_and(|index| task_rows[index].status == store::FeatureTaskStatus::Running);
+            // Waits while the provider is at its usage limit, holding no slot, and decides
+            // the model: a task takes the one of its size unless the user chose another.
+            let task_ref = task.map(|task| crate::task_attempts::TaskRef {
+                repo_id: &repo.id,
+                task_id: &task.id,
+                step_id: &step.id,
+            });
+            let unit_model = match crate::task_attempts::start_unit(
+                shared,
+                feature_id,
+                cmd_rx,
+                agent_def,
+                task_ref.as_ref(),
+            )
+            .await?
+            {
+                Ok(model) => model,
+                Err(crate::usage_limits::Halted::Cancelled) => {
+                    return Ok(InternalStepOutcome::Cancelled);
+                }
+                Err(crate::usage_limits::Halted::Paused) if rerun_now.is_some() => {
+                    return finish_paused_repo_turn(
+                        shared,
+                        feature_id,
+                        &step.id,
+                        cycle,
+                        &execution_key,
+                        &repo.id,
+                        write,
+                        &git_cli,
+                        &baselines,
+                    )
+                    .await;
+                }
+                Err(crate::usage_limits::Halted::Paused) => {
+                    return Ok(InternalStepOutcome::Paused);
+                }
+            };
+            let Some(provider) = shared.providers.get(&unit_model.provider) else {
+                return Ok(InternalStepOutcome::Blocked {
+                    reason: format!("Provider '{}' no registrado en kernd.", unit_model.provider),
+                });
+            };
+            used_model = crate::task_models::ModelRef {
+                provider: unit_model.provider.clone(),
+                model: unit_model.model.clone(),
+            };
+            if tasked || recovered_turn || rerun_now.is_some() {
+                shared
+                    .store
+                    .retire_attempt_answers(feature_id, &step.id, &repo.id)
+                    .await?;
+            }
             // Attempts and delivery runs reuse the cycle, and agents reuse their request ids:
             // an answer or a command result from another run must not be reused. Tasks
             // repeat them too, in every session.
@@ -1151,7 +1211,7 @@ pub(crate) async fn execute_agent_step(
                 Some(task) => format!("{}:{}", repo.id, task.id),
                 None => repo.id.clone(),
             };
-            let prompt = match task {
+            let mut prompt = match task {
                 Some(task) => {
                     let done: Vec<crate::plan_tasks::DoneTask<'_>> = task_rows
                         .iter()
@@ -1183,6 +1243,19 @@ pub(crate) async fn execute_agent_step(
                 }
                 None => prompt.clone(),
             };
+            match &rerun_now {
+                Some(crate::task_attempts::UnitRetry::Failed { message }) => {
+                    prompt.push_str("\n\n");
+                    prompt.push_str(&crate::task_attempts::failed_attempt_notice(
+                        &shared.redactor.redact(message),
+                    ));
+                }
+                Some(_) if write && !tasked && !recovered_turn => {
+                    prompt.push_str("\n\n");
+                    prompt.push_str(crate::turn_recovery::INTERRUPTED_NOTICE);
+                }
+                _ => {}
+            }
 
             let agent_slot = match crate::work_queue::acquire_slot(
                 shared,
@@ -1238,12 +1311,12 @@ pub(crate) async fn execute_agent_step(
                 env_policy: EnvPolicy::with_allowed(crate::work_queue::PARALLELISM_VARS),
                 env_overrides: {
                     let mut overrides = crate::setup_flow::tools_env(&shared.data_dir);
-                    overrides.extend(shared.agent_parallelism.clone());
+                    overrides.extend(shared.agent_parallelism());
                     overrides
                 },
                 instructions: instructions.clone(),
                 output_schema: output_schema.clone(),
-                model: agent_def.model.clone(),
+                model: unit_model.model.clone(),
                 timeout: agents::DEFAULT_TURN_TIMEOUT,
                 redactor: shared.redactor.clone(),
             };
@@ -1262,10 +1335,15 @@ pub(crate) async fn execute_agent_step(
 
             let mut qa_session = None;
             let mut task_session = None;
+            let mut unit_retry: Option<crate::task_attempts::UnitRetry> = None;
             let turn_outcome: Result<Option<InternalStepOutcome>, EngineError> = async {
             // Review and escalation open a new session, and so does a task or a turn that
             // runs again after an interruption. Other turns resume when the provider can.
-            let existing = if scope.fresh_session || tasked || recovered_turn {
+            let existing = if scope.fresh_session
+                || tasked
+                || recovered_turn
+                || rerun_now.is_some()
+            {
                 None
             } else {
                 shared
@@ -1275,7 +1353,7 @@ pub(crate) async fn execute_agent_step(
             };
             let session = match existing {
                 Some(existing)
-                    if existing.provider == agent_def.provider && provider.capabilities().resume =>
+                    if existing.provider == unit_model.provider && provider.capabilities().resume =>
                 {
                     match provider
                         .resume_session(existing.session_id.clone(), session_req.clone())
@@ -1291,7 +1369,7 @@ pub(crate) async fn execute_agent_step(
             if qa_guard.is_some() {
                 qa_session = Some(session.clone());
             }
-            if tasked || (write && qa_guard.is_none()) {
+            if tasked || qa_guard.is_none() {
                 task_session = Some(session.clone());
             }
             shared
@@ -1301,7 +1379,7 @@ pub(crate) async fn execute_agent_step(
                     &step.id,
                     &agent_def.id,
                     &session_key,
-                    &agent_def.provider,
+                    &unit_model.provider,
                     &session.id,
                     "open",
                 )
@@ -1639,6 +1717,7 @@ pub(crate) async fn execute_agent_step(
                                             structured_output: so,
                                             ..
                                         } => {
+                                            shared.usage_limits.note_success(&unit_model.provider);
                                             if !ft.is_empty() {
                                                 final_text = ft;
                                             }
@@ -1655,13 +1734,34 @@ AgentEvent::TurnFailed { message, .. }
     schema_error = Some(message);
     break;
 }
-                                        AgentEvent::TurnFailed { message, .. } => {
+                                        AgentEvent::TurnFailed { error_class, message, reset_at, .. } => {
                                             let outside =
                                                 verify_against_baselines(&git_cli, &baselines).await;
                                             if !outside.is_empty() {
                                                 return Ok(Some(InternalStepOutcome::Blocked {
                                                     reason: format_outside_writes_reason(&outside),
                                                 }));
+                                            }
+                                            match crate::task_attempts::judge_failure(
+                                                shared,
+                                                feature_id,
+                                                task_ref.as_ref(),
+                                                agent_def,
+                                                &unit_model.provider,
+                                                error_class,
+                                                reset_at.as_deref(),
+                                            )
+                                            .await?
+                                            {
+                                                crate::task_attempts::FailureVerdict::Wait => {
+                                                    unit_retry = Some(crate::task_attempts::UnitRetry::Limit);
+                                                    return Ok(None);
+                                                }
+                                                crate::task_attempts::FailureVerdict::Retry => {
+                                                    unit_retry = Some(crate::task_attempts::UnitRetry::Failed { message });
+                                                    return Ok(None);
+                                                }
+                                                crate::task_attempts::FailureVerdict::Fail => {}
                                             }
                                             let findings = vec![message];
                                             let findings_json = serde_json::to_string(&findings)?;
@@ -2053,7 +2153,8 @@ command.request_id = run_request_id(&command.request_id);
             // write turn never resumes it: it runs again in a new one.
             let session_ends = match &turn_outcome {
                 Ok(Some(InternalStepOutcome::Paused)) => write,
-                Ok(None) | Ok(Some(InternalStepOutcome::Failed { .. })) | Err(_) => tasked,
+                Ok(None) => tasked || unit_retry.is_some(),
+                Ok(Some(InternalStepOutcome::Failed { .. })) | Err(_) => tasked,
                 Ok(Some(_)) => false,
             };
             if let Some(session) = task_session
@@ -2074,6 +2175,30 @@ command.request_id = run_request_id(&command.request_id);
                         "no se pudo restaurar el worktree de QA: {err}"
                     ))
                 })?;
+            }
+            if let Some(retry) = unit_retry.take() {
+                qa_close?;
+                if matches!(retry, crate::task_attempts::UnitRetry::Limit) {
+                    // The wait can last hours. Closing the app meanwhile is not a crash.
+                    shared
+                        .store
+                        .update_repo_turn(
+                            feature_id,
+                            &step.id,
+                            cycle,
+                            &execution_key,
+                            &repo.id,
+                            if write {
+                                RepoTurnUpdate::Interrupted
+                            } else {
+                                RepoTurnUpdate::Pending
+                            },
+                        )
+                        .await?;
+                }
+                units.push_front(unit);
+                rerun = Some(retry);
+                continue;
             }
             if let Some(outcome) = turn_outcome? {
                 if let (Some(task), InternalStepOutcome::Failed { findings }) = (task, &outcome) {
@@ -2340,8 +2465,8 @@ command.request_id = run_request_id(&command.request_id);
                 execution_key: perf_key,
                 run_key: execution_key.clone(),
                 step_id: step.id.clone(),
-                provider: agent_def.provider.clone(),
-                model: agent_def.model.clone(),
+                provider: used_model.provider.clone(),
+                model: used_model.model.clone(),
                 role: agent_def.id.clone(),
                 repo_id: Some(repo.id.clone()),
                 change_kind: crate::review_flow::change_kind_from_steps(&previous_steps),

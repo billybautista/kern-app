@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use protocol::WorkflowIssue;
 
 use crate::workflow_model::{
-    AgentDef, AgentPermission, ApprovalKind, Deliverable, FindingSeverity, KernStepKind, OnFailure,
-    Step, StepKind, Workflow, WorkflowRepos, issue,
+    AgentDef, AgentModels, AgentPermission, ApprovalKind, Deliverable, FindingSeverity,
+    KernStepKind, OnFailure, SizeModel, Step, StepKind, Workflow, WorkflowRepos, issue,
 };
 use crate::yaml_parser::{MarkedYaml, Span, YamlScalar, YamlValue, parse_yaml};
 
@@ -329,6 +329,7 @@ fn parse_agents(
         let mut name: Option<String> = None;
         let mut provider: Option<String> = None;
         let mut model: Option<String> = None;
+        let mut models: Option<AgentModels> = None;
         let mut permissions: Option<AgentPermission> = None;
         let mut repos: Option<Vec<String>> = None;
         let mut responsibility: Option<String> = None;
@@ -368,6 +369,11 @@ fn parse_agents(
                 "model" => {
                     if !v_node.is_null() {
                         model = expect_string(v_node, &field, errors);
+                    }
+                }
+                "models" => {
+                    if !v_node.is_null() {
+                        models = parse_agent_models(v_node, &field, spans, errors);
                     }
                 }
                 "permissions" => {
@@ -465,6 +471,7 @@ fn parse_agents(
                 name,
                 provider,
                 model,
+                models,
                 permissions,
                 repos,
                 responsibility,
@@ -475,6 +482,133 @@ fn parse_agents(
     }
 
     out
+}
+
+/// `models: { small|normal|delicate: { provider, model? } }`.
+fn parse_agent_models(
+    node: &MarkedYaml,
+    field: &str,
+    spans: &mut BTreeMap<String, Span>,
+    errors: &mut Vec<WorkflowIssue>,
+) -> Option<AgentModels> {
+    let Some(entries) = node.as_mapping() else {
+        errors.push(issue(
+            "invalid_type",
+            field,
+            node.span.line,
+            node.span.column,
+            format!(
+                "el campo '{field}' debe ser un objeto con los tamaños small, normal y delicate, se recibió {}",
+                node.type_label()
+            ),
+        ));
+        return None;
+    };
+    let mut models = AgentModels::default();
+    for (k_node, v_node) in entries {
+        let Some(size) = k_node.as_str() else {
+            errors.push(issue(
+                "invalid_type",
+                field,
+                k_node.span.line,
+                k_node.span.column,
+                "los tamaños de 'models' deben ser texto",
+            ));
+            continue;
+        };
+        let size_field = format!("{field}.{size}");
+        spans.insert(size_field.clone(), v_node.span);
+        let slot = match size {
+            "small" => &mut models.small,
+            "normal" => &mut models.normal,
+            "delicate" => &mut models.delicate,
+            other => {
+                errors.push(issue(
+                    "unknown_size",
+                    size_field,
+                    k_node.span.line,
+                    k_node.span.column,
+                    format!(
+                        "tamaño desconocido '{other}' en 'models': los valores permitidos son small, normal y delicate"
+                    ),
+                ));
+                continue;
+            }
+        };
+        if v_node.is_null() {
+            continue;
+        }
+        *slot = parse_size_model(v_node, &size_field, spans, errors);
+    }
+    Some(models)
+}
+
+fn parse_size_model(
+    node: &MarkedYaml,
+    field: &str,
+    spans: &mut BTreeMap<String, Span>,
+    errors: &mut Vec<WorkflowIssue>,
+) -> Option<SizeModel> {
+    let Some(entries) = node.as_mapping() else {
+        errors.push(issue(
+            "invalid_type",
+            field,
+            node.span.line,
+            node.span.column,
+            format!(
+                "el campo '{field}' debe ser un objeto con 'provider' y 'model', se recibió {}",
+                node.type_label()
+            ),
+        ));
+        return None;
+    };
+    let mut provider = None;
+    let mut model = None;
+    for (k_node, v_node) in entries {
+        let Some(key) = k_node.as_str() else {
+            errors.push(issue(
+                "invalid_type",
+                field,
+                k_node.span.line,
+                k_node.span.column,
+                "las claves del modelo deben ser texto",
+            ));
+            continue;
+        };
+        let key_field = format!("{field}.{key}");
+        spans.insert(key_field.clone(), v_node.span);
+        match key {
+            "provider" => provider = expect_string(v_node, &key_field, errors),
+            "model" => {
+                if !v_node.is_null() {
+                    model = expect_string(v_node, &key_field, errors);
+                }
+            }
+            unknown => errors.push(issue(
+                "unknown_field",
+                key_field,
+                k_node.span.line,
+                k_node.span.column,
+                format!("campo desconocido '{unknown}' en el modelo de un tamaño"),
+            )),
+        }
+    }
+    let Some(provider) = provider else {
+        if !errors
+            .iter()
+            .any(|err| err.field == format!("{field}.provider"))
+        {
+            errors.push(issue(
+                "missing_field",
+                format!("{field}.provider"),
+                node.span.line,
+                node.span.column,
+                format!("falta el campo obligatorio 'provider' en '{field}'"),
+            ));
+        }
+        return None;
+    };
+    Some(SizeModel { provider, model })
 }
 
 fn parse_steps(

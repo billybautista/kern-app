@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 use protocol::{WorkflowIssue, WorkflowStepKindInfo, WorkflowStepSummary, WorkflowSummary};
 use serde::{Deserialize, Serialize};
 
+use crate::plan_schema::TaskSize;
+
 /// Repository selection mode for a workflow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,6 +57,42 @@ impl Deliverable {
     }
 }
 
+/// Provider and optional model one task size runs with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SizeModel {
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// Models a write agent uses per task size (`models:` in the YAML). A size that
+/// is missing runs with the provider and model of the agent itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentModels {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small: Option<SizeModel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<SizeModel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delicate: Option<SizeModel>,
+}
+
+impl AgentModels {
+    pub fn for_size(&self, size: TaskSize) -> Option<&SizeModel> {
+        match size {
+            TaskSize::Small => self.small.as_ref(),
+            TaskSize::Normal => self.normal.as_ref(),
+            TaskSize::Delicate => self.delicate.as_ref(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.small.is_none() && self.normal.is_none() && self.delicate.is_none()
+    }
+}
+
 /// One agent definition declared under `agents:` in a workflow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,6 +102,9 @@ pub struct AgentDef {
     pub provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Only for write agents: the model of each task size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models: Option<AgentModels>,
     pub permissions: AgentPermission,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repos: Option<Vec<String>>,

@@ -163,6 +163,53 @@ pub fn validate_parsed_workflow(
                 ),
             ));
         }
+        if let Some(models) = agent.models.as_ref() {
+            if agent.permissions == AgentPermission::Read {
+                let f = format!("{prefix}.models");
+                let s = span_of(&f);
+                errors.push(issue(
+                    "models_on_read_only",
+                    f,
+                    s.line,
+                    s.column,
+                    format!(
+                        "el agente de solo lectura '{}' no puede definir 'models': el modelo por tamaño es para agentes que escriben",
+                        agent.id
+                    ),
+                ));
+            }
+            for (size, entry) in [
+                ("small", &models.small),
+                ("normal", &models.normal),
+                ("delicate", &models.delicate),
+            ] {
+                let Some(entry) = entry else { continue };
+                let f = format!("{prefix}.models.{size}.provider");
+                let s = span_of(&f);
+                if entry.provider.trim().is_empty() {
+                    errors.push(issue(
+                        "empty_field",
+                        f,
+                        s.line,
+                        s.column,
+                        "el provider del modelo no puede estar vacío",
+                    ));
+                } else if let Some(known) = ctx.and_then(|c| c.known_providers.as_ref())
+                    && !known.contains(&entry.provider)
+                {
+                    errors.push(issue(
+                        "unknown_provider",
+                        f,
+                        s.line,
+                        s.column,
+                        format!(
+                            "el provider '{}' no está registrado en kernd",
+                            entry.provider
+                        ),
+                    ));
+                }
+            }
+        }
         if agent.responsibility.trim().is_empty() {
             let f = format!("{prefix}.responsibility");
             let s = span_of(&f);

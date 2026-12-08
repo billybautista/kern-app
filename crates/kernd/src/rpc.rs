@@ -993,6 +993,18 @@ impl Connection {
             }
             methods::SETTINGS_GET => settings_rpc::handle_get(params, ctx).await?,
             methods::SETTINGS_UPDATE => settings_rpc::handle_update(params, ctx).await?,
+            methods::FEATURE_SET_TASK_MODEL => {
+                feature_rpc::handle_set_task_model(params, ctx).await?
+            }
+            methods::FEATURE_PLANNED_TASKS => {
+                feature_rpc::handle_planned_tasks(params, ctx).await?
+            }
+            methods::SETTINGS_QUEUE_LIMITS_GET => {
+                settings_rpc::handle_queue_limits_get(params, ctx).await?
+            }
+            methods::SETTINGS_QUEUE_LIMITS_SET => {
+                settings_rpc::handle_queue_limits_set(params, ctx).await?
+            }
             methods::DIAGNOSTICS_GET => diagnostics_rpc::handle_get(params, ctx).await?,
             methods::DIAGNOSTICS_EXPORT => diagnostics_rpc::handle_export(params, ctx).await?,
             other => return Err(RpcError::method_not_found(other)),
@@ -1902,5 +1914,76 @@ mod tests {
             responded["result"]["task"]["response"]["data"]["raw"],
             json!("[REDACTED]")
         );
+    }
+
+    #[tokio::test]
+    async fn ac_5_queue_limits_go_through_the_api_with_their_bounds() {
+        let (_dir, ctx) = test_ctx().await;
+        let mut connection = ready(&ctx).await;
+        let call = |id: u64, method: &str, params: Value| {
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string()
+        };
+
+        let read = send(
+            &mut connection,
+            &ctx,
+            &call(1, "settings.queue_limits.get", json!({})),
+        )
+        .await;
+        assert_eq!(read["result"]["customized"], json!(false));
+        assert_eq!(read["result"]["max"], json!({"agents": 8, "heavy": 4}));
+
+        let set = send(
+            &mut connection,
+            &ctx,
+            &call(
+                2,
+                "settings.queue_limits.set",
+                json!({"agents": 3, "heavy": 2}),
+            ),
+        )
+        .await;
+        assert_eq!(set["result"]["current"], json!({"agents": 3, "heavy": 2}));
+        assert_eq!(set["result"]["customized"], json!(true));
+
+        let bad = send(
+            &mut connection,
+            &ctx,
+            &call(3, "settings.queue_limits.set", json!({"agents": 9})),
+        )
+        .await;
+        assert_eq!(bad["error"]["code"], json!(-32602));
+
+        let reset = send(
+            &mut connection,
+            &ctx,
+            &call(4, "settings.queue_limits.set", json!({"reset": true})),
+        )
+        .await;
+        assert_eq!(reset["result"]["customized"], json!(false));
+        assert_eq!(reset["result"]["current"], reset["result"]["recommended"]);
+    }
+
+    #[tokio::test]
+    async fn ac_2_task_model_requests_reject_what_the_engine_rejects() {
+        let (_dir, ctx) = test_ctx().await;
+        let mut connection = ready(&ctx).await;
+        let missing = send(
+            &mut connection,
+            &ctx,
+            &json!({"jsonrpc":"2.0","id":1,"method":"feature.planned_tasks","params":{"featureId":"nope"}})
+                .to_string(),
+        )
+        .await;
+        assert!(missing["error"].is_object());
+        let alone = send(
+            &mut connection,
+            &ctx,
+            &json!({"jsonrpc":"2.0","id":2,"method":"feature.set_task_model",
+                "params":{"featureId":"f","repoId":"r","taskId":"t","model":"m"}})
+            .to_string(),
+        )
+        .await;
+        assert_eq!(alone["error"]["code"], json!(-32602));
     }
 }

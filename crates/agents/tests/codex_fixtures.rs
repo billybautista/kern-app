@@ -429,6 +429,35 @@ async fn codex_fixtures_resume_structured_output_and_crash_handling() {
 }
 
 #[tokio::test]
+async fn codex_fixtures_usage_limit_is_a_rate_limit_with_its_reset_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = CodexProvider::with_binary(fake_codex_binary());
+    let handle = provider
+        .open_session(SessionRequest::new("developer", dir.path()))
+        .await
+        .unwrap();
+    let events = provider
+        .start_turn(&handle, TurnInput::new("SCENARIO_RATE_LIMIT"))
+        .await
+        .unwrap()
+        .collect_all()
+        .await
+        .unwrap();
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            AgentEvent::TurnFailed {
+                error_class: ErrorClass::RateLimit,
+                reset_at: Some(at),
+                ..
+            } if at == "2026-12-03T09:00:00Z"
+        )),
+        "expected RateLimit with its reset time, got: {events:?}"
+    );
+    provider.close(handle).await.unwrap();
+}
+
+#[tokio::test]
 async fn codex_redaction_strips_secrets_across_split_deltas_tools_and_approvals() {
     let dir = tempfile::tempdir().unwrap();
     let part_a = "cdx_sec_alpha_";
