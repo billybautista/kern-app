@@ -19,6 +19,9 @@
     "react-dom": "^19.0.0"
   },
   "dependencies": {
+    "@fontsource/dm-sans": "catalog:",
+    "@fontsource/roboto": "catalog:",
+    "lucide-react": "catalog:",
     "radix-ui": "^1.4.3"
   },
   "devDependencies": {

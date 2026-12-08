@@ -1,12 +1,14 @@
+import { Check, Ellipsis, Minus, X } from "lucide-react";
 import type {
   FeatureDetail,
+  FeatureStepInfo,
   HumanTaskItem,
   ProviderInfo,
   StepExecutionStatus,
   TaskStatusInfo,
 } from "protocol-ts";
 import { useEffect, useState } from "react";
-import { Badge, type BadgeTone, Button, Dialog, Textarea } from "ui";
+import { Badge, type BadgeTone, Button, Dialog, Menu, Textarea } from "ui";
 import { ChatActivity } from "../chat/ChatActivity";
 import type { LiveTurn } from "../chat/live-turn";
 import type { I18nKey } from "../i18n";
@@ -32,14 +34,6 @@ const STEP_STATUS_KEYS: Record<StepExecutionStatus, I18nKey> = {
   done: "feature.step.done",
   failed: "feature.step.failed",
   skipped: "feature.step.skipped",
-};
-
-const STEP_STATUS_TONES: Record<StepExecutionStatus, BadgeTone> = {
-  pending: "neutral",
-  running: "info",
-  done: "success",
-  failed: "danger",
-  skipped: "neutral",
 };
 
 const TASK_STATUS_KEYS: Record<TaskStatusInfo, I18nKey> = {
@@ -134,12 +128,10 @@ function TasksSection({
   const named = groups.length > 1 && groups.every((g) => repoNames[g.repoId]);
   return (
     <div className="flex flex-col gap-[var(--kern-space-2)]">
-      <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">
-        {t("feature.tasks.heading")}
-      </h3>
+      <h3 className="sr-only">{t("feature.tasks.heading")}</h3>
       <p
         data-testid="feature-tasks-count"
-        className="text-[length:var(--kern-font-size-sm)]"
+        className="text-[length:var(--kern-font-size-sm)] tabular-nums text-[var(--kern-color-text-muted)]"
       >
         {t("feature.tasks.count", { done: count.done, total: count.total })}
       </p>
@@ -149,13 +141,13 @@ function TasksSection({
           className="flex flex-col gap-[var(--kern-space-1)]"
         >
           {named ? (
-            <h4 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+            <h4 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
               {repoNames[group.repoId]}
             </h4>
           ) : null}
           <ul
             data-testid="feature-tasks"
-            className="flex flex-col gap-[var(--kern-space-1)]"
+            className="flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]"
           >
             {group.tasks.map((task) => (
               <li
@@ -163,16 +155,13 @@ function TasksSection({
                 data-testid="feature-task"
                 data-task-id={task.id}
                 data-status={task.status}
-                className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]"
+                className="flex flex-col gap-[var(--kern-space-1)] py-[var(--kern-space-2)]"
               >
-                <span className="flex items-center gap-[var(--kern-space-2)]">
-                  <Badge tone={TASK_STATUS_TONES[task.status]}>
-                    {t(TASK_STATUS_KEYS[task.status])}
-                  </Badge>
+                <span className="flex items-center gap-[var(--kern-space-3)]">
                   <span
-                    className={
-                      task.status === "running" ? "font-semibold" : undefined
-                    }
+                    className={`min-w-0 flex-1 ${
+                      task.status === "running" ? "font-medium" : ""
+                    }`}
                   >
                     {task.title}
                   </span>
@@ -181,8 +170,11 @@ function TasksSection({
                       {t("feature.tasks.size.delicate")}
                     </Badge>
                   ) : null}
+                  <Badge tone={TASK_STATUS_TONES[task.status]}>
+                    {t(TASK_STATUS_KEYS[task.status])}
+                  </Badge>
                 </span>
-                <span className="flex flex-col gap-[var(--kern-space-1)] pl-[var(--kern-space-2)]">
+                <span className="flex flex-col gap-[var(--kern-space-1)]">
                   <TaskModelControl
                     task={task}
                     providers={providers}
@@ -197,6 +189,48 @@ function TasksSection({
         </div>
       ))}
     </div>
+  );
+}
+
+const STEP_MARKER_CLASSES: Record<StepExecutionStatus, string> = {
+  pending: "border border-[var(--kern-color-border-strong)]",
+  running: "border-2 border-[var(--kern-color-accent-text)]",
+  done: "bg-[var(--kern-color-accent)] text-[var(--kern-color-accent-fg)]",
+  failed:
+    "border border-[var(--kern-color-danger)] text-[var(--kern-color-danger)]",
+  skipped:
+    "border border-[var(--kern-color-border-strong)] text-[var(--kern-color-text-muted)]",
+};
+
+function StepMarker({ status }: { status: StepExecutionStatus }) {
+  const Icon =
+    status === "done"
+      ? Check
+      : status === "failed"
+        ? X
+        : status === "skipped"
+          ? Minus
+          : null;
+  return (
+    <span
+      aria-hidden
+      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--kern-radius-full)] ${STEP_MARKER_CLASSES[status]}`}
+    >
+      {Icon !== null ? <Icon size={12} strokeWidth={2.5} /> : null}
+      {status === "running" ? (
+        <span className="h-1.5 w-1.5 rounded-[var(--kern-radius-full)] bg-[var(--kern-color-accent-text)]" />
+      ) : null}
+    </span>
+  );
+}
+
+/** The row of a step that shows its tasks: the latest cycle of that step. */
+function latestCycle(
+  steps: readonly FeatureStepInfo[],
+  stepId: string,
+): number {
+  return Math.max(
+    ...steps.filter((step) => step.id === stepId).map((step) => step.cycle),
   );
 }
 
@@ -237,7 +271,7 @@ function ExecutionClock({
       <span
         data-testid="execution-clock"
         data-running={running ? "true" : "false"}
-        className="font-[family-name:var(--kern-font-mono)] font-semibold"
+        className="font-medium tabular-nums"
       >
         {formatDuration(ms)}
       </span>
@@ -245,64 +279,79 @@ function ExecutionClock({
   );
 }
 
-function CancelDialog({ actions }: { actions: FeatureActions }) {
+function MoreActionsMenu({ actions }: { actions: FeatureActions }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger asChild>
-        <Button
-          size="sm"
-          variant="danger"
-          data-testid="feature-cancel"
-          disabled={actions.busy !== null}
-        >
-          {t("feature.controls.cancel")}
-        </Button>
-      </Dialog.Trigger>
-      <Dialog.Content data-testid="feature-cancel-dialog">
-        <Dialog.Title>{t("feature.cancel.title")}</Dialog.Title>
-        <Dialog.Description>
-          {t("feature.cancel.description")}
-        </Dialog.Description>
-        <div className="mt-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-3)]">
-          <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
-            <label htmlFor="feature-cancel-reason">
-              {t("feature.cancel.reason")}
-            </label>
-            <Textarea
-              id="feature-cancel-reason"
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </div>
-          <div className="flex justify-end gap-[var(--kern-space-2)]">
-            <Dialog.Close asChild>
-              <Button size="sm" variant="ghost">
-                {t("feature.cancel.keep")}
+    <>
+      <Menu.Root>
+        <Menu.Trigger asChild>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-7 px-0!"
+            data-testid="feature-more"
+            aria-label={t("feature.controls.more")}
+          >
+            <Ellipsis aria-hidden size={16} strokeWidth={1.75} />
+          </Button>
+        </Menu.Trigger>
+        <Menu.Content align="end">
+          <Menu.Item
+            data-testid="feature-cancel"
+            disabled={actions.busy !== null}
+            className="text-[var(--kern-color-danger)]"
+            onSelect={() => setOpen(true)}
+          >
+            {t("feature.controls.cancel")}
+          </Menu.Item>
+        </Menu.Content>
+      </Menu.Root>
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <Dialog.Content data-testid="feature-cancel-dialog">
+          <Dialog.Title>{t("feature.cancel.title")}</Dialog.Title>
+          <Dialog.Description>
+            {t("feature.cancel.description")}
+          </Dialog.Description>
+          <div className="mt-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-3)]">
+            <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
+              <label htmlFor="feature-cancel-reason">
+                {t("feature.cancel.reason")}
+              </label>
+              <Textarea
+                id="feature-cancel-reason"
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-[var(--kern-space-2)]">
+              <Dialog.Close asChild>
+                <Button size="sm" variant="ghost">
+                  {t("feature.cancel.keep")}
+                </Button>
+              </Dialog.Close>
+              <Button
+                size="sm"
+                variant="danger"
+                data-testid="feature-cancel-confirm"
+                disabled={actions.busy !== null}
+                onClick={() => {
+                  void actions.cancel(reason).then((ok) => {
+                    if (ok) {
+                      setOpen(false);
+                      setReason("");
+                    }
+                  });
+                }}
+              >
+                {t("feature.cancel.confirm")}
               </Button>
-            </Dialog.Close>
-            <Button
-              size="sm"
-              variant="danger"
-              data-testid="feature-cancel-confirm"
-              disabled={actions.busy !== null}
-              onClick={() => {
-                void actions.cancel(reason).then((ok) => {
-                  if (ok) {
-                    setOpen(false);
-                    setReason("");
-                  }
-                });
-              }}
-            >
-              {t("feature.cancel.confirm")}
-            </Button>
+            </div>
           </div>
-        </div>
-      </Dialog.Content>
-    </Dialog.Root>
+        </Dialog.Content>
+      </Dialog.Root>
+    </>
   );
 }
 
@@ -344,13 +393,33 @@ export function FeatureFollowPanel({
     (delivery) => delivery.prUrl != null && delivery.prUrl.length > 0,
   );
 
+  const tasksOf = (stepId: string) =>
+    (feature.tasks ?? []).filter((task) => task.stepId === stepId);
+  const looseTasks = (feature.tasks ?? []).filter(
+    (task) => !feature.steps.some((step) => step.id === task.stepId),
+  );
+  const tasksSection = (stepTasks: NonNullable<FeatureDetail["tasks"]>) => (
+    <TasksSection
+      tasks={stepTasks}
+      repoNames={repoNames}
+      providers={providers}
+      actions={actions}
+      waitingForLimit={limit !== null}
+    />
+  );
+  const activeStep = feature.steps.find((step) => step.status === "running");
+  const activity =
+    feature.status === "running" ? (
+      <ChatActivity live={live} respondingId={null} onRespond={() => {}} />
+    ) : null;
+
   return (
     <section
       data-testid="feature-follow"
       aria-label={t("feature.follow.heading")}
-      className="flex flex-col gap-[var(--kern-space-4)]"
+      className="flex flex-col gap-[var(--kern-space-5)]"
     >
-      <div className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
+      <div className="flex flex-wrap items-center gap-[var(--kern-space-4)]">
         <Badge tone={featureStatusTone(feature.status)}>
           {t(featureStatusKey(feature.status))}
         </Badge>
@@ -392,35 +461,37 @@ export function FeatureFollowPanel({
               {t("feature.controls.resume")}
             </Button>
           ) : null}
-          {allowed.cancel ? <CancelDialog actions={actions} /> : null}
+          {allowed.cancel ? <MoreActionsMenu actions={actions} /> : null}
         </div>
       </div>
 
       <div className="flex flex-col gap-[var(--kern-space-2)]">
-        <p
-          data-testid="feature-progress"
-          className="text-[length:var(--kern-font-size-sm)]"
-        >
-          {t("feature.progress.label", {
-            done: progress.done,
-            total: progress.total,
-            percent: progress.percent,
-          })}
-        </p>
+        <div className="flex flex-wrap items-baseline justify-between gap-[var(--kern-space-2)]">
+          <p
+            data-testid="feature-progress"
+            className="text-[length:var(--kern-font-size-sm)] tabular-nums"
+          >
+            {t("feature.progress.label", {
+              done: progress.done,
+              total: progress.total,
+              percent: progress.percent,
+            })}
+          </p>
+          <ExecutionClock feature={feature} syncedAt={syncedAt} />
+        </div>
         <div
           role="progressbar"
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={progress.percent}
           aria-label={t("feature.progress.aria")}
-          className="h-2 w-full overflow-hidden rounded-[var(--kern-radius-md)] bg-[var(--kern-color-bg-sunken)]"
+          className="h-1 w-full overflow-hidden rounded-[var(--kern-radius-full)] bg-[var(--kern-color-border)]"
         >
           <div
-            className="h-full bg-[var(--kern-color-accent)]"
+            className="h-full bg-[var(--kern-color-accent-text)]"
             style={{ width: `${progress.percent}%` }}
           />
         </div>
-        <ExecutionClock feature={feature} syncedAt={syncedAt} />
       </div>
 
       {limit !== null ? (
@@ -450,7 +521,7 @@ export function FeatureFollowPanel({
 
       {waiting.length > 0 ? (
         <div className="flex flex-col gap-[var(--kern-space-3)]">
-          <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">
+          <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
             {t("feature.waiting.heading")}
           </h3>
           {waiting.map((task) => (
@@ -465,69 +536,75 @@ export function FeatureFollowPanel({
       ) : null}
 
       <div className="flex flex-col gap-[var(--kern-space-2)]">
-        <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">
+        <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
           {t("feature.timeline.heading")}
         </h3>
-        <ol
-          data-testid="feature-timeline"
-          className="flex flex-col gap-[var(--kern-space-1)]"
-        >
-          {feature.steps.map((step) => (
-            <li
-              key={`${step.id}:${step.cycle}`}
-              data-testid="timeline-step"
-              data-step-id={step.id}
-              data-status={step.status}
-              data-cycle={step.cycle}
-              aria-current={step.status === "running" ? "step" : undefined}
-              className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
-            >
-              <Badge tone={STEP_STATUS_TONES[step.status]}>
-                {t(STEP_STATUS_KEYS[step.status])}
-              </Badge>
-              <span
-                className={
-                  step.status === "running" ? "font-semibold" : undefined
-                }
+        <ol data-testid="feature-timeline" className="flex flex-col">
+          {feature.steps.map((step, index) => {
+            const last = index === feature.steps.length - 1;
+            const stepTasks =
+              step.cycle === latestCycle(feature.steps, step.id)
+                ? tasksOf(step.id)
+                : [];
+            return (
+              <li
+                key={`${step.id}:${step.cycle}`}
+                data-testid="timeline-step"
+                data-step-id={step.id}
+                data-status={step.status}
+                data-cycle={step.cycle}
+                aria-current={step.status === "running" ? "step" : undefined}
+                className="flex gap-[var(--kern-space-3)]"
               >
-                {step.label}
-              </span>
-              {step.cycle > 1 ? (
-                <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-                  {t("feature.timeline.cycle", { cycle: step.cycle })}
-                </span>
-              ) : null}
-            </li>
-          ))}
+                <div className="flex flex-col items-center">
+                  <StepMarker status={step.status} />
+                  {last ? null : (
+                    <span
+                      aria-hidden
+                      className="w-px flex-1 bg-[var(--kern-color-border-strong)]"
+                    />
+                  )}
+                </div>
+                <div
+                  className={`flex min-w-0 flex-1 flex-col gap-[var(--kern-space-3)] ${
+                    last ? "" : "pb-[var(--kern-space-4)]"
+                  }`}
+                >
+                  <div className="flex min-h-5 items-center gap-[var(--kern-space-2)]">
+                    <span
+                      className={
+                        step.status === "running"
+                          ? "font-medium"
+                          : step.status === "done"
+                            ? undefined
+                            : "text-[var(--kern-color-text-muted)]"
+                      }
+                    >
+                      {step.label}
+                    </span>
+                    {step.cycle > 1 ? (
+                      <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+                        {t("feature.timeline.cycle", { cycle: step.cycle })}
+                      </span>
+                    ) : null}
+                    <span className="ml-auto text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+                      {t(STEP_STATUS_KEYS[step.status])}
+                    </span>
+                  </div>
+                  {stepTasks.length > 0 ? tasksSection(stepTasks) : null}
+                  {step === activeStep ? activity : null}
+                </div>
+              </li>
+            );
+          })}
         </ol>
-      </div>
-
-      {feature.tasks !== undefined && feature.tasks.length > 0 ? (
-        <TasksSection
-          tasks={feature.tasks}
-          repoNames={repoNames}
-          providers={providers}
-          actions={actions}
-          waitingForLimit={limit !== null}
-        />
-      ) : null}
-
-      <div className="flex flex-col gap-[var(--kern-space-2)]">
-        <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">
-          {t("feature.now.heading")}
-        </h3>
-        {feature.status === "running" ? (
-          <ChatActivity live={live} respondingId={null} onRespond={() => {}} />
-        ) : (
-          <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-            {t("feature.now.idle")}
-          </p>
-        )}
+        {looseTasks.length > 0 ? tasksSection(looseTasks) : null}
+        {activeStep === undefined ? activity : null}
       </div>
 
       {links.length > 0 ? (
         <div className="flex flex-col gap-[var(--kern-space-2)]">
-          <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">
+          <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
             {t("feature.deliveries.heading")}
           </h3>
           <ul
@@ -540,7 +617,7 @@ export function FeatureFollowPanel({
                   href={delivery.prUrl ?? undefined}
                   target="_blank"
                   rel="noreferrer"
-                  className="kern-focus-ring text-[var(--kern-color-accent)] underline"
+                  className="kern-focus-ring text-[var(--kern-color-accent-text)] underline"
                 >
                   {delivery.prUrl}
                 </a>

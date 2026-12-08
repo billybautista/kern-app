@@ -272,7 +272,10 @@ export function App() {
         );
       case "workspace-settings":
         return effectiveWorkspaceId !== null ? (
-          <WorkspaceSettingsView workspaceId={effectiveWorkspaceId} />
+          <WorkspaceSettingsView
+            workspaceId={effectiveWorkspaceId}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+          />
         ) : (
           <WorkspaceHomeView
             workspace={null}
@@ -338,9 +341,7 @@ export function App() {
       <TopBar
         activeWorkspaceName={activeWorkspace?.name ?? null}
         view={currentView}
-        environmentLabel={environmentLabel}
         onOpenPalette={() => setPaletteOpen(true)}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
       <div className="flex min-h-0 flex-1">
@@ -348,12 +349,17 @@ export function App() {
           data-testid="sidebar"
           workspaces={workspaces}
           activeWorkspaceId={effectiveWorkspaceId}
+          view={currentView}
+          focusedFeatureId={focusedFeatureId}
+          environmentLabel={environmentLabel}
           onSelectWorkspace={(id) => {
             setActiveWorkspaceId(id);
             setExplicitView("workspace-home");
           }}
           onCreateWorkspace={() => setExplicitView("workspace-create")}
+          onOpenHome={() => setExplicitView("workspace-home")}
           onOpenSettings={() => setExplicitView("workspace-settings")}
+          onOpenFeature={openFeature}
           inboxCount={inbox.tasks.length}
           onOpenInbox={() => setExplicitView("inbox")}
           onOpenChat={(chatId) => {

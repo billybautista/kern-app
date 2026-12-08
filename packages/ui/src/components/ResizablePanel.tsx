@@ -151,13 +151,13 @@ export function ResizablePanel({
       onPointerCancel={(event) => finishDrag(event, false)}
       onKeyDown={handleKeyDown}
       className={joinClasses(
-        "kern-focus-ring group relative w-1.5 shrink-0 cursor-col-resize select-none bg-transparent transition-colors hover:bg-[var(--kern-color-accent)]",
-        dragWidth !== null && "bg-[var(--kern-color-accent)]",
+        "kern-focus-ring group relative w-1 shrink-0 cursor-col-resize select-none bg-transparent transition-colors hover:bg-[var(--kern-color-accent-text)]",
+        dragWidth !== null && "bg-[var(--kern-color-accent-text)]",
       )}
     >
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--kern-color-border)] group-hover:bg-[var(--kern-color-accent)]"
+        className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--kern-color-border)] group-hover:bg-[var(--kern-color-accent-text)]"
       />
     </div>
   );

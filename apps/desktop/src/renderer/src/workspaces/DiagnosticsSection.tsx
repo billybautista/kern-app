@@ -91,7 +91,7 @@ export function DiagnosticsSection() {
       aria-label={t("diagnostics.title")}
       className="flex flex-col gap-[var(--kern-space-3)]"
     >
-      <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">
+      <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
         {t("diagnostics.title")}
       </h3>
       <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">

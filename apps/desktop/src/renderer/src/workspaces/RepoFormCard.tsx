@@ -31,14 +31,14 @@ export function RepoFormCard({ draft, index, onChange }: RepoFormCardProps) {
   return (
     <fieldset
       data-testid={`repo-card-${draft.name}`}
-      className="flex flex-col gap-[var(--kern-space-4)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)] p-[var(--kern-space-4)]"
+      className="flex flex-col gap-[var(--kern-space-4)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)] p-[var(--kern-space-4)]"
     >
       <div className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
         <div className="flex items-center gap-[var(--kern-space-2)]">
-          <legend className="text-[length:var(--kern-font-size-md)] font-semibold text-[var(--kern-color-text)]">
+          <legend className="text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)]">
             {draft.name}
           </legend>
-          <Badge tone="info">{draft.stack}</Badge>
+          <Badge tone="neutral">{draft.stack}</Badge>
           {draft.packageManager !== null ? (
             <Badge tone="neutral">{draft.packageManager}</Badge>
           ) : null}
@@ -49,7 +49,7 @@ export function RepoFormCard({ draft, index, onChange }: RepoFormCardProps) {
       </div>
 
       <div className="flex flex-col gap-[var(--kern-space-2)]">
-        <p className="text-[length:var(--kern-font-size-xs)] font-medium uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+        <p className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
           {t("workspace.repo.commandsHeading")}
         </p>
         <div className="grid grid-cols-1 gap-[var(--kern-space-3)] sm:grid-cols-2">

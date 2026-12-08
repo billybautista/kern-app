@@ -21,6 +21,12 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+h1,
+h2 {
+  font-family: var(--kern-font-display);
+  letter-spacing: -0.02em;
+}
+
 .app-drag-region {
   -webkit-app-region: drag;
 }
@@ -52,7 +58,7 @@ body {
 .kern-markdown .hljs-keyword,
 .kern-markdown .hljs-built_in,
 .kern-markdown .hljs-selector-tag {
-  color: var(--kern-color-accent);
+  color: var(--kern-color-accent-text);
 }
 
 .kern-markdown .hljs-string,

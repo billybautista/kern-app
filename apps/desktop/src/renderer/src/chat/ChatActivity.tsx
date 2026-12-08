@@ -130,7 +130,7 @@ export function ChatActivity({
   return (
     <section
       aria-label={t("chat.activity.heading")}
-      className="flex flex-col gap-[var(--kern-space-3)] border-t border-[var(--kern-color-border)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]"
+      className="flex flex-col gap-[var(--kern-space-3)] py-[var(--kern-space-2)]"
     >
       {live.draftText.length > 0 ? (
         <p data-testid="chat-streaming-draft" className="whitespace-pre-wrap">
@@ -147,7 +147,7 @@ export function ChatActivity({
 
       {live.tools.length > 0 ? (
         <div className="flex flex-col gap-[var(--kern-space-2)]">
-          <h3 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+          <h3 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
             {t("chat.tools.heading")}
           </h3>
           {live.tools.map((tool) => (
@@ -158,7 +158,7 @@ export function ChatActivity({
 
       {live.files.length > 0 ? (
         <div className="flex flex-col gap-[var(--kern-space-1)]">
-          <h3 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+          <h3 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
             {t("chat.files.heading")}
           </h3>
           <ul className="flex flex-col gap-[var(--kern-space-1)]">
@@ -187,7 +187,7 @@ export function ChatActivity({
           <article
             key={permission.requestId}
             data-testid="chat-permission-card"
-            className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-3)]"
+            className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] p-[var(--kern-space-3)]"
           >
             <h3 className="text-[length:var(--kern-font-size-sm)] font-medium">
               {heading}

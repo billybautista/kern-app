@@ -1,12 +1,14 @@
 /* Kern Design System Tokens
- * Neutral graphite base with warm forged-copper accent.
+ * One continuous neutral surface, hairline separators and a deep green accent
+ * reserved for the primary action, progress and the active item.
  * Both themes meet WCAG 2.1 AA contrast for normal text (>= 4.5:1).
  */
 
 :root {
   --kern-font-sans:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui,
+    "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui,
     sans-serif;
+  --kern-font-display: "DM Sans", var(--kern-font-sans);
   --kern-font-mono:
     ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas,
     monospace;
@@ -37,51 +39,55 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --kern-color-bg: #0e1013;
-  --kern-color-bg-elevated: #14171c;
-  --kern-color-bg-sunken: #090b0d;
-  --kern-color-surface: #1b1f26;
-  --kern-color-border: #282e38;
-  --kern-color-border-strong: #3c4554;
-  --kern-color-text: #eceff4;
-  --kern-color-text-muted: #9aa3b2;
-  --kern-color-text-inverse: #0e1013;
-  --kern-color-accent: #e09145;
-  --kern-color-accent-hover: #eba25c;
-  --kern-color-accent-fg: #120d07;
-  --kern-color-focus: #f0ab64;
-  --kern-color-success: #4cc38a;
-  --kern-color-warning: #e5b54c;
-  --kern-color-danger: #f06a6a;
-  --kern-color-info: #5ca9e6;
+  --kern-color-bg: #171717;
+  --kern-color-bg-elevated: #171717;
+  --kern-color-bg-sunken: #1c1c1c;
+  --kern-color-surface: #242424;
+  --kern-color-border: #262626;
+  --kern-color-border-strong: #404040;
+  --kern-color-text: #fafafa;
+  --kern-color-text-muted: #a3a3a3;
+  --kern-color-text-inverse: #171717;
+  --kern-color-accent: #2a5c3c;
+  --kern-color-accent-hover: #367e4d;
+  --kern-color-accent-fg: #ffffff;
+  --kern-color-accent-text: #90cea9;
+  --kern-color-accent-soft: #222923;
+  --kern-color-focus: #90cea9;
+  --kern-color-success: #4ade80;
+  --kern-color-warning: #fbbf24;
+  --kern-color-danger: #f87171;
+  --kern-color-info: #60a5fa;
 
-  --kern-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
-  --kern-shadow-md: 0 6px 18px rgba(0, 0, 0, 0.52);
-  --kern-shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.64);
+  --kern-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --kern-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --kern-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --kern-color-bg: #f7f6f3;
+  --kern-color-bg: #ffffff;
   --kern-color-bg-elevated: #ffffff;
-  --kern-color-bg-sunken: #eeece7;
-  --kern-color-surface: #f1efe9;
-  --kern-color-border: #dcd8cf;
-  --kern-color-border-strong: #b9b2a4;
-  --kern-color-text: #171a1f;
-  --kern-color-text-muted: #545b67;
-  --kern-color-text-inverse: #f7f6f3;
-  --kern-color-accent: #a85112;
-  --kern-color-accent-hover: #8d420d;
+  --kern-color-bg-sunken: #fafafa;
+  --kern-color-surface: #f5f5f5;
+  --kern-color-border: #ebebeb;
+  --kern-color-border-strong: #d4d4d4;
+  --kern-color-text: #171717;
+  --kern-color-text-muted: #666666;
+  --kern-color-text-inverse: #ffffff;
+  --kern-color-accent: #1e3a2a;
+  --kern-color-accent-hover: #162c1f;
   --kern-color-accent-fg: #ffffff;
-  --kern-color-focus: #a85112;
-  --kern-color-success: #1c7d4d;
-  --kern-color-warning: #8f5e00;
-  --kern-color-danger: #c23232;
-  --kern-color-info: #1d669f;
+  --kern-color-accent-text: #2a5c3c;
+  --kern-color-accent-soft: #f2faf5;
+  --kern-color-focus: #2a5c3c;
+  --kern-color-success: #15803d;
+  --kern-color-warning: #b45309;
+  --kern-color-danger: #b91c1c;
+  --kern-color-info: #1d4ed8;
 
-  --kern-shadow-sm: 0 1px 2px rgba(23, 26, 31, 0.08);
-  --kern-shadow-md: 0 6px 18px rgba(23, 26, 31, 0.12);
-  --kern-shadow-lg: 0 14px 36px rgba(23, 26, 31, 0.16);
+  --kern-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --kern-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
+  --kern-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.14);
 }

@@ -23,9 +23,13 @@ function CollapsibleBrief({
       data-testid="feature-brief-section"
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      className="flex flex-col gap-[var(--kern-space-4)]"
+      className={`flex flex-col gap-[var(--kern-space-4)] ${
+        initiallyOpen
+          ? ""
+          : "border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
+      }`}
     >
-      <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-md)] font-semibold">
+      <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-md)] font-medium">
         {t("feature.brief.summary")}
       </summary>
       <div className="mt-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-6)]">
@@ -87,12 +91,15 @@ export function FeatureFocusView({ featureId }: { featureId: string }) {
       data-testid="feature-focus"
       data-feature-id={feature.id}
       data-feature-status={feature.status}
-      className="flex flex-col gap-[var(--kern-space-6)] p-[var(--kern-space-6)]"
+      className="mx-auto flex w-full max-w-4xl flex-col gap-[var(--kern-space-6)] px-[var(--kern-space-6)] py-[var(--kern-space-7)]"
     >
       {started ? (
         <>
-          <h2 className="text-[length:var(--kern-font-size-xl)] font-semibold">
-            {feature.readableId} · {feature.title}
+          <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
+            <span className="text-[var(--kern-color-text-muted)]">
+              {feature.readableId}
+            </span>{" "}
+            {feature.title}
           </h2>
           <FeatureFollowPanel
             feature={feature}

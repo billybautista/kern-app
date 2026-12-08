@@ -142,7 +142,7 @@ test("lists the feature, advances the timeline live and unblocks the feature fro
     text: "Usemos /v2/search",
   });
 
-  await page.getByRole("button", { name: /Proyecto Demo/ }).click();
+  await page.getByTestId("sidebar-home").click();
   await page.getByTestId("feature-row").click();
   await expect(page.getByTestId("feature-focus")).toHaveAttribute(
     "data-feature-status",
@@ -188,10 +188,12 @@ test("cancelling asks for confirmation first @AC-2 @WS-DOUBLE", async ({
 }) => {
   await openApp(page);
   await openFeatureFromList(page);
+  await page.getByTestId("feature-more").click();
   await page.getByTestId("feature-cancel").click();
   await page.getByRole("button", { name: "Seguir con la feature" }).click();
   expect(await sentRequests("feature.cancel")).toHaveLength(0);
 
+  await page.getByTestId("feature-more").click();
   await page.getByTestId("feature-cancel").click();
   await page.getByTestId("feature-cancel-confirm").click();
   await expect(page.getByTestId("feature-focus")).toHaveAttribute(
@@ -200,7 +202,7 @@ test("cancelling asks for confirmation first @AC-2 @WS-DOUBLE", async ({
   );
   expect(await sentRequests("feature.cancel")).toHaveLength(1);
   await expect(page.getByTestId("feature-pause")).toHaveCount(0);
-  await expect(page.getByTestId("feature-cancel")).toHaveCount(0);
+  await expect(page.getByTestId("feature-more")).toHaveCount(0);
 });
 
 test("sends the edited PR text when the delivery is approved, once, never by default @AC-4 @WS-DOUBLE", async ({

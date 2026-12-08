@@ -51,9 +51,9 @@ export function InboxView({
   return (
     <div
       data-testid="inbox-view"
-      className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-4)] p-[var(--kern-space-6)]"
+      className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-4)] px-[var(--kern-space-6)] py-[var(--kern-space-7)]"
     >
-      <h2 className="text-[length:var(--kern-font-size-xl)] font-semibold">
+      <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
         {t("inbox.heading")}
       </h2>
       {inbox.error !== null ? (

@@ -23,7 +23,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
     <article
       data-testid="chat-message-row"
       data-message-seq={message.seq}
-      className="flex flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]"
+      className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-6)] py-[var(--kern-space-3)]"
     >
       <div className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
         <span className="font-medium">{t(roleKey)}</span>
@@ -206,8 +206,8 @@ export function ChatHistory({
           </p>
         ) : null}
         {!loading && messages.length === 0 ? (
-          <div className="flex flex-col gap-[var(--kern-space-2)] px-[var(--kern-space-4)] py-[var(--kern-space-8)]">
-            <h2 className="text-[length:var(--kern-font-size-lg)] font-semibold">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-2)] px-[var(--kern-space-6)] py-[var(--kern-space-8)]">
+            <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
               {t("chat.empty.title")}
             </h2>
             <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">

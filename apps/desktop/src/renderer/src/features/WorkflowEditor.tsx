@@ -527,7 +527,7 @@ export function WorkflowEditor({
       className="flex flex-col gap-[var(--kern-space-4)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
     >
       <header className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
-        <h3 className="text-[length:var(--kern-font-size-lg)] font-semibold">
+        <h3 className="text-[length:var(--kern-font-size-lg)] font-medium">
           {t("workflow.title")}
         </h3>
         <div className="flex flex-wrap gap-[var(--kern-space-2)]">
@@ -923,7 +923,7 @@ function Guarantees() {
       data-testid="workflow-guarantees"
       className="rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
     >
-      <h4 className="mb-[var(--kern-space-2)] flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] font-semibold">
+      <h4 className="mb-[var(--kern-space-2)] flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] font-medium">
         <LockIcon />
         {t("workflow.guarantees.title")}
       </h4>
@@ -1067,7 +1067,7 @@ function StepRow({
       }}
       className={`flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border p-[var(--kern-space-2)] ${
         selected
-          ? "border-[var(--kern-color-accent)]"
+          ? "border-[var(--kern-color-accent-text)]"
           : "border-[var(--kern-color-border)]"
       } ${step.enabled ? "" : "opacity-60"}`}
     >
@@ -1332,7 +1332,7 @@ function AgentPanel({
       data-testid="workflow-agent-panel"
       className="flex flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
     >
-      <h4 className="text-[length:var(--kern-font-size-md)] font-semibold">
+      <h4 className="text-[length:var(--kern-font-size-md)] font-medium">
         {t("workflow.agent.title")}
       </h4>
       <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">

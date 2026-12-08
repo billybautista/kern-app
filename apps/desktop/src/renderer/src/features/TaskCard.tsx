@@ -153,16 +153,16 @@ export function TaskCard({
       data-testid="task-card"
       data-task-id={task.id}
       data-task-kind={task.kind}
-      className="flex flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-4)]"
+      className="flex flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] p-[var(--kern-space-4)]"
     >
       <header className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
         <div className="flex min-w-0 flex-col">
           {featureLabel !== undefined ? (
-            <span className="font-[family-name:var(--kern-font-mono)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+            <span className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
               {featureLabel}
             </span>
           ) : null}
-          <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">
+          <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
             {task.title}
           </h3>
         </div>

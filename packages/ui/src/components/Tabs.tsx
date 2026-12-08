@@ -23,7 +23,7 @@ function TabsList({ className, ...rest }: TabsListProps) {
   return (
     <RadixTabs.List
       className={joinClasses(
-        "inline-flex items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg-sunken)] p-[var(--kern-space-1)]",
+        "inline-flex items-center gap-[var(--kern-space-1)] self-start",
         className,
       )}
       {...rest}
@@ -35,7 +35,7 @@ function TabsTrigger({ className, ...rest }: TabsTriggerProps) {
   return (
     <RadixTabs.Trigger
       className={joinClasses(
-        "kern-focus-ring inline-flex items-center justify-center rounded-[var(--kern-radius-sm)] px-[var(--kern-space-3)] py-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)] transition-colors cursor-pointer hover:text-[var(--kern-color-text)] data-[state=active]:bg-[var(--kern-color-surface)] data-[state=active]:text-[var(--kern-color-text)] data-[state=active]:shadow-[var(--kern-shadow-sm)] disabled:cursor-not-allowed disabled:opacity-50",
+        "kern-focus-ring inline-flex items-center justify-center rounded-[var(--kern-radius-sm)] px-[var(--kern-space-3)] h-7 text-[length:var(--kern-font-size-sm)] font-medium text-[var(--kern-color-text-muted)] transition-colors cursor-pointer hover:text-[var(--kern-color-text)] data-[state=active]:bg-[var(--kern-color-surface)] data-[state=active]:text-[var(--kern-color-text)] disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       {...rest}

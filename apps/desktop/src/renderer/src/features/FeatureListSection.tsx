@@ -42,7 +42,7 @@ export function FeatureListSection({
     >
       <h3
         id="feature-list-heading"
-        className="text-[length:var(--kern-font-size-lg)] font-semibold"
+        className="text-[length:var(--kern-font-size-md)] font-medium"
       >
         {t("features.list.heading")}
       </h3>
@@ -89,7 +89,7 @@ export function FeatureListSection({
           {t("features.list.empty")}
         </p>
       ) : null}
-      <ul className="flex flex-col gap-[var(--kern-space-2)]">
+      <ul className="flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)] empty:hidden">
         {visible.map((feature) => (
           <li key={feature.id}>
             <button
@@ -99,27 +99,27 @@ export function FeatureListSection({
               data-feature-status={feature.status}
               aria-label={t("features.row.open", { title: feature.title })}
               onClick={() => onOpenFeature(feature.id)}
-              className="kern-focus-ring flex w-full cursor-pointer flex-col gap-[var(--kern-space-1)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-surface)] p-[var(--kern-space-3)] text-left hover:border-[var(--kern-color-border-strong)]"
+              className="kern-focus-ring flex w-full cursor-pointer items-center gap-[var(--kern-space-4)] px-[var(--kern-space-2)] py-[var(--kern-space-3)] text-left transition-colors hover:bg-[var(--kern-color-surface)]"
             >
-              <span className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
-                <span className="font-[family-name:var(--kern-font-mono)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-                  {feature.readableId}
+              <span className="w-10 shrink-0 text-[length:var(--kern-font-size-sm)] tabular-nums text-[var(--kern-color-text-muted)]">
+                {feature.readableId}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate">{feature.title}</span>
+                <span className="truncate text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+                  {feature.currentStep != null
+                    ? t("features.row.step", { step: feature.currentStep })
+                    : t("features.row.noStep")}
                 </span>
-                <span className="font-medium">{feature.title}</span>
-                <Badge tone={featureStatusTone(feature.status)}>
-                  {t(featureStatusKey(feature.status))}
+              </span>
+              {featureWaitsForUser(feature.id, inboxTasks) ? (
+                <Badge tone="warning" data-testid="feature-row-waits">
+                  {t("feature.waitsForYou")}
                 </Badge>
-                {featureWaitsForUser(feature.id, inboxTasks) ? (
-                  <Badge tone="warning" data-testid="feature-row-waits">
-                    {t("feature.waitsForYou")}
-                  </Badge>
-                ) : null}
-              </span>
-              <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-                {feature.currentStep != null
-                  ? t("features.row.step", { step: feature.currentStep })
-                  : t("features.row.noStep")}
-              </span>
+              ) : null}
+              <Badge tone={featureStatusTone(feature.status)}>
+                {t(featureStatusKey(feature.status))}
+              </Badge>
             </button>
           </li>
         ))}

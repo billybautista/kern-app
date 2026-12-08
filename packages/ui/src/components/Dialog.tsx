@@ -14,10 +14,10 @@ export type DialogCloseProps = ComponentProps<typeof RadixDialog.Close>;
 function DialogContent({ className, children, ...rest }: DialogContentProps) {
   return (
     <RadixDialog.Portal>
-      <RadixDialog.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[1px]" />
+      <RadixDialog.Overlay className="fixed inset-0 z-40 bg-black/50" />
       <RadixDialog.Content
         className={joinClasses(
-          "kern-focus-ring fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg-elevated)] p-[var(--kern-space-5)] text-[var(--kern-color-text)] shadow-[var(--kern-shadow-lg)]",
+          "kern-focus-ring fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg-elevated)] p-[var(--kern-space-5)] text-[var(--kern-color-text)] shadow-[var(--kern-shadow-lg)]",
           className,
         )}
         {...rest}
@@ -32,7 +32,7 @@ function DialogTitle({ className, ...rest }: DialogTitleProps) {
   return (
     <RadixDialog.Title
       className={joinClasses(
-        "text-[length:var(--kern-font-size-lg)] font-semibold text-[var(--kern-color-text)]",
+        "text-[length:var(--kern-font-size-lg)] font-medium text-[var(--kern-color-text)]",
         className,
       )}
       {...rest}

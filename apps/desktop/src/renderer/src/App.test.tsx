@@ -1,7 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { KernApi } from "../../shared/kern-api";
 import { App } from "./App";
+import { setRightPanelOpen } from "./state/layout-store";
 import { resetRendererTestState } from "./testing/render-app";
 
 afterEach(() => {
@@ -22,6 +23,7 @@ describe("App layout", () => {
   it("renders three columns and the Kern title without window.kern @AC-4", () => {
     expect(window.kern).toBeUndefined();
 
+    setRightPanelOpen(true);
     render(<App />);
 
     expect(screen.getByTestId("sidebar")).toBeTruthy();
@@ -49,6 +51,7 @@ describe("App layout", () => {
       },
     });
 
+    setRightPanelOpen(true);
     render(<App />);
 
     expect(screen.getByTestId("sidebar")).toBeTruthy();
@@ -56,5 +59,12 @@ describe("App layout", () => {
     expect(screen.getByTestId("right-panel")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Kern" })).toBeTruthy();
     expect(screen.getByText("darwin · v0.0.0")).toBeTruthy();
+  });
+
+  it("keeps the right panel closed until the user opens it", () => {
+    render(<App />);
+    expect(screen.queryByTestId("right-panel")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Panel derecho" }));
+    expect(screen.getByTestId("right-panel")).toBeTruthy();
   });
 });

@@ -1,8 +1,17 @@
+@import "@fontsource/roboto/latin-400.css";
+@import "@fontsource/roboto/latin-500.css";
+@import "@fontsource/dm-sans/latin-400.css";
+@import "@fontsource/dm-sans/latin-500.css";
 @import "./tokens.css";
 
 .kern-focus-ring:focus-visible {
   outline: 2px solid var(--kern-color-focus);
   outline-offset: 2px;
+}
+
+input.kern-focus-ring:focus-visible,
+textarea.kern-focus-ring:focus-visible {
+  outline-offset: -1px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -70,7 +70,7 @@ export function QueueLimitsSection() {
     >
       <h3
         id="queue-limits-title"
-        className="text-[length:var(--kern-font-size-md)] font-semibold"
+        className="text-[length:var(--kern-font-size-md)] font-medium"
       >
         {t("settings.queue.title")}
       </h3>
