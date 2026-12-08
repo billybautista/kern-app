@@ -7,8 +7,10 @@ use engine::{EngineError, EngineEvents, FeatureNotification};
 use protocol::{
     FeatureApplyWorkflowParams, FeatureBriefApproveParams, FeatureBriefMessageParams,
     FeatureBriefMessageResult, FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams,
-    FeatureCreateParams, FeatureIdParams, FeatureListParams, FeatureListResult,
-    FeatureUpdatedParams, RpcError, ServerNotification, Topic,
+    FeatureCreateParams, FeatureFindingsParams, FeatureIdParams, FeatureListParams,
+    FeatureListResult, FeatureReasonParams, FeatureRejectCriterionParams, FeatureReportParams,
+    FeatureRequestChangeParams, FeatureRevisionParams, FeatureUpdatedParams, RpcError,
+    ServerNotification, Topic,
 };
 use serde_json::{Value, json};
 
@@ -271,4 +273,96 @@ pub async fn handle_brief_approve(
         .await
         .map_err(|e| map_engine_error(e, &ctx.secrets))?;
     to_value(&brief)
+}
+
+pub async fn handle_findings(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
+    let params: FeatureFindingsParams = parse_params(params)?;
+    let result = ctx
+        .engine
+        .feature_findings(&params.feature_id)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&result)
+}
+
+pub async fn handle_report(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
+    let params: FeatureReportParams = parse_params(params)?;
+    let result = ctx
+        .engine
+        .feature_report(&params.feature_id)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&result)
+}
+
+pub async fn handle_confirm_manual(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: FeatureRevisionParams = parse_params(params)?;
+    let detail = ctx
+        .engine
+        .confirm_manual(&params.feature_id, params.revision)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&detail)
+}
+
+pub async fn handle_reject_criterion(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: FeatureRejectCriterionParams = parse_params(params)?;
+    let detail = ctx
+        .engine
+        .reject_criterion(
+            &params.feature_id,
+            params.revision,
+            &params.criterion_id,
+            &params.reason,
+        )
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&detail)
+}
+
+pub async fn handle_request_change(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: FeatureRequestChangeParams = parse_params(params)?;
+    let detail = ctx
+        .engine
+        .request_change(
+            &params.feature_id,
+            params.revision,
+            &params.description,
+            params.repo_id.as_deref(),
+        )
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&detail)
+}
+
+pub async fn handle_complete_as_is(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: FeatureReasonParams = parse_params(params)?;
+    let detail = ctx
+        .engine
+        .complete_as_is(&params.feature_id, params.revision, &params.reason)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&detail)
+}
+
+pub async fn handle_reopen(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
+    let params: FeatureReasonParams = parse_params(params)?;
+    let detail = ctx
+        .engine
+        .reopen_feature(&params.feature_id, params.revision, &params.reason)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&detail)
 }

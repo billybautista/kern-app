@@ -142,4 +142,20 @@ pub enum CrashPoint {
     },
     /// A Setter adjustment is durable and the follow-up provider call has not started.
     BeforeSetterFollowupTurn,
+    /// A repair attempt cursor is durable and its keyed step has been checkpointed.
+    AfterRepairAttemptCheckpoint {
+        execution_key: String,
+    },
+    /// No confirmation intent has been written yet.
+    BeforeManualConfirmationIntent,
+    /// The confirmation intent and every pending edit are durable.
+    AfterManualConfirmationIntent,
+    /// All notice edits are durable, but the task and checklist are still open.
+    BeforeManualConfirmationFinalized,
+    /// The complete decision is durable and the waiting runner has not been notified.
+    AfterManualConfirmationFinalized,
+    /// The do-not-merge notice of one pull request was edited and the next is still pending.
+    AfterPrNoticeEdited {
+        repo_id: String,
+    },
 }

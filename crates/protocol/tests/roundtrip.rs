@@ -523,7 +523,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 49);
+    assert_eq!(methods::ALL.len(), 56);
     assert_eq!(notifications::SYSTEM_LOG, "system.log");
     assert_eq!(notifications::TASK_CREATED, "task.created");
     assert_eq!(notifications::TASK_RESOLVED, "task.resolved");
@@ -1527,6 +1527,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             },
             brief_version: Some(1),
             brief_approved_version: Some(1),
+            delivery_revision: None,
         },
         json!({
             "id": "f1",

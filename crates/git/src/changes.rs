@@ -1,6 +1,6 @@
 //! Real change detection built exclusively from `git status` and `git diff`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -222,6 +222,152 @@ fn parse_numstat_z(bytes: &[u8]) -> BTreeMap<String, (u64, u64)> {
         map.insert(path, (additions, deletions));
     }
     map
+}
+
+/// Diff of the worktree against `base_sha`, including untracked eligible files.
+/// Does not stage or otherwise modify the index. Sensitive paths are omitted.
+pub async fn diff_for_review(
+    cli: &GitCli,
+    worktree: &Path,
+    base_sha: &str,
+) -> Result<String, GitError> {
+    let prefix = cli.run(worktree, ["rev-parse", "--show-prefix"]).await?;
+    if !prefix
+        .stdout_lossy()
+        .trim_end_matches(['\r', '\n'])
+        .is_empty()
+    {
+        return Err(GitError::InvalidRepository {
+            path: worktree.to_owned(),
+        });
+    }
+    let tracked = cli
+        .run(
+            worktree,
+            [
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--submodule=short",
+                "--find-renames",
+                "-l0",
+                "--name-status",
+                "-z",
+                base_sha,
+                "--",
+            ],
+        )
+        .await?;
+    let mut out = String::new();
+    let mut allowed = BTreeSet::new();
+    let mut excluded = BTreeSet::new();
+    let mut fields = review_paths(&tracked.stdout_bytes);
+    while let Some(status) = fields.next() {
+        let count = match status?.as_bytes().first() {
+            Some(b'R' | b'C') => 2,
+            Some(b'A' | b'D' | b'M' | b'T' | b'U' | b'X' | b'B') => 1,
+            _ => return Err(GitError::Parse("invalid review diff status".to_owned())),
+        };
+        let paths = fields.by_ref().take(count).collect::<Result<Vec<_>, _>>()?;
+        if paths.len() != count {
+            return Err(GitError::Parse("missing review diff path".to_owned()));
+        }
+        if paths
+            .iter()
+            .any(|path| crate::delivery::is_sensitive_file_path(path))
+        {
+            for path in paths {
+                out.push_str(&format!("# omitido por ser sensible: {path:?}\n"));
+                excluded.insert(path);
+            }
+        } else {
+            allowed.extend(paths);
+        }
+    }
+    if allowed.iter().any(|path| !excluded.contains(path)) {
+        let mut args = vec![
+            "diff".to_owned(),
+            "--no-ext-diff".to_owned(),
+            "--no-textconv".to_owned(),
+            "--submodule=short".to_owned(),
+            "--find-renames".to_owned(),
+            base_sha.to_owned(),
+            "--".to_owned(),
+        ];
+        args.extend(
+            allowed
+                .difference(&excluded)
+                .map(|path| format!(":(top,literal){path}")),
+        );
+        args.extend(
+            excluded
+                .iter()
+                .map(|path| format!(":(top,exclude,literal){path}")),
+        );
+        out.push_str(&cli.run(worktree, args).await?.stdout_lossy());
+    }
+
+    let untracked = cli
+        .run(
+            worktree,
+            ["ls-files", "--others", "--exclude-standard", "-z"],
+        )
+        .await?;
+    for path in review_paths(&untracked.stdout_bytes) {
+        let path = path?;
+        if excluded.contains(path) || crate::delivery::is_sensitive_file_path(path) {
+            out.push_str(&format!("# omitido por ser sensible: {path:?}\n"));
+            continue;
+        }
+        // Git can enumerate embedded repositories as directory entries. A no-index
+        // directory diff would recurse outside the admitted file list.
+        let kind = tokio::fs::symlink_metadata(worktree.join(path))
+            .await?
+            .file_type();
+        if kind.is_dir() {
+            continue;
+        }
+        if !kind.is_file() && !kind.is_symlink() {
+            return Err(GitError::Parse(format!(
+                "unsupported review diff entry: {path:?}"
+            )));
+        }
+        let literal_path = format!("./{path}");
+        let generated = cli
+            .run_raw(
+                worktree,
+                [
+                    "diff",
+                    "--no-index",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--",
+                    "/dev/null",
+                    &literal_path,
+                ],
+            )
+            .await?;
+        if !matches!(generated.exit_code, Some(0 | 1))
+            || (generated.exit_code == Some(1) && generated.stdout_bytes.is_empty())
+        {
+            return Err(GitError::CommandFailed {
+                args: format!("diff --no-index -- {path}"),
+                exit_code: generated.exit_code,
+                stderr: generated.stderr_lossy(),
+            });
+        }
+        out.push_str(&generated.stdout_lossy());
+    }
+    Ok(out)
+}
+
+fn review_paths(bytes: &[u8]) -> impl Iterator<Item = Result<&str, GitError>> {
+    bytes
+        .strip_suffix(&[0])
+        .unwrap_or(bytes)
+        .split(|byte| *byte == 0)
+        .filter(|field| !field.is_empty())
+        .map(|field| std::str::from_utf8(field).map_err(|err| GitError::Parse(err.to_string())))
 }
 
 fn count_untracked_lines(worktree: &Path, rel_path: &str) -> u64 {

@@ -12,7 +12,10 @@ use crate::chat::{
 use crate::features::{
     BriefVersion, FeatureApplyWorkflowParams, FeatureBriefApproveParams, FeatureBriefMessageParams,
     FeatureBriefMessageResult, FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams,
-    FeatureCreateParams, FeatureDetail, FeatureIdParams, FeatureListParams, FeatureListResult,
+    FeatureCreateParams, FeatureDetail, FeatureFindingsParams, FeatureFindingsResult,
+    FeatureIdParams, FeatureListParams, FeatureListResult, FeatureReasonParams,
+    FeatureRejectCriterionParams, FeatureReport, FeatureReportParams, FeatureRequestChangeParams,
+    FeatureRevisionParams,
 };
 use crate::providers::{ProvidersListResult, ProvidersRefreshResult};
 use crate::tasks::{
@@ -70,6 +73,13 @@ pub const FEATURE_BRIEF: &str = "feature.brief";
 pub const FEATURE_BRIEF_VERSIONS: &str = "feature.brief_versions";
 pub const FEATURE_BRIEF_MESSAGE: &str = "feature.brief_message";
 pub const FEATURE_BRIEF_APPROVE: &str = "feature.brief_approve";
+pub const FEATURE_FINDINGS: &str = "feature.findings";
+pub const FEATURE_REPORT: &str = "feature.report";
+pub const FEATURE_CONFIRM_MANUAL: &str = "feature.confirm_manual";
+pub const FEATURE_REJECT_CRITERION: &str = "feature.reject_criterion";
+pub const FEATURE_REQUEST_CHANGE: &str = "feature.request_change";
+pub const FEATURE_COMPLETE_AS_IS: &str = "feature.complete_as_is";
+pub const FEATURE_REOPEN: &str = "feature.reopen";
 pub const TERMINAL_OPEN: &str = "terminal.open";
 pub const TERMINAL_LIST: &str = "terminal.list";
 pub const TERMINAL_READ: &str = "terminal.read";
@@ -81,7 +91,7 @@ pub const SETTINGS_GET: &str = "settings.get";
 pub const SETTINGS_UPDATE: &str = "settings.update";
 
 /// Every request method name.
-pub const ALL: [&str; 49] = [
+pub const ALL: [&str; 56] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -122,6 +132,13 @@ pub const ALL: [&str; 49] = [
     FEATURE_BRIEF_VERSIONS,
     FEATURE_BRIEF_MESSAGE,
     FEATURE_BRIEF_APPROVE,
+    FEATURE_FINDINGS,
+    FEATURE_REPORT,
+    FEATURE_CONFIRM_MANUAL,
+    FEATURE_REJECT_CRITERION,
+    FEATURE_REQUEST_CHANGE,
+    FEATURE_COMPLETE_AS_IS,
+    FEATURE_REOPEN,
     TERMINAL_OPEN,
     TERMINAL_LIST,
     TERMINAL_READ,
@@ -180,6 +197,13 @@ pub struct FeatureBrief;
 pub struct FeatureBriefVersions;
 pub struct FeatureBriefMessage;
 pub struct FeatureBriefApprove;
+pub struct FeatureFindings;
+pub struct FeatureReportMethod;
+pub struct FeatureConfirmManual;
+pub struct FeatureRejectCriterion;
+pub struct FeatureRequestChange;
+pub struct FeatureCompleteAsIs;
+pub struct FeatureReopen;
 pub struct TerminalOpen;
 pub struct TerminalList;
 pub struct TerminalRead;
@@ -428,6 +452,48 @@ impl Method for FeatureBriefApprove {
     const NAME: &'static str = FEATURE_BRIEF_APPROVE;
     type Params = FeatureBriefApproveParams;
     type Result = BriefVersion;
+}
+
+impl Method for FeatureFindings {
+    const NAME: &'static str = FEATURE_FINDINGS;
+    type Params = FeatureFindingsParams;
+    type Result = FeatureFindingsResult;
+}
+
+impl Method for FeatureReportMethod {
+    const NAME: &'static str = FEATURE_REPORT;
+    type Params = FeatureReportParams;
+    type Result = FeatureReport;
+}
+
+impl Method for FeatureConfirmManual {
+    const NAME: &'static str = FEATURE_CONFIRM_MANUAL;
+    type Params = FeatureRevisionParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureRejectCriterion {
+    const NAME: &'static str = FEATURE_REJECT_CRITERION;
+    type Params = FeatureRejectCriterionParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureRequestChange {
+    const NAME: &'static str = FEATURE_REQUEST_CHANGE;
+    type Params = FeatureRequestChangeParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureCompleteAsIs {
+    const NAME: &'static str = FEATURE_COMPLETE_AS_IS;
+    type Params = FeatureReasonParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureReopen {
+    const NAME: &'static str = FEATURE_REOPEN;
+    type Params = FeatureReasonParams;
+    type Result = FeatureDetail;
 }
 
 impl Method for TerminalOpen {

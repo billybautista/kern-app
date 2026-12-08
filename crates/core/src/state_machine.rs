@@ -118,17 +118,36 @@ impl FeatureState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FeatureCommand {
-    AdvanceStep { step: String },
-    OpenHumanTask { task_id: String },
-    ResolveHumanTask { task_id: String },
+    AdvanceStep {
+        step: String,
+    },
+    OpenHumanTask {
+        task_id: String,
+    },
+    ResolveHumanTask {
+        task_id: String,
+    },
     Pause,
     Resume,
-    Block { reason: String },
+    Block {
+        reason: String,
+    },
     Unblock,
-    Interrupt { reason: String },
+    Interrupt {
+        reason: String,
+    },
     Complete,
-    Fail { reason: String },
-    Cancel { reason: Option<String> },
+    Fail {
+        reason: String,
+    },
+    Cancel {
+        reason: Option<String>,
+    },
+    /// Reopens a completed feature and returns it to development on `step`.
+    Reopen {
+        step: String,
+        reason: String,
+    },
 }
 
 impl FeatureCommand {
@@ -145,6 +164,7 @@ impl FeatureCommand {
             FeatureCommand::Complete => "complete",
             FeatureCommand::Fail { .. } => "fail",
             FeatureCommand::Cancel { .. } => "cancel",
+            FeatureCommand::Reopen { .. } => "reopen",
         }
     }
 }
@@ -247,6 +267,38 @@ pub fn transition(
     command: FeatureCommand,
 ) -> Result<TransitionOutcome, TransitionError> {
     let command_name = command.name();
+
+    if let FeatureCommand::Reopen { step, reason } = &command
+        && state.status == FeatureStatus::Completed
+    {
+        if reason.trim().is_empty() {
+            return Err(TransitionError::EmptyReason {
+                command: command_name,
+            });
+        }
+        if step.trim().is_empty() {
+            return Err(TransitionError::EmptyStep);
+        }
+        return Ok(TransitionOutcome {
+            next_state: FeatureState {
+                status: FeatureStatus::Running,
+                current_step: Some(step.clone()),
+                pending_human_tasks: state.pending_human_tasks,
+            },
+            events: vec![
+                FeatureDomainEvent::StatusChanged {
+                    from: FeatureStatus::Completed,
+                    to: FeatureStatus::Running,
+                    reason: Some(reason.clone()),
+                },
+                FeatureDomainEvent::StepChanged {
+                    from: state.current_step.clone(),
+                    to: step.clone(),
+                },
+            ],
+            interval_action: IntervalAction::Switch(IntervalKind::Active),
+        });
+    }
 
     if state.status.is_terminal() {
         return Err(TransitionError::TerminalStatus {
@@ -585,6 +637,10 @@ pub fn transition(
                 interval_action: IntervalAction::Close,
             })
         }
+        FeatureCommand::Reopen { .. } => Err(TransitionError::InvalidTransition {
+            from: state.status,
+            command: command_name,
+        }),
     }
 }
 
@@ -628,6 +684,10 @@ mod tests {
             FeatureCommand::Cancel {
                 reason: Some("user cancelled".to_owned()),
             },
+            FeatureCommand::Reopen {
+                step: "developer".to_owned(),
+                reason: "needs another pass".to_owned(),
+            },
         ]
     }
 
@@ -670,6 +730,17 @@ mod tests {
         ] {
             let current = state(terminal, 0);
             for cmd in all_commands() {
+                if terminal == FeatureStatus::Completed
+                    && matches!(cmd, FeatureCommand::Reopen { .. })
+                {
+                    let outcome = transition(&current, cmd).unwrap();
+                    assert_eq!(outcome.next_state.status, FeatureStatus::Running);
+                    assert_eq!(
+                        outcome.next_state.current_step.as_deref(),
+                        Some("developer")
+                    );
+                    continue;
+                }
                 let err = transition(&current, cmd.clone()).unwrap_err();
                 assert_eq!(
                     err,

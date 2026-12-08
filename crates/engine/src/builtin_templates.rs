@@ -12,6 +12,8 @@ pub const TEMPLATE_INVESTIGAR_YAML: &str = include_str!("../../../templates/inve
 
 pub const PROMPT_SETTER_MD: &str = include_str!("../../../prompts/setter.md");
 pub const PROMPT_DEFAULT_MD: &str = include_str!("../../../prompts/default.md");
+pub const PROMPT_DEVELOPER_MD: &str = include_str!("../../../prompts/developer.md");
+pub const PROMPT_REVIEWER_MD: &str = include_str!("../../../prompts/reviewer.md");
 
 const BUILTIN_SPECS: [(&str, &str); 5] = [
     ("completo", TEMPLATE_COMPLETO_YAML),
@@ -51,6 +53,8 @@ pub fn find_builtin_template(id: &str) -> Option<WorkflowTemplateInfo> {
 pub fn builtin_prompt(agent_id: &str) -> &'static str {
     match agent_id {
         "setter" => PROMPT_SETTER_MD,
+        "developer" => PROMPT_DEVELOPER_MD,
+        "reviewer" => PROMPT_REVIEWER_MD,
         _ => PROMPT_DEFAULT_MD,
     }
 }

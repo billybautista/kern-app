@@ -48,6 +48,7 @@ fn workflow_valid_custom_fixture_and_workspace_context_check() {
     let ok_ctx = WorkflowValidationContext {
         known_repos: Some(BTreeSet::from(["api".to_owned(), "web".to_owned()])),
         known_providers: Some(BTreeSet::from(["fake".to_owned()])),
+        resolved_repos: None,
     };
     assert!(parse_and_validate_workflow(&yaml, Some(&ok_ctx)).is_ok());
 
@@ -55,6 +56,7 @@ fn workflow_valid_custom_fixture_and_workspace_context_check() {
     let bad_ctx = WorkflowValidationContext {
         known_repos: Some(BTreeSet::from(["api".to_owned()])),
         known_providers: Some(BTreeSet::from(["claude".to_owned()])),
+        resolved_repos: None,
     };
     let errs = parse_and_validate_workflow(&yaml, Some(&bad_ctx)).unwrap_err();
     assert!(
@@ -269,4 +271,197 @@ fn workflow_docs_example_extracts_and_validates_cleanly() {
         .unwrap_or_else(|errs| panic!("docs/workflows.md example failed validation: {errs:?}"));
     assert_eq!(wf.name, "Feature estándar");
     assert_eq!(wf.steps.len(), 8);
+}
+
+fn review_yaml(repos_block: &str, escalate_to: &str, extra_agent: &str) -> String {
+    format!(
+        r#"name: Review escalate
+description: Validates escalate_to.
+{repos_block}
+agents:
+  - id: setter
+    name: Setter
+    provider: fake
+    permissions: read
+    responsibility: Write the brief.
+    deliverable: brief
+  - id: developer
+    name: Developer
+    provider: fake
+    permissions: write
+    responsibility: Write the change.
+    deliverable: code
+  - id: reviewer
+    name: Reviewer
+    provider: fake
+    permissions: read
+    responsibility: Review the diff.
+    deliverable: review
+{extra_agent}steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: developer
+    agent: developer
+  - id: reviewer
+    agent: reviewer
+    blocking_severities: [CRITICAL, HIGH, MEDIUM]
+    on_failure:
+      go_to: developer
+      max_cycles: 2
+      escalate_to: {escalate_to}
+"#
+    )
+}
+
+#[test]
+fn escalate_to_read_only_original_or_without_repo_reports_line_and_field() {
+    let explicit = "repos:\n  - api";
+
+    let yaml_ro = review_yaml(explicit, "reviewer", "");
+    let expected_line = yaml_ro
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("escalate_to:"))
+        .map(|(idx, _)| u32::try_from(idx + 1).unwrap())
+        .unwrap();
+    let read_only = parse_and_validate_workflow(&yaml_ro, None).unwrap_err();
+    let issue = read_only
+        .iter()
+        .find(|issue| issue.code == "invalid_escalate_to")
+        .unwrap_or_else(|| panic!("expected invalid_escalate_to, got: {read_only:?}"));
+    assert_eq!(issue.field, "steps[3].on_failure.escalate_to");
+    assert_eq!(issue.line, expected_line);
+
+    let original =
+        parse_and_validate_workflow(&review_yaml(explicit, "developer", ""), None).unwrap_err();
+    assert!(original.iter().any(|issue| {
+        issue.code == "invalid_escalate_to"
+            && issue.field == "steps[3].on_failure.escalate_to"
+            && issue.line == expected_line
+    }));
+
+    let other = r#"  - id: other
+    name: Other
+    provider: fake
+    permissions: write
+    repos: [web]
+    responsibility: Writes another repo.
+    deliverable: code
+"#;
+    let missing =
+        parse_and_validate_workflow(&review_yaml(explicit, "other", other), None).unwrap_err();
+    assert!(
+        missing.iter().any(|issue| {
+            issue.code == "invalid_escalate_to" && issue.field == "steps[3].on_failure.escalate_to"
+        }),
+        "expected invalid_escalate_to for missing repo, got: {missing:?}"
+    );
+
+    // When `repos: setter`, `other` (scoped to `web`) passes initial validation but fails
+    // once the Setter resolves `api` as the effective repository scope.
+    let setter_yaml = review_yaml("repos: setter", "other", other);
+    assert!(parse_and_validate_workflow(&setter_yaml, None).is_ok());
+    let resolved_ctx = WorkflowValidationContext {
+        known_repos: None,
+        known_providers: None,
+        resolved_repos: Some(BTreeSet::from(["api".to_owned()])),
+    };
+    let resolved_err = parse_and_validate_workflow(&setter_yaml, Some(&resolved_ctx)).unwrap_err();
+    assert!(
+        resolved_err.iter().any(|issue| {
+            issue.code == "invalid_escalate_to" && issue.field == "steps[3].on_failure.escalate_to"
+        }),
+        "expected invalid_escalate_to for resolved_repos, got: {resolved_err:?}"
+    );
+
+    let eligible = r#"  - id: other
+    name: Other
+    provider: other
+    permissions: write
+    repos: [api]
+    responsibility: Rescue writer.
+    deliverable: code
+"#;
+    let ok = parse_and_validate_workflow(&review_yaml(explicit, "other", eligible), None).unwrap();
+    assert_eq!(
+        ok.steps[3]
+            .on_failure
+            .as_ref()
+            .unwrap()
+            .escalate_to
+            .as_deref(),
+        Some("other")
+    );
+    assert_eq!(ok.steps[3].effective_blocking_severities().len(), 3);
+
+    let bad_step = "\
+name: Bad severities
+description: blocking_severities only on review.
+repos: [api]
+agents:
+  - id: setter
+    name: Setter
+    provider: fake
+    permissions: read
+    responsibility: Brief.
+    deliverable: brief
+  - id: developer
+    name: Developer
+    provider: fake
+    permissions: write
+    responsibility: Write.
+    deliverable: code
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: developer
+    agent: developer
+    blocking_severities: [HIGH]
+";
+    let errs = parse_and_validate_workflow(bad_step, None).unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|issue| issue.code == "invalid_value"
+                && issue.field.contains("blocking_severities"))
+    );
+}
+
+#[test]
+fn review_repair_target_must_be_a_developer_covering_the_review_scope() {
+    let yaml = review_yaml("repos: [api, web]", "rescue", "").replace(
+        "  - id: reviewer\n    agent: reviewer",
+        "  - id: inspect\n    agent: reviewer\n  - id: checks\n    kern: checks\n  - id: reviewer\n    agent: reviewer",
+    ).replace("      escalate_to: rescue\n", "");
+    for target in ["inspect", "checks", "brief_approval"] {
+        let invalid = yaml.replace("go_to: developer", &format!("go_to: {target}"));
+        let issues = parse_and_validate_workflow(&invalid, None).unwrap_err();
+        let issue = issues
+            .iter()
+            .find(|issue| {
+                issue.code == "invalid_review_repair" && issue.field == "steps[5].on_failure.go_to"
+            })
+            .unwrap();
+        assert_eq!(
+            invalid
+                .lines()
+                .nth(usize::try_from(issue.line - 1).unwrap())
+                .unwrap()
+                .trim(),
+            format!("go_to: {target}")
+        );
+    }
+    let scoped = yaml.replace(
+        "    responsibility: Write the change.",
+        "    repos: [api]\n    responsibility: Write the change.",
+    );
+    assert!(
+        parse_and_validate_workflow(&scoped, None)
+            .unwrap_err()
+            .iter()
+            .any(|issue| issue.code == "invalid_review_repair")
+    );
 }

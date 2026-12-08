@@ -11,13 +11,14 @@ use anyhow::{Context, bail};
 use protocol::methods::{
     ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond, ChatSend, ChatSteer,
     FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove, FeatureBriefMessage,
-    FeatureBriefVersions, FeatureCancel, FeatureCreate, FeatureGet, FeatureList, FeaturePause,
-    FeatureResume, FeatureStart, Handshake, InboxList, Method, Ping, ProtocolVersionMismatchData,
-    ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet, SettingsUpdate, Subscribe,
-    SystemActivity, SystemInfo, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen,
-    TerminalRead, TerminalResize, TerminalWrite, Unsubscribe, WorkflowSaveTemplate,
-    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
-    WorkspaceList, WorkspaceUpdate,
+    FeatureBriefVersions, FeatureCancel, FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate,
+    FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeatureRejectCriterion, FeatureReopen,
+    FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureStart, Handshake, InboxList,
+    Method, Ping, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd,
+    RepoRemove, SettingsGet, SettingsUpdate, Subscribe, SystemActivity, SystemInfo, TaskGet,
+    TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
+    TerminalWrite, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
+    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceUpdate,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -137,6 +138,13 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(FeatureBriefVersions);
     method!(FeatureBriefMessage);
     method!(FeatureBriefApprove);
+    method!(FeatureFindings);
+    method!(FeatureReportMethod);
+    method!(FeatureConfirmManual);
+    method!(FeatureRejectCriterion);
+    method!(FeatureRequestChange);
+    method!(FeatureCompleteAsIs);
+    method!(FeatureReopen);
     method!(TerminalOpen);
     method!(TerminalList);
     method!(TerminalRead);

@@ -68,6 +68,7 @@ pub async fn handle_validate(params: Option<Value>, ctx: &RpcContext) -> Result<
                 } else {
                     Some(provider_ids)
                 },
+                resolved_repos: None,
             })
         }
         None => None,

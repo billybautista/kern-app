@@ -138,12 +138,48 @@ pub enum StepKind {
     },
 }
 
-/// Failure cycle routing rule on a step (`on_failure: { go_to, max_cycles }`).
+/// Severity level of a structured Reviewer finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FindingSeverity {
+    Critical,
+    High,
+    Medium,
+    Low,
+}
+
+impl FindingSeverity {
+    pub const DEFAULT_BLOCKING: [FindingSeverity; 2] =
+        [FindingSeverity::Critical, FindingSeverity::High];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            FindingSeverity::Critical => "CRITICAL",
+            FindingSeverity::High => "HIGH",
+            FindingSeverity::Medium => "MEDIUM",
+            FindingSeverity::Low => "LOW",
+        }
+    }
+
+    pub fn parse_yaml(raw: &str) -> Option<Self> {
+        match raw {
+            "CRITICAL" => Some(FindingSeverity::Critical),
+            "HIGH" => Some(FindingSeverity::High),
+            "MEDIUM" => Some(FindingSeverity::Medium),
+            "LOW" => Some(FindingSeverity::Low),
+            _ => None,
+        }
+    }
+}
+
+/// Failure cycle routing rule on a step (`on_failure: { go_to, max_cycles, escalate_to? }`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OnFailure {
     pub go_to: String,
     pub max_cycles: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalate_to: Option<String>,
 }
 
 /// One ordered step in a workflow.
@@ -153,10 +189,19 @@ pub struct Step {
     pub id: String,
     pub kind: StepKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocking_severities: Option<Vec<FindingSeverity>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_failure: Option<OnFailure>,
 }
 
 impl Step {
+    pub fn effective_blocking_severities(&self) -> Vec<FindingSeverity> {
+        match &self.blocking_severities {
+            Some(list) => list.clone(),
+            None => FindingSeverity::DEFAULT_BLOCKING.to_vec(),
+        }
+    }
+
     pub fn protocol_kind(&self) -> WorkflowStepKindInfo {
         match self.kind {
             StepKind::Agent { .. } => WorkflowStepKindInfo::Agent,
@@ -211,6 +256,133 @@ impl Workflow {
         self.steps.iter().position(|s| s.id == step_id)
     }
 
+    pub fn is_review_step(&self, step: &Step) -> bool {
+        match &step.kind {
+            StepKind::Agent { agent_id } => self
+                .find_agent(agent_id)
+                .is_some_and(|agent| agent.deliverable == Deliverable::Review),
+            StepKind::Approval { .. } | StepKind::Kern { .. } => false,
+        }
+    }
+
+    /// Whether `step` is the repair target (`on_failure.go_to`) of a review step.
+    /// Other write steps (such as `qa` in `completo.yaml`) keep their normal prompt
+    /// and do not overwrite the Developer's finding responses.
+    pub fn is_review_repair_step(&self, step: &Step) -> bool {
+        self.steps.iter().any(|candidate| {
+            self.is_review_step(candidate)
+                && self
+                    .failure_rule(candidate)
+                    .is_some_and(|rule| rule.go_to == step.id)
+        })
+    }
+
+    /// Explicit `on_failure`, or the synthesized review rule: the previous write
+    /// step and two repair cycles. Escalation attempts do not use this counter.
+    pub fn failure_rule(&self, step: &Step) -> Option<OnFailure> {
+        if let Some(rule) = &step.on_failure {
+            return Some(rule.clone());
+        }
+        if !self.is_review_step(step) {
+            return None;
+        }
+        let idx = self.step_index(&step.id)?;
+        let go_to = self.steps[..idx]
+            .iter()
+            .rev()
+            .find(|candidate| self.step_developer(candidate).is_some())?
+            .id
+            .clone();
+        Some(OnFailure {
+            go_to,
+            max_cycles: 2,
+            escalate_to: None,
+        })
+    }
+
+    pub fn previous_write_step_id(&self, step: &Step) -> Option<String> {
+        let idx = self.step_index(&step.id)?;
+        for prev in self.steps[..idx].iter().rev() {
+            if let StepKind::Agent { agent_id } = &prev.kind
+                && self
+                    .find_agent(agent_id)
+                    .is_some_and(|agent| agent.permissions == AgentPermission::Write)
+            {
+                return Some(prev.id.clone());
+            }
+        }
+        None
+    }
+
+    /// The developer that receives blocking findings for this review step.
+    pub fn original_repair_agent(&self, review_step: &Step) -> Option<&AgentDef> {
+        let rule = self.failure_rule(review_step)?;
+        let target = self.steps.iter().find(|step| step.id == rule.go_to)?;
+        self.step_developer(target)
+    }
+
+    fn step_developer(&self, step: &Step) -> Option<&AgentDef> {
+        let StepKind::Agent { agent_id } = &step.kind else {
+            return None;
+        };
+        self.find_agent(agent_id).filter(|agent| {
+            agent.permissions == AgentPermission::Write && agent.deliverable == Deliverable::Code
+        })
+    }
+
+    /// Rescue agent for one repository. Configured `escalate_to` wins when it is
+    /// eligible. Otherwise the first later-declared write agent with a different
+    /// provider or model, in workflow order, that can write this repository.
+    pub fn select_rescue_agent<'a>(
+        &'a self,
+        review_step: &Step,
+        repo_name: &str,
+    ) -> Result<RescueSelection<'a>, RescueSelectionError> {
+        let original = self.original_repair_agent(review_step);
+        let original_id = original.map(|agent| agent.id.as_str()).unwrap_or("");
+        let original_provider = original.map(|agent| agent.provider.as_str()).unwrap_or("");
+        let original_model = original.and_then(|agent| agent.model.as_deref());
+        if let Some(configured_id) = review_step
+            .on_failure
+            .as_ref()
+            .and_then(|rule| rule.escalate_to.as_deref())
+        {
+            let Some(agent) = self.find_agent(configured_id) else {
+                return Err(RescueSelectionError::Ineligible);
+            };
+            if !eligible_rescue(
+                agent,
+                original_id,
+                repo_name,
+                original_provider,
+                original_model,
+                true,
+            ) {
+                return Err(RescueSelectionError::Ineligible);
+            }
+            return Ok(RescueSelection {
+                agent,
+                configured: true,
+            });
+        }
+        for agent in &self.agents {
+            if eligible_rescue(
+                agent,
+                original_id,
+                repo_name,
+                original_provider,
+                original_model,
+                false,
+            ) {
+                return Ok(RescueSelection {
+                    agent,
+                    configured: false,
+                });
+            }
+        }
+        Err(RescueSelectionError::NotConfigured)
+    }
+
     pub fn summary(&self) -> WorkflowSummary {
         WorkflowSummary {
             name: self.name.clone(),
@@ -228,11 +400,67 @@ impl Workflow {
     }
 }
 
+fn agent_covers_repo(agent: &AgentDef, repo_name: &str) -> bool {
+    match &agent.repos {
+        None => true,
+        Some(repos) => repos.iter().any(|name| name == repo_name),
+    }
+}
+
+fn eligible_rescue(
+    agent: &AgentDef,
+    original_id: &str,
+    repo_name: &str,
+    original_provider: &str,
+    original_model: Option<&str>,
+    configured: bool,
+) -> bool {
+    if agent.id == original_id || agent.permissions != AgentPermission::Write {
+        return false;
+    }
+    if agent.deliverable.requires_read_only() || !agent_covers_repo(agent, repo_name) {
+        return false;
+    }
+    if configured {
+        return true;
+    }
+    agent.provider != original_provider || agent.model.as_deref() != original_model
+}
+
+/// Why a rescue agent could not be selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RescueSelectionError {
+    /// No configured destination and no other eligible developer.
+    NotConfigured,
+    /// The configured destination cannot write this repository.
+    Ineligible,
+}
+
+/// An eligible rescue agent.
+#[derive(Debug, Clone, Copy)]
+pub struct RescueSelection<'a> {
+    pub agent: &'a AgentDef,
+    pub configured: bool,
+}
+
+/// Whether `agent` can write every repository in `required`.
+pub fn agent_covers_repo_names(agent: &AgentDef, required: &BTreeSet<String>) -> bool {
+    match &agent.repos {
+        None => true,
+        Some(repos) => required
+            .iter()
+            .all(|name| repos.iter().any(|candidate| candidate == name)),
+    }
+}
+
 /// Optional workspace context for validating repository names and provider IDs.
 #[derive(Debug, Clone, Default)]
 pub struct WorkflowValidationContext {
     pub known_repos: Option<BTreeSet<String>>,
     pub known_providers: Option<BTreeSet<String>>,
+    /// Repositories the Setter resolved for this feature. Used to re-check
+    /// `escalate_to` once the effective scope is known.
+    pub resolved_repos: Option<BTreeSet<String>>,
 }
 
 pub fn issue(

@@ -125,6 +125,8 @@ pub struct FeatureStepRecord {
     pub step_index: i64,
     pub step_id: String,
     pub cycle: u32,
+    /// Empty for the visible cycle. Escalation and delivery revisions use their own key.
+    pub execution_key: String,
     pub status: StepStatus,
     pub output_json: Option<String>,
     pub findings_json: Option<String>,
@@ -138,6 +140,7 @@ pub struct UpsertFeatureStep {
     pub step_index: i64,
     pub step_id: String,
     pub cycle: u32,
+    pub execution_key: String,
     pub status: StepStatus,
     pub output_json: Option<String>,
     pub findings_json: Option<String>,
@@ -235,6 +238,7 @@ pub(crate) struct FeatureStepRow {
     step_index: i64,
     step_id: String,
     cycle: i64,
+    execution_key: String,
     status: String,
     output_json: Option<String>,
     findings_json: Option<String>,
@@ -254,6 +258,7 @@ impl TryFrom<FeatureStepRow> for FeatureStepRecord {
             step_index: r.step_index,
             step_id: r.step_id,
             cycle,
+            execution_key: r.execution_key,
             status: StepStatus::from_str(&r.status)?,
             output_json: r.output_json,
             findings_json: r.findings_json,
@@ -497,10 +502,10 @@ impl Store {
 
         sqlx::query(
             "INSERT INTO feature_steps (
-                id, feature_id, step_index, step_id, cycle, status,
+                id, feature_id, step_index, step_id, cycle, execution_key, status,
                 output_json, findings_json, started_at, finished_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(feature_id, step_id, cycle) DO UPDATE SET
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(feature_id, step_id, cycle, execution_key) DO UPDATE SET
                 step_index = excluded.step_index,
                 status = excluded.status,
                 output_json = COALESCE(excluded.output_json, feature_steps.output_json),
@@ -513,6 +518,7 @@ impl Store {
         .bind(input.step_index)
         .bind(&input.step_id)
         .bind(i64::from(input.cycle))
+        .bind(&input.execution_key)
         .bind(input.status.as_str())
         .bind(&input.output_json)
         .bind(&input.findings_json)
@@ -521,14 +527,19 @@ impl Store {
         .execute(self.pool())
         .await?;
 
-        self.get_feature_step(&input.feature_id, &input.step_id, input.cycle)
-            .await?
-            .ok_or_else(|| {
-                StoreError::NotFound(format!(
-                    "step {}/{}/{}",
-                    input.feature_id, input.step_id, input.cycle
-                ))
-            })
+        self.get_feature_step_scoped(
+            &input.feature_id,
+            &input.step_id,
+            input.cycle,
+            &input.execution_key,
+        )
+        .await?
+        .ok_or_else(|| {
+            StoreError::NotFound(format!(
+                "step {}/{}/{}",
+                input.feature_id, input.step_id, input.cycle
+            ))
+        })
     }
 
     /// Atomically persists a step checkpoint AND applies an optional [`FeatureCommand`]
@@ -564,10 +575,10 @@ impl Store {
 
         sqlx::query(
             "INSERT INTO feature_steps (
-                id, feature_id, step_index, step_id, cycle, status,
+                id, feature_id, step_index, step_id, cycle, execution_key, status,
                 output_json, findings_json, started_at, finished_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(feature_id, step_id, cycle) DO UPDATE SET
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(feature_id, step_id, cycle, execution_key) DO UPDATE SET
                 step_index = excluded.step_index,
                 status = excluded.status,
                 output_json = COALESCE(excluded.output_json, feature_steps.output_json),
@@ -580,6 +591,7 @@ impl Store {
         .bind(input.step_index)
         .bind(&input.step_id)
         .bind(i64::from(input.cycle))
+        .bind(&input.execution_key)
         .bind(input.status.as_str())
         .bind(&input.output_json)
         .bind(&input.findings_json)
@@ -616,14 +628,15 @@ impl Store {
         };
 
         let row = sqlx::query_as::<_, FeatureStepRow>(
-            "SELECT id, feature_id, step_index, step_id, cycle, status,
+            "SELECT id, feature_id, step_index, step_id, cycle, execution_key, status,
                     output_json, findings_json, started_at, finished_at
              FROM feature_steps
-             WHERE feature_id = ? AND step_id = ? AND cycle = ?",
+             WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ?",
         )
         .bind(&input.feature_id)
         .bind(&input.step_id)
         .bind(i64::from(input.cycle))
+        .bind(&input.execution_key)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -637,15 +650,27 @@ impl Store {
         step_id: &str,
         cycle: u32,
     ) -> Result<Option<FeatureStepRecord>, StoreError> {
+        self.get_feature_step_scoped(feature_id, step_id, cycle, "")
+            .await
+    }
+
+    pub async fn get_feature_step_scoped(
+        &self,
+        feature_id: &str,
+        step_id: &str,
+        cycle: u32,
+        execution_key: &str,
+    ) -> Result<Option<FeatureStepRecord>, StoreError> {
         let row = sqlx::query_as::<_, FeatureStepRow>(
-            "SELECT id, feature_id, step_index, step_id, cycle, status,
+            "SELECT id, feature_id, step_index, step_id, cycle, execution_key, status,
                     output_json, findings_json, started_at, finished_at
              FROM feature_steps
-             WHERE feature_id = ? AND step_id = ? AND cycle = ?",
+             WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ?",
         )
         .bind(feature_id)
         .bind(step_id)
         .bind(i64::from(cycle))
+        .bind(execution_key)
         .fetch_optional(self.pool())
         .await?;
         row.map(FeatureStepRecord::try_from).transpose()
@@ -656,11 +681,11 @@ impl Store {
         feature_id: &str,
     ) -> Result<Vec<FeatureStepRecord>, StoreError> {
         let rows = sqlx::query_as::<_, FeatureStepRow>(
-            "SELECT id, feature_id, step_index, step_id, cycle, status,
+            "SELECT id, feature_id, step_index, step_id, cycle, execution_key, status,
                     output_json, findings_json, started_at, finished_at
              FROM feature_steps
              WHERE feature_id = ?
-             ORDER BY step_index ASC, cycle ASC",
+             ORDER BY step_index ASC, cycle ASC, execution_key ASC",
         )
         .bind(feature_id)
         .fetch_all(self.pool())

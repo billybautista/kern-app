@@ -14,6 +14,8 @@ use crate::git_cli::{GitCli, GitConfig, map_agent_error};
 
 pub const RELATED_PRS_START: &str = "<!-- kern:related-prs -->";
 pub const RELATED_PRS_END: &str = "<!-- /kern:related-prs -->";
+pub const DO_NOT_MERGE_START: &str = "<!-- kern:do-not-merge -->";
+pub const DO_NOT_MERGE_END: &str = "<!-- /kern:do-not-merge -->";
 
 /// Reference to a GitHub pull request created or reused by Kern.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +85,51 @@ impl GhCli {
         Ok(stdout)
     }
 
+    async fn list_branch_prs<T: serde::de::DeserializeOwned>(
+        &self,
+        repo_path: &Path,
+        branch: &str,
+        state: &str,
+        fields: &str,
+    ) -> Result<Vec<T>, GitError> {
+        let out = self
+            .run_gh(
+                repo_path,
+                [
+                    "pr", "list", "--head", branch, "--state", state, "--json", fields,
+                ],
+            )
+            .await?;
+        serde_json::from_str(out.trim())
+            .map_err(|err| GitError::Parse(format!("failed to parse gh pr list JSON: {err}")))
+    }
+
+    pub async fn has_open_pr(&self, repo_path: &Path, branch: &str) -> Result<bool, GitError> {
+        let open: Vec<GhPrListItem> = self
+            .list_branch_prs(repo_path, branch, "open", "number,url")
+            .await?;
+        Ok(!open.is_empty())
+    }
+
+    /// Whether a merged PR of `branch` already delivered `head_sha`. Compares the
+    /// PR head, so it also holds after a squash or rebase merge.
+    pub async fn is_head_merged(
+        &self,
+        repo_path: &Path,
+        branch: &str,
+        head_sha: &str,
+    ) -> Result<bool, GitError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct MergedHead {
+            head_ref_oid: String,
+        }
+        let merged: Vec<MergedHead> = self
+            .list_branch_prs(repo_path, branch, "merged", "headRefOid")
+            .await?;
+        Ok(merged.iter().any(|pr| pr.head_ref_oid == head_sha))
+    }
+
     /// Reconciles against GitHub via `gh pr list --head <branch> --state open`
     /// and reuses an existing open PR or creates a new one with `--body-file`.
     pub async fn ensure_pr(
@@ -94,24 +141,9 @@ impl GhCli {
         title: &str,
         body: &str,
     ) -> Result<PrRef, GitError> {
-        let list_out = self
-            .run_gh(
-                repo_path,
-                [
-                    "pr",
-                    "list",
-                    "--head",
-                    branch,
-                    "--state",
-                    "open",
-                    "--json",
-                    "number,url",
-                ],
-            )
+        let existing: Vec<GhPrListItem> = self
+            .list_branch_prs(repo_path, branch, "open", "number,url")
             .await?;
-
-        let existing: Vec<GhPrListItem> = serde_json::from_str(list_out.trim())
-            .map_err(|err| GitError::Parse(format!("failed to parse gh pr list JSON: {err}")))?;
 
         if let Some(first) = existing.into_iter().next() {
             return Ok(PrRef {
@@ -207,6 +239,78 @@ impl GhCli {
 
         Ok(())
     }
+
+    /// Returns the base branch when this PR was merged.
+    pub async fn merged_pr_base(
+        &self,
+        repo_path: &Path,
+        number: u64,
+    ) -> Result<Option<String>, GitError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PullRequestState {
+            state: String,
+            base_ref_name: String,
+        }
+        let output = self
+            .run_gh(
+                repo_path,
+                [
+                    "pr",
+                    "view",
+                    &number.to_string(),
+                    "--json",
+                    "state,baseRefName",
+                ],
+            )
+            .await?;
+        let pr: PullRequestState = serde_json::from_str(&output)
+            .map_err(|err| GitError::Parse(format!("failed to parse PR state: {err}")))?;
+        match pr.state.as_str() {
+            "MERGED" => Ok(Some(pr.base_ref_name)),
+            "OPEN" | "CLOSED" => Ok(None),
+            _ => Err(GitError::Parse("unknown PR state".to_owned())),
+        }
+    }
+
+    pub async fn pull_request_body(
+        &self,
+        repo_path: &Path,
+        number: u64,
+    ) -> Result<String, GitError> {
+        let num_str = number.to_string();
+        let view_out = self
+            .run_gh(repo_path, ["pr", "view", &num_str, "--json", "body"])
+            .await?;
+        let view_val: Value = serde_json::from_str(view_out.trim()).map_err(|err| {
+            GitError::Parse(format!("failed to parse gh pr view body JSON: {err}"))
+        })?;
+        Ok(view_val
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned())
+    }
+
+    pub async fn set_pull_request_body(
+        &self,
+        repo_path: &Path,
+        number: u64,
+        body: &str,
+    ) -> Result<(), GitError> {
+        let num_str = number.to_string();
+        let body_file = write_temp_body_file(body)?;
+        let body_path_str = body_file.path().to_string_lossy().into_owned();
+        let edit_result = self
+            .run_gh(
+                repo_path,
+                ["pr", "edit", &num_str, "--body-file", &body_path_str],
+            )
+            .await;
+        drop(body_file);
+        edit_result?;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -274,6 +378,53 @@ pub fn render_related_prs_block(others: &[&PrRef]) -> String {
     lines.join("\n")
 }
 
+pub fn render_do_not_merge_notice(criteria: &[String]) -> String {
+    let mut lines = Vec::with_capacity(criteria.len() + 3);
+    lines.push(DO_NOT_MERGE_START.to_owned());
+    lines.push("No mergear. Criterios pendientes de verificación manual:".to_owned());
+    for criterion in criteria {
+        lines.push(format!("- {criterion}"));
+    }
+    lines.push(DO_NOT_MERGE_END.to_owned());
+    lines.join("\n")
+}
+
+/// Removes one delimited Kern block and the blank line that followed it.
+pub fn remove_delimited_block(body: &str, start: &str, end: &str) -> String {
+    let Some(start_idx) = body.find(start) else {
+        return body.to_owned();
+    };
+    let Some(end_rel) = body[start_idx..].find(end) else {
+        return body.to_owned();
+    };
+    let end_idx = start_idx + end_rel + end.len();
+    let mut rest = body[end_idx..].to_owned();
+    while rest.starts_with('\n') {
+        rest.remove(0);
+    }
+    format!("{}{rest}", &body[..start_idx])
+}
+
+/// Inserts `block` once. A leading block stays at the top of the body.
+pub fn upsert_delimited_block(
+    body: &str,
+    start: &str,
+    end: &str,
+    block: &str,
+    leading: bool,
+) -> String {
+    let stripped = remove_delimited_block(body, start, end);
+    let rest = stripped.trim();
+    if rest.is_empty() {
+        return block.to_owned();
+    }
+    if leading {
+        format!("{block}\n\n{rest}")
+    } else {
+        format!("{rest}\n\n{block}")
+    }
+}
+
 /// Replaces any existing `<!-- kern:related-prs -->...<!-- /kern:related-prs -->`
 /// block in `body`, or appends `block` cleanly if absent.
 pub fn upsert_related_prs_block(body: &str, block: &str) -> String {
@@ -300,6 +451,26 @@ pub fn upsert_related_prs_block(body: &str, block: &str) -> String {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn do_not_merge_notice_replaces_only_its_block() {
+        let notice = render_do_not_merge_notice(&["AC-2".to_owned(), "AC-9".to_owned()]);
+        let body = "Edited PR body text";
+        let with_notice =
+            upsert_delimited_block(body, DO_NOT_MERGE_START, DO_NOT_MERGE_END, &notice, true);
+        let again = upsert_delimited_block(
+            &with_notice,
+            DO_NOT_MERGE_START,
+            DO_NOT_MERGE_END,
+            &notice,
+            true,
+        );
+        assert_eq!(again.matches(DO_NOT_MERGE_START).count(), 1);
+        assert!(again.starts_with(DO_NOT_MERGE_START));
+        assert!(again.contains("AC-2"));
+        let cleared = remove_delimited_block(&again, DO_NOT_MERGE_START, DO_NOT_MERGE_END);
+        assert_eq!(cleared, body);
+    }
 
     #[test]
     fn upsert_related_prs_block_is_idempotent() {

@@ -149,6 +149,13 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `feature.brief_versions` | `{featureId}` | `{versions: BriefVersion[]}` |
 | `feature.brief_message` | `{featureId, text}` | `{accepted: true}` |
 | `feature.brief_approve` | `{featureId, version}` | `BriefVersion` |
+| `feature.findings` | `{featureId}` | `{featureId, findings}` |
+| `feature.report` | `{featureId}` | reporte de ejecución |
+| `feature.confirm_manual` | `{featureId, revision}` | `FeatureDetail` |
+| `feature.reject_criterion` | `{featureId, revision, criterionId, reason}` | `FeatureDetail` |
+| `feature.request_change` | `{featureId, revision, description, repoId?}` | `FeatureDetail` |
+| `feature.complete_as_is` | `{featureId, revision, reason}` | `FeatureDetail` |
+| `feature.reopen` | `{featureId, revision, reason}` | `FeatureDetail` |
 
 Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 

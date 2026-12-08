@@ -85,6 +85,7 @@ pub(crate) struct EngineShared {
     pub(crate) setter_provider: Option<String>,
     pub(crate) crash_hook: Option<CrashHook>,
     pub(crate) agent_turns: Arc<dyn AgentTurnObserver>,
+    lifecycle: Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>,
 }
 
 pub(crate) struct AgentTurnGuard {
@@ -109,6 +110,23 @@ impl Drop for AgentTurnGuard {
 }
 
 impl EngineShared {
+    pub(crate) async fn lifecycle_gate(
+        &self,
+        feature_id: &str,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let gate = {
+            let mut guard = match self.lifecycle.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard
+                .entry(feature_id.to_owned())
+                .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+                .clone()
+        };
+        gate.lock_owned().await
+    }
+
     pub(crate) fn should_crash(&self, point: &CrashPoint) -> bool {
         self.crash_hook.as_ref().is_some_and(|hook| hook(point))
     }
@@ -143,9 +161,6 @@ struct FeatureTaskEntry {
 pub struct EngineHandle {
     shared: EngineShared,
     tasks: Arc<Mutex<HashMap<String, FeatureTaskEntry>>>,
-    /// Serializes start, pause, resume and cancel for one feature so a second
-    /// command observes the committed checkpoint before it starts external effects.
-    lifecycle: Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>,
 }
 
 impl fmt::Debug for EngineHandle {
@@ -173,24 +188,10 @@ impl EngineHandle {
                 setter_provider: config.setter_provider,
                 crash_hook: config.crash_hook,
                 agent_turns: config.agent_turns,
+                lifecycle: Arc::new(Mutex::new(HashMap::new())),
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
-            lifecycle: Arc::new(Mutex::new(HashMap::new())),
         }
-    }
-
-    async fn lifecycle_gate(&self, feature_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        let gate = {
-            let mut guard = match self.lifecycle.lock() {
-                Ok(g) => g,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            guard
-                .entry(feature_id.to_owned())
-                .or_insert_with(|| Arc::new(AsyncMutex::new(())))
-                .clone()
-        };
-        gate.lock_owned().await
     }
 
     pub fn store(&self) -> &Store {
@@ -281,6 +282,7 @@ impl EngineHandle {
                 Some(known_repos)
             },
             known_providers: None,
+            resolved_repos: None,
         };
 
         let mut workflow =
@@ -313,7 +315,7 @@ impl EngineHandle {
     /// Ensures isolated worktrees for the feature's repositories, resolves the pending
     /// `workflow` approval task, marks Setter & Brief steps done, and starts execution.
     pub async fn start_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
-        let _gate = self.lifecycle_gate(feature_id).await;
+        let _gate = self.shared.lifecycle_gate(feature_id).await;
         let feature = self.shared.store.get_feature(feature_id).await?;
         let brief_rec = self
             .shared
@@ -354,6 +356,17 @@ impl EngineHandle {
                 .map(|r| r.repo.clone())
                 .collect(),
         };
+
+        if feature.workflow_started_at.is_none() && !target_repo_names.is_empty() {
+            let resolved = target_repo_names.iter().cloned().collect();
+            let ctx = WorkflowValidationContext {
+                known_repos: None,
+                known_providers: None,
+                resolved_repos: Some(resolved),
+            };
+            parse_and_validate_workflow(&wf_rec.yaml, Some(&ctx))
+                .map_err(EngineError::WorkflowInvalid)?;
+        }
 
         let target_repos: Vec<&store::Repository> = ws
             .repositories
@@ -434,6 +447,7 @@ impl EngineHandle {
                 step_index: i64::try_from(idx).unwrap_or(0),
                 step_id: step.id.clone(),
                 cycle: 1,
+                execution_key: String::new(),
                 status: StepStatus::Done,
                 output_json: None,
                 findings_json: None,
@@ -470,7 +484,7 @@ impl EngineHandle {
     }
 
     pub async fn pause_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
-        let _gate = self.lifecycle_gate(feature_id).await;
+        let _gate = self.shared.lifecycle_gate(feature_id).await;
         let receipt = self
             .shared
             .store
@@ -490,7 +504,7 @@ impl EngineHandle {
     }
 
     pub async fn resume_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
-        let _gate = self.lifecycle_gate(feature_id).await;
+        let _gate = self.shared.lifecycle_gate(feature_id).await;
         let receipt = self
             .shared
             .store
@@ -515,7 +529,7 @@ impl EngineHandle {
         feature_id: &str,
         reason: Option<String>,
     ) -> Result<FeatureDetail, EngineError> {
-        let _gate = self.lifecycle_gate(feature_id).await;
+        let _gate = self.shared.lifecycle_gate(feature_id).await;
         // Stop active feature task first.
         let handle = {
             let mut guard = match self.tasks.lock() {
@@ -625,7 +639,7 @@ impl EngineHandle {
                     let req_cycle = required_cycle_for_step(&wf, &cycles, idx);
                     let latest_for_step = step_records
                         .iter()
-                        .filter(|r| r.step_id == step.id)
+                        .filter(|r| r.step_id == step.id && r.execution_key.is_empty())
                         .max_by_key(|r| r.cycle);
                     let (status, cycle) = match latest_for_step {
                         Some(r) => (
@@ -748,6 +762,12 @@ impl EngineHandle {
             durations,
             brief_version,
             brief_approved_version,
+            delivery_revision: self
+                .shared
+                .store
+                .current_delivery_revision(feature_id)
+                .await?
+                .map(|revision| revision.revision),
         })
     }
 
@@ -955,6 +975,7 @@ impl EngineHandle {
         };
         if let Some(existing) = guard.get(feature_id)
             && !existing.handle.is_finished()
+            && !existing.cmd_tx.is_closed()
         {
             return;
         }
@@ -981,6 +1002,97 @@ impl EngineHandle {
         if let Some(tx) = tx {
             let _ = tx.try_send(cmd);
         }
+    }
+
+    pub async fn feature_findings(
+        &self,
+        feature_id: &str,
+    ) -> Result<protocol::FeatureFindingsResult, EngineError> {
+        crate::review_flow::build_findings(&self.shared, feature_id).await
+    }
+
+    pub async fn feature_report(
+        &self,
+        feature_id: &str,
+    ) -> Result<protocol::FeatureReport, EngineError> {
+        crate::review_flow::build_report(&self.shared, feature_id).await
+    }
+
+    pub async fn confirm_manual(
+        &self,
+        feature_id: &str,
+        revision: u32,
+    ) -> Result<protocol::FeatureDetail, EngineError> {
+        let _gate = self.shared.lifecycle_gate(feature_id).await;
+        if crate::review_flow::confirm_manual(&self.shared, feature_id, revision).await? {
+            self.notify_task_resolved(feature_id, "");
+        }
+        self.get_feature(feature_id).await
+    }
+
+    pub async fn reject_criterion(
+        &self,
+        feature_id: &str,
+        revision: u32,
+        criterion_id: &str,
+        reason: &str,
+    ) -> Result<protocol::FeatureDetail, EngineError> {
+        let _gate = self.shared.lifecycle_gate(feature_id).await;
+        crate::review_flow::reject_criterion(
+            &self.shared,
+            feature_id,
+            revision,
+            criterion_id,
+            reason,
+        )
+        .await?;
+        self.notify_task_resolved(feature_id, "");
+        self.get_feature(feature_id).await
+    }
+
+    pub async fn request_change(
+        &self,
+        feature_id: &str,
+        revision: u32,
+        description: &str,
+        repo_id: Option<&str>,
+    ) -> Result<protocol::FeatureDetail, EngineError> {
+        let _gate = self.shared.lifecycle_gate(feature_id).await;
+        crate::review_flow::request_change(
+            &self.shared,
+            feature_id,
+            revision,
+            description,
+            repo_id,
+        )
+        .await?;
+        self.notify_task_resolved(feature_id, "");
+        self.get_feature(feature_id).await
+    }
+
+    pub async fn complete_as_is(
+        &self,
+        feature_id: &str,
+        revision: u32,
+        reason: &str,
+    ) -> Result<protocol::FeatureDetail, EngineError> {
+        let _gate = self.shared.lifecycle_gate(feature_id).await;
+        crate::review_flow::complete_as_is(&self.shared, feature_id, revision, reason).await?;
+        self.notify_task_resolved(feature_id, "");
+        self.get_feature(feature_id).await
+    }
+
+    pub async fn reopen_feature(
+        &self,
+        feature_id: &str,
+        revision: u32,
+        reason: &str,
+    ) -> Result<protocol::FeatureDetail, EngineError> {
+        let _gate = self.shared.lifecycle_gate(feature_id).await;
+        crate::review_flow::reopen_feature(&self.shared, feature_id, revision, reason).await?;
+        self.ensure_runner_spawned(feature_id);
+        self.notify_task_resolved(feature_id, "");
+        self.get_feature(feature_id).await
     }
 }
 
