@@ -833,6 +833,16 @@ async fn spawn_claude_live_process(
         inner.binary.to_string_lossy().into_owned(),
         &request.working_dir,
     );
+    spec.sandbox_profile = request
+        .sandbox_profile
+        .as_deref()
+        .map(|profile| {
+            crate::filesystem_sandbox::with_cli_state(
+                profile,
+                crate::filesystem_sandbox::CliState::Claude,
+            )
+        })
+        .transpose()?;
     spec.args = plan.args;
     spec.env_policy = request.env_policy.clone();
     spec.env_overrides = request.env_overrides.clone();

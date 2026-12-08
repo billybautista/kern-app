@@ -10,12 +10,14 @@ use crate::chat::{
     ChatSendResult, ChatSteerParams, ChatSteerResult, ChatSummary,
 };
 use crate::features::{
-    BriefVersion, FeatureApplyWorkflowParams, FeatureBriefApproveParams, FeatureBriefMessageParams,
-    FeatureBriefMessageResult, FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams,
-    FeatureCreateParams, FeatureDetail, FeatureFindingsParams, FeatureFindingsResult,
-    FeatureIdParams, FeatureListParams, FeatureListResult, FeatureReasonParams,
-    FeatureRejectCriterionParams, FeatureReport, FeatureReportParams, FeatureRequestChangeParams,
-    FeatureRevisionParams,
+    BriefVersion, BrowserInstallResult, FeatureApplyWorkflowParams, FeatureBriefApproveParams,
+    FeatureBriefMessageParams, FeatureBriefMessageResult, FeatureBriefParams,
+    FeatureBriefVersionsResult, FeatureCancelParams, FeatureCreateParams, FeatureDetail,
+    FeatureFindingsParams, FeatureFindingsResult, FeatureIdParams, FeatureListParams,
+    FeatureListResult, FeatureReasonParams, FeatureRejectCriterionParams, FeatureReport,
+    FeatureReportParams, FeatureRequestChangeParams, FeatureRevisionParams,
+    FeatureSuggestWorkflowResult, FeatureUpdateWorkflowDraftParams,
+    FeatureUpdateWorkflowDraftResult,
 };
 use crate::providers::{ProvidersListResult, ProvidersRefreshResult};
 use crate::tasks::{
@@ -30,7 +32,8 @@ use crate::workflows::{
 use crate::workspaces::{
     RepoAddParams, RepoRemoveParams, RepoRemoveResult, RepositoryConfig, WorkspaceCreateParams,
     WorkspaceDetail, WorkspaceDetectParams, WorkspaceDetectResult, WorkspaceGetParams,
-    WorkspaceListResult, WorkspaceUpdateParams,
+    WorkspaceListResult, WorkspaceTestUserNamesResult, WorkspaceTestUsersListParams,
+    WorkspaceTestUsersRemoveParams, WorkspaceTestUsersSetParams, WorkspaceUpdateParams,
 };
 
 pub const HANDSHAKE: &str = "handshake";
@@ -63,6 +66,12 @@ pub const WORKFLOW_VALIDATE: &str = "workflow.validate";
 pub const WORKFLOW_SAVE_TEMPLATE: &str = "workflow.save_template";
 pub const FEATURE_CREATE: &str = "feature.create";
 pub const FEATURE_APPLY_WORKFLOW: &str = "feature.apply_workflow";
+pub const FEATURE_SUGGEST_WORKFLOW: &str = "feature.suggest_workflow";
+pub const FEATURE_UPDATE_WORKFLOW_DRAFT: &str = "feature.update_workflow_draft";
+pub const BROWSER_INSTALL: &str = "browser.install";
+pub const WORKSPACE_TEST_USERS_SET: &str = "workspace.test_users.set";
+pub const WORKSPACE_TEST_USERS_LIST: &str = "workspace.test_users.list";
+pub const WORKSPACE_TEST_USERS_REMOVE: &str = "workspace.test_users.remove";
 pub const FEATURE_START: &str = "feature.start";
 pub const FEATURE_PAUSE: &str = "feature.pause";
 pub const FEATURE_RESUME: &str = "feature.resume";
@@ -91,7 +100,7 @@ pub const SETTINGS_GET: &str = "settings.get";
 pub const SETTINGS_UPDATE: &str = "settings.update";
 
 /// Every request method name.
-pub const ALL: [&str; 56] = [
+pub const ALL: [&str; 62] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -122,6 +131,8 @@ pub const ALL: [&str; 56] = [
     WORKFLOW_SAVE_TEMPLATE,
     FEATURE_CREATE,
     FEATURE_APPLY_WORKFLOW,
+    FEATURE_SUGGEST_WORKFLOW,
+    FEATURE_UPDATE_WORKFLOW_DRAFT,
     FEATURE_START,
     FEATURE_PAUSE,
     FEATURE_RESUME,
@@ -148,6 +159,10 @@ pub const ALL: [&str; 56] = [
     SYSTEM_ACTIVITY,
     SETTINGS_GET,
     SETTINGS_UPDATE,
+    BROWSER_INSTALL,
+    WORKSPACE_TEST_USERS_SET,
+    WORKSPACE_TEST_USERS_LIST,
+    WORKSPACE_TEST_USERS_REMOVE,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -187,6 +202,8 @@ pub struct WorkflowValidate;
 pub struct WorkflowSaveTemplate;
 pub struct FeatureCreate;
 pub struct FeatureApplyWorkflow;
+pub struct FeatureSuggestWorkflow;
+pub struct FeatureUpdateWorkflowDraft;
 pub struct FeatureStart;
 pub struct FeaturePause;
 pub struct FeatureResume;
@@ -213,6 +230,10 @@ pub struct TerminalClose;
 pub struct SystemActivity;
 pub struct SettingsGet;
 pub struct SettingsUpdate;
+pub struct BrowserInstall;
+pub struct WorkspaceTestUsersSet;
+pub struct WorkspaceTestUsersList;
+pub struct WorkspaceTestUsersRemove;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -394,6 +415,18 @@ impl Method for FeatureApplyWorkflow {
     type Result = FeatureDetail;
 }
 
+impl Method for FeatureSuggestWorkflow {
+    const NAME: &'static str = FEATURE_SUGGEST_WORKFLOW;
+    type Params = FeatureIdParams;
+    type Result = FeatureSuggestWorkflowResult;
+}
+
+impl Method for FeatureUpdateWorkflowDraft {
+    const NAME: &'static str = FEATURE_UPDATE_WORKFLOW_DRAFT;
+    type Params = FeatureUpdateWorkflowDraftParams;
+    type Result = FeatureUpdateWorkflowDraftResult;
+}
+
 impl Method for FeatureStart {
     const NAME: &'static str = FEATURE_START;
     type Params = FeatureIdParams;
@@ -548,6 +581,30 @@ impl Method for SettingsUpdate {
     const NAME: &'static str = SETTINGS_UPDATE;
     type Params = crate::settings::SettingsUpdateParams;
     type Result = crate::settings::SettingsResult;
+}
+
+impl Method for BrowserInstall {
+    const NAME: &'static str = BROWSER_INSTALL;
+    type Params = EmptyParams;
+    type Result = BrowserInstallResult;
+}
+
+impl Method for WorkspaceTestUsersSet {
+    const NAME: &'static str = WORKSPACE_TEST_USERS_SET;
+    type Params = WorkspaceTestUsersSetParams;
+    type Result = WorkspaceTestUserNamesResult;
+}
+
+impl Method for WorkspaceTestUsersList {
+    const NAME: &'static str = WORKSPACE_TEST_USERS_LIST;
+    type Params = WorkspaceTestUsersListParams;
+    type Result = WorkspaceTestUserNamesResult;
+}
+
+impl Method for WorkspaceTestUsersRemove {
+    const NAME: &'static str = WORKSPACE_TEST_USERS_REMOVE;
+    type Params = WorkspaceTestUsersRemoveParams;
+    type Result = WorkspaceTestUserNamesResult;
 }
 
 /// Optional identification of the client.

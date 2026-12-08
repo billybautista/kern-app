@@ -451,7 +451,19 @@ impl Store {
         action: StepFailureAction,
         redactor: Option<&Redactor>,
     ) -> Result<StepFailureReceipt, StoreError> {
-        self.record_step_failure_inner(input, action, redactor, false)
+        self.record_step_failure_inner(input, action, redactor, false, None)
+            .await
+    }
+
+    /// Same transaction as [`Self::record_step_failure`], plus the retry budget row.
+    pub async fn record_step_failure_with_budget(
+        &self,
+        input: UpsertFeatureStep,
+        action: StepFailureAction,
+        redactor: Option<&Redactor>,
+        budget: &crate::f12b::StepBudgetRecord,
+    ) -> Result<StepFailureReceipt, StoreError> {
+        self.record_step_failure_inner(input, action, redactor, false, Some(budget))
             .await
     }
 
@@ -461,6 +473,7 @@ impl Store {
         action: StepFailureAction,
         redactor: Option<&Redactor>,
         fail_after_step_write: bool,
+        budget: Option<&crate::f12b::StepBudgetRecord>,
     ) -> Result<StepFailureReceipt, StoreError> {
         let now_ms = now_epoch_ms();
         let now =
@@ -506,6 +519,9 @@ impl Store {
                     (blocked.status_changed, Some(blocked.task), blocked.feature)
                 }
             };
+            if let Some(budget) = budget {
+                upsert_budget_tx(&mut tx, budget).await?;
+            }
             let cycle_count = read_cycle_count_tx(&mut tx, &feature_id, &step_id).await?;
             let step = load_step_tx(
                 &mut tx,
@@ -965,6 +981,124 @@ impl Store {
         .await;
         finish_tx(tx, result).await
     }
+
+    /// Explicit `feature.resume` after a cycle-cap block.
+    ///
+    /// Gives the step a fresh repair budget, advances the monotonic cycle so the
+    /// failing checks are not executed again before the developer, and unblocks.
+    /// A daemon restart must not call this.
+    pub async fn resume_cycle_cap(
+        &self,
+        feature_id: &str,
+        step_id: &str,
+        logical_key: &str,
+        redactor: Option<&Redactor>,
+    ) -> Result<CycleCapResumeReceipt, StoreError> {
+        let now_ms = now_epoch_ms();
+        let now =
+            format_rfc3339_ms(now_ms).map_err(|err| StoreError::InvalidData(err.to_string()))?;
+        let mut tx = self.begin_write().await?;
+        let result = async {
+            let feature = load_feature_tx(&mut tx, feature_id).await?;
+            if feature.status != "blocked" {
+                return Err(StoreError::InvalidState(format!(
+                    "feature.resume solo renueva un bloqueo por tope de ciclos; el estado actual es '{}'",
+                    feature.status
+                )));
+            }
+            let budget = sqlx::query_as::<_, ResumeBudgetRow>(
+                "SELECT same_count, blocked, cause, last_failures_json, repair_step_id
+                 FROM feature_step_budgets
+                 WHERE feature_id = ? AND step_id = ?",
+            )
+            .bind(feature_id)
+            .bind(step_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(budget) = budget else {
+                return Err(StoreError::InvalidState(
+                    "la feature no está bloqueada por el tope de ciclos".to_owned(),
+                ));
+            };
+            if budget.blocked == 0 || budget.cause.as_deref() != Some("cycle_cap") {
+                return Err(StoreError::InvalidState(
+                    "la feature no está bloqueada por el tope de ciclos".to_owned(),
+                ));
+            }
+            let task_id: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM human_tasks
+                 WHERE feature_id = ? AND logical_key = ? AND status = 'pending'
+                 ORDER BY created_at DESC LIMIT 1",
+            )
+            .bind(feature_id)
+            .bind(logical_key)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let cancelled_task = if let Some(task_id) = task_id {
+                Some(cancel_human_task_tx(&mut tx, &task_id, &now, redactor).await?.task)
+            } else {
+                None
+            };
+            sqlx::query(
+                "INSERT INTO feature_step_cycles (feature_id, step_id, count) VALUES (?, ?, 1)
+                 ON CONFLICT(feature_id, step_id) DO UPDATE SET count = count + 1",
+            )
+            .bind(feature_id)
+            .bind(step_id)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "UPDATE feature_step_budgets
+                 SET same_count = 0,
+                     distinct_count = 0,
+                     last_fingerprint = '',
+                     blocked = 0,
+                     cause = NULL
+                 WHERE feature_id = ? AND step_id = ?",
+            )
+            .bind(feature_id)
+            .bind(step_id)
+            .execute(&mut *tx)
+            .await?;
+            let receipt = apply_feature_command_tx(
+                &mut tx,
+                feature_id,
+                FeatureCommand::Unblock,
+                now_ms,
+                redactor,
+                #[cfg(test)]
+                None,
+            )
+            .await?;
+            let cycle_count = read_cycle_count_tx(&mut tx, feature_id, step_id).await?;
+            Ok(CycleCapResumeReceipt {
+                feature: receipt.feature,
+                cancelled_task,
+                cycle_count,
+            })
+        }
+        .await;
+        finish_tx(tx, result).await
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CycleCapResumeReceipt {
+    pub feature: Feature,
+    pub cancelled_task: Option<HumanTaskRecord>,
+    pub cycle_count: u32,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+#[allow(dead_code)]
+struct ResumeBudgetRow {
+    same_count: i64,
+    blocked: i64,
+    cause: Option<String>,
+    #[allow(dead_code)]
+    last_failures_json: String,
+    #[allow(dead_code)]
+    repair_step_id: Option<String>,
 }
 
 #[cfg(test)]
@@ -974,7 +1108,7 @@ impl Store {
         input: UpsertFeatureStep,
         action: StepFailureAction,
     ) -> Result<StepFailureReceipt, StoreError> {
-        self.record_step_failure_inner(input, action, None, true)
+        self.record_step_failure_inner(input, action, None, true, None)
             .await
     }
 }
@@ -1201,6 +1335,38 @@ async fn read_cycle_count_tx(
             .map_err(|_| StoreError::InvalidData(format!("cycle overflow: {value}"))),
         None => Ok(0),
     }
+}
+
+async fn upsert_budget_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    budget: &crate::f12b::StepBudgetRecord,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "INSERT INTO feature_step_budgets (
+            feature_id, step_id, same_count, distinct_count, last_fingerprint,
+            last_failures_json, blocked, repair_step_id, cause
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(feature_id, step_id) DO UPDATE SET
+            same_count = excluded.same_count,
+            distinct_count = excluded.distinct_count,
+            last_fingerprint = excluded.last_fingerprint,
+            last_failures_json = excluded.last_failures_json,
+            blocked = excluded.blocked,
+            repair_step_id = excluded.repair_step_id,
+            cause = excluded.cause",
+    )
+    .bind(&budget.feature_id)
+    .bind(&budget.step_id)
+    .bind(i64::from(budget.same_count))
+    .bind(i64::from(budget.distinct_count))
+    .bind(&budget.last_fingerprint)
+    .bind(&budget.last_failures_json)
+    .bind(i64::from(u8::from(budget.blocked)))
+    .bind(&budget.repair_step_id)
+    .bind(&budget.cause)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Increments the counter only when it still equals `expected`. Returns whether this call counted.

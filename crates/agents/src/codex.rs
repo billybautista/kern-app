@@ -79,6 +79,19 @@ pub fn build_codex_thread_config(request: &SessionRequest) -> CodexThreadConfig 
         "set": filtered_set,
     });
 
+    if request.sandbox_profile.is_some() {
+        // Seatbelt is applied to the app-server and inherited by its tools.
+        // Asking Codex to apply Seatbelt again would fail on macOS.
+        return CodexThreadConfig {
+            sandbox: "danger-full-access".to_owned(),
+            approval_policy: "on-request".to_owned(),
+            writable_roots: request.writable_roots.clone(),
+            sandbox_policy: json!({ "type": "externalSandbox", "networkAccess": "restricted" }),
+            config: json!({ "shell_environment_policy": shell_environment_policy }),
+            shell_environment_policy,
+        };
+    }
+
     match request.permission_mode {
         PermissionMode::ReadOnly => {
             let sandbox_policy = json!({
@@ -671,6 +684,7 @@ async fn launch_codex_session(
         inner.binary.to_string_lossy().into_owned(),
         &request.working_dir,
     );
+    spec.sandbox_profile.clone_from(&request.sandbox_profile);
     spec.args = vec!["app-server".to_owned()];
     spec.env_policy = request.env_policy.clone();
     spec.env_overrides = request.env_overrides.clone();

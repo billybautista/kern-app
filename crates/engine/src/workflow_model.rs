@@ -265,16 +265,51 @@ impl Workflow {
         }
     }
 
-    /// Whether `step` is the repair target (`on_failure.go_to`) of a review step.
+    /// Whether `step` repairs the findings of a review step: its `on_failure.go_to`, or
+    /// a later Developer for other repositories in a workflow with one per repository.
     /// Other write steps (such as `qa` in `completo.yaml`) keep their normal prompt
     /// and do not overwrite the Developer's finding responses.
     pub fn is_review_repair_step(&self, step: &Step) -> bool {
         self.steps.iter().any(|candidate| {
             self.is_review_step(candidate)
-                && self
-                    .failure_rule(candidate)
-                    .is_some_and(|rule| rule.go_to == step.id)
+                && self.failure_rule(candidate).is_some_and(|rule| {
+                    rule.go_to == step.id || self.is_sibling_repair(candidate, &rule.go_to, step)
+                })
         })
+    }
+
+    /// Developers that repair the findings of `review`, each in its repositories.
+    pub fn review_repair_agents(&self, review: &Step) -> Vec<&AgentDef> {
+        let Some(rule) = self.failure_rule(review) else {
+            return Vec::new();
+        };
+        self.steps
+            .iter()
+            .filter(|step| {
+                step.id == rule.go_to || self.is_sibling_repair(review, &rule.go_to, step)
+            })
+            .filter_map(|step| self.step_developer(step))
+            .collect()
+    }
+
+    fn is_sibling_repair(&self, review: &Step, go_to: &str, step: &Step) -> bool {
+        let (Some(target), Some(index), Some(end)) = (
+            self.step_index(go_to),
+            self.step_index(&step.id),
+            self.step_index(&review.id),
+        ) else {
+            return false;
+        };
+        let repos = |step: &Step| {
+            self.step_developer(step)
+                .and_then(|agent| agent.repos.clone())
+        };
+        target < index
+            && index < end
+            && matches!(
+                (repos(&self.steps[target]), repos(step)),
+                (Some(first), Some(own)) if own.iter().all(|repo| !first.contains(repo))
+            )
     }
 
     /// Explicit `on_failure`, or the synthesized review rule: the previous write

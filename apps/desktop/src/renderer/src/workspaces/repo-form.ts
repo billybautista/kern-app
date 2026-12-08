@@ -15,6 +15,7 @@ export const COMMAND_FIELDS = [
   "test",
   "build",
   "start",
+  "e2e",
 ] as const;
 
 export type CommandField = (typeof COMMAND_FIELDS)[number];
@@ -46,6 +47,7 @@ function commandsToDraft(commands: RepoCommands): Record<CommandField, string> {
     test: commands.test ?? "",
     build: commands.build ?? "",
     start: commands.start ?? "",
+    e2e: commands.e2e ?? "",
   };
 }
 
@@ -110,6 +112,7 @@ export function draftCommandsToRepoCommands(
     test: normalizeCommandValue(commands.test),
     build: normalizeCommandValue(commands.build),
     start: normalizeCommandValue(commands.start),
+    e2e: normalizeCommandValue(commands.e2e),
   };
 }
 

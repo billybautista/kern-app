@@ -263,17 +263,29 @@ test("scrolls through 2,000 persisted messages with preserved scroll anchor, bou
       container.scrollTop = 0;
       container.dispatchEvent(new Event("scroll"));
     });
-    const loadOlderBtn = page.getByTestId("chat-load-older-button");
-    if (await loadOlderBtn.isVisible().catch(() => false)) {
-      if (await loadOlderBtn.isEnabled().catch(() => false)) {
-        await loadOlderBtn.click();
+    // Scrolling to the top already triggers auto-load and can unmount the
+    // button once the earliest page lands; only click it if scrolling alone
+    // did not advance the loaded window.
+    const advancedByScroll = await expect(scrollContainer)
+      .not.toHaveAttribute("data-history-first-seq", firstSeq ?? "", {
+        timeout: 2_000,
+      })
+      .then(() => true)
+      .catch(() => false);
+    if (!advancedByScroll) {
+      const loadOlderBtn = page.getByTestId("chat-load-older-button");
+      if (
+        (await loadOlderBtn.isVisible().catch(() => false)) &&
+        (await loadOlderBtn.isEnabled({ timeout: 500 }).catch(() => false))
+      ) {
+        await loadOlderBtn.click({ timeout: 2_000 }).catch(() => undefined);
       }
+      await expect(scrollContainer).not.toHaveAttribute(
+        "data-history-first-seq",
+        firstSeq ?? "",
+        { timeout: 8_000 },
+      );
     }
-    await expect(scrollContainer).not.toHaveAttribute(
-      "data-history-first-seq",
-      firstSeq ?? "",
-      { timeout: 8_000 },
-    );
   }
 
   await page.evaluate(() => {

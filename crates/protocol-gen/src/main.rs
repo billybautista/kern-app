@@ -9,16 +9,18 @@ use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use protocol::methods::{
-    ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond, ChatSend, ChatSteer,
-    FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove, FeatureBriefMessage,
-    FeatureBriefVersions, FeatureCancel, FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate,
-    FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeatureRejectCriterion, FeatureReopen,
-    FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureStart, Handshake, InboxList,
-    Method, Ping, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd,
+    BrowserInstall, ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond,
+    ChatSend, ChatSteer, FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove,
+    FeatureBriefMessage, FeatureBriefVersions, FeatureCancel, FeatureCompleteAsIs,
+    FeatureConfirmManual, FeatureCreate, FeatureFindings, FeatureGet, FeatureList, FeaturePause,
+    FeatureRejectCriterion, FeatureReopen, FeatureReportMethod, FeatureRequestChange,
+    FeatureResume, FeatureStart, FeatureSuggestWorkflow, FeatureUpdateWorkflowDraft, Handshake,
+    InboxList, Method, Ping, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd,
     RepoRemove, SettingsGet, SettingsUpdate, Subscribe, SystemActivity, SystemInfo, TaskGet,
     TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
     TerminalWrite, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
-    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceUpdate,
+    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
+    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -128,6 +130,8 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(WorkflowSaveTemplate);
     method!(FeatureCreate);
     method!(FeatureApplyWorkflow);
+    method!(FeatureSuggestWorkflow);
+    method!(FeatureUpdateWorkflowDraft);
     method!(FeatureStart);
     method!(FeaturePause);
     method!(FeatureResume);
@@ -154,6 +158,10 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(SystemActivity);
     method!(SettingsGet);
     method!(SettingsUpdate);
+    method!(BrowserInstall);
+    method!(WorkspaceTestUsersSet);
+    method!(WorkspaceTestUsersList);
+    method!(WorkspaceTestUsersRemove);
 
     let mut notifications = Vec::new();
     macro_rules! notification {

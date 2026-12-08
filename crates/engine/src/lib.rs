@@ -4,24 +4,33 @@
 pub mod brief_schema;
 pub mod builtin_templates;
 mod checkout_guard;
+pub(crate) mod delegated;
 pub mod engine_handle;
 pub mod error;
 pub mod events;
+pub mod evidence;
 pub mod feature_runner;
+pub mod plan_schema;
+pub mod qa_session;
 mod review_evidence;
 pub mod review_flow;
 pub mod review_model;
 pub mod role_assignments;
 pub mod setter;
+pub mod setup_flow;
 pub mod step_planner;
+pub(crate) mod suggestion;
+pub mod verification;
 pub mod workflow_model;
 pub mod workflow_parse;
 pub mod workflow_validate;
+pub(crate) mod workflow_yaml;
 pub mod yaml_parser;
 
 pub use brief_schema::{brief_json_schema, validate_brief_output};
 pub use builtin_templates::{
-    PROMPT_DEFAULT_MD, PROMPT_SETTER_MD, builtin_prompt, builtin_templates, find_builtin_template,
+    PROMPT_ARCHITECT_MD, PROMPT_DEFAULT_MD, PROMPT_DEVELOPER_MD, PROMPT_QA_MD, PROMPT_SETTER_MD,
+    builtin_prompt, builtin_prompt_for, builtin_templates, find_builtin_template,
 };
 pub use engine_handle::{CrashHook, EngineConfig, EngineHandle};
 pub use error::EngineError;
@@ -30,12 +39,21 @@ pub use events::{
     CrashPoint, DefaultKernStepRunner, EngineEvents, FeatureNotification, KernStepContext,
     KernStepRepo, KernStepRunner, NoopEngineEvents, StepResult,
 };
+pub use evidence::{ManualPending, pending_manual_checks};
+pub use qa_session::{
+    PlaywrightQaRunner, QaCriterion, QaRunOutcome, QaRunRequest, QaRunner, restore_worktree,
+    snapshot_worktree,
+};
 pub use role_assignments::read_only_builtin_roles;
 pub use step_planner::{
-    ExecutionCursorView, PlannerDecision, RepoTurnDisposition, plan_after_failure,
-    plan_execution_cursor, plan_next_step, post_brief_start_index, repo_turn_disposition,
-    required_cycle_for_step,
+    BudgetState, BudgetVerdict, ExecutionCursorView, failure_fingerprint, judge_budget,
+    plan_execution_cursor, plan_failure_jump,
 };
+pub use step_planner::{
+    PlannerDecision, RepoTurnDisposition, plan_after_failure, plan_next_step,
+    post_brief_start_index, repo_turn_disposition, required_cycle_for_step,
+};
+pub use verification::ProductionKernStepRunner;
 pub use workflow_model::{
     AgentDef, AgentPermission, ApprovalKind, Deliverable, FindingSeverity, KernStepKind, OnFailure,
     RescueSelection, RescueSelectionError, Step, StepKind, Workflow, WorkflowRepos,

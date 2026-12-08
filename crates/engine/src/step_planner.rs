@@ -202,6 +202,155 @@ pub fn plan_after_failure(
     }
 }
 
+/// Retry budget for one verification step, stored apart from the monotonic cycle.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BudgetState {
+    pub same_count: u32,
+    pub distinct_count: u32,
+    pub last_fingerprint: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BudgetVerdict {
+    Repair,
+    Block,
+}
+
+/// Identity of one failure: repository, check and normalized error.
+///
+/// Digits and order do not change the fingerprint, so `error 1` and `error 2`
+/// are the same failure and a reordered set does not look like progress.
+pub fn failure_fingerprint(findings: &[String]) -> String {
+    let mut parts: Vec<String> = findings
+        .iter()
+        .map(|finding| fingerprint_part(finding))
+        .collect();
+    parts.sort();
+    parts.dedup();
+    parts.join("\n")
+}
+
+fn fingerprint_part(finding: &str) -> String {
+    let pieces: Vec<&str> = finding.splitn(3, '|').collect();
+    if pieces.len() == 3 {
+        format!(
+            "{}|{}|{}",
+            pieces[0].trim(),
+            pieces[1].trim(),
+            normalize_lines(pieces[2])
+        )
+    } else {
+        format!("*|finding|{}", normalize_lines(finding))
+    }
+}
+
+/// Parallel test runners print the same failures in a different order each run.
+fn normalize_lines(text: &str) -> String {
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(normalize_error)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.sort();
+    lines.dedup();
+    lines.join(" ")
+}
+
+pub fn normalize_error(text: &str) -> String {
+    let mut out = String::new();
+    let mut space = false;
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !out.is_empty() {
+                space = true;
+            }
+            continue;
+        }
+        if space {
+            out.push(' ');
+            space = false;
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    out
+}
+
+/// Compares `fingerprint` with the previous set for this step.
+///
+/// A repeated set uses `max_cycles`. A new set extends the cap to `max_cycles * 3`.
+pub fn judge_budget(
+    state: &BudgetState,
+    fingerprint: &str,
+    max_cycles: u32,
+) -> (BudgetState, BudgetVerdict) {
+    let mut next = state.clone();
+    if !state.last_fingerprint.is_empty()
+        && state.last_fingerprint == fingerprint
+        && state.distinct_count > 0
+    {
+        next.same_count = state.same_count.saturating_add(1);
+        let verdict = if next.same_count > max_cycles {
+            BudgetVerdict::Block
+        } else {
+            BudgetVerdict::Repair
+        };
+        return (next, verdict);
+    }
+    next.distinct_count = state.distinct_count.saturating_add(1);
+    next.same_count = 1;
+    next.last_fingerprint = fingerprint.to_owned();
+    let verdict = if next.distinct_count > max_cycles.saturating_mul(3) {
+        BudgetVerdict::Block
+    } else {
+        BudgetVerdict::Repair
+    };
+    (next, verdict)
+}
+
+/// Same jump as [`plan_after_failure`] without the `max_cycles` cap.
+///
+/// Verification steps apply the cap through [`judge_budget`] so a new failure
+/// can keep repairing past the base limit.
+pub fn plan_failure_jump(
+    workflow: &Workflow,
+    failing_step_index: usize,
+    failure_cycles: &BTreeMap<String, u32>,
+) -> PlannerDecision {
+    let Some(step) = workflow.steps.get(failing_step_index) else {
+        return PlannerDecision::Block {
+            step_id: "unknown".to_owned(),
+            reason: "Índice de paso inválido".to_owned(),
+        };
+    };
+    let Some(on_failure) = &step.on_failure else {
+        return PlannerDecision::Block {
+            step_id: step.id.clone(),
+            reason: format!("El paso '{}' falló y no define regla on_failure.", step.id),
+        };
+    };
+    let Some(target_idx) = workflow.step_index(&on_failure.go_to) else {
+        return PlannerDecision::Block {
+            step_id: step.id.clone(),
+            reason: format!(
+                "El destino on_failure.go_to '{}' no existe en el workflow.",
+                on_failure.go_to
+            ),
+        };
+    };
+    let used_cycles = failure_cycles.get(&step.id).copied().unwrap_or(0);
+    let mut next_cycles = failure_cycles.clone();
+    next_cycles.insert(step.id.clone(), used_cycles.saturating_add(1));
+    let next_cycle = required_cycle_for_step(workflow, &next_cycles, target_idx);
+    PlannerDecision::RunStep {
+        step_index: target_idx,
+        step_id: on_failure.go_to.clone(),
+        cycle: next_cycle,
+    }
+}
+
 /// Revision of a delivery run key: `delivery:<revision>` for the first run and
 /// `delivery:<revision>:<run>` for every later run of that revision.
 pub fn delivery_revision_of(execution_key: &str) -> Option<u32> {
@@ -434,6 +583,7 @@ mod tests {
         records.push(done_rec(5, "delivery_approval", 1));
         records.push(done_rec(6, "commit", 1));
         records.push(done_rec(7, "pull_request", 1));
+        records.push(done_rec(8, "manual_verification", 1));
         assert_eq!(
             plan_next_step(&wf, &records, &cycles),
             PlannerDecision::Complete
@@ -527,5 +677,41 @@ mod tests {
             repo_turn_disposition(Some(RepoTurnStatus::Failed), false),
             RepoTurnDisposition::Failed
         );
+    }
+
+    #[test]
+    fn budget_repairs_three_distinct_failures_and_blocks_a_repeat() {
+        let mut state = BudgetState::default();
+        for (finding, expected) in [
+            ("api|lint|missing semicolon", BudgetVerdict::Repair),
+            ("api|typecheck|wrong type", BudgetVerdict::Repair),
+            ("api|build|link error", BudgetVerdict::Repair),
+            ("api|docs|missing page", BudgetVerdict::Block),
+        ] {
+            let fingerprint = failure_fingerprint(&[finding.to_owned()]);
+            let (next, verdict) = judge_budget(&state, &fingerprint, 1);
+            assert_eq!(verdict, expected, "{finding}");
+            state = next;
+        }
+
+        let repeated = BudgetState::default();
+        let first = failure_fingerprint(&[
+            "api|lint|error 12 at line 4".to_owned(),
+            "web|build|link failed at item 3".to_owned(),
+        ]);
+        let same = failure_fingerprint(&[
+            "web|build|link failed at item 9".to_owned(),
+            "api|lint|error 4 at line 8".to_owned(),
+        ]);
+        assert_eq!(first, same);
+        assert_eq!(
+            failure_fingerprint(&["api|test|a failed in 3s\nb failed".to_owned()]),
+            failure_fingerprint(&["api|test|b failed\na failed in 12s".to_owned()])
+        );
+        let (repeated, verdict) = judge_budget(&repeated, &first, 1);
+        assert_eq!(verdict, BudgetVerdict::Repair);
+        let (blocked, verdict) = judge_budget(&repeated, &same, 1);
+        assert_eq!(verdict, BudgetVerdict::Block);
+        assert_eq!(blocked.same_count, 2);
     }
 }

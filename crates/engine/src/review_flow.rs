@@ -891,7 +891,12 @@ async fn interpret_review(
         return Ok(InternalStepOutcome::Failed {
             findings: open
                 .iter()
-                .map(|finding| format!("{}: {}", finding.severity, finding.title))
+                .map(|finding| {
+                    format!(
+                        "{}|review|{}: {}",
+                        finding.repo_id, finding.severity, finding.title
+                    )
+                })
                 .collect(),
         });
     }
@@ -1715,21 +1720,35 @@ pub(crate) async fn collect_manual_items(
     feature_id: &str,
 ) -> Result<Vec<ManualItem>, EngineError> {
     let mut by_id: BTreeMap<String, ManualItem> = BTreeMap::new();
-    if let Some(brief) = shared.store.get_feature_brief(feature_id, None).await?
-        && let Ok(parsed) = serde_json::from_str::<protocol::Brief>(&brief.brief_json)
-    {
-        for criterion in parsed.acceptance_criteria {
-            if criterion.verification == protocol::VerificationMethod::Manual {
-                by_id.insert(
-                    criterion.id.clone(),
-                    ManualItem {
-                        criterion_id: criterion.id,
-                        repo_id: None,
-                        steps_json: "[]".to_owned(),
-                        expected_result: criterion.statement,
-                        reason: Some("criterio manual del brief".to_owned()),
-                    },
-                );
+    for pending in crate::evidence::pending_manual_checks(&shared.store, feature_id).await? {
+        let steps: Vec<String> = pending
+            .steps
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_owned)
+            .collect();
+        match by_id.entry(pending.criterion_id.clone()) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(ManualItem {
+                    criterion_id: pending.criterion_id,
+                    repo_id: pending.repo_id,
+                    steps_json: json!(steps).to_string(),
+                    expected_result: pending.expected,
+                    reason: Some(pending.reason),
+                });
+            }
+            // The checklist has one row per criterion: join the steps of every repository.
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let item = entry.get_mut();
+                let mut all: Vec<String> =
+                    serde_json::from_str(&item.steps_json).unwrap_or_default();
+                all.extend(steps);
+                item.steps_json = json!(all).to_string();
+                if item.expected_result != pending.expected {
+                    item.expected_result =
+                        format!("{}\n{}", item.expected_result, pending.expected);
+                }
+                item.repo_id = None;
             }
         }
     }

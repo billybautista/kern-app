@@ -275,6 +275,89 @@ pub async fn handle_brief_approve(
     to_value(&brief)
 }
 
+pub async fn handle_suggest_workflow(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: FeatureIdParams = parse_params(params)?;
+    let result = ctx
+        .engine
+        .suggest_workflow(&params.feature_id)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&result)
+}
+
+pub async fn handle_update_workflow_draft(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::FeatureUpdateWorkflowDraftParams = parse_params(params)?;
+    let result = ctx
+        .engine
+        .update_workflow_draft(params)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&result)
+}
+
+pub async fn handle_browser_install(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    parse_params::<protocol::methods::EmptyParams>(params)?;
+    let result = ctx
+        .engine
+        .install_browser()
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&result)
+}
+
+pub async fn handle_test_users_set(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::WorkspaceTestUsersSetParams = parse_params(params)?;
+    let variables: Vec<(String, String)> = params
+        .variables
+        .into_iter()
+        .map(|item| (item.name, item.value))
+        .collect();
+    let names = ctx
+        .engine
+        .set_test_users(&params.workspace_id, &variables)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&protocol::WorkspaceTestUserNamesResult { names })
+}
+
+pub async fn handle_test_users_list(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::WorkspaceTestUsersListParams = parse_params(params)?;
+    let names = ctx
+        .engine
+        .list_test_user_names(&params.workspace_id)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&protocol::WorkspaceTestUserNamesResult { names })
+}
+
+pub async fn handle_test_users_remove(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::WorkspaceTestUsersRemoveParams = parse_params(params)?;
+    let names = ctx
+        .engine
+        .remove_test_user_names(&params.workspace_id, &params.names)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&protocol::WorkspaceTestUserNamesResult { names })
+}
+
 pub async fn handle_findings(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
     let params: FeatureFindingsParams = parse_params(params)?;
     let result = ctx

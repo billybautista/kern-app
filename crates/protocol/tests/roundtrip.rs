@@ -523,7 +523,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 56);
+    assert_eq!(methods::ALL.len(), 62);
     assert_eq!(notifications::SYSTEM_LOG, "system.log");
     assert_eq!(notifications::TASK_CREATED, "task.created");
     assert_eq!(notifications::TASK_RESOLVED, "task.resolved");
@@ -552,6 +552,7 @@ fn workspace_and_repo_messages() {
         test: Some("pnpm test".into()),
         build: Some("pnpm build".into()),
         start: Some("pnpm dev".into()),
+        e2e: None,
     };
     let commands_json = json!({
         "install":"pnpm install",
@@ -1450,6 +1451,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             feature_id: "f1".into(),
             yaml: None,
             template_id: Some("completo".into()),
+            draft_revision: None,
         },
         json!({"featureId": "f1", "templateId": "completo"}),
     );

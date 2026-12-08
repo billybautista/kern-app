@@ -2,6 +2,7 @@
 
 use protocol::{WorkflowTemplateInfo, WorkflowTemplateSource};
 
+use crate::workflow_model::Deliverable;
 use crate::workflow_validate::parse_and_validate_workflow;
 
 pub const TEMPLATE_COMPLETO_YAML: &str = include_str!("../../../templates/completo.yaml");
@@ -12,7 +13,9 @@ pub const TEMPLATE_INVESTIGAR_YAML: &str = include_str!("../../../templates/inve
 
 pub const PROMPT_SETTER_MD: &str = include_str!("../../../prompts/setter.md");
 pub const PROMPT_DEFAULT_MD: &str = include_str!("../../../prompts/default.md");
+pub const PROMPT_ARCHITECT_MD: &str = include_str!("../../../prompts/architect.md");
 pub const PROMPT_DEVELOPER_MD: &str = include_str!("../../../prompts/developer.md");
+pub const PROMPT_QA_MD: &str = include_str!("../../../prompts/qa.md");
 pub const PROMPT_REVIEWER_MD: &str = include_str!("../../../prompts/reviewer.md");
 
 const BUILTIN_SPECS: [(&str, &str); 5] = [
@@ -53,8 +56,23 @@ pub fn find_builtin_template(id: &str) -> Option<WorkflowTemplateInfo> {
 pub fn builtin_prompt(agent_id: &str) -> &'static str {
     match agent_id {
         "setter" => PROMPT_SETTER_MD,
-        "developer" => PROMPT_DEVELOPER_MD,
+        "architect" => PROMPT_ARCHITECT_MD,
+        "developer" | "backend" | "frontend" => PROMPT_DEVELOPER_MD,
+        "qa" => PROMPT_QA_MD,
         "reviewer" => PROMPT_REVIEWER_MD,
         _ => PROMPT_DEFAULT_MD,
+    }
+}
+
+/// Resolves the base prompt from the deliverable so generated agent ids still
+/// get the Architect, Developer or QA instructions.
+pub fn builtin_prompt_for(agent_id: &str, deliverable: Deliverable) -> &'static str {
+    match deliverable {
+        Deliverable::Brief => PROMPT_SETTER_MD,
+        Deliverable::Plan => PROMPT_ARCHITECT_MD,
+        Deliverable::Code => PROMPT_DEVELOPER_MD,
+        Deliverable::Tests => PROMPT_QA_MD,
+        Deliverable::Review => PROMPT_REVIEWER_MD,
+        Deliverable::Answer => builtin_prompt(agent_id),
     }
 }

@@ -603,7 +603,7 @@ async fn ensure_chat_session(
         return Ok(existing.clone());
     }
 
-    let req = build_session_request(chat, shared);
+    let req = build_session_request(chat, shared)?;
     let handle = if let Some(ref persisted_sid) = chat.session_id
         && provider.capabilities().resume
     {
@@ -632,7 +632,10 @@ async fn ensure_chat_session(
     Ok(handle)
 }
 
-fn build_session_request(chat: &ChatRecord, shared: &ChatShared) -> SessionRequest {
+fn build_session_request(
+    chat: &ChatRecord,
+    shared: &ChatShared,
+) -> Result<SessionRequest, RpcError> {
     let working_dir = PathBuf::from(&chat.working_dir);
     let (permission_mode, writable_roots) = match chat.permission {
         StoreChatPermission::ReadOnly => (PermissionMode::ReadOnly, Vec::new()),
@@ -640,10 +643,20 @@ fn build_session_request(chat: &ChatRecord, shared: &ChatShared) -> SessionReque
             (PermissionMode::WorkspaceWrite, vec![working_dir.clone()])
         }
     };
-    SessionRequest {
+    let profile = agents::filesystem_sandbox::provider_profile(
+        &shared.data_dir,
+        &[],
+        &[],
+        &[],
+        std::slice::from_ref(&working_dir),
+        &writable_roots,
+    )
+    .map_err(|err| RpcError::invalid_state(err.to_string()))?;
+    Ok(SessionRequest {
         role: "chat".to_owned(),
         working_dir,
         writable_roots,
+        sandbox_profile: Some(profile),
         permission_mode,
         env_policy: EnvPolicy::minimal(),
         env_overrides: BTreeMap::new(),
@@ -652,7 +665,7 @@ fn build_session_request(chat: &ChatRecord, shared: &ChatShared) -> SessionReque
         model: chat.model.clone(),
         timeout: agents::DEFAULT_TURN_TIMEOUT,
         redactor: shared.secrets.redactor(),
-    }
+    })
 }
 
 async fn handle_send(

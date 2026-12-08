@@ -8,6 +8,7 @@ pub mod cursor;
 pub mod error;
 pub mod events;
 pub mod fake;
+pub mod filesystem_sandbox;
 pub mod provider_status_check;
 pub mod registry;
 pub mod schema;
