@@ -72,7 +72,10 @@ export function ChatHistory({
     count: messages.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 96,
-    overscan: 6,
+    overscan: 3,
+    // A synchronous flush of each scroll frame walks the mounted rows on the
+    // same task. The 2,000-message history then exceeds the 50 ms budget.
+    useFlushSync: false,
     getItemKey: (index) => messages[index]?.id ?? index,
     measureElement: (element) => {
       const height = element.getBoundingClientRect().height;

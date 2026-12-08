@@ -57,6 +57,43 @@ export function startKerndConnection(): void {
   getKerndClient().start();
 }
 
+export function waitForConnected(
+  target: KerndClient,
+  options: { timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<boolean> {
+  if (target.getStatus() === "connected") {
+    return Promise.resolve(true);
+  }
+  if (options.signal?.aborted) {
+    return Promise.resolve(false);
+  }
+  const timeoutMs = options.timeoutMs ?? 10_000;
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (connected: boolean) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      off();
+      options.signal?.removeEventListener("abort", onAbort);
+      resolve(connected);
+    };
+    const onAbort = () => finish(false);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    const off = target.onStatus((status) => {
+      if (status === "connected") {
+        finish(true);
+      }
+    });
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    if (target.getStatus() === "connected") {
+      finish(true);
+    }
+  });
+}
+
 export type {
   ConnectionStatus,
   KerndClient,

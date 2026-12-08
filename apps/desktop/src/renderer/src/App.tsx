@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ChatView } from "./chat/ChatView";
 import { CommandPalette } from "./commands/CommandPalette";
 import { registerCommand } from "./commands/command-registry";
@@ -56,6 +56,10 @@ export function App() {
 
   const [explicitView, setExplicitView] = useState<ShellView | null>(null);
   const [focusedFeatureId, setFocusedFeatureId] = useState<string | null>(null);
+  const openFeature = useCallback((featureId: string) => {
+    setFocusedFeatureId(featureId);
+    setExplicitView("feature");
+  }, []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [capturingShortcut, setCapturingShortcut] = useState(false);
@@ -284,7 +288,10 @@ export function App() {
         );
       case "chat":
         return effectiveWorkspaceId !== null ? (
-          <ChatView workspaceId={effectiveWorkspaceId} />
+          <ChatView
+            workspaceId={effectiveWorkspaceId}
+            onOpenFeature={openFeature}
+          />
         ) : (
           <WorkspaceHomeView
             workspace={null}

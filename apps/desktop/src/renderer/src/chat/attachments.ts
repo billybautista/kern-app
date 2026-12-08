@@ -30,6 +30,14 @@ export interface DraftAttachment {
   byteSize: number;
   binaryBlocked: boolean;
   text?: string;
+  /** Relative path or admitted URL confirmed from an @ mention. */
+  reference?: string;
+}
+
+export interface FeatureAttachmentDraft {
+  kind: "image" | "link" | "file";
+  name: string;
+  location: string;
 }
 
 export function utf8ByteLength(text: string): number {
@@ -133,4 +141,40 @@ export async function attachmentFromFile(
 
 export function filesFromList(list: FileList | readonly File[]): File[] {
   return Array.from(list);
+}
+
+function isAdmittedUrl(value: string): boolean {
+  return /^https?:\/\/\S+$/i.test(value);
+}
+
+/**
+ * Maps a Builder draft to `feature.create` attachments.
+ * Pasted or selected text travels in `location`. References travel as a
+ * relative path (`file`) or an admitted URL (`link`). Binary files are omitted.
+ */
+export function toFeatureAttachments(
+  attachments: readonly DraftAttachment[],
+): FeatureAttachmentDraft[] {
+  const mapped: FeatureAttachmentDraft[] = [];
+  for (const attachment of attachments) {
+    if (attachment.binaryBlocked) {
+      continue;
+    }
+    if (attachment.reference !== undefined) {
+      mapped.push({
+        kind: isAdmittedUrl(attachment.reference) ? "link" : "file",
+        name: attachment.name,
+        location: attachment.reference,
+      });
+      continue;
+    }
+    if (attachment.text !== undefined) {
+      mapped.push({
+        kind: "file",
+        name: attachment.name,
+        location: attachment.text,
+      });
+    }
+  }
+  return mapped;
 }

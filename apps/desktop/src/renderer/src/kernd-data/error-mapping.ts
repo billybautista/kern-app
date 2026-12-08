@@ -32,6 +32,12 @@ export function mapKerndErrorToI18nKey(error: unknown): I18nKey {
         return "errors.invalidState";
       case ErrorCode.ChatBusy:
         return "errors.chatBusy";
+      case ErrorCode.WorkflowInvalid:
+        return "errors.workflowInvalid";
+      case ErrorCode.FeatureNotReady:
+        return "errors.featureNotReady";
+      case ErrorCode.BriefVersionStale:
+        return "errors.briefStale";
       default:
         return "errors.generic";
     }
