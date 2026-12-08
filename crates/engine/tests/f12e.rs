@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use agents::{
@@ -183,6 +183,13 @@ struct HubEvents(Arc<Hub>);
 
 impl EngineEvents for HubEvents {
     fn publish(&self, _notification: FeatureNotification) {
+        self.0.0.notify_waiters();
+    }
+}
+
+/// Dropped with the last runner of its engine, so a test can wait for it.
+impl Drop for HubEvents {
+    fn drop(&mut self) {
         self.0.0.notify_waiters();
     }
 }
@@ -534,6 +541,7 @@ struct Env {
     root: PathBuf,
     store: Store,
     engine: EngineHandle,
+    engine_events: Weak<HubEvents>,
     workspace_id: String,
     hub: Arc<Hub>,
     clock: Arc<FakeClock>,
@@ -614,11 +622,14 @@ async fn environment_at(limits: WorkLimits, clock: Arc<FakeClock>, scripts: Scri
     });
     let mut cfg = engine_config(&root, &store, providers.clone());
     cfg.work_limits = limits;
-    cfg.events = Arc::new(HubEvents(Arc::clone(&hub)));
+    let events = Arc::new(HubEvents(Arc::clone(&hub)));
+    let engine_events = Arc::downgrade(&events);
+    cfg.events = events;
     cfg.kern_runner = Arc::new(SharedRunner(Arc::clone(&runner)));
     cfg.clock = clock.clone();
     Env {
         engine: EngineHandle::new(cfg),
+        engine_events,
         _dir: dir,
         root,
         store,
@@ -1104,7 +1115,10 @@ async fn ac_2_a_choice_survives_a_restart_and_a_plan_resync() {
     until_status(&env, &id, FeatureStatus::Paused).await;
 
     let restarted = restart(&env);
+    // One kernd at a time, as `kernd.lock` guarantees: the pause is saved before
+    // the old runner stops, and it would go on if it saw the feature resumed.
     drop(env.engine);
+    until(&env.hub, || async { env.engine_events.strong_count() == 0 }).await;
     let planned = restarted.planned_tasks(&id).await.unwrap().tasks;
     let t2 = planned.iter().find(|task| task.id == "t2").unwrap();
     assert!(t2.model_chosen && t2.provider == "top_p" && t2.model.as_deref() == Some("guardado"));
