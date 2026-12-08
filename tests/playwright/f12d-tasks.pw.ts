@@ -1,35 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
-
-function controlUrl(): string {
-  const url = process.env.CONTROL_URL;
-  if (url === undefined || url.length === 0) {
-    throw new Error("CONTROL_URL environment variable is required");
-  }
-  return url;
-}
-
-async function controlPost(
-  path: string,
-  body: Record<string, unknown> = {},
-): Promise<void> {
-  const response = await fetch(`${controlUrl()}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    throw new Error(`control POST ${path} failed with ${response.status}`);
-  }
-}
-
-async function openFeature(page: Page): Promise<void> {
-  await page.goto("/");
-  await expect(page.getByText("Conectado")).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId("feature-row").click();
-  await expect(page.getByTestId("feature-follow")).toBeVisible({
-    timeout: 15_000,
-  });
-}
+import { expect, test } from "@playwright/test";
+import { controlPost, openFeature } from "./double-control.ts";
 
 test.beforeEach(async () => {
   await controlPost("/__control/reset");

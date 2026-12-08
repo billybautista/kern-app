@@ -42,6 +42,7 @@ export function FeatureFocusView({ featureId }: { featureId: string }) {
     featureId,
     onFeature: session.replaceFeature,
     onTaskResult: session.applyTaskResult,
+    onTaskModel: session.applyTaskModel,
   });
   const providers = useProviders();
   const workspace = useWorkspace(session.feature?.workspaceId ?? null);
@@ -99,6 +100,7 @@ export function FeatureFocusView({ featureId }: { featureId: string }) {
             live={session.live}
             tasks={session.tasks}
             actions={actions}
+            providers={providers.data ?? []}
             repoNames={Object.fromEntries(
               repositories.map((repo) => [repo.id, repo.name]),
             )}

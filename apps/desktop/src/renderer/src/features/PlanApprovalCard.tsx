@@ -1,11 +1,15 @@
-import type { HumanTaskItem } from "protocol-ts";
+import type { FeatureTaskInfo, HumanTaskItem, ProviderInfo } from "protocol-ts";
 import { useState } from "react";
 import { Badge, Button } from "ui";
 import { MarkdownMessage } from "../chat/MarkdownMessage";
 import { useI18n } from "../i18n";
+import { useProviders } from "../kernd-data";
 import { type PlanRepoView, parsePlanView } from "./follow-model";
+import { TaskModelControl } from "./TaskModelControl";
 import { AnswerField, optionNeedsReason } from "./task-fields";
+import { plannedTaskKey, plannedTaskLookup } from "./task-models";
 import type { FeatureActions } from "./use-feature-actions";
+import { usePlannedTasks } from "./use-planned-tasks";
 
 function ItemList({ title, items }: { title: string; items: string[] }) {
   if (items.length === 0) {
@@ -25,7 +29,21 @@ function ItemList({ title, items }: { title: string; items: string[] }) {
   );
 }
 
-function PlanTasks({ tasks }: { tasks: PlanRepoView["tasks"] }) {
+function PlanTasks({
+  repo,
+  tasks,
+  planned,
+  providers,
+  actions,
+  onChanged,
+}: {
+  repo: string;
+  tasks: PlanRepoView["tasks"];
+  planned: ReadonlyMap<string, FeatureTaskInfo>;
+  providers: ProviderInfo[];
+  actions: FeatureActions;
+  onChanged: (task: FeatureTaskInfo) => void;
+}) {
   const { t } = useI18n();
   if (tasks.length === 0) {
     return null;
@@ -39,36 +57,49 @@ function PlanTasks({ tasks }: { tasks: PlanRepoView["tasks"] }) {
         data-testid="plan-tasks"
         className="flex flex-col gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
       >
-        {tasks.map((task) => (
-          <li
-            key={task.id}
-            data-testid="plan-task"
-            className="flex flex-col gap-[var(--kern-space-1)]"
-          >
-            <span className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
-              <span className="font-semibold">{task.title}</span>
-              {task.size !== "normal" ? (
-                <Badge tone={task.size === "delicate" ? "warning" : "neutral"}>
-                  {t(
-                    task.size === "delicate"
-                      ? "task.plan.taskSize.delicate"
-                      : "task.plan.taskSize.small",
-                  )}
-                </Badge>
+        {tasks.map((task) => {
+          const info = planned.get(plannedTaskKey(repo, task.id));
+          return (
+            <li
+              key={task.id}
+              data-testid="plan-task"
+              className="flex flex-col gap-[var(--kern-space-1)]"
+            >
+              <span className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
+                <span className="font-semibold">{task.title}</span>
+                {task.size !== "normal" ? (
+                  <Badge
+                    tone={task.size === "delicate" ? "warning" : "neutral"}
+                  >
+                    {t(
+                      task.size === "delicate"
+                        ? "task.plan.taskSize.delicate"
+                        : "task.plan.taskSize.small",
+                    )}
+                  </Badge>
+                ) : null}
+              </span>
+              {info === undefined ? null : (
+                <TaskModelControl
+                  task={info}
+                  providers={providers}
+                  actions={actions}
+                  onChanged={onChanged}
+                />
+              )}
+              {task.files.length > 0 ? (
+                <span className="text-[var(--kern-color-text-muted)]">
+                  {t("task.plan.files")}: {task.files.join(", ")}
+                </span>
               ) : null}
-            </span>
-            {task.files.length > 0 ? (
-              <span className="text-[var(--kern-color-text-muted)]">
-                {t("task.plan.files")}: {task.files.join(", ")}
-              </span>
-            ) : null}
-            {task.criteria.length > 0 ? (
-              <span className="text-[var(--kern-color-text-muted)]">
-                {t("task.plan.criteria")}: {task.criteria.join(", ")}
-              </span>
-            ) : null}
-          </li>
-        ))}
+              {task.criteria.length > 0 ? (
+                <span className="text-[var(--kern-color-text-muted)]">
+                  {t("task.plan.criteria")}: {task.criteria.join(", ")}
+                </span>
+              ) : null}
+            </li>
+          );
+        })}
       </ol>
     </div>
   );
@@ -84,6 +115,12 @@ export function PlanApprovalCard({
   const { t } = useI18n();
   const [text, setText] = useState("");
   const plan = parsePlanView(task.instructionsMd);
+  const providers = useProviders().data ?? [];
+  const planned = usePlannedTasks(task.featureId);
+  const lookup =
+    plan === null
+      ? new Map<string, FeatureTaskInfo>()
+      : plannedTaskLookup(plan, planned.tasks);
   const disabled = actions.busy !== null;
   const trimmed = text.trim();
 
@@ -105,7 +142,14 @@ export function PlanApprovalCard({
             >
               <h4 className="font-semibold">{repo.repo}</h4>
               <ItemList title={t("task.plan.steps")} items={repo.steps} />
-              <PlanTasks tasks={repo.tasks} />
+              <PlanTasks
+                repo={repo.repo}
+                tasks={repo.tasks}
+                planned={lookup}
+                providers={providers}
+                actions={actions}
+                onChanged={planned.replace}
+              />
               <ItemList title={t("task.plan.files")} items={repo.likelyFiles} />
               <ItemList title={t("task.plan.risks")} items={repo.risks} />
             </section>

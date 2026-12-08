@@ -1,6 +1,7 @@
 import type {
   FeatureDetail,
   HumanTaskItem,
+  ProviderInfo,
   StepExecutionStatus,
   TaskStatusInfo,
 } from "protocol-ts";
@@ -21,6 +22,8 @@ import {
   taskCount,
 } from "./follow-model";
 import { TaskCard } from "./TaskCard";
+import { TaskModelControl } from "./TaskModelControl";
+import { formatLimitReset, providerName, taskRetryNote } from "./task-models";
 import type { FeatureActions } from "./use-feature-actions";
 
 const STEP_STATUS_KEYS: Record<StepExecutionStatus, I18nKey> = {
@@ -53,12 +56,77 @@ const TASK_STATUS_TONES: Record<TaskStatusInfo, BadgeTone> = {
   failed: "danger",
 };
 
+function TaskRetryNote({
+  task,
+}: {
+  task: NonNullable<FeatureDetail["tasks"]>[number];
+}) {
+  const { t } = useI18n();
+  const note = taskRetryNote(task);
+  if (note === null) {
+    return null;
+  }
+  return (
+    <span
+      data-testid="task-retry-note"
+      className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+    >
+      {[
+        note.attempts > 0
+          ? t("task.model.attempts", { count: note.attempts })
+          : null,
+        note.escalated ? t("task.model.escalated") : null,
+      ]
+        .filter((part) => part !== null)
+        .join(" · ")}
+    </span>
+  );
+}
+
+function LimitNotice({
+  limit,
+  providers,
+}: {
+  limit: NonNullable<FeatureDetail["limitWait"]>;
+  providers: readonly ProviderInfo[];
+}) {
+  const { t, locale } = useI18n();
+  const provider = providerName(providers, limit.provider);
+  const reset = formatLimitReset(limit.resetAt, new Date(), locale);
+  return (
+    <p
+      data-testid="feature-limit-notice"
+      data-provider={limit.provider}
+      className="border-l-2 border-[var(--kern-color-info)] pl-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)]"
+    >
+      {reset === null
+        ? t("feature.limit.noTime", { provider })
+        : t("feature.limit.notice", {
+            provider,
+            when:
+              reset.day === null
+                ? t("feature.limit.at", { time: reset.time })
+                : t("feature.limit.atDay", {
+                    day: reset.day,
+                    time: reset.time,
+                  }),
+          })}
+    </p>
+  );
+}
+
 function TasksSection({
   tasks,
   repoNames,
+  providers,
+  actions,
+  waitingForLimit,
 }: {
   tasks: NonNullable<FeatureDetail["tasks"]>;
   repoNames: Readonly<Record<string, string>>;
+  providers: readonly ProviderInfo[];
+  actions: FeatureActions;
+  waitingForLimit: boolean;
 }) {
   const { t } = useI18n();
   const count = taskCount(tasks);
@@ -95,23 +163,34 @@ function TasksSection({
                 data-testid="feature-task"
                 data-task-id={task.id}
                 data-status={task.status}
-                className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
+                className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]"
               >
-                <Badge tone={TASK_STATUS_TONES[task.status]}>
-                  {t(TASK_STATUS_KEYS[task.status])}
-                </Badge>
-                <span
-                  className={
-                    task.status === "running" ? "font-semibold" : undefined
-                  }
-                >
-                  {task.title}
-                </span>
-                {task.size === "delicate" ? (
-                  <Badge tone="warning">
-                    {t("feature.tasks.size.delicate")}
+                <span className="flex items-center gap-[var(--kern-space-2)]">
+                  <Badge tone={TASK_STATUS_TONES[task.status]}>
+                    {t(TASK_STATUS_KEYS[task.status])}
                   </Badge>
-                ) : null}
+                  <span
+                    className={
+                      task.status === "running" ? "font-semibold" : undefined
+                    }
+                  >
+                    {task.title}
+                  </span>
+                  {task.size === "delicate" ? (
+                    <Badge tone="warning">
+                      {t("feature.tasks.size.delicate")}
+                    </Badge>
+                  ) : null}
+                </span>
+                <span className="flex flex-col gap-[var(--kern-space-1)] pl-[var(--kern-space-2)]">
+                  <TaskModelControl
+                    task={task}
+                    providers={providers}
+                    actions={actions}
+                    waitingForLimit={waitingForLimit}
+                  />
+                  <TaskRetryNote task={task} />
+                </span>
               </li>
             ))}
           </ul>
@@ -235,6 +314,8 @@ export interface FeatureFollowPanelProps {
   actions: FeatureActions;
   /** Repository names by id, when the workspace is already loaded. */
   repoNames?: Readonly<Record<string, string>>;
+  /** From `providers.list`, to name the provider and model of each task. */
+  providers?: readonly ProviderInfo[];
 }
 
 export function FeatureFollowPanel({
@@ -244,13 +325,19 @@ export function FeatureFollowPanel({
   tasks,
   actions,
   repoNames = {},
+  providers = [],
 }: FeatureFollowPanelProps) {
   const { t } = useI18n();
   const progress = stepProgress(feature.steps, feature.tasks ?? []);
   const allowed = featureActions(feature.status);
   const waiting = pendingTasks(tasks);
+  const limit =
+    feature.status === "running" && feature.limitWait != null
+      ? feature.limitWait
+      : null;
+  // A usage limit explains the wait better than the queue does.
   const queued =
-    feature.status === "running" && feature.waitingFor != null
+    limit === null && feature.status === "running" && feature.waitingFor != null
       ? feature.waitingFor
       : null;
   const links = feature.deliveries.filter(
@@ -267,6 +354,11 @@ export function FeatureFollowPanel({
         <Badge tone={featureStatusTone(feature.status)}>
           {t(featureStatusKey(feature.status))}
         </Badge>
+        {limit !== null ? (
+          <Badge tone="info" data-testid="feature-limit-badge">
+            {t("feature.limit.badge")}
+          </Badge>
+        ) : null}
         {queued !== null ? (
           <Badge tone="info" data-testid="feature-queued">
             {t("feature.queue.badge")}
@@ -330,6 +422,10 @@ export function FeatureFollowPanel({
         </div>
         <ExecutionClock feature={feature} syncedAt={syncedAt} />
       </div>
+
+      {limit !== null ? (
+        <LimitNotice limit={limit} providers={providers} />
+      ) : null}
 
       {queued !== null ? (
         <p
@@ -407,7 +503,13 @@ export function FeatureFollowPanel({
       </div>
 
       {feature.tasks !== undefined && feature.tasks.length > 0 ? (
-        <TasksSection tasks={feature.tasks} repoNames={repoNames} />
+        <TasksSection
+          tasks={feature.tasks}
+          repoNames={repoNames}
+          providers={providers}
+          actions={actions}
+          waitingForLimit={limit !== null}
+        />
       ) : null}
 
       <div className="flex flex-col gap-[var(--kern-space-2)]">

@@ -647,4 +647,48 @@ export const messagesEs = {
     "Kern no puede escribir en esa carpeta. Ejecutá esto en una terminal:",
   "cli.unavailable": "El comando kern no está disponible en esta instalación.",
   "cli.failed": "No se pudo instalar el comando kern.",
+  "task.model.change": "Cambiar modelo",
+  "task.model.changeFor": "Cambiar el modelo de {title}",
+  "task.model.done": "Listo",
+  "task.model.defaultModel": "modelo predeterminado",
+  "task.model.chosen": "elegido",
+  "task.model.provider": "IA de {title}",
+  "task.model.model": "Modelo de {title}",
+  "task.model.reset": "Volver al de su tamaño",
+  "task.model.notInstalled": "{provider} (no instalado)",
+  "task.model.nextAttempt":
+    "El cambio vale desde el próximo intento: el que está en curso sigue con el modelo actual.",
+  "task.model.attempts": "Intentos fallidos: {count}",
+  "task.model.escalated": "Pasó al modelo del tamaño de arriba",
+  "workflow.models.summary": "Modelo según el tamaño de la task",
+  "workflow.models.hint":
+    "Opcional. Si un tamaño no tiene modelo, usa el del agente.",
+  "workflow.models.small": "Tasks chicas",
+  "workflow.models.normal": "Tasks normales",
+  "workflow.models.delicate": "Tasks delicadas",
+  "workflow.models.agentDefault": "El del agente",
+  "workflow.models.provider": "IA para {size}",
+  "workflow.models.model": "Modelo para {size}",
+  "feature.limit.badge": "Esperando el límite",
+  "feature.limit.notice":
+    "{provider} llegó a su límite de uso. Kern sigue solo cuando se reinicie, {when}. Si no querés esperar, cambiá el modelo de una task a otro proveedor.",
+  "feature.limit.noTime":
+    "{provider} llegó a su límite de uso. Kern sigue solo apenas se reinicie. Si no querés esperar, cambiá el modelo de una task a otro proveedor.",
+  "feature.limit.at": "a las {time}",
+  "feature.limit.atDay": "el {day} a las {time}",
+  "settings.queue.title": "Trabajo a la vez",
+  "settings.queue.hint":
+    "Cuántos agentes y cuántos trabajos pesados (compilar, correr tests) corren al mismo tiempo. Más a la vez termina antes, pero usa más RAM.",
+  "settings.queue.scope":
+    "Vale para todos los workspaces y se aplica al instante, sin reiniciar.",
+  "settings.queue.agents": "Agentes a la vez",
+  "settings.queue.heavy": "Trabajos pesados a la vez",
+  "settings.queue.recommended":
+    "Recomendado para este equipo: {agents} agentes y {heavy} trabajos pesados.",
+  "settings.queue.reset": "Volver a lo recomendado",
+  "settings.queue.following": "Usa lo recomendado.",
+  "settings.queue.customized": "Cambiaste los valores recomendados.",
+  "settings.queue.loading": "Cargando los límites…",
+  "settings.queue.error":
+    "No se pudieron leer o guardar los límites. Probá de nuevo.",
 } as const;

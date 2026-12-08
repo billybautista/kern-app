@@ -7,6 +7,7 @@ import {
   removeStep,
   serializeWorkflow,
   templateNameError,
+  updateAgent,
   workflowExecuteBlocked,
 } from "./workflow-draft";
 
@@ -126,6 +127,129 @@ describe("workflow draft", () => {
         briefRepos: ["sample-repo"],
       }),
     ).toBe(false);
+  });
+});
+
+const WITH_MODELS = `name: Rápido
+description: Un modelo por tamaño.
+repos: setter
+agents:
+  - id: setter
+    name: Setter
+    provider: claude
+    permissions: read
+    responsibility: Delimitar.
+    deliverable: brief
+  - id: developer
+    name: Developer
+    provider: claude
+    model: sonnet
+    models:
+      small:
+        provider: codex
+        model: mini
+      delicate:
+        provider: ghost
+    permissions: write
+    responsibility: Code
+    deliverable: code
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: developer
+    agent: developer
+`;
+
+describe("models per task size in the draft", () => {
+  it("parses and writes models back without losing a size, a model or an unknown provider", () => {
+    const draft = parseWorkflowYaml(WITH_MODELS);
+    expect(draft).not.toBeNull();
+    if (draft === null) {
+      return;
+    }
+    const developer = draft.agents.find((agent) => agent.id === "developer");
+    expect(developer?.models).toEqual({
+      small: { provider: "codex", model: "mini" },
+      delicate: { provider: "ghost", model: "" },
+    });
+    const yaml = serializeWorkflow(draft);
+    expect(yaml).toContain(
+      "    models:\n      small:\n        provider: codex",
+    );
+    expect(yaml).not.toContain("normal:");
+    const again = parseWorkflowYaml(yaml);
+    expect(again?.agents).toEqual(draft.agents);
+    expect(serializeWorkflow(again ?? draft)).toBe(yaml);
+  });
+
+  it("writes nothing for agents without models and for empty or null sizes", () => {
+    const plain = parseWorkflowYaml(INVESTIGAR);
+    expect(plain).not.toBeNull();
+    expect(serializeWorkflow(plain ?? ({} as never))).not.toContain("models");
+    const sparse = parseWorkflowYaml(
+      WITH_MODELS.replace(
+        /models:[\s\S]*?permissions: write/,
+        "models:\n      normal: null\n    permissions: write",
+      ),
+    );
+    expect(sparse?.agents[1]?.models).toEqual({});
+    expect(serializeWorkflow(sparse ?? ({} as never))).not.toContain("models");
+  });
+
+  it("rejects a models block it cannot represent", () => {
+    for (const broken of [
+      "models: small",
+      "models:\n      huge:\n        provider: claude",
+      "models:\n      small: claude",
+      "models:\n      small:\n        model: mini",
+      "models:\n      small:\n        provider: claude\n        extra: 1",
+    ]) {
+      expect(
+        parseWorkflowYaml(
+          WITH_MODELS.replace(
+            /models:[\s\S]*?permissions: write/,
+            `${broken}\n    permissions: write`,
+          ),
+        ),
+      ).toBeNull();
+    }
+  });
+
+  it("drops the models when the agent turns read-only, and keeps them otherwise", () => {
+    const draft = parseWorkflowYaml(WITH_MODELS);
+    expect(draft).not.toBeNull();
+    if (draft === null) {
+      return;
+    }
+    const renamed = updateAgent(draft, "developer", (agent) => ({
+      ...agent,
+      name: "Dev",
+    }));
+    expect(renamed.agents[1]?.models.small?.model).toBe("mini");
+    const readOnly = updateAgent(draft, "developer", (agent) => ({
+      ...agent,
+      permissions: "read",
+    }));
+    expect(readOnly.agents[1]?.models).toEqual({});
+    expect(serializeWorkflow(readOnly)).not.toContain("models");
+  });
+
+  it("keeps models through the overlay of the user roles", () => {
+    const overlaid = draftFromTemplate(
+      {
+        id: "rapido",
+        name: "Rápido",
+        description: "",
+        source: "builtin",
+        yaml: WITH_MODELS,
+      },
+      { developer: { providerId: "codex", permissions: "write" } },
+      ["codex"],
+    );
+    expect(overlaid?.agents[1]?.provider).toBe("codex");
+    expect(overlaid?.agents[1]?.models.delicate?.provider).toBe("ghost");
   });
 });
 

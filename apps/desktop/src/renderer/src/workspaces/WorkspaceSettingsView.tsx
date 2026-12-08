@@ -10,6 +10,7 @@ import {
 } from "../kernd-data";
 import { CliInstallSection } from "./CliInstallSection";
 import { DiagnosticsSection } from "./DiagnosticsSection";
+import { QueueLimitsSection } from "./QueueLimitsSection";
 import { RepoFormCard } from "./RepoFormCard";
 import {
   diffRepositoryUpdate,
@@ -201,6 +202,7 @@ export function WorkspaceSettingsView({
         </div>
       </form>
       <WorkspacePreferences workspaceId={workspace.id} />
+      <QueueLimitsSection />
       <DiagnosticsSection />
       <CliInstallSection />
     </div>
