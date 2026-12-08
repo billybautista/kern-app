@@ -512,6 +512,7 @@ function runPlaywrightCase(grepPattern: string): {
       "test",
       "-c",
       "tests/playwright/playwright.config.ts",
+      "tests/playwright/f13b-chat.pw.ts",
       "-g",
       grepPattern,
     ],

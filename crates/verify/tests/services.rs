@@ -5,14 +5,14 @@
 #[path = "common/mod.rs"]
 mod common;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use verify::{OutcomeStatus, run_checks, run_functional_tests};
 
 use common::{
     alive, assert_dead, assert_port_free, context, free_port, functional, host_with_unlisted,
     http_status, lock_ports, occupy_ok, python3, read_pid, redactor_with, repo, server_command,
-    service, user, write_server,
+    service, user, wait_for_pid_file, write_server,
 };
 
 #[tokio::test]
@@ -187,15 +187,10 @@ async fn cancel_during_health_stops_our_group_and_leaves_the_foreign_listener() 
     let cancel = ctx.cancel.clone();
     let watch = pidfile.clone();
     tokio::spawn(async move {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !watch.exists() {
-            if Instant::now() > deadline {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        if wait_for_pid_file(&watch, Duration::from_secs(3)).await {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            cancel.cancel();
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        cancel.cancel();
     });
     let report = run_functional_tests(&spec, &ctx).await.unwrap();
     assert_eq!(report.status, OutcomeStatus::Failed);

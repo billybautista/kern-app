@@ -1,0 +1,547 @@
+import { RpcRequestError } from "client";
+import {
+  type BriefVersion,
+  ErrorCode,
+  type FeatureDetail,
+  type HumanTaskItem,
+} from "protocol-ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { I18nKey } from "../i18n";
+import { getKerndClient } from "../kernd-connection";
+import { mapKerndErrorToI18nKey } from "../kernd-data";
+import {
+  briefVersionFromPayload,
+  deltaTextFromAgentPayload,
+  diffRepoNames,
+  repoSelectionMessage,
+} from "./brief-model";
+
+export interface RepoMismatch {
+  requested: string[];
+  confirmed: string[];
+  missing: string[];
+  extra: string[];
+}
+
+export interface FeatureSession {
+  feature: FeatureDetail | null;
+  missing: boolean;
+  loading: boolean;
+  versions: BriefVersion[];
+  tasks: HumanTaskItem[];
+  streamText: string;
+  reviewPending: boolean;
+  pendingRepoNames: string[] | null;
+  mismatch: RepoMismatch | null;
+  viewVersion: number | null;
+  approving: boolean;
+  answering: boolean;
+  errorKey: I18nKey | null;
+  setViewVersion: (version: number | null) => void;
+  acknowledgeMismatch: () => void;
+  sendRepoSelection: (names: readonly string[]) => Promise<boolean>;
+  sendAdjustment: (text: string) => Promise<boolean>;
+  sendAnswers: (text: string) => Promise<boolean>;
+  approve: () => Promise<void>;
+  replaceFeature: (detail: FeatureDetail) => void;
+}
+
+function sortVersions(versions: readonly BriefVersion[]): BriefVersion[] {
+  return [...versions].sort((left, right) => left.version - right.version);
+}
+
+function upsertVersion(
+  versions: readonly BriefVersion[],
+  next: BriefVersion,
+): BriefVersion[] {
+  const without = versions.filter(
+    (version) => version.version !== next.version,
+  );
+  return sortVersions([...without, next]);
+}
+
+export function useFeatureSession(featureId: string): FeatureSession {
+  const client = getKerndClient();
+  const [feature, setFeature] = useState<FeatureDetail | null>(null);
+  const [missing, setMissing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [versions, setVersions] = useState<BriefVersion[]>([]);
+  const [tasks, setTasks] = useState<HumanTaskItem[]>([]);
+  const [streamText, setStreamText] = useState("");
+  const [reviewPending, setReviewPending] = useState(false);
+  const [pendingRepoNames, setPendingRepoNames] = useState<string[] | null>(
+    null,
+  );
+  const [mismatch, setMismatch] = useState<RepoMismatch | null>(null);
+  const [viewVersion, setViewVersion] = useState<number | null>(null);
+  const [approving, setApproving] = useState(false);
+  const [answering, setAnswering] = useState(false);
+  const [errorKey, setErrorKey] = useState<I18nKey | null>(null);
+
+  const generationRef = useRef(0);
+  const actionRef = useRef(0);
+  const featureIdRef = useRef(featureId);
+  const featureRef = useRef<FeatureDetail | null>(feature);
+  const pendingRepoRef = useRef<string[] | null>(null);
+  const versionsRef = useRef<BriefVersion[]>([]);
+  featureIdRef.current = featureId;
+  featureRef.current = feature;
+  pendingRepoRef.current = pendingRepoNames;
+  versionsRef.current = versions;
+
+  const applyVersion = useCallback((next: BriefVersion) => {
+    setVersions((current) => {
+      const updated = upsertVersion(current, next);
+      versionsRef.current = updated;
+      return updated;
+    });
+    setFeature((current) =>
+      current === null ? current : { ...current, briefVersion: next.version },
+    );
+    setStreamText("");
+    setReviewPending(false);
+    const requested = pendingRepoRef.current;
+    if (requested !== null) {
+      const confirmed = next.brief.affectedRepos.map((repo) => repo.repo);
+      const diff = diffRepoNames(requested, confirmed);
+      setMismatch(
+        diff.same
+          ? null
+          : {
+              requested: [...requested],
+              confirmed,
+              missing: diff.missing,
+              extra: diff.extra,
+            },
+      );
+      setPendingRepoNames(null);
+      pendingRepoRef.current = null;
+    }
+  }, []);
+
+  const reload = useCallback(async () => {
+    const generation = generationRef.current + 1;
+    generationRef.current = generation;
+    const currentId = featureId;
+    const isInitialLoad = featureRef.current === null;
+    if (isInitialLoad) {
+      setLoading(true);
+      setMissing(false);
+    }
+    try {
+      const detail = await client.request("feature.get", {
+        featureId: currentId,
+      });
+      if (
+        generation !== generationRef.current ||
+        featureIdRef.current !== currentId
+      ) {
+        return;
+      }
+      const [versionResult, inboxResult] = await Promise.all([
+        client.request("feature.brief_versions", { featureId: currentId }),
+        client.request("inbox.list", { featureId: currentId }),
+      ]);
+      if (
+        generation !== generationRef.current ||
+        featureIdRef.current !== currentId
+      ) {
+        return;
+      }
+      const sorted = sortVersions(versionResult.versions);
+      featureRef.current = detail;
+      setFeature(detail);
+      setMissing(false);
+      setVersions(sorted);
+      versionsRef.current = sorted;
+      setTasks(
+        inboxResult.tasks.filter((task) => task.featureId === currentId),
+      );
+      setErrorKey(null);
+      if (detail.status !== "running") {
+        setReviewPending(false);
+        const requested = pendingRepoRef.current;
+        const latest = sorted.at(-1);
+        if (requested !== null && latest !== undefined) {
+          const confirmed = latest.brief.affectedRepos.map((repo) => repo.repo);
+          const diff = diffRepoNames(requested, confirmed);
+          setMismatch(
+            diff.same
+              ? null
+              : {
+                  requested: [...requested],
+                  confirmed,
+                  missing: diff.missing,
+                  extra: diff.extra,
+                },
+          );
+          setPendingRepoNames(null);
+          pendingRepoRef.current = null;
+        }
+      }
+    } catch (error: unknown) {
+      if (
+        generation !== generationRef.current ||
+        featureIdRef.current !== currentId
+      ) {
+        return;
+      }
+      if (
+        error instanceof RpcRequestError &&
+        error.code === ErrorCode.NotFound
+      ) {
+        featureRef.current = null;
+        setFeature(null);
+        setMissing(true);
+        return;
+      }
+      setErrorKey(mapKerndErrorToI18nKey(error));
+    } finally {
+      if (generation === generationRef.current && isInitialLoad) {
+        setLoading(false);
+      }
+    }
+  }, [client, featureId]);
+
+  useEffect(() => {
+    featureRef.current = null;
+    setFeature(null);
+    setMissing(false);
+    setLoading(true);
+    setVersions([]);
+    setTasks([]);
+    setStreamText("");
+    setReviewPending(false);
+    setPendingRepoNames(null);
+    setMismatch(null);
+    setViewVersion(null);
+    setErrorKey(null);
+    void reload();
+  }, [reload]);
+
+  useEffect(() => {
+    const currentId = featureId;
+    const unsubscribeTopic = client.subscribe(`feature:${currentId}`);
+    const unsubscribeEvent = client.on("feature.event", (params) => {
+      if (
+        params.featureId !== currentId ||
+        featureIdRef.current !== currentId
+      ) {
+        return;
+      }
+      if (params.kind === "brief_version") {
+        const version = briefVersionFromPayload(params.payload);
+        if (version !== null) {
+          applyVersion(version);
+        }
+        return;
+      }
+      if (params.kind === "agent_event") {
+        const delta = deltaTextFromAgentPayload(params.payload);
+        if (delta !== null && delta.length > 0) {
+          setStreamText((current) => `${current}${delta}`);
+        }
+      }
+    });
+    const unsubscribeUpdated = client.on("feature.updated", (params) => {
+      if (params.feature.id !== currentId) {
+        return;
+      }
+      const summary = params.feature;
+      setFeature((current) => {
+        if (current === null) {
+          return current;
+        }
+        return {
+          ...current,
+          title: summary.title,
+          status: summary.status,
+          updatedAt: summary.updatedAt,
+          readableId: summary.readableId,
+          ...(summary.currentStep !== undefined
+            ? { currentStep: summary.currentStep }
+            : {}),
+        };
+      });
+      if (summary.status !== "running") {
+        setReviewPending(false);
+      }
+    });
+    const unsubscribeCreated = client.on("task.created", (params) => {
+      if (params.task.featureId !== currentId) {
+        return;
+      }
+      setTasks((current) => {
+        const without = current.filter((task) => task.id !== params.task.id);
+        return [...without, params.task];
+      });
+    });
+    const unsubscribeResolved = client.on("task.resolved", (params) => {
+      if (params.task.featureId !== currentId) {
+        return;
+      }
+      setTasks((current) =>
+        current.map((task) =>
+          task.id === params.task.id ? params.task : task,
+        ),
+      );
+      setFeature((current) =>
+        current === null
+          ? current
+          : { ...current, status: params.featureStatus },
+      );
+    });
+    let sawDisconnect = client.getStatus() !== "connected";
+    const unsubscribeStatus = client.onStatus((status) => {
+      if (
+        status === "reconnecting" ||
+        status === "down" ||
+        status === "connecting"
+      ) {
+        sawDisconnect = true;
+        return;
+      }
+      if (
+        status === "connected" &&
+        sawDisconnect &&
+        featureIdRef.current === currentId
+      ) {
+        sawDisconnect = false;
+        setStreamText("");
+        void reload();
+      }
+    });
+    return () => {
+      unsubscribeEvent();
+      unsubscribeUpdated();
+      unsubscribeCreated();
+      unsubscribeResolved();
+      unsubscribeStatus();
+      unsubscribeTopic();
+    };
+  }, [applyVersion, client, featureId, reload]);
+
+  const sendRepoSelection = useCallback(
+    async (names: readonly string[]): Promise<boolean> => {
+      const token = actionRef.current + 1;
+      actionRef.current = token;
+      const currentId = featureIdRef.current;
+      const baseline = versionsRef.current.at(-1)?.version ?? 0;
+      setErrorKey(null);
+      setReviewPending(true);
+      setPendingRepoNames([...names]);
+      pendingRepoRef.current = [...names];
+      try {
+        const result = await client.request("feature.brief_message", {
+          featureId: currentId,
+          text: repoSelectionMessage(names),
+        });
+        if (token !== actionRef.current || featureIdRef.current !== currentId) {
+          return false;
+        }
+        if (!result.accepted) {
+          setReviewPending(false);
+          setPendingRepoNames(null);
+          pendingRepoRef.current = null;
+          setErrorKey("setter.adjust.rejected");
+          return false;
+        }
+        if ((versionsRef.current.at(-1)?.version ?? 0) > baseline) {
+          return true;
+        }
+        return true;
+      } catch (error) {
+        if (token !== actionRef.current || featureIdRef.current !== currentId) {
+          return false;
+        }
+        setReviewPending(false);
+        setPendingRepoNames(null);
+        pendingRepoRef.current = null;
+        setErrorKey(mapKerndErrorToI18nKey(error));
+        return false;
+      }
+    },
+    [client],
+  );
+
+  const sendAdjustment = useCallback(
+    async (text: string): Promise<boolean> => {
+      const token = actionRef.current + 1;
+      actionRef.current = token;
+      const currentId = featureIdRef.current;
+      setErrorKey(null);
+      setReviewPending(true);
+      setStreamText("");
+      try {
+        const result = await client.request("feature.brief_message", {
+          featureId: currentId,
+          text,
+        });
+        if (token !== actionRef.current || featureIdRef.current !== currentId) {
+          return false;
+        }
+        if (!result.accepted) {
+          setReviewPending(false);
+          setErrorKey("setter.adjust.rejected");
+          return false;
+        }
+        return true;
+      } catch (error) {
+        if (token !== actionRef.current || featureIdRef.current !== currentId) {
+          return false;
+        }
+        setReviewPending(false);
+        setErrorKey(mapKerndErrorToI18nKey(error));
+        return false;
+      }
+    },
+    [client],
+  );
+
+  const sendAnswers = useCallback(
+    async (text: string): Promise<boolean> => {
+      const task = tasks.find(
+        (item) =>
+          item.featureId === featureIdRef.current &&
+          item.status === "pending" &&
+          item.step === "brief_questions",
+      );
+      if (task === undefined) {
+        return false;
+      }
+      const token = actionRef.current + 1;
+      actionRef.current = token;
+      const currentId = featureIdRef.current;
+      setAnswering(true);
+      setErrorKey(null);
+      setReviewPending(true);
+      setStreamText("");
+      try {
+        const result = await client.request("task.respond", {
+          id: task.id,
+          text,
+        });
+        if (token !== actionRef.current || featureIdRef.current !== currentId) {
+          return false;
+        }
+        setTasks((current) =>
+          current.map((item) =>
+            item.id === result.task.id ? result.task : item,
+          ),
+        );
+        setFeature((current) =>
+          current === null
+            ? current
+            : { ...current, status: result.featureStatus },
+        );
+        return true;
+      } catch (error) {
+        if (token !== actionRef.current || featureIdRef.current !== currentId) {
+          return false;
+        }
+        setReviewPending(false);
+        setErrorKey(mapKerndErrorToI18nKey(error));
+        return false;
+      } finally {
+        if (token === actionRef.current) {
+          setAnswering(false);
+        }
+      }
+    },
+    [client, tasks],
+  );
+
+  const approve = useCallback(async () => {
+    const latest = versionsRef.current.at(-1);
+    if (latest === undefined) {
+      return;
+    }
+    const token = actionRef.current + 1;
+    actionRef.current = token;
+    const currentId = featureIdRef.current;
+    const version = latest.version;
+    setApproving(true);
+    setErrorKey(null);
+    try {
+      const approved = await client.request("feature.brief_approve", {
+        featureId: currentId,
+        version,
+      });
+      if (token !== actionRef.current || featureIdRef.current !== currentId) {
+        return;
+      }
+      const newest = versionsRef.current.at(-1)?.version ?? version;
+      if (newest !== version) {
+        await reload();
+        if (token === actionRef.current && featureIdRef.current === currentId) {
+          setErrorKey("errors.briefStale");
+        }
+        return;
+      }
+      setVersions((current) => upsertVersion(current, approved));
+      setFeature((current) =>
+        current === null
+          ? current
+          : {
+              ...current,
+              briefVersion: approved.version,
+              briefApprovedVersion: approved.version,
+            },
+      );
+    } catch (error) {
+      if (token !== actionRef.current || featureIdRef.current !== currentId) {
+        return;
+      }
+      if (
+        error instanceof RpcRequestError &&
+        error.code === ErrorCode.BriefVersionStale
+      ) {
+        await reload();
+        if (token === actionRef.current && featureIdRef.current === currentId) {
+          setErrorKey("errors.briefStale");
+        }
+        return;
+      }
+      setErrorKey(mapKerndErrorToI18nKey(error));
+    } finally {
+      if (token === actionRef.current) {
+        setApproving(false);
+      }
+    }
+  }, [client, reload]);
+
+  const acknowledgeMismatch = useCallback(() => {
+    setMismatch(null);
+  }, []);
+
+  const replaceFeature = useCallback((detail: FeatureDetail) => {
+    if (detail.id !== featureIdRef.current) {
+      return;
+    }
+    featureRef.current = detail;
+    setFeature(detail);
+  }, []);
+
+  return {
+    feature,
+    missing,
+    loading,
+    versions,
+    tasks,
+    streamText,
+    reviewPending,
+    pendingRepoNames,
+    mismatch,
+    viewVersion,
+    approving,
+    answering,
+    errorKey,
+    setViewVersion,
+    acknowledgeMismatch,
+    sendRepoSelection,
+    sendAdjustment,
+    sendAnswers,
+    approve,
+    replaceFeature,
+  };
+}

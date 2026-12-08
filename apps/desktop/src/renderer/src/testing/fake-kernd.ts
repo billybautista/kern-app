@@ -6,19 +6,25 @@ import {
   RpcRequestError,
 } from "client";
 import {
+  type BriefVersion,
   type ChatMessage,
   type ChatMessageState,
   type ChatSteerDelivery,
   type ChatSummary,
   type DetectedRepository,
   ErrorCode,
+  type FeatureDetail,
+  type HumanTaskItem,
   type MethodMap,
   type MethodName,
   type NotificationMap,
   type NotificationName,
   type ProviderInfo,
   type RepositoryConfig,
+  type RoleSetting,
   type Topic,
+  type WorkflowTemplateInfo,
+  type WorkflowValidateResult,
   type WorkspaceCreateParams,
   type WorkspaceDetail,
   type WorkspaceDetectParams,
@@ -67,6 +73,23 @@ export interface FakeKerndClient extends KerndClient {
   failNextRespond(): void;
   holdMethod(method: MethodName): void;
   releaseMethod(method: MethodName): void;
+  releaseNext(method: MethodName): void;
+  setMethodError(method: MethodName, error: Error | null): void;
+  setValidateHandler(
+    handler: ((yaml: string) => WorkflowValidateResult) | null,
+  ): void;
+  setBriefMessageAccepted(accepted: boolean): void;
+  seedFeature(
+    detail: FeatureDetail,
+    versions?: BriefVersion[],
+    tasks?: HumanTaskItem[],
+  ): void;
+  appendBriefVersion(featureId: string, version: BriefVersion): void;
+  setTemplates(templates: WorkflowTemplateInfo[]): void;
+  setRoleSettings(
+    workspaceId: string,
+    roles: Record<string, RoleSetting>,
+  ): void;
 }
 
 function clone<T>(value: T): T {
@@ -163,7 +186,29 @@ export function createFakeKerndClient(
     };
   }
 
-  const roleSettings = new Map<string, Record<string, unknown>>();
+  const roleSettings = new Map<string, Record<string, RoleSetting>>();
+  const features = new Map<
+    string,
+    { detail: FeatureDetail; versions: BriefVersion[]; tasks: HumanTaskItem[] }
+  >();
+  let featureCounter = 0;
+  let templates: WorkflowTemplateInfo[] = [];
+  let validateHandler: ((yaml: string) => WorkflowValidateResult) | null = null;
+  let briefMessageAccepted = true;
+  const methodErrors = new Map<MethodName, Error>();
+
+  function requireFeature(featureId: string): {
+    detail: FeatureDetail;
+    versions: BriefVersion[];
+    tasks: HumanTaskItem[];
+  } {
+    const found = features.get(featureId);
+    if (found === undefined) {
+      throw new RpcRequestError(ErrorCode.NotFound, "missing feature");
+    }
+    return found;
+  }
+
   const requests: RecordedRequest[] = [];
   const activeTopics = new Set<Topic>();
   const statusListeners = new Set<(next: ConnectionStatus) => void>();
@@ -303,6 +348,60 @@ export function createFakeKerndClient(
       }
     },
 
+    releaseNext(method) {
+      const waiters = heldWaiters.get(method);
+      const next = waiters?.shift();
+      if (waiters !== undefined && waiters.length === 0) {
+        heldWaiters.delete(method);
+      }
+      next?.();
+    },
+
+    setMethodError(method, error) {
+      if (error === null) {
+        methodErrors.delete(method);
+        return;
+      }
+      methodErrors.set(method, error);
+    },
+
+    setValidateHandler(handler) {
+      validateHandler = handler;
+    },
+
+    setBriefMessageAccepted(accepted) {
+      briefMessageAccepted = accepted;
+    },
+
+    seedFeature(detail, versions = [], tasks = []) {
+      features.set(detail.id, {
+        detail: clone(detail),
+        versions: clone(versions),
+        tasks: clone(tasks),
+      });
+    },
+
+    appendBriefVersion(featureId, version) {
+      const found = requireFeature(featureId);
+      found.versions = found.versions.filter(
+        (item) => item.version !== version.version,
+      );
+      found.versions.push(clone(version));
+      found.versions.sort((left, right) => left.version - right.version);
+      found.detail = {
+        ...found.detail,
+        briefVersion: version.version,
+      };
+    },
+
+    setTemplates(next) {
+      templates = clone(next);
+    },
+
+    setRoleSettings(workspaceId, roles) {
+      roleSettings.set(workspaceId, clone(roles));
+    },
+
     subscribe(topic) {
       activeTopics.add(topic);
       return () => {
@@ -350,6 +449,12 @@ export function createFakeKerndClient(
       if (drop !== null && !drop.apply) {
         client.setStatus("reconnecting");
         throw new ConnectionLostError();
+      }
+
+      const injected = methodErrors.get(method);
+      if (injected !== undefined) {
+        methodErrors.delete(method);
+        throw injected;
       }
 
       const now = "2026-01-01T00:00:00Z";
@@ -763,7 +868,7 @@ export function createFakeKerndClient(
         case "settings.get": {
           const workspaceId = (params as { workspaceId: string }).workspaceId;
           return {
-            roles: roleSettings.get(workspaceId) ?? {},
+            roles: clone(roleSettings.get(workspaceId) ?? {}),
           } as MethodMap[M]["result"];
         }
 
@@ -778,7 +883,10 @@ export function createFakeKerndClient(
           if (body.roles.setter?.permissions === "write") {
             throw new RpcRequestError(ErrorCode.InvalidState, "read only");
           }
-          roleSettings.set(body.workspaceId, body.roles);
+          roleSettings.set(
+            body.workspaceId,
+            body.roles as Record<string, RoleSetting>,
+          );
           return { roles: body.roles } as MethodMap[M]["result"];
         }
 
@@ -832,7 +940,278 @@ export function createFakeKerndClient(
           } as MethodMap[M]["result"];
 
         case "feature.get":
-          throw new RpcRequestError(ErrorCode.NotFound, "missing feature");
+          return finish(
+            clone(
+              requireFeature((params as { featureId: string }).featureId)
+                .detail,
+            ),
+          ) as MethodMap[M]["result"];
+
+        case "feature.list": {
+          const workspaceId = (params as { workspaceId: string }).workspaceId;
+          return finish({
+            features: [...features.values()]
+              .map((item) => item.detail)
+              .filter((detail) => detail.workspaceId === workspaceId)
+              .map((detail) => ({
+                id: detail.id,
+                workspaceId: detail.workspaceId,
+                readableId: detail.readableId,
+                title: detail.title,
+                status: detail.status,
+                currentStep: detail.currentStep ?? null,
+                createdAt: detail.createdAt,
+                updatedAt: detail.updatedAt,
+              })),
+          }) as MethodMap[M]["result"];
+        }
+
+        case "feature.create": {
+          const body = params as {
+            workspaceId: string;
+            title: string;
+            description: string;
+            attachments?: FeatureDetail["attachments"];
+          };
+          featureCounter += 1;
+          const detail: FeatureDetail = {
+            id: `feat-${featureCounter}`,
+            workspaceId: body.workspaceId,
+            readableId: `F-${featureCounter}`,
+            title: body.title,
+            status: "running",
+            currentStep: "setter",
+            createdAt: now,
+            updatedAt: now,
+            description: body.description,
+            attachments: body.attachments ?? [],
+            workflow: null,
+            steps: [],
+            worktrees: [],
+            deliveries: [],
+            durations: { executionMs: 0, elapsedMs: 0, totalMs: 0 },
+            briefVersion: null,
+            briefApprovedVersion: null,
+          };
+          features.set(detail.id, { detail, versions: [], tasks: [] });
+          return finish(clone(detail)) as MethodMap[M]["result"];
+        }
+
+        case "feature.brief": {
+          const body = params as { featureId: string; version?: number | null };
+          const found = requireFeature(body.featureId);
+          const version =
+            body.version == null
+              ? found.versions.at(-1)
+              : found.versions.find((item) => item.version === body.version);
+          if (version === undefined) {
+            throw new RpcRequestError(ErrorCode.NotFound, "missing brief");
+          }
+          return finish(clone(version)) as MethodMap[M]["result"];
+        }
+
+        case "feature.brief_versions": {
+          const featureId = (params as { featureId: string }).featureId;
+          return finish({
+            versions: clone(requireFeature(featureId).versions),
+          }) as MethodMap[M]["result"];
+        }
+
+        case "feature.brief_message": {
+          requireFeature((params as { featureId: string }).featureId);
+          return finish({
+            accepted: briefMessageAccepted,
+          }) as MethodMap[M]["result"];
+        }
+
+        case "feature.brief_approve": {
+          const body = params as { featureId: string; version: number };
+          const found = requireFeature(body.featureId);
+          const latest = found.versions.at(-1);
+          if (latest === undefined || latest.version !== body.version) {
+            throw new RpcRequestError(
+              ErrorCode.BriefVersionStale,
+              "stale brief",
+            );
+          }
+          const approved: BriefVersion = {
+            ...latest,
+            approvedAt: now,
+          };
+          found.versions = found.versions.map((item) =>
+            item.version === approved.version ? approved : item,
+          );
+          found.detail = {
+            ...found.detail,
+            briefVersion: approved.version,
+            briefApprovedVersion: approved.version,
+            status: "waiting_for_user",
+          };
+          return finish(clone(approved)) as MethodMap[M]["result"];
+        }
+
+        case "inbox.list": {
+          const featureId = (params as { featureId?: string | null }).featureId;
+          const tasks = [...features.values()].flatMap((item) => item.tasks);
+          return finish({
+            tasks: clone(
+              featureId == null
+                ? tasks
+                : tasks.filter((task) => task.featureId === featureId),
+            ),
+          }) as MethodMap[M]["result"];
+        }
+
+        case "task.respond": {
+          const body = params as { id: string; text?: string | null };
+          for (const item of features.values()) {
+            const index = item.tasks.findIndex((task) => task.id === body.id);
+            const task = index >= 0 ? item.tasks[index] : undefined;
+            if (task === undefined) {
+              continue;
+            }
+            const resolved: HumanTaskItem = {
+              ...task,
+              status: "resolved",
+              response: {
+                text: body.text ?? null,
+                selectedOption: null,
+                data: null,
+              },
+              resolvedAt: now,
+            };
+            item.tasks[index] = resolved;
+            return finish({
+              task: clone(resolved),
+              featureStatus: item.detail.status,
+              remainingPendingTasks: item.tasks.filter(
+                (pending) => pending.status === "pending",
+              ).length,
+            }) as MethodMap[M]["result"];
+          }
+          throw new RpcRequestError(ErrorCode.NotFound, "missing task");
+        }
+
+        case "workflow.templates": {
+          const repoId = (params as { repoId?: string | null }).repoId;
+          const visible =
+            repoId == null
+              ? templates
+              : templates.filter(
+                  (template) =>
+                    template.source === "builtin" || template.repoId === repoId,
+                );
+          return finish({
+            templates: clone(visible),
+          }) as MethodMap[M]["result"];
+        }
+
+        case "workflow.validate": {
+          const yaml = (params as { yaml: string }).yaml;
+          const result =
+            validateHandler === null
+              ? {
+                  valid: true,
+                  errors: [],
+                  summary: {
+                    name: "workflow",
+                    description: "workflow",
+                    steps: [],
+                  },
+                }
+              : validateHandler(yaml);
+          return finish(result) as MethodMap[M]["result"];
+        }
+
+        case "workflow.save_template": {
+          const body = params as {
+            repoId: string;
+            name: string;
+            yaml: string;
+            overwrite?: boolean | null;
+          };
+          if (
+            !/^[A-Za-z0-9_-]{1,64}$/.test(body.name) ||
+            body.name.startsWith("-") ||
+            body.name.includes("..")
+          ) {
+            throw new RpcRequestError(
+              ErrorCode.InvalidParams,
+              "invalid template name",
+            );
+          }
+          const slug = body.name.toLowerCase();
+          if (
+            templates.some(
+              (template) =>
+                template.source === "repo" &&
+                template.repoId === body.repoId &&
+                template.id === slug,
+            )
+          ) {
+            throw new RpcRequestError(
+              ErrorCode.AlreadyExists,
+              "template exists",
+            );
+          }
+          const saved: WorkflowTemplateInfo = {
+            id: slug,
+            name: slug,
+            description: "",
+            source: "repo",
+            repoId: body.repoId,
+            yaml: body.yaml,
+          };
+          templates = [...templates, saved];
+          return finish(clone(saved)) as MethodMap[M]["result"];
+        }
+
+        case "feature.apply_workflow": {
+          const body = params as { featureId: string; yaml?: string | null };
+          const found = requireFeature(body.featureId);
+          if (body.yaml == null || body.yaml.length === 0) {
+            throw new RpcRequestError(ErrorCode.InvalidParams, "yaml required");
+          }
+          const nameMatch = /^name:\s*"?([^"\n]+)"?/m.exec(body.yaml);
+          found.detail = {
+            ...found.detail,
+            workflow: {
+              name: nameMatch?.[1]?.trim() ?? "workflow",
+              description: "applied",
+              steps: [],
+            },
+          };
+          return finish(clone(found.detail)) as MethodMap[M]["result"];
+        }
+
+        case "feature.start": {
+          const featureId = (params as { featureId: string }).featureId;
+          const found = requireFeature(featureId);
+          if (found.detail.workflow == null) {
+            throw new RpcRequestError(
+              ErrorCode.FeatureNotReady,
+              "workflow missing",
+            );
+          }
+          found.detail = {
+            ...found.detail,
+            status: "running",
+            currentStep: found.detail.workflow.steps[0]?.id ?? "developer",
+            steps:
+              found.detail.steps.length > 0
+                ? found.detail.steps
+                : [
+                    {
+                      id: "setter",
+                      kind: "agent",
+                      label: "Setter",
+                      status: "done",
+                      cycle: 1,
+                    },
+                  ],
+          };
+          return finish(clone(found.detail)) as MethodMap[M]["result"];
+        }
 
         default:
           throw new RpcRequestError(

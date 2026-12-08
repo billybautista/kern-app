@@ -218,6 +218,24 @@ pub async fn assert_dead(pid: u32) {
     }
 }
 
+/// Waits until `path` holds a complete pid. A shell creates the file when it
+/// opens the redirection, before `echo` writes it, so existence alone is racy.
+pub async fn wait_for_pid_file(path: &Path, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let parsed = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok());
+        if parsed.is_some() {
+            return true;
+        }
+        if Instant::now() > deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 pub fn read_pid(path: &Path) -> u32 {
     std::fs::read_to_string(path)
         .unwrap_or_else(|_| panic!("missing pid file {}", path.display()))

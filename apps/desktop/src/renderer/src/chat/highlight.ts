@@ -33,15 +33,27 @@ function escapeHtml(source: string): string {
     .replaceAll(">", "&gt;");
 }
 
+const highlighted = new Map<string, string>();
+
 export function highlightCode(source: string, language: string | null): string {
   const normalized = language?.trim().toLowerCase() ?? "";
-  if (normalized.length > 0 && hljs.getLanguage(normalized) !== undefined) {
-    return hljs.highlight(source, {
-      language: normalized,
-      ignoreIllegals: true,
-    }).value;
+  const cacheKey = `${normalized}\0${source}`;
+  const cached = highlighted.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
   }
-  return escapeHtml(source);
+  const html =
+    normalized.length > 0 && hljs.getLanguage(normalized) !== undefined
+      ? hljs.highlight(source, {
+          language: normalized,
+          ignoreIllegals: true,
+        }).value
+      : escapeHtml(source);
+  if (highlighted.size > 400) {
+    highlighted.clear();
+  }
+  highlighted.set(cacheKey, html);
+  return html;
 }
 
 export function languageFromClassName(
