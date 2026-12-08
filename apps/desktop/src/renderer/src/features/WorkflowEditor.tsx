@@ -17,6 +17,7 @@ import type { I18nKey } from "../i18n";
 import { useI18n } from "../i18n";
 import { getKerndClient, waitForConnected } from "../kernd-connection";
 import { mapKerndErrorToI18nKey } from "../kernd-data";
+import { ProviderModelPicker } from "./ProviderModelPicker";
 import {
   APPROVALS,
   addStep,
@@ -31,6 +32,7 @@ import {
   moveStep,
   removeStep,
   serializeWorkflow,
+  TASK_SIZES,
   templateKey,
   templateNameError,
   updateAgent,
@@ -1202,6 +1204,67 @@ function StepRow({
   );
 }
 
+function SizeModelsSection({
+  agent,
+  providers,
+  onChange,
+}: {
+  agent: DraftAgent;
+  providers: readonly ProviderInfo[];
+  onChange: (recipe: (agent: DraftAgent) => DraftAgent) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <details
+      data-testid="workflow-agent-models"
+      className="flex flex-col gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
+    >
+      <summary className="kern-focus-ring cursor-pointer">
+        {t("workflow.models.summary")}
+      </summary>
+      <div className="mt-[var(--kern-space-2)] flex flex-col gap-[var(--kern-space-2)]">
+        <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+          {t("workflow.models.hint")}
+        </p>
+        {TASK_SIZES.map((size) => {
+          const label = t(`workflow.models.${size}`);
+          const entry = agent.models[size];
+          return (
+            <div
+              key={size}
+              data-testid="workflow-size-model"
+              data-size={size}
+              className="flex flex-wrap items-center gap-[var(--kern-space-2)]"
+            >
+              <span className="w-32">{label}</span>
+              <ProviderModelPicker
+                value={entry ?? null}
+                providers={providers}
+                noChoiceLabel={t("workflow.models.agentDefault")}
+                providerAriaLabel={t("workflow.models.provider", {
+                  size: label,
+                })}
+                modelAriaLabel={t("workflow.models.model", { size: label })}
+                onChange={(choice) =>
+                  onChange((current) => {
+                    const models = { ...current.models };
+                    if (choice === null) {
+                      delete models[size];
+                    } else {
+                      models[size] = choice;
+                    }
+                    return { ...current, models };
+                  })
+                }
+              />
+            </div>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
+
 function AgentPanel({
   agent,
   providers,
@@ -1328,6 +1391,14 @@ function AgentPanel({
           }}
         />
       </div>
+      {!readOnly && agent.permissions === "write" ? (
+        <SizeModelsSection
+          key={agent.id}
+          agent={agent}
+          providers={providers}
+          onChange={onChange}
+        />
+      ) : null}
       <fieldset className="flex flex-col gap-[var(--kern-space-1)]">
         <legend className="text-[length:var(--kern-font-size-sm)]">
           {t("workflow.agent.repos")}

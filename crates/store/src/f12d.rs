@@ -59,6 +59,13 @@ pub struct FeatureTaskRecord {
     pub plan_key: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
+    /// Failed turns of the task in the current run.
+    pub attempts: u32,
+    /// The last attempt went up one size.
+    pub escalated: bool,
+    /// Provider the user chose for this task, if any.
+    pub chosen_provider: Option<String>,
+    pub chosen_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +89,10 @@ struct TaskRow {
     plan_key: String,
     started_at: Option<String>,
     finished_at: Option<String>,
+    attempts: i64,
+    escalated: i64,
+    chosen_provider: Option<String>,
+    chosen_model: Option<String>,
 }
 
 impl TryFrom<TaskRow> for FeatureTaskRecord {
@@ -103,15 +114,24 @@ impl TryFrom<TaskRow> for FeatureTaskRecord {
             plan_key: row.plan_key,
             started_at: row.started_at,
             finished_at: row.finished_at,
+            attempts: u32::try_from(row.attempts).unwrap_or(0),
+            escalated: row.escalated != 0,
+            chosen_provider: row.chosen_provider,
+            chosen_model: row.chosen_model,
         })
     }
 }
 
+/// Rows come with the model the user chose for the plan they belong to.
 macro_rules! select_tasks {
     ($tail:literal) => {
         concat!(
-            "SELECT feature_id, repo_id, task_id, step_id, position, title, size, status, summary, \
-             plan_key, started_at, finished_at FROM feature_tasks ",
+            "SELECT t.feature_id, t.repo_id, t.task_id, t.step_id, t.position, t.title, t.size, \
+             t.status, t.summary, t.plan_key, t.started_at, t.finished_at, t.attempts, t.escalated, \
+             m.provider AS chosen_provider, m.model AS chosen_model \
+             FROM feature_tasks t LEFT JOIN feature_task_models m \
+               ON m.feature_id = t.feature_id AND m.repo_id = t.repo_id \
+              AND m.task_id = t.task_id AND m.plan_key = t.plan_key ",
             $tail
         )
     };
@@ -162,8 +182,17 @@ impl Store {
                     .await?;
                 }
             }
+            sqlx::query(
+                "DELETE FROM feature_task_models
+                 WHERE feature_id = ? AND repo_id = ? AND plan_key != ?",
+            )
+            .bind(feature_id)
+            .bind(repo_id)
+            .bind(plan_key)
+            .execute(&mut *tx)
+            .await?;
             let rows = sqlx::query_as::<_, TaskRow>(select_tasks!(
-                "WHERE feature_id = ? AND repo_id = ? ORDER BY position"
+                "WHERE t.feature_id = ? AND t.repo_id = ? ORDER BY t.position"
             ))
             .bind(feature_id)
             .bind(repo_id)
@@ -184,13 +213,31 @@ impl Store {
         }
     }
 
+    pub async fn get_feature_task(
+        &self,
+        feature_id: &str,
+        repo_id: &str,
+        task_id: &str,
+    ) -> Result<FeatureTaskRecord, StoreError> {
+        let row = sqlx::query_as::<_, TaskRow>(select_tasks!(
+            "WHERE t.feature_id = ? AND t.repo_id = ? AND t.task_id = ?"
+        ))
+        .bind(feature_id)
+        .bind(repo_id)
+        .bind(task_id)
+        .fetch_optional(self.pool())
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("task {feature_id}/{repo_id}/{task_id}")))?;
+        FeatureTaskRecord::try_from(row)
+    }
+
     /// Every task of the feature, repository by repository in execution order.
     pub async fn list_feature_tasks(
         &self,
         feature_id: &str,
     ) -> Result<Vec<FeatureTaskRecord>, StoreError> {
         let rows = sqlx::query_as::<_, TaskRow>(select_tasks!(
-            "WHERE feature_id = ? ORDER BY repo_id, position"
+            "WHERE t.feature_id = ? ORDER BY t.repo_id, t.position"
         ))
         .bind(feature_id)
         .fetch_all(self.pool())
@@ -210,7 +257,7 @@ impl Store {
         let mut tx = self.begin_write().await?;
         let result = async {
             let row = sqlx::query_as::<_, TaskRow>(select_tasks!(
-                "WHERE feature_id = ? AND repo_id = ? AND task_id = ?"
+                "WHERE t.feature_id = ? AND t.repo_id = ? AND t.task_id = ?"
             ))
             .bind(feature_id)
             .bind(repo_id)
@@ -224,13 +271,20 @@ impl Store {
             if current.status == FeatureTaskStatus::Done {
                 return Ok(current);
             }
+            let (mut attempts, mut escalated) = (current.attempts, current.escalated);
             let (status, summary, started, finished) = match update {
-                FeatureTaskUpdate::Running => (
-                    FeatureTaskStatus::Running,
-                    current.summary.clone(),
-                    Some(current.started_at.clone().unwrap_or_else(|| now.clone())),
-                    None,
-                ),
+                FeatureTaskUpdate::Running => {
+                    // A task that failed starts a new run with a clean budget.
+                    if current.status == FeatureTaskStatus::Failed {
+                        (attempts, escalated) = (0, false);
+                    }
+                    (
+                        FeatureTaskStatus::Running,
+                        current.summary.clone(),
+                        Some(current.started_at.clone().unwrap_or_else(|| now.clone())),
+                        None,
+                    )
+                }
                 FeatureTaskUpdate::Done { summary } => (
                     FeatureTaskStatus::Done,
                     Some(summary),
@@ -246,13 +300,16 @@ impl Store {
             };
             sqlx::query(
                 "UPDATE feature_tasks
-                 SET status = ?, summary = ?, started_at = ?, finished_at = ?
+                 SET status = ?, summary = ?, started_at = ?, finished_at = ?,
+                     attempts = ?, escalated = ?
                  WHERE feature_id = ? AND repo_id = ? AND task_id = ?",
             )
             .bind(status.as_str())
             .bind(&summary)
             .bind(&started)
             .bind(&finished)
+            .bind(i64::from(attempts))
+            .bind(i64::from(escalated))
             .bind(feature_id)
             .bind(repo_id)
             .bind(task_id)
@@ -276,6 +333,8 @@ impl Store {
                 summary,
                 started_at: started,
                 finished_at: finished,
+                attempts,
+                escalated,
                 ..current
             })
         }

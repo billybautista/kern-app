@@ -13,7 +13,10 @@ import {
   type FeatureSummary,
   type FeatureTaskInfo,
   type HumanTaskItem,
+  type LimitWaitInfo,
   PROTOCOL_VERSION,
+  type ProviderInfo,
+  type QueueLimitsResult,
   type WorkSlotInfo,
   type WorkspaceDetail,
 } from "protocol-ts";
@@ -75,6 +78,36 @@ const BRIEF_VERSION: BriefVersion = {
 
 const STEP_IDS = ["setter", "plan", "dev", "review"] as const;
 
+function defaultQueueLimits(): QueueLimitsResult {
+  return {
+    current: { agents: 4, heavy: 2 },
+    recommended: { agents: 4, heavy: 2 },
+    customized: false,
+    max: { agents: 8, heavy: 4 },
+  };
+}
+
+function taskFromControl(
+  item: Partial<FeatureTaskInfo>,
+  index: number,
+): FeatureTaskInfo {
+  return {
+    id: item.id ?? `t${index + 1}`,
+    stepId: item.stepId ?? "dev",
+    repoId: item.repoId ?? "repo-1",
+    title: item.title ?? `Task ${index + 1}`,
+    size: item.size ?? "normal",
+    status: item.status ?? "pending",
+    ...(item.provider === undefined ? {} : { provider: item.provider }),
+    ...(item.model === undefined ? {} : { model: item.model }),
+    ...(item.modelChosen === undefined
+      ? {}
+      : { modelChosen: item.modelChosen }),
+    ...(item.attempts === undefined ? {} : { attempts: item.attempts }),
+    ...(item.escalated === undefined ? {} : { escalated: item.escalated }),
+  };
+}
+
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.writeHead(status, {
     "content-type": "application/json",
@@ -110,6 +143,16 @@ export async function startFollowDouble(
   // F-12d: optional, absent from the detail until a test sets them.
   let featureTasks: FeatureTaskInfo[] | undefined;
   let waitingFor: WorkSlotInfo | null | undefined;
+  // F-12e: all opt-in; the answers stay as before until a test sets them.
+  let limitWait: LimitWaitInfo | null | undefined;
+  let providers: ProviderInfo[] = [];
+  let plannedTasks: FeatureTaskInfo[] = [];
+  // What each task uses when the user has not chosen: the model of its size.
+  const sizeModels = new Map<
+    string,
+    Pick<FeatureTaskInfo, "provider" | "model">
+  >();
+  let queueLimits: QueueLimitsResult = defaultQueueLimits();
   const sockets = new Set<WebSocket>();
 
   function reset(): void {
@@ -128,6 +171,21 @@ export async function startFollowDouble(
     updatedAt = NOW;
     featureTasks = undefined;
     waitingFor = undefined;
+    limitWait = undefined;
+    providers = [];
+    plannedTasks = [];
+    sizeModels.clear();
+    queueLimits = defaultQueueLimits();
+  }
+
+  function remember(list: FeatureTaskInfo[]): FeatureTaskInfo[] {
+    for (const item of list) {
+      sizeModels.set(`${item.repoId}:${item.id}`, {
+        ...(item.provider === undefined ? {} : { provider: item.provider }),
+        model: item.model ?? null,
+      });
+    }
+    return list;
   }
   reset();
 
@@ -182,6 +240,7 @@ export async function startFollowDouble(
       deliveryRevision: 1,
       ...(featureTasks === undefined ? {} : { tasks: featureTasks }),
       ...(waitingFor === undefined ? {} : { waitingFor }),
+      ...(limitWait === undefined ? {} : { limitWait }),
     };
   }
 
@@ -269,7 +328,80 @@ export async function startFollowDouble(
         return { ok: true };
       case "providers.list":
       case "providers.refresh":
-        return { providers: [] };
+        return { providers };
+      case "feature.planned_tasks":
+        return { tasks: featureTasks ?? plannedTasks };
+      case "feature.set_task_model": {
+        const list = featureTasks ?? plannedTasks;
+        const task = list.find(
+          (item) => item.id === params.taskId && item.repoId === params.repoId,
+        );
+        if (task === undefined) {
+          throw { code: ErrorCode.NotFound, message: "missing task" };
+        }
+        if (task.status === "done") {
+          throw {
+            code: ErrorCode.InvalidState,
+            message: `la task '${task.id}' ya terminó: no se le puede cambiar el modelo`,
+          };
+        }
+        const provider =
+          typeof params.provider === "string" ? params.provider : null;
+        if (provider !== null && !providers.some((p) => p.id === provider)) {
+          throw { code: ErrorCode.InvalidParams, message: "unknown provider" };
+        }
+        const changed: FeatureTaskInfo =
+          provider === null
+            ? {
+                ...task,
+                ...sizeModels.get(`${task.repoId}:${task.id}`),
+                modelChosen: false,
+              }
+            : {
+                ...task,
+                provider,
+                model: typeof params.model === "string" ? params.model : null,
+                modelChosen: true,
+              };
+        const next = list.map((item) => (item === task ? changed : item));
+        if (featureTasks !== undefined) {
+          featureTasks = next;
+        } else {
+          plannedTasks = next;
+        }
+        updatedAt = new Date().toISOString();
+        announceFeature();
+        return {
+          task: changed,
+          appliesToNextAttempt: task.status === "running",
+          message: "ok",
+        };
+      }
+      case "settings.queue_limits.get":
+        return queueLimits;
+      case "settings.queue_limits.set":
+        queueLimits =
+          params.reset === true
+            ? {
+                ...queueLimits,
+                current: { ...queueLimits.recommended },
+                customized: false,
+              }
+            : {
+                ...queueLimits,
+                current: {
+                  agents:
+                    typeof params.agents === "number"
+                      ? params.agents
+                      : queueLimits.current.agents,
+                  heavy:
+                    typeof params.heavy === "number"
+                      ? params.heavy
+                      : queueLimits.current.heavy,
+                },
+                customized: true,
+              };
+        return queueLimits;
       case "workspace.list":
         return {
           workspaces: [
@@ -407,14 +539,7 @@ export async function startFollowDouble(
       const body = (await readJsonBody(req)) as {
         tasks?: Array<Partial<FeatureTaskInfo>>;
       };
-      featureTasks = (body.tasks ?? []).map((item, index) => ({
-        id: item.id ?? `t${index + 1}`,
-        stepId: item.stepId ?? "dev",
-        repoId: item.repoId ?? "repo-1",
-        title: item.title ?? `Task ${index + 1}`,
-        size: item.size ?? "normal",
-        status: item.status ?? "pending",
-      }));
+      featureTasks = remember((body.tasks ?? []).map(taskFromControl));
       updatedAt = new Date().toISOString();
       announceFeature();
       sendJson(res, 200, { ok: true });
@@ -443,6 +568,32 @@ export async function startFollowDouble(
       waitingFor = body.waitingFor ?? null;
       updatedAt = new Date().toISOString();
       announceFeature();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/limit-wait") {
+      const body = (await readJsonBody(req)) as {
+        limitWait?: LimitWaitInfo | null;
+      };
+      limitWait = body.limitWait ?? null;
+      updatedAt = new Date().toISOString();
+      announceFeature();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/providers") {
+      const body = (await readJsonBody(req)) as {
+        providers?: ProviderInfo[];
+      };
+      providers = body.providers ?? [];
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/planned-tasks") {
+      const body = (await readJsonBody(req)) as {
+        tasks?: Array<Partial<FeatureTaskInfo>>;
+      };
+      plannedTasks = remember((body.tasks ?? []).map(taskFromControl));
       sendJson(res, 200, { ok: true });
       return;
     }

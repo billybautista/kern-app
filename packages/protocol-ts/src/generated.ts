@@ -360,6 +360,11 @@ export type FeatureDetail = {
 	 *  published when it starts and stops waiting.
 	 */
 	waitingFor?: WorkSlotInfo | null,
+	/**
+	 *  Set while the feature waits for a provider to leave its usage limit.
+	 *  `feature.updated` is published when it starts and stops waiting.
+	 */
+	limitWait?: LimitWaitInfo | null,
 };
 
 export type FeatureDurationsInfo = {
@@ -397,6 +402,14 @@ export type FeatureListParams = {
 
 export type FeatureListResult = {
 	features: FeatureSummary[],
+};
+
+/**
+ *  Result of `feature.planned_tasks`: the tasks of the latest plan with what
+ *  each one will use. Works before the plan is approved.
+ */
+export type FeaturePlannedTasksResult = {
+	tasks: FeatureTaskInfo[],
 };
 
 export type FeatureReasonParams = {
@@ -443,6 +456,26 @@ export type FeatureRevisionParams = {
 	revision: number,
 };
 
+/**
+ *  Params of `feature.set_task_model`. Without `provider` the choice is cleared
+ *  and the task goes back to the model of its size.
+ */
+export type FeatureSetTaskModelParams = {
+	featureId: string,
+	repoId: string,
+	taskId: string,
+	provider?: string | null,
+	model?: string | null,
+};
+
+export type FeatureSetTaskModelResult = {
+	task: FeatureTaskInfo,
+	/**  The task is running: the change applies to its next attempt. */
+	appliesToNextAttempt: boolean,
+	/**  Text to show the user. */
+	message: string,
+};
+
 export type FeatureStatus = "running" | "waiting_for_user" | "paused" | "blocked" | "interrupted" | "completed" | "failed" | "cancelled";
 
 export type FeatureStepInfo = {
@@ -482,6 +515,18 @@ export type FeatureTaskInfo = {
 	title: string,
 	size: TaskSizeInfo,
 	status: TaskStatusInfo,
+	/**
+	 *  Provider the next attempt of the task uses. Empty when the workflow has
+	 *  no write agent for the repository.
+	 */
+	provider?: string,
+	model?: string | null,
+	/**  The user chose this provider and model for the task. */
+	modelChosen?: boolean,
+	/**  Failed turns of the task in the current run. */
+	attempts?: number,
+	/**  The next attempt uses the model of the size above. */
+	escalated?: boolean,
 };
 
 export type FeatureUpdateWorkflowDraftParams = {
@@ -611,6 +656,13 @@ export type InboxListResult = {
  */
 export type JsonRpcVersion = "2.0";
 
+/**  A feature waiting for a provider that reached its usage limit. */
+export type LimitWaitInfo = {
+	provider: string,
+	/**  When the wait ends (RFC 3339). It is a guess when the provider gave no time. */
+	resetAt: string,
+};
+
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error";
 
 /**  Server notification: like a request, without `id`, and never answered. */
@@ -701,6 +753,33 @@ export type ProvidersRefreshResult = {
 	checkedAt: string,
 	/**  RFC 3339, UTC. */
 	expiresAt: string,
+};
+
+/**  Agents and heavy jobs that run at once. */
+export type QueueLimitValues = {
+	agents: number,
+	heavy: number,
+};
+
+/**  Result of `settings.queue_limits.get` and `settings.queue_limits.set`. */
+export type QueueLimitsResult = {
+	/**  What the queue uses now. */
+	current: QueueLimitValues,
+	/**  What fits this machine. */
+	recommended: QueueLimitValues,
+	/**  The user changed the limits: they do not follow the recommendation. */
+	customized: boolean,
+	max: QueueLimitValues,
+};
+
+/**
+ *  Params of `settings.queue_limits.set`. `reset` goes back to the recommended
+ *  values and ignores the others; a missing value keeps the current one.
+ */
+export type QueueLimitsSetParams = {
+	agents?: number | null,
+	heavy?: number | null,
+	reset?: boolean | null,
 };
 
 export type RepairAttemptInfo = {
@@ -1278,6 +1357,10 @@ export const METHODS = {
 	"workspace.test_users.remove": "workspace.test_users.remove",
 	"diagnostics.get": "diagnostics.get",
 	"diagnostics.export": "diagnostics.export",
+	"feature.set_task_model": "feature.set_task_model",
+	"feature.planned_tasks": "feature.planned_tasks",
+	"settings.queue_limits.get": "settings.queue_limits.get",
+	"settings.queue_limits.set": "settings.queue_limits.set",
 } as const;
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 
@@ -1346,6 +1429,10 @@ export type MethodMap = {
 	"workspace.test_users.remove": { params: WorkspaceTestUsersRemoveParams; result: WorkspaceTestUserNamesResult };
 	"diagnostics.get": { params: DiagnosticsParams; result: DiagnosticsReport };
 	"diagnostics.export": { params: DiagnosticsParams; result: DiagnosticsExportResult };
+	"feature.set_task_model": { params: FeatureSetTaskModelParams; result: FeatureSetTaskModelResult };
+	"feature.planned_tasks": { params: FeatureIdParams; result: FeaturePlannedTasksResult };
+	"settings.queue_limits.get": { params: EmptyParams; result: QueueLimitsResult };
+	"settings.queue_limits.set": { params: QueueLimitsSetParams; result: QueueLimitsResult };
 };
 
 export const NOTIFICATIONS = {

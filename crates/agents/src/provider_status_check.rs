@@ -269,6 +269,7 @@ pub fn classify_provider_error(
         || combined.contains("429")
         || combined.contains("quota exceeded")
         || combined.contains("usage limit")
+        || combined.contains("usagelimit")
         || combined.contains("limit reached")
     {
         let reset = explicit_reset_at.or_else(|| extract_iso_timestamp(message));

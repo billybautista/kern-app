@@ -65,6 +65,8 @@ pub struct EngineConfig {
     pub work_limits: crate::work_queue::WorkLimits,
     /// Process groups the previous `kernd` left alive are stopped from it at startup.
     pub process_ledger: Option<agents::ProcessLedger>,
+    /// Time source for the usage-limit waits.
+    pub clock: Arc<dyn kern_core::Clock>,
 }
 
 impl EngineConfig {
@@ -87,6 +89,7 @@ impl EngineConfig {
             qa_runner,
             work_limits: crate::work_queue::WorkLimits::detect(),
             process_ledger: None,
+            clock: Arc::new(agents::SystemClock),
         }
     }
 }
@@ -108,12 +111,22 @@ pub(crate) struct EngineShared {
     pub(crate) rustup_program: String,
     pub(crate) qa_runner: Arc<dyn crate::qa_session::QaRunner>,
     pub(crate) work_queue: crate::work_queue::WorkQueue,
-    /// Process limits for the tools of an agent session.
-    pub(crate) agent_parallelism: std::collections::BTreeMap<String, String>,
+    /// Cores of the machine, for the process limits of the tools of an agent session.
+    cores: usize,
     pub(crate) process_ledger: Option<agents::ProcessLedger>,
+    pub(crate) usage_limits: crate::usage_limits::UsageLimits,
+    pub(crate) clock: Arc<dyn kern_core::Clock>,
 }
 
 impl EngineShared {
+    /// Process limits for the tools of an agent session. They follow the number
+    /// of agent slots, so a session opened after a change uses the new value.
+    pub(crate) fn agent_parallelism(&self) -> std::collections::BTreeMap<String, String> {
+        crate::work_queue::parallelism_env(self.cores, self.work_queue.limits().agents, |name| {
+            std::env::var_os(name).is_some()
+        })
+    }
+
     pub(crate) fn agent_filesystem_profile(
         &self,
         repos: &[store::Repository],
@@ -316,12 +329,10 @@ impl EngineHandle {
                 rustup_program: config.rustup_program,
                 qa_runner: config.qa_runner,
                 work_queue: crate::work_queue::WorkQueue::new(config.work_limits),
-                agent_parallelism: crate::work_queue::parallelism_env(
-                    std::thread::available_parallelism().map_or(1, usize::from),
-                    config.work_limits.agents,
-                    |name| std::env::var_os(name).is_some(),
-                ),
+                cores: std::thread::available_parallelism().map_or(1, usize::from),
                 process_ledger: config.process_ledger,
+                usage_limits: crate::usage_limits::UsageLimits::default(),
+                clock: config.clock,
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -826,6 +837,7 @@ impl EngineHandle {
             let _ = entry.cmd_tx.try_send(RunnerCommand::Cancel);
             entry.handle.abort();
         }
+        self.shared.usage_limits.clear_waiting(feature_id);
 
         // Transition feature to `cancelled` (atomically cancels pending Human Tasks too).
         let receipt = self
@@ -1061,6 +1073,83 @@ impl EngineHandle {
                     crate::work_queue::WorkKind::Agent => protocol::WorkSlotInfo::Agent,
                     crate::work_queue::WorkKind::Heavy => protocol::WorkSlotInfo::Heavy,
                 }),
+            limit_wait: self.shared.usage_limits.waiting(feature_id).and_then(
+                |(provider, until_ms)| {
+                    kern_core::format_rfc3339_ms(until_ms)
+                        .ok()
+                        .map(|reset_at| protocol::LimitWaitInfo { provider, reset_at })
+                },
+            ),
+        })
+    }
+
+    /// The limits of the work queue, with what fits this machine.
+    pub async fn queue_limits(&self) -> Result<protocol::QueueLimitsResult, EngineError> {
+        let customized = crate::queue_settings::load_saved(
+            &self.shared.store,
+            crate::work_queue::WorkLimits::detect(),
+        )
+        .await?
+        .is_some();
+        Ok(crate::queue_settings::result(
+            self.shared.work_queue.limits(),
+            crate::work_queue::WorkLimits::detect(),
+            customized,
+        ))
+    }
+
+    /// Changes the limits of the work queue, or goes back to the recommended ones.
+    /// Running work is never interrupted; raising hands out slots at once.
+    pub async fn set_queue_limits(
+        &self,
+        params: protocol::QueueLimitsSetParams,
+    ) -> Result<protocol::QueueLimitsResult, EngineError> {
+        let recommended = crate::work_queue::WorkLimits::detect();
+        if params.reset == Some(true) {
+            crate::queue_settings::clear(&self.shared.store).await?;
+            self.shared.work_queue.set_limits(recommended);
+            return self.queue_limits().await;
+        }
+        let limits = crate::queue_settings::requested(&params, self.shared.work_queue.limits())?;
+        crate::queue_settings::save(&self.shared.store, limits).await?;
+        self.shared.work_queue.set_limits(limits);
+        self.queue_limits().await
+    }
+
+    /// Applies the limits the user saved, if any. `kernd` calls it at startup.
+    pub async fn load_saved_queue_limits(&self) -> Result<(), EngineError> {
+        if let Some(limits) = crate::queue_settings::load_saved(
+            &self.shared.store,
+            crate::work_queue::WorkLimits::detect(),
+        )
+        .await?
+        {
+            self.shared.work_queue.set_limits(limits);
+        }
+        Ok(())
+    }
+
+    /// Makes the turns that wait for a usage limit look at the clock again.
+    pub fn recheck_usage_limits(&self) {
+        self.shared.usage_limits.wake();
+    }
+
+    /// Sets or clears the provider and model of one task that has not finished.
+    pub async fn set_task_model(
+        &self,
+        params: protocol::FeatureSetTaskModelParams,
+    ) -> Result<protocol::FeatureSetTaskModelResult, EngineError> {
+        crate::task_flow::set_task_model(&self.shared, params).await
+    }
+
+    /// The tasks of the latest plan with the model each one will use.
+    pub async fn planned_tasks(
+        &self,
+        feature_id: &str,
+    ) -> Result<protocol::FeaturePlannedTasksResult, EngineError> {
+        self.shared.store.get_feature(feature_id).await?;
+        Ok(protocol::FeaturePlannedTasksResult {
+            tasks: crate::task_flow::planned_task_infos(&self.shared, feature_id).await?,
         })
     }
 

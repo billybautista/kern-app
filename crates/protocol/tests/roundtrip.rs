@@ -523,9 +523,19 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 64);
+    assert_eq!(methods::ALL.len(), 68);
     assert_eq!(methods::DiagnosticsGet::NAME, "diagnostics.get");
     assert_eq!(methods::DiagnosticsExport::NAME, "diagnostics.export");
+    assert_eq!(methods::FeatureSetTaskModel::NAME, "feature.set_task_model");
+    assert_eq!(methods::FeaturePlannedTasks::NAME, "feature.planned_tasks");
+    assert_eq!(
+        methods::SettingsQueueLimitsGet::NAME,
+        "settings.queue_limits.get"
+    );
+    assert_eq!(
+        methods::SettingsQueueLimitsSet::NAME,
+        "settings.queue_limits.set"
+    );
     assert_eq!(notifications::SYSTEM_LOG, "system.log");
     assert_eq!(notifications::TASK_CREATED, "task.created");
     assert_eq!(notifications::TASK_RESOLVED, "task.resolved");
@@ -1534,6 +1544,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             delivery_revision: None,
             tasks: vec![],
             waiting_for: None,
+            limit_wait: None,
         },
         json!({
             "id": "f1",
@@ -1671,11 +1682,66 @@ fn feature_detail_carries_tasks_and_the_queue_wait_and_old_payloads_still_parse(
             title: "Base".into(),
             size: TaskSizeInfo::Delicate,
             status: TaskStatusInfo::Running,
+            provider: String::new(),
+            model: None,
+            model_chosen: false,
+            attempts: 0,
+            escalated: false,
         }]
     );
     assert_eq!(detail.waiting_for, Some(WorkSlotInfo::Heavy));
+    assert!(detail.limit_wait.is_none());
+    // F-12e fields are always written, so the app does not guess them.
+    let written = serde_json::to_value(&detail).unwrap();
     assert_eq!(
-        serde_json::to_value(&detail).unwrap()["tasks"],
-        base["tasks"]
+        written["tasks"][0],
+        json!({
+            "stepId": "developer", "id": "t1", "repoId": "r1", "title": "Base",
+            "size": "delicate", "status": "running", "provider": "",
+            "modelChosen": false, "attempts": 0, "escalated": false
+        })
+    );
+}
+
+#[test]
+fn f12e_task_models_limit_wait_and_queue_limits_round_trip() {
+    use protocol::{
+        FeatureSetTaskModelParams, LimitWaitInfo, QueueLimitValues, QueueLimitsResult,
+        QueueLimitsSetParams,
+    };
+
+    let wait: LimitWaitInfo =
+        serde_json::from_value(json!({"provider": "claude", "resetAt": "2026-12-03T06:00:00Z"}))
+            .unwrap();
+    assert_eq!(wait.provider, "claude");
+
+    let clear: FeatureSetTaskModelParams =
+        serde_json::from_value(json!({"featureId": "f", "repoId": "r", "taskId": "t"})).unwrap();
+    assert!(clear.provider.is_none() && clear.model.is_none());
+    assert!(!serde_json::to_string(&clear).unwrap().contains("provider"));
+
+    let set: QueueLimitsSetParams = serde_json::from_value(json!({"agents": 3})).unwrap();
+    assert_eq!((set.agents, set.heavy, set.reset), (Some(3), None, None));
+    let values = QueueLimitValues {
+        agents: 2,
+        heavy: 1,
+    };
+    let result = QueueLimitsResult {
+        current: values,
+        recommended: values,
+        customized: false,
+        max: QueueLimitValues {
+            agents: 8,
+            heavy: 4,
+        },
+    };
+    assert_eq!(
+        serde_json::to_value(result).unwrap(),
+        json!({
+            "current": {"agents": 2, "heavy": 1},
+            "recommended": {"agents": 2, "heavy": 1},
+            "customized": false,
+            "max": {"agents": 8, "heavy": 4}
+        })
     );
 }

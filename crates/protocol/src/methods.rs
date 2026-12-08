@@ -99,11 +99,15 @@ pub const TERMINAL_CLOSE: &str = "terminal.close";
 pub const SYSTEM_ACTIVITY: &str = "system.activity";
 pub const SETTINGS_GET: &str = "settings.get";
 pub const SETTINGS_UPDATE: &str = "settings.update";
+pub const FEATURE_SET_TASK_MODEL: &str = "feature.set_task_model";
+pub const FEATURE_PLANNED_TASKS: &str = "feature.planned_tasks";
+pub const SETTINGS_QUEUE_LIMITS_GET: &str = "settings.queue_limits.get";
+pub const SETTINGS_QUEUE_LIMITS_SET: &str = "settings.queue_limits.set";
 pub const DIAGNOSTICS_GET: &str = "diagnostics.get";
 pub const DIAGNOSTICS_EXPORT: &str = "diagnostics.export";
 
 /// Every request method name.
-pub const ALL: [&str; 64] = [
+pub const ALL: [&str; 68] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -168,6 +172,10 @@ pub const ALL: [&str; 64] = [
     WORKSPACE_TEST_USERS_REMOVE,
     DIAGNOSTICS_GET,
     DIAGNOSTICS_EXPORT,
+    FEATURE_SET_TASK_MODEL,
+    FEATURE_PLANNED_TASKS,
+    SETTINGS_QUEUE_LIMITS_GET,
+    SETTINGS_QUEUE_LIMITS_SET,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -239,6 +247,10 @@ pub struct BrowserInstall;
 pub struct WorkspaceTestUsersSet;
 pub struct WorkspaceTestUsersList;
 pub struct WorkspaceTestUsersRemove;
+pub struct FeatureSetTaskModel;
+pub struct FeaturePlannedTasks;
+pub struct SettingsQueueLimitsGet;
+pub struct SettingsQueueLimitsSet;
 pub struct DiagnosticsGet;
 pub struct DiagnosticsExport;
 
@@ -612,6 +624,30 @@ impl Method for WorkspaceTestUsersRemove {
     const NAME: &'static str = WORKSPACE_TEST_USERS_REMOVE;
     type Params = WorkspaceTestUsersRemoveParams;
     type Result = WorkspaceTestUserNamesResult;
+}
+
+impl Method for FeatureSetTaskModel {
+    const NAME: &'static str = FEATURE_SET_TASK_MODEL;
+    type Params = crate::features::FeatureSetTaskModelParams;
+    type Result = crate::features::FeatureSetTaskModelResult;
+}
+
+impl Method for FeaturePlannedTasks {
+    const NAME: &'static str = FEATURE_PLANNED_TASKS;
+    type Params = FeatureIdParams;
+    type Result = crate::features::FeaturePlannedTasksResult;
+}
+
+impl Method for SettingsQueueLimitsGet {
+    const NAME: &'static str = SETTINGS_QUEUE_LIMITS_GET;
+    type Params = EmptyParams;
+    type Result = crate::settings::QueueLimitsResult;
+}
+
+impl Method for SettingsQueueLimitsSet {
+    const NAME: &'static str = SETTINGS_QUEUE_LIMITS_SET;
+    type Params = crate::settings::QueueLimitsSetParams;
+    type Result = crate::settings::QueueLimitsResult;
 }
 
 impl Method for DiagnosticsGet {

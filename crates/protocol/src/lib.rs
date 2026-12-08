@@ -49,12 +49,13 @@ pub use features::{
     FeatureBriefMessageResult, FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams,
     FeatureCreateParams, FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo,
     FeatureEventKind, FeatureEventParams, FeatureFindingsParams, FeatureFindingsResult,
-    FeatureIdParams, FeatureListParams, FeatureListResult, FeatureReasonParams,
-    FeatureRejectCriterionParams, FeatureReport, FeatureReportParams, FeatureRequestChangeParams,
-    FeatureRevisionParams, FeatureStepInfo, FeatureSuggestWorkflowResult, FeatureSummary,
+    FeatureIdParams, FeatureListParams, FeatureListResult, FeaturePlannedTasksResult,
+    FeatureReasonParams, FeatureRejectCriterionParams, FeatureReport, FeatureReportParams,
+    FeatureRequestChangeParams, FeatureRevisionParams, FeatureSetTaskModelParams,
+    FeatureSetTaskModelResult, FeatureStepInfo, FeatureSuggestWorkflowResult, FeatureSummary,
     FeatureTaskInfo, FeatureUpdateWorkflowDraftParams, FeatureUpdateWorkflowDraftResult,
     FeatureUpdatedParams, FeatureWorktreeInfo, FindingInfo, FindingObservationInfo,
-    FindingResponseInfo, RepairAttemptInfo, ReportCriterion, ReportPullRequest,
+    FindingResponseInfo, LimitWaitInfo, RepairAttemptInfo, ReportCriterion, ReportPullRequest,
     StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, VerificationMethod,
     WorkSlotInfo, WorkflowAssignmentInfo, WorktreeStateInfo,
 };
@@ -64,16 +65,17 @@ pub use methods::{
     ChatSend, ChatSteer, ClientInfo, DiagnosticsExport, DiagnosticsGet, EmptyParams,
     FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove, FeatureBriefMessage,
     FeatureBriefVersions, FeatureCancel, FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate,
-    FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeatureRejectCriterion, FeatureReopen,
-    FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureStart, FeatureSuggestWorkflow,
+    FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeaturePlannedTasks,
+    FeatureRejectCriterion, FeatureReopen, FeatureReportMethod, FeatureRequestChange,
+    FeatureResume, FeatureSetTaskModel, FeatureStart, FeatureSuggestWorkflow,
     FeatureUpdateWorkflowDraft, Handshake, HandshakeParams, HandshakeResult, InboxList, Method,
     Ping, Pong, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove,
-    SettingsGet, SettingsUpdate, Subscribe, SubscriptionParams, SubscriptionResult, SystemActivity,
-    SystemInfo, SystemInfoResult, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen,
-    TerminalRead, TerminalResize, TerminalWrite, Unsubscribe, WorkflowSaveTemplate,
-    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
-    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
-    WorkspaceUpdate,
+    SettingsGet, SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe,
+    SubscriptionParams, SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet,
+    TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
+    TerminalWrite, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
+    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
+    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
@@ -85,7 +87,8 @@ pub use providers::{
     ProviderStatusNoteInfo, ProvidersChangedParams, ProvidersListResult, ProvidersRefreshResult,
 };
 pub use settings::{
-    RolePermission, RoleSetting, SettingsGetParams, SettingsResult, SettingsUpdateParams,
+    QueueLimitValues, QueueLimitsResult, QueueLimitsSetParams, RolePermission, RoleSetting,
+    SettingsGetParams, SettingsResult, SettingsUpdateParams,
 };
 pub use system::{
     ActivityFeatureSummary, SystemActivityChangedParams, SystemActivityResult,

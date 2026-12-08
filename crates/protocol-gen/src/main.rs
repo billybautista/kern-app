@@ -13,15 +13,15 @@ use protocol::methods::{
     ChatSend, ChatSteer, DiagnosticsExport, DiagnosticsGet, FeatureApplyWorkflow, FeatureBrief,
     FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel,
     FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate, FeatureFindings, FeatureGet,
-    FeatureList, FeaturePause, FeatureRejectCriterion, FeatureReopen, FeatureReportMethod,
-    FeatureRequestChange, FeatureResume, FeatureStart, FeatureSuggestWorkflow,
-    FeatureUpdateWorkflowDraft, Handshake, InboxList, Method, Ping, ProtocolVersionMismatchData,
-    ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet, SettingsUpdate, Subscribe,
-    SystemActivity, SystemInfo, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen,
-    TerminalRead, TerminalResize, TerminalWrite, Unsubscribe, WorkflowSaveTemplate,
-    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
-    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
-    WorkspaceUpdate,
+    FeatureList, FeaturePause, FeaturePlannedTasks, FeatureRejectCriterion, FeatureReopen,
+    FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureSetTaskModel, FeatureStart,
+    FeatureSuggestWorkflow, FeatureUpdateWorkflowDraft, Handshake, InboxList, Method, Ping,
+    ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet,
+    SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SystemActivity,
+    SystemInfo, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead,
+    TerminalResize, TerminalWrite, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates,
+    WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList,
+    WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -165,6 +165,10 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(WorkspaceTestUsersRemove);
     method!(DiagnosticsGet);
     method!(DiagnosticsExport);
+    method!(FeatureSetTaskModel);
+    method!(FeaturePlannedTasks);
+    method!(SettingsQueueLimitsGet);
+    method!(SettingsQueueLimitsSet);
 
     let mut notifications = Vec::new();
     macro_rules! notification {

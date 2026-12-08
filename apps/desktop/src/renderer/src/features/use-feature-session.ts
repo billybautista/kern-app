@@ -4,6 +4,7 @@ import {
   type BriefVersion,
   ErrorCode,
   type FeatureDetail,
+  type FeatureSetTaskModelResult,
   type HumanTaskItem,
   type TaskRespondResult,
 } from "protocol-ts";
@@ -56,6 +57,7 @@ export interface FeatureSession {
   approve: () => Promise<void>;
   replaceFeature: (detail: FeatureDetail) => void;
   applyTaskResult: (result: TaskRespondResult) => void;
+  applyTaskModel: (result: FeatureSetTaskModelResult) => void;
 }
 
 function agentEventFromPayload(payload: unknown): AgentEventInfo | null {
@@ -652,6 +654,25 @@ export function useFeatureSession(featureId: string): FeatureSession {
     [setFeature],
   );
 
+  const applyTaskModel = useCallback(
+    (result: FeatureSetTaskModelResult) => {
+      const changed = result.task;
+      setFeature((current) =>
+        current === null || current.tasks === undefined
+          ? current
+          : {
+              ...current,
+              tasks: current.tasks.map((item) =>
+                item.id === changed.id && item.repoId === changed.repoId
+                  ? changed
+                  : item,
+              ),
+            },
+      );
+    },
+    [setFeature],
+  );
+
   return {
     feature,
     syncedAt,
@@ -676,5 +697,6 @@ export function useFeatureSession(featureId: string): FeatureSession {
     approve,
     replaceFeature,
     applyTaskResult,
+    applyTaskModel,
   };
 }

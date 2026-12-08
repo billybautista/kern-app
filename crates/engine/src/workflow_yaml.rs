@@ -23,6 +23,21 @@ pub fn render_workflow_yaml(workflow: &Workflow) -> String {
         if let Some(model) = &agent.model {
             out.push_str(&format!("    model: {}\n", scalar(model)));
         }
+        if let Some(models) = agent.models.as_ref().filter(|models| !models.is_empty()) {
+            out.push_str("    models:\n");
+            for (size, entry) in [
+                ("small", &models.small),
+                ("normal", &models.normal),
+                ("delicate", &models.delicate),
+            ] {
+                let Some(entry) = entry else { continue };
+                out.push_str(&format!("      {size}:\n"));
+                out.push_str(&format!("        provider: {}\n", scalar(&entry.provider)));
+                if let Some(model) = &entry.model {
+                    out.push_str(&format!("        model: {}\n", scalar(model)));
+                }
+            }
+        }
         let permission = match agent.permissions {
             AgentPermission::Read => "read",
             AgentPermission::Write => "write",
@@ -148,5 +163,61 @@ mod tests {
         let parsed =
             crate::workflow_parse::parse_workflow_yaml(&render_workflow_yaml(&workflow)).unwrap();
         assert_eq!(parsed.workflow.steps, workflow.steps);
+    }
+
+    const WITH_MODELS: &str = "\
+name: Modelos
+description: Un modelo por tamaño.
+repos: setter
+agents:
+  - id: developer
+    name: developer
+    provider: claude
+    model: sonnet
+    models:
+      small:
+        provider: codex
+        model: mini
+      delicate:
+        provider: claude
+    permissions: write
+    responsibility: Code
+    deliverable: code
+steps:
+  - id: developer
+    agent: developer
+";
+
+    #[test]
+    fn ac_1_models_per_size_survive_the_yaml_round_trip() {
+        let workflow = crate::workflow_parse::parse_workflow_yaml(WITH_MODELS)
+            .unwrap()
+            .workflow;
+        let rendered = render_workflow_yaml(&workflow);
+        let again = crate::workflow_parse::parse_workflow_yaml(&rendered)
+            .unwrap()
+            .workflow;
+        assert_eq!(again, workflow);
+        let models = again.agents[0].models.as_ref().unwrap();
+        assert_eq!(
+            models.small.as_ref().unwrap().model.as_deref(),
+            Some("mini")
+        );
+        assert!(models.normal.is_none());
+        assert_eq!(models.delicate.as_ref().unwrap().provider, "claude");
+        // The stored model of the workflow keeps them too.
+        let stored: crate::workflow_model::Workflow =
+            serde_json::from_str(&serde_json::to_string(&workflow).unwrap()).unwrap();
+        assert_eq!(stored, workflow);
+    }
+
+    #[test]
+    fn ac_1_workflows_without_models_render_and_store_exactly_as_before() {
+        for template in crate::builtin_templates() {
+            let workflow = crate::parse_and_validate_workflow(&template.yaml, None).unwrap();
+            assert!(workflow.agents.iter().all(|agent| agent.models.is_none()));
+            assert!(!render_workflow_yaml(&workflow).contains("models"));
+            assert!(!serde_json::to_string(&workflow).unwrap().contains("models"));
+        }
     }
 }

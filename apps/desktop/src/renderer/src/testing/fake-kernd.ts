@@ -14,12 +14,16 @@ import {
   type DetectedRepository,
   ErrorCode,
   type FeatureDetail,
+  type FeatureSetTaskModelParams,
+  type FeatureTaskInfo,
   type HumanTaskItem,
   type MethodMap,
   type MethodName,
   type NotificationMap,
   type NotificationName,
   type ProviderInfo,
+  type QueueLimitsResult,
+  type QueueLimitsSetParams,
   type RepositoryConfig,
   type RoleSetting,
   type Topic,
@@ -84,6 +88,9 @@ export interface FakeKerndClient extends KerndClient {
     versions?: BriefVersion[],
     tasks?: HumanTaskItem[],
   ): void;
+  /** Tasks of a plan not yet approved; once the feature has `tasks`, those answer. */
+  seedPlannedTasks(featureId: string, tasks: FeatureTaskInfo[]): void;
+  setQueueLimits(limits: QueueLimitsResult): void;
   appendBriefVersion(featureId: string, version: BriefVersion): void;
   setTemplates(templates: WorkflowTemplateInfo[]): void;
   setRoleSettings(
@@ -191,6 +198,13 @@ export function createFakeKerndClient(
     string,
     { detail: FeatureDetail; versions: BriefVersion[]; tasks: HumanTaskItem[] }
   >();
+  const plannedTasks = new Map<string, FeatureTaskInfo[]>();
+  let queueLimits: QueueLimitsResult = {
+    current: { agents: 4, heavy: 2 },
+    recommended: { agents: 4, heavy: 2 },
+    customized: false,
+    max: { agents: 8, heavy: 4 },
+  };
   let featureCounter = 0;
   let templates: WorkflowTemplateInfo[] = [];
   let validateHandler: ((yaml: string) => WorkflowValidateResult) | null = null;
@@ -379,6 +393,14 @@ export function createFakeKerndClient(
         versions: clone(versions),
         tasks: clone(tasks),
       });
+    },
+
+    seedPlannedTasks(featureId, tasks) {
+      plannedTasks.set(featureId, clone(tasks));
+    },
+
+    setQueueLimits(limits) {
+      queueLimits = clone(limits);
     },
 
     appendBriefVersion(featureId, version) {
@@ -979,6 +1001,77 @@ export function createFakeKerndClient(
                 .detail,
             ),
           ) as MethodMap[M]["result"];
+
+        case "feature.planned_tasks": {
+          const featureId = (params as { featureId: string }).featureId;
+          const found = requireFeature(featureId);
+          return finish({
+            tasks: clone(
+              found.detail.tasks ?? plannedTasks.get(featureId) ?? [],
+            ),
+          }) as MethodMap[M]["result"];
+        }
+
+        case "feature.set_task_model": {
+          const body = params as FeatureSetTaskModelParams;
+          const found = requireFeature(body.featureId);
+          const list = found.detail.tasks ?? plannedTasks.get(body.featureId);
+          const task = list?.find(
+            (item) => item.id === body.taskId && item.repoId === body.repoId,
+          );
+          if (list === undefined || task === undefined) {
+            throw new RpcRequestError(ErrorCode.NotFound, "missing task");
+          }
+          if (task.status === "done") {
+            throw new RpcRequestError(
+              ErrorCode.InvalidState,
+              `la task '${task.id}' ya terminó: no se le puede cambiar el modelo`,
+            );
+          }
+          const changed: FeatureTaskInfo =
+            body.provider == null
+              ? { ...task, modelChosen: false }
+              : {
+                  ...task,
+                  provider: body.provider,
+                  model: body.model ?? null,
+                  modelChosen: true,
+                };
+          const next = list.map((item) => (item === task ? changed : item));
+          if (found.detail.tasks !== undefined) {
+            found.detail = { ...found.detail, tasks: next };
+          } else {
+            plannedTasks.set(body.featureId, next);
+          }
+          return finish({
+            task: clone(changed),
+            appliesToNextAttempt: task.status === "running",
+            message: "ok",
+          }) as MethodMap[M]["result"];
+        }
+
+        case "settings.queue_limits.get":
+          return finish(clone(queueLimits)) as MethodMap[M]["result"];
+
+        case "settings.queue_limits.set": {
+          const body = params as QueueLimitsSetParams;
+          queueLimits =
+            body.reset === true
+              ? {
+                  ...queueLimits,
+                  current: { ...queueLimits.recommended },
+                  customized: false,
+                }
+              : {
+                  ...queueLimits,
+                  current: {
+                    agents: body.agents ?? queueLimits.current.agents,
+                    heavy: body.heavy ?? queueLimits.current.heavy,
+                  },
+                  customized: true,
+                };
+          return finish(clone(queueLimits)) as MethodMap[M]["result"];
+        }
 
         case "feature.list": {
           const workspaceId = (params as { workspaceId: string }).workspaceId;

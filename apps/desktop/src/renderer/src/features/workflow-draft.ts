@@ -33,11 +33,24 @@ export type ApprovalId = (typeof APPROVALS)[number];
 export type KernKindId = (typeof KERN_KINDS)[number];
 export type AgentPermissionId = "read" | "write";
 
+export const TASK_SIZES = ["small", "normal", "delicate"] as const;
+
+export type TaskSizeId = (typeof TASK_SIZES)[number];
+
+/** Provider and model chosen for tasks of one size; an empty model is the provider's default. */
+export interface DraftSizeModel {
+  provider: string;
+  model: string;
+}
+
+export type DraftAgentModels = Partial<Record<TaskSizeId, DraftSizeModel>>;
+
 export interface DraftAgent {
   id: string;
   name: string;
   provider: string;
   model: string;
+  models: DraftAgentModels;
   permissions: AgentPermissionId;
   repos: string[];
   responsibility: string;
@@ -199,6 +212,46 @@ function parseFailure(value: unknown): DraftFailure | null {
   return { goTo, maxCycles };
 }
 
+function isTaskSize(value: string): value is TaskSizeId {
+  return (TASK_SIZES as readonly string[]).includes(value);
+}
+
+function parseAgentModels(value: unknown): DraftAgentModels | null {
+  if (value === undefined || value === null) {
+    return {};
+  }
+  if (!isRecord(value)) {
+    return null;
+  }
+  const models: DraftAgentModels = {};
+  for (const [size, entry] of Object.entries(value)) {
+    if (!isTaskSize(size)) {
+      return null;
+    }
+    if (entry === null || entry === undefined) {
+      continue;
+    }
+    if (!isRecord(entry)) {
+      return null;
+    }
+    const provider = asString(entry.provider);
+    const model =
+      entry.model === undefined || entry.model === null
+        ? ""
+        : asString(entry.model);
+    if (provider === null || model === null) {
+      return null;
+    }
+    for (const key of Object.keys(entry)) {
+      if (key !== "provider" && key !== "model") {
+        return null;
+      }
+    }
+    models[size] = { provider, model };
+  }
+  return models;
+}
+
 function parseAgent(value: unknown): DraftAgent | null {
   if (!isRecord(value)) {
     return null;
@@ -226,11 +279,16 @@ function parseAgent(value: unknown): DraftAgent | null {
     return null;
   }
   const model = asString(value.model) ?? "";
+  const models = parseAgentModels(value.models);
+  if (models === null) {
+    return null;
+  }
   return {
     id,
     name,
     provider,
     model,
+    models,
     permissions: permissionsRaw,
     repos,
     responsibility,
@@ -364,6 +422,20 @@ function writeAgent(agent: DraftAgent, lines: string[]): void {
   lines.push(`    provider: ${yamlScalar(agent.provider)}`);
   if (agent.model.length > 0) {
     lines.push(`    model: ${yamlScalar(agent.model)}`);
+  }
+  const sizes = TASK_SIZES.flatMap((size) => {
+    const entry = agent.models[size];
+    return entry === undefined ? [] : [[size, entry] as const];
+  });
+  if (sizes.length > 0) {
+    lines.push("    models:");
+    for (const [size, entry] of sizes) {
+      lines.push(`      ${size}:`);
+      lines.push(`        provider: ${yamlScalar(entry.provider)}`);
+      if (entry.model.length > 0) {
+        lines.push(`        model: ${yamlScalar(entry.model)}`);
+      }
+    }
   }
   lines.push(`    permissions: ${agent.permissions}`);
   if (agent.repos.length > 0) {
@@ -593,9 +665,18 @@ export function updateAgent(
         id: agent.id,
         permissions: "read" as const,
         deliverable: agent.deliverable,
+        models: {},
       };
     }
-    return { ...next, id: agent.id };
+    // A model per task size is for agents that write; the engine rejects it otherwise.
+    const readOnlyNow =
+      next.permissions === "read" ||
+      READ_ONLY_DELIVERABLES.has(next.deliverable);
+    return {
+      ...next,
+      id: agent.id,
+      models: readOnlyNow ? {} : next.models,
+    };
   });
   return bump(draft, { agents });
 }

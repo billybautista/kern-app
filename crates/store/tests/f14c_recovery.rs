@@ -391,3 +391,32 @@ async fn resuming_a_block_restarts_the_delivery_cursor_under_the_new_key() {
     assert_eq!(stored.status, "active");
     assert_eq!(stored.resume_step_index, 2);
 }
+
+#[tokio::test]
+async fn a_new_attempt_does_not_inherit_the_approvals_of_the_earlier_one() {
+    let (_dir, store, feature) = store_with_feature().await;
+    let by_number = "permission:checks:1:api:req-1";
+    permission_task(&store, &feature, by_number, "approve_once").await;
+    permission_task(&store, &feature, "delegated-v2:ok", "approve_once").await;
+    permission_task(&store, &feature, "delegated-v2:no", "deny").await;
+    permission_task(&store, &feature, "service:db.example", "approve_once").await;
+
+    for _ in 0..2 {
+        store
+            .retire_attempt_answers(&feature, "checks", "api")
+            .await
+            .unwrap();
+    }
+
+    let found = |key: &'static str| store.find_task_by_logical_key(&feature, key);
+    assert!(found(by_number).await.unwrap().is_none());
+    assert!(found("delegated-v2:ok").await.unwrap().is_none());
+    assert!(
+        found("delegated-v2:no").await.unwrap().is_some(),
+        "a denied command is the same command: it stays denied"
+    );
+    assert!(
+        found("service:db.example").await.unwrap().is_some(),
+        "a service permission is for the feature, not for the attempt"
+    );
+}

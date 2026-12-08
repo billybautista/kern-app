@@ -41,7 +41,7 @@ pub(crate) async fn begin_turn_recovery(
         .await?;
     match recovery {
         TurnRecovery::Recovered { .. } => {
-            cancel_stale_questions(shared, turn.feature_id, turn.step_id).await?;
+            cancel_stale_requests(shared, turn.feature_id, turn.step_id).await?;
             Ok(RecoveryStart::Run)
         }
         TurnRecovery::LimitReached { recoveries } => {
@@ -64,20 +64,25 @@ pub(crate) async fn begin_turn_recovery(
     }
 }
 
-/// A question the interrupted agent asked belongs to a session that is gone.
-async fn cancel_stale_questions(
+/// What the interrupted agent asked belongs to a session that is gone.
+async fn cancel_stale_requests(
     shared: &EngineShared,
     feature_id: &str,
     step_id: &str,
 ) -> Result<(), EngineError> {
-    let questions = shared
-        .store
-        .list_pending_tasks_by_kind(feature_id, HumanTaskKind::Question)
-        .await?;
-    for question in questions.into_iter().filter(|task| task.step == step_id) {
+    let mut requests = Vec::new();
+    for kind in [HumanTaskKind::Question, HumanTaskKind::Permission] {
+        requests.extend(
+            shared
+                .store
+                .list_pending_tasks_by_kind(feature_id, kind)
+                .await?,
+        );
+    }
+    for request in requests.into_iter().filter(|task| task.step == step_id) {
         let receipt = shared
             .store
-            .cancel_human_task(&question.id, Some(&shared.redactor))
+            .cancel_human_task(&request.id, Some(&shared.redactor))
             .await?;
         shared.events.publish(FeatureNotification::TaskResolved {
             task: task_record_to_protocol(receipt.task),

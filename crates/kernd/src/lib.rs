@@ -208,6 +208,9 @@ pub async fn run_with_runtime(
             "recovered running chats back to idle on startup"
         );
     }
+    if let Err(err) = rpc.engine.load_saved_queue_limits().await {
+        tracing::warn!(error = %err, "could not read the saved queue limits");
+    }
     match rpc.engine.resume_all_on_startup().await {
         Ok(resumed) if !resumed.is_empty() => {
             tracing::info!(

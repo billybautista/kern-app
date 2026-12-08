@@ -106,6 +106,50 @@ impl Store {
         finish(tx, result).await
     }
 
+    /// A turn that runs again opens a new session, and agents number their
+    /// requests from the start in each one. What the user approved or answered,
+    /// and what a command returned, belongs to the earlier attempt: without this
+    /// a new request with an old number would be approved without asking.
+    ///
+    /// A command left `running` keeps its number, so it is still reported as uncertain.
+    pub async fn retire_attempt_answers(
+        &self,
+        feature_id: &str,
+        step_id: &str,
+        repo_id: &str,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.begin_write().await?;
+        let result = async {
+            sqlx::query(
+                "UPDATE human_tasks SET logical_key = 'retired:' || id || ':' || logical_key
+                 WHERE feature_id = ? AND step = ? AND status = 'resolved'
+                   AND kind IN ('permission', 'question')
+                   AND (logical_key LIKE 'permission:%' OR logical_key LIKE 'question:%'
+                        OR (logical_key LIKE 'delegated-v2:%'
+                            AND COALESCE(json_extract(response_json, '$.selected_option'), '')
+                                NOT IN ('deny', 'reject')))",
+            )
+            .bind(feature_id)
+            .bind(step_id)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "UPDATE feature_delegated_commands
+                 SET request_id = 'retired:' || id || ':' || request_id
+                 WHERE feature_id = ? AND step_id = ? AND repo_id = ? AND status = 'executed'
+                   AND request_id NOT LIKE 'retired:%'",
+            )
+            .bind(feature_id)
+            .bind(step_id)
+            .bind(repo_id)
+            .execute(&mut *tx)
+            .await?;
+            Ok(())
+        }
+        .await;
+        finish(tx, result).await
+    }
+
     /// `feature.resume` on a blocked feature, whatever the cause.
     ///
     /// Cancels the pending technical tasks, forgets the state a block would

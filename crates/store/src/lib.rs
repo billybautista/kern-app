@@ -9,6 +9,7 @@ pub mod engine_state;
 pub mod error;
 pub mod f12b;
 pub mod f12d;
+pub mod f12e;
 pub mod f14c;
 pub mod features;
 pub mod human_tasks;
@@ -44,6 +45,7 @@ pub use f12b::{
     SetupRunRecord, StepBudgetRecord, VerificationResultRecord, WorkflowDraftRecord, new_row_id,
 };
 pub use f12d::{FeatureTaskRecord, FeatureTaskStatus, FeatureTaskUpdate, NewFeatureTask};
+pub use f12e::{TaskModelChoice, TaskModelChoiceRecord};
 pub use f14c::{BlockedResumePlan, BlockedResumeReceipt, RepoTurnRef, TurnRecovery};
 pub use human_tasks::{
     CreateHumanTaskReceipt, HumanTaskRecord, InboxFilter, NewHumanTask, RespondHumanTaskReceipt,

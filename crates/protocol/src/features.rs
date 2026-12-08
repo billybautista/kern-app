@@ -163,6 +163,62 @@ pub struct FeatureTaskInfo {
     pub title: String,
     pub size: TaskSizeInfo,
     pub status: TaskStatusInfo,
+    /// Provider the next attempt of the task uses. Empty when the workflow has
+    /// no write agent for the repository.
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The user chose this provider and model for the task.
+    #[serde(default)]
+    pub model_chosen: bool,
+    /// Failed turns of the task in the current run.
+    #[serde(default)]
+    pub attempts: u32,
+    /// The next attempt uses the model of the size above.
+    #[serde(default)]
+    pub escalated: bool,
+}
+
+/// Params of `feature.set_task_model`. Without `provider` the choice is cleared
+/// and the task goes back to the model of its size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureSetTaskModelParams {
+    pub feature_id: String,
+    pub repo_id: String,
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureSetTaskModelResult {
+    pub task: FeatureTaskInfo,
+    /// The task is running: the change applies to its next attempt.
+    pub applies_to_next_attempt: bool,
+    /// Text to show the user.
+    pub message: String,
+}
+
+/// Result of `feature.planned_tasks`: the tasks of the latest plan with what
+/// each one will use. Works before the plan is approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeaturePlannedTasksResult {
+    pub tasks: Vec<FeatureTaskInfo>,
+}
+
+/// A feature waiting for a provider that reached its usage limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitWaitInfo {
+    pub provider: String,
+    /// When the wait ends (RFC 3339). It is a guess when the provider gave no time.
+    pub reset_at: String,
 }
 
 /// The kind of slot a queued feature waits for.
@@ -219,6 +275,10 @@ pub struct FeatureDetail {
     /// published when it starts and stops waiting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<WorkSlotInfo>,
+    /// Set while the feature waits for a provider to leave its usage limit.
+    /// `feature.updated` is published when it starts and stops waiting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_wait: Option<LimitWaitInfo>,
 }
 
 // --- Setter Brief types ---

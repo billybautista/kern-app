@@ -217,6 +217,32 @@ pub async fn handle_get(params: Option<Value>, ctx: &RpcContext) -> Result<Value
     to_value(&detail)
 }
 
+pub async fn handle_set_task_model(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::FeatureSetTaskModelParams = parse_params(params)?;
+    let result = ctx
+        .engine
+        .set_task_model(params)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&result)
+}
+
+pub async fn handle_planned_tasks(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: FeatureIdParams = parse_params(params)?;
+    let result = ctx
+        .engine
+        .planned_tasks(&params.feature_id)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&result)
+}
+
 pub async fn handle_list(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
     let params: FeatureListParams = parse_params(params)?;
     let features = ctx

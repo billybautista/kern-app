@@ -1,5 +1,7 @@
 import type {
   FeatureDetail,
+  FeatureSetTaskModelResult,
+  FeatureTaskInfo,
   HumanTaskItem,
   TaskRespondParams,
   TaskRespondResult,
@@ -10,6 +12,13 @@ import { getKerndClient } from "../kernd-connection";
 import { mapKerndErrorToI18nKey } from "../kernd-data";
 
 export type TaskAnswer = Omit<TaskRespondParams, "id">;
+
+/** `null` clears the choice: the task goes back to the model of its size. */
+export interface TaskModelChoice {
+  provider: string;
+  /** Empty means the provider's default model. */
+  model: string;
+}
 
 export interface FeatureActions {
   /** Key of the action in flight; every other action is refused meanwhile. */
@@ -28,12 +37,18 @@ export interface FeatureActions {
   ) => Promise<boolean>;
   requestChange: (revision: number, description: string) => Promise<boolean>;
   completeAsIs: (revision: number, reason: string) => Promise<boolean>;
+  /** Resolves with the result, or `null` when the request failed or was dropped. */
+  setTaskModel: (
+    task: FeatureTaskInfo,
+    choice: TaskModelChoice | null,
+  ) => Promise<FeatureSetTaskModelResult | null>;
 }
 
 export interface FeatureActionsOptions {
   featureId: string;
   onFeature?: (detail: FeatureDetail) => void;
   onTaskResult?: (result: TaskRespondResult) => void;
+  onTaskModel?: (result: FeatureSetTaskModelResult) => void;
 }
 
 /**
@@ -44,6 +59,7 @@ export function useFeatureActions({
   featureId,
   onFeature,
   onTaskResult,
+  onTaskModel,
 }: FeatureActionsOptions): FeatureActions {
   const client = getKerndClient();
   const [busy, setBusy] = useState<string | null>(null);
@@ -107,6 +123,24 @@ export function useFeatureActions({
         });
         onTaskResult?.(result);
       }),
+    setTaskModel: async (task, choice) => {
+      let result: FeatureSetTaskModelResult | null = null;
+      await run(`model:${task.repoId}:${task.id}`, async () => {
+        result = await client.request("feature.set_task_model", {
+          featureId,
+          repoId: task.repoId,
+          taskId: task.id,
+          ...(choice === null
+            ? {}
+            : {
+                provider: choice.provider,
+                ...(choice.model.length > 0 ? { model: choice.model } : {}),
+              }),
+        });
+        onTaskModel?.(result);
+      });
+      return result;
+    },
     confirmManual: (revision) =>
       detailAction("manual", () =>
         client.request("feature.confirm_manual", { featureId, revision }),
