@@ -30,6 +30,7 @@ export default defineConfig({
   },
   renderer: {
     define: {
+      ...appVersionDefine,
       __KERND_WEB_ENDPOINT__: JSON.stringify(null),
     },
     resolve: {
