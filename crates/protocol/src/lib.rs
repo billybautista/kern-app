@@ -45,10 +45,11 @@ pub use features::{
     FeatureIdParams, FeatureListParams, FeatureListResult, FeatureReasonParams,
     FeatureRejectCriterionParams, FeatureReport, FeatureReportParams, FeatureRequestChangeParams,
     FeatureRevisionParams, FeatureStepInfo, FeatureSuggestWorkflowResult, FeatureSummary,
-    FeatureUpdateWorkflowDraftParams, FeatureUpdateWorkflowDraftResult, FeatureUpdatedParams,
-    FeatureWorktreeInfo, FindingInfo, FindingObservationInfo, FindingResponseInfo,
-    RepairAttemptInfo, ReportCriterion, ReportPullRequest, StepExecutionStatus, StepTimeInfo,
-    VerificationMethod, WorkflowAssignmentInfo, WorktreeStateInfo,
+    FeatureTaskInfo, FeatureUpdateWorkflowDraftParams, FeatureUpdateWorkflowDraftResult,
+    FeatureUpdatedParams, FeatureWorktreeInfo, FindingInfo, FindingObservationInfo,
+    FindingResponseInfo, RepairAttemptInfo, ReportCriterion, ReportPullRequest,
+    StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, VerificationMethod,
+    WorkSlotInfo, WorkflowAssignmentInfo, WorktreeStateInfo,
 };
 pub use incoming::{Incoming, classify};
 pub use methods::{

@@ -496,6 +496,23 @@ async fn execute_and_validate_setter_turn(
     let mut input = TurnInput::new(prompt);
     input.output_schema = Some(brief_json_schema());
 
+    // The Setter takes an agent slot like any other role.
+    let _slot = match crate::work_queue::acquire_slot(
+        shared,
+        crate::work_queue::WorkKind::Agent,
+        feature_id,
+        cmd_rx,
+    )
+    .await
+    {
+        Ok(crate::work_queue::SlotOutcome::Granted(permit)) => permit,
+        Ok(crate::work_queue::SlotOutcome::Paused) => return SetterTurnOutcome::Paused,
+        Ok(crate::work_queue::SlotOutcome::Cancelled) => {
+            let _ = provider.close(session.clone()).await;
+            return SetterTurnOutcome::Cancelled;
+        }
+        Err(e) => return SetterTurnOutcome::Invalid(vec![e.to_string()]),
+    };
     let mut stream = match provider.start_turn(session, input).await {
         Ok(s) => s,
         Err(e) => return SetterTurnOutcome::Invalid(vec![e.to_string()]),

@@ -26,6 +26,15 @@ A manual check goes to the user's checklist. It replaces automated evidence only
 
 On a fix cycle, run every check of this repository that your sandbox allows, not only the one that failed.
 
+## Working by tasks
+
+When Kern assigns you a task, you do only that task. The plan lists the files, the context the Architect already found and the criteria the task proves: start from there instead of exploring the repository again. Other tasks are done in other sessions; the summaries of the finished ones are in the prompt.
+
+- Run only the tests of what you touched, plus types. Do not run the whole suite: Kern runs it at the end, once.
+- Leave the code building when you finish, even if later tasks are not done yet.
+- If the prompt says the task was interrupted, look at what is already in the worktree (`git status` and `git diff`) before you continue, and do not redo it.
+- Close with a short summary of what you did. The next tasks receive it.
+
 ## Repairing Review Findings
 
 When a turn assigns blocking findings, they replace the output format above:

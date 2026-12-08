@@ -140,6 +140,13 @@ pub enum CrashPoint {
         cycle: u32,
         repo_id: String,
     },
+    /// A task is durable as done and the next one has not started.
+    AfterTaskDone {
+        step_id: String,
+        cycle: u32,
+        repo_id: String,
+        task_id: String,
+    },
     /// The step failed in memory and the failure decision is not committed yet.
     BeforeFailureDecision {
         step_id: String,

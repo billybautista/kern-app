@@ -824,20 +824,7 @@ pub(crate) async fn execute_agent_step(
 
     let wt_manager = WorktreeManager::with_cli(git_cli.clone());
     let mut repo_outputs = Vec::new();
-    // Attempts and delivery runs reuse the cycle, and agents reuse their request ids:
-    // an answer or a command result from another run must not be reused.
-    let run_suffix = if execution_key.is_empty() {
-        String::new()
-    } else {
-        format!(":{execution_key}")
-    };
-    let run_request_id = |request_id: &str| {
-        if execution_key.is_empty() {
-            request_id.to_owned()
-        } else {
-            format!("{execution_key}/{request_id}")
-        }
-    };
+    let last_repo_id = target_repos.last().map(|(repo, _)| repo.id.clone());
 
     for (repo, wt_opt) in target_repos {
         let custom = scope.prompts_by_repo.get(&repo.id).cloned();
@@ -855,8 +842,23 @@ pub(crate) async fn execute_agent_step(
         } else {
             None
         };
+        // A Developer works through the tasks of the plan, one session each, until none is left.
+        let tasks_state = if agent_def.deliverable == Deliverable::Code
+            && write
+            && repair.is_none()
+            && custom.is_none()
+            && execution_key.is_empty()
+            && scope.delivery_revision == 0
+        {
+            crate::task_flow::load_repo_tasks(shared, feature_id, &repo)
+                .await?
+                .filter(crate::task_flow::RepoTasks::has_open_work)
+        } else {
+            None
+        };
         if agent_def.deliverable == Deliverable::Code
             && repair.is_none()
+            && tasks_state.is_none()
             && ((execution_key.is_empty()
                 && cycle > 1
                 && !latest_findings.is_empty()
@@ -1029,7 +1031,14 @@ pub(crate) async fn execute_agent_step(
                 prompt_text: prompt.clone(),
             })
             .await?;
-        match repo_turn_disposition(Some(turn.status), write) {
+        let disposition = match &tasks_state {
+            Some(tasks) => crate::plan_tasks::tasked_turn_disposition(
+                Some(turn.status),
+                tasks.task_in_flight(),
+            ),
+            None => repo_turn_disposition(Some(turn.status), write),
+        };
+        match disposition {
             RepoTurnDisposition::Reuse => {
                 let parsed = turn
                     .output_json
@@ -1085,64 +1094,180 @@ pub(crate) async fn execute_agent_step(
                 if let Some(halt) = persisted_halt(shared, feature_id).await? {
                     return Ok(halt);
                 }
-                shared
-                    .store
-                    .update_repo_turn(
-                        feature_id,
-                        &step.id,
-                        cycle,
-                        &execution_key,
-                        &repo.id,
-                        RepoTurnUpdate::Running,
-                    )
-                    .await?;
             }
         }
 
-        let session_req = SessionRequest {
-            role: agent_def.id.clone(),
-            working_dir: working_dir.clone(),
-            sandbox_profile: Some(shared.agent_filesystem_profile(
-                &ws.repositories,
-                &working_dir,
-                &writable_roots,
-            )?),
-            writable_roots,
-            permission_mode: perm_mode,
-            env_policy: EnvPolicy::minimal(),
-            env_overrides: crate::setup_flow::tools_env(&shared.data_dir),
-            instructions,
-            output_schema: output_schema.clone(),
-            model: agent_def.model.clone(),
-            timeout: agents::DEFAULT_TURN_TIMEOUT,
-            redactor: shared.redactor.clone(),
+        let tasked = tasks_state.is_some();
+        let (task_plan_text, planned_tasks, mut task_rows) = match tasks_state {
+            Some(state) => (state.plan_text, state.tasks, state.rows),
+            None => (None, Vec::new(), Vec::new()),
         };
-
-        let qa_guard = if agent_def.deliverable == Deliverable::Tests {
-            Some(
-                crate::qa_session::QaWorktreeGuard::new(&working_dir).map_err(|err| {
-                    EngineError::InvalidState(format!(
-                        "no se pudo guardar el estado del worktree antes de QA: {err}"
-                    ))
-                })?,
-            )
+        let units: Vec<Option<usize>> = if tasked {
+            (0..planned_tasks.len()).map(Some).collect()
         } else {
-            None
+            vec![None]
         };
-
-        let mut final_text = String::new();
-        let mut structured_output: Option<Value> = None;
-        let mut qa_session = None;
         let turn_started = std::time::Instant::now();
         let mut step_usage: Option<UsageAccumulator> = None;
-        let turn_outcome: Result<Option<InternalStepOutcome>, EngineError> = async {
+        let mut final_text = String::new();
+        let mut structured_output: Option<Value> = None;
+        let mut task_summaries: Vec<String> = Vec::new();
+
+        for unit in units {
+            let task = unit.map(|index| &planned_tasks[index]);
+            if let Some(index) = unit
+                && task_rows[index].status == store::FeatureTaskStatus::Done
+            {
+                let summary = task_rows[index].summary.clone().unwrap_or_default();
+                task_summaries.push(format!("{}: {summary}", planned_tasks[index].title));
+                continue;
+            }
+            // A pause that arrived while the previous task was closing is only in the database.
+            if tasked && let Some(halt) = persisted_halt(shared, feature_id).await? {
+                return Ok(halt);
+            }
+            let interrupted_task = unit
+                .is_some_and(|index| task_rows[index].status == store::FeatureTaskStatus::Running);
+            // Attempts and delivery runs reuse the cycle, and agents reuse their request ids:
+            // an answer or a command result from another run must not be reused. Tasks
+            // repeat them too, in every session.
+            let task_scope = task.map(|task| format!("task-{}", task.id));
+            let run_suffix = match (&task_scope, execution_key.is_empty()) {
+                (Some(scope), true) => format!(":{scope}"),
+                (Some(scope), false) => format!(":{execution_key}:{scope}"),
+                (None, true) => String::new(),
+                (None, false) => format!(":{execution_key}"),
+            };
+            let run_request_id = |request_id: &str| match (&task_scope, execution_key.is_empty()) {
+                (Some(scope), true) => format!("{scope}/{request_id}"),
+                (Some(scope), false) => format!("{execution_key}/{scope}/{request_id}"),
+                (None, true) => request_id.to_owned(),
+                (None, false) => format!("{execution_key}/{request_id}"),
+            };
+            let session_key = match task {
+                Some(task) => format!("{}:{}", repo.id, task.id),
+                None => repo.id.clone(),
+            };
+            let prompt = match task {
+                Some(task) => {
+                    let done: Vec<crate::plan_tasks::DoneTask<'_>> = task_rows
+                        .iter()
+                        .zip(&planned_tasks)
+                        .filter(|(row, _)| row.status == store::FeatureTaskStatus::Done)
+                        .map(|(row, planned)| crate::plan_tasks::DoneTask {
+                            id: &planned.id,
+                            title: &planned.title,
+                            summary: row.summary.as_deref().unwrap_or_default(),
+                        })
+                        .collect();
+                    let mut commands = String::new();
+                    push_repo_commands(&mut commands, &repo);
+                    let header = format!(
+                        "# Feature {} — {}\n\n{}",
+                        feature.readable_id, feature.title, feature.description
+                    );
+                    crate::plan_tasks::build_task_prompt(&crate::plan_tasks::TaskPrompt {
+                        feature_header: &header,
+                        repo_name: &repo.name,
+                        repo_stack: &repo.stack.to_string(),
+                        brief_json: &brief_json,
+                        repo_plan: task_plan_text.as_deref(),
+                        task,
+                        done: &done,
+                        commands: &commands,
+                        interrupted: interrupted_task,
+                    })
+                }
+                None => prompt.clone(),
+            };
+
+            let agent_slot = match crate::work_queue::acquire_slot(
+                shared,
+                crate::work_queue::WorkKind::Agent,
+                feature_id,
+                cmd_rx,
+            )
+            .await?
+            {
+                crate::work_queue::SlotOutcome::Granted(permit) => {
+                    crate::work_queue::AgentSlot::held(feature_id, permit)
+                }
+                crate::work_queue::SlotOutcome::Paused => return Ok(InternalStepOutcome::Paused),
+                crate::work_queue::SlotOutcome::Cancelled => {
+                    return Ok(InternalStepOutcome::Cancelled);
+                }
+            };
+            shared
+                .store
+                .update_repo_turn(
+                    feature_id,
+                    &step.id,
+                    cycle,
+                    &execution_key,
+                    &repo.id,
+                    RepoTurnUpdate::Running,
+                )
+                .await?;
+            if let (Some(task), Some(index)) = (task, unit) {
+                task_rows[index] = crate::task_flow::set_task_status(
+                    shared,
+                    feature_id,
+                    &repo.id,
+                    &task.id,
+                    store::FeatureTaskUpdate::Running,
+                )
+                .await?;
+            }
+            final_text.clear();
+            structured_output = None;
+            let pause_uncertain = write && !tasked;
+
+            let session_req = SessionRequest {
+                role: agent_def.id.clone(),
+                working_dir: working_dir.clone(),
+                sandbox_profile: Some(shared.agent_filesystem_profile(
+                    &ws.repositories,
+                    &working_dir,
+                    &writable_roots,
+                )?),
+                writable_roots: writable_roots.clone(),
+                permission_mode: perm_mode,
+                env_policy: EnvPolicy::with_allowed(crate::work_queue::PARALLELISM_VARS),
+                env_overrides: {
+                    let mut overrides = crate::setup_flow::tools_env(&shared.data_dir);
+                    overrides.extend(shared.agent_parallelism.clone());
+                    overrides
+                },
+                instructions: instructions.clone(),
+                output_schema: output_schema.clone(),
+                model: agent_def.model.clone(),
+                timeout: agents::DEFAULT_TURN_TIMEOUT,
+                redactor: shared.redactor.clone(),
+            };
+
+            let qa_guard = if agent_def.deliverable == Deliverable::Tests {
+                Some(
+                    crate::qa_session::QaWorktreeGuard::new(&working_dir).map_err(|err| {
+                        EngineError::InvalidState(format!(
+                            "no se pudo guardar el estado del worktree antes de QA: {err}"
+                        ))
+                    })?,
+                )
+            } else {
+                None
+            };
+
+            let mut qa_session = None;
+            let mut task_session = None;
+            let turn_outcome: Result<Option<InternalStepOutcome>, EngineError> = async {
             // Review and escalation open a new session. Other turns resume when the provider can.
-            let existing = if scope.fresh_session {
+            // A task opens a new session, unless it was interrupted and can continue.
+            let existing = if scope.fresh_session || (tasked && !interrupted_task) {
                 None
             } else {
                 shared
                     .store
-                    .get_agent_session(feature_id, &agent_def.id, &repo.id)
+                    .get_agent_session(feature_id, &agent_def.id, &session_key)
                     .await?
             };
             let session = match existing {
@@ -1163,13 +1288,16 @@ pub(crate) async fn execute_agent_step(
             if qa_guard.is_some() {
                 qa_session = Some(session.clone());
             }
+            if tasked {
+                task_session = Some(session.clone());
+            }
             shared
                 .store
                 .upsert_agent_session(
                     feature_id,
                     &step.id,
                     &agent_def.id,
-                    &repo.id,
+                    &session_key,
                     &agent_def.provider,
                     &session.id,
                     "open",
@@ -1183,7 +1311,7 @@ pub(crate) async fn execute_agent_step(
                 feature_id,
             );
 
-            let mut next_prompt = prompt;
+            let mut next_prompt = prompt.clone();
             let mut follow_ups = 0_u32;
             // A repair whose answer cannot be read gets one correction in the same
             // session, because its code changes may be right.
@@ -1232,7 +1360,7 @@ pub(crate) async fn execute_agent_step(
                                         cycle,
                                         &execution_key,
                                         &repo.id,
-                                        write,
+                                        pause_uncertain,
                                         &git_cli,
                                         &baselines,
                                     )
@@ -1300,6 +1428,7 @@ pub(crate) async fn execute_agent_step(
                                                     &env_files,
                                                     &command,
                                                     cmd_rx,
+                                                    Some(&agent_slot),
                                                 )
                                                 .await?
                                                 {
@@ -1318,7 +1447,7 @@ pub(crate) async fn execute_agent_step(
                                                             cycle,
                                                             &execution_key,
                                                             &repo.id,
-                                                            write,
+                                                            pause_uncertain,
                                                             &git_cli,
                                                             &baselines,
                                                         )
@@ -1440,7 +1569,7 @@ pub(crate) async fn execute_agent_step(
                                                 continue;
                                             }
 
-                                            match wait_for_task_resolution(shared, &task_id, cmd_rx).await? {
+                                            match crate::work_queue::wait_for_user(shared, &task_id, cmd_rx, Some(&agent_slot)).await? {
                                                 TaskWaitOutcome::Resolved(resolved_task) => {
                                                     let resp = resolved_task.response.unwrap_or_default();
                                                     let decision = match (kind, resp.selected_option.as_deref()) {
@@ -1482,7 +1611,7 @@ pub(crate) async fn execute_agent_step(
                                                         cycle,
                                                         &execution_key,
                                                         &repo.id,
-                                                        write,
+                                                        pause_uncertain,
                                                         &git_cli,
                                                         &baselines,
                                                     )
@@ -1589,7 +1718,7 @@ AgentEvent::Usage {
                                                     criteria: Vec::new(),
                                                     sandbox_blocked: true,
                                                 };
-                                                if let crate::delegated::FollowUp::Continue(response) = crate::delegated::handle_kern_command(
+                                                match crate::delegated::handle_kern_command(
                                                     shared,
                                                     feature_id,
                                                     &step.id,
@@ -1599,10 +1728,35 @@ AgentEvent::Usage {
                                                     &env_files,
                                                     &command,
                                                     cmd_rx,
+                                                    Some(&agent_slot),
                                                 )
                                                 .await?
                                                 {
-                                                    kern_notes.push(kern_note(&command, &response));
+                                                    crate::delegated::FollowUp::Continue(response) => {
+                                                        kern_notes.push(kern_note(&command, &response));
+                                                    }
+                                                    crate::delegated::FollowUp::HaltPaused => {
+                                                        let _ = provider.interrupt_turn(&session).await;
+                                                        return finish_paused_repo_turn(
+                                                            shared,
+                                                            feature_id,
+                                                            &step.id,
+                                                            cycle,
+                                                            &execution_key,
+                                                            &repo.id,
+                                                            pause_uncertain,
+                                                            &git_cli,
+                                                            &baselines,
+                                                        )
+                                                        .await.map(Some);
+                                                    }
+                                                    crate::delegated::FollowUp::HaltCancelled => {
+                                                        let _ = provider.interrupt_turn(&session).await;
+                                                        if qa_session.is_none() {
+                                                            let _ = provider.close(session).await;
+                                                        }
+                                                        return Ok(Some(InternalStepOutcome::Cancelled));
+                                                    }
                                                 }
                                             }
                                         }
@@ -1669,6 +1823,7 @@ command.request_id = run_request_id(&command.request_id);
                                     &env_files,
                                     command,
                                     cmd_rx,
+                                Some(&agent_slot),
                                 )
                                 .await?
                                 {
@@ -1678,7 +1833,7 @@ command.request_id = run_request_id(&command.request_id);
                                     crate::delegated::FollowUp::HaltPaused => {
                                         let _ = provider.interrupt_turn(&session).await;
                                         return finish_paused_repo_turn(
-                                            shared, feature_id, &step.id, cycle, &execution_key, &repo.id, write,
+                                            shared, feature_id, &step.id, cycle, &execution_key, &repo.id, pause_uncertain,
                                             &git_cli, &baselines,
                                         )
                                         .await.map(Some);
@@ -1696,7 +1851,7 @@ command.request_id = run_request_id(&command.request_id);
  format!("{}:{cycle}{run_suffix}:{}:{follow_ups}", step.id, repo.id);
                         for question in crate::delegated::parse_questions(&value) {
                             match crate::delegated::ask_question(
-                                shared, feature_id, &step.id, &question_scope, &question, cmd_rx,
+                                shared, feature_id, &step.id, &question_scope, &question, cmd_rx, Some(&agent_slot),
                             )
                             .await?
                             {
@@ -1710,7 +1865,7 @@ command.request_id = run_request_id(&command.request_id);
                                 crate::delegated::QuestionAnswer::Paused => {
                                     let _ = provider.interrupt_turn(&session).await;
                                     return finish_paused_repo_turn(
-                                        shared, feature_id, &step.id, cycle, &execution_key, &repo.id, write,
+                                        shared, feature_id, &step.id, cycle, &execution_key, &repo.id, pause_uncertain,
                                         &git_cli, &baselines,
                                     )
                                     .await.map(Some);
@@ -1758,7 +1913,7 @@ command.request_id = run_request_id(&command.request_id);
                         )?;
                         Ok(plan)
                     });
-                    match parsed {
+                    let parsed = match parsed {
                         Ok(mut plan) => {
                             // The Architect runs once per repository in the same step.
                             if let Some(previous) =
@@ -1772,6 +1927,29 @@ command.request_id = run_request_id(&command.request_id);
                                     previous, plan, &repo.name, &repo.id,
                                 );
                             }
+                            // Only the merged plan, after the last repository, can show a
+                            // criterion that no task covers.
+                            if last_repo_id.as_deref() == Some(repo.id.as_str()) {
+                                let criteria: Vec<String> =
+                                    serde_json::from_str::<protocol::Brief>(&brief_json)
+                                        .map(|brief| {
+                                            brief
+                                                .acceptance_criteria
+                                                .into_iter()
+                                                .map(|criterion| criterion.id)
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                crate::plan_tasks::check_criteria_coverage(&plan, &criteria)
+                                    .map(|()| plan)
+                            } else {
+                                Ok(plan)
+                            }
+                        }
+                        Err(err) => Err(err),
+                    };
+                    match parsed {
+                        Ok(plan) => {
                             shared
                                 .store
                                 .save_feature_plan(&store::FeaturePlanRecord {
@@ -1866,177 +2044,261 @@ command.request_id = run_request_id(&command.request_id);
             Ok(None)
         }.await;
 
-        let qa_close = if let Some(session) = qa_session {
-            provider.close(session).await
-        } else {
-            Ok(())
-        };
-        let ran_qa_turn = qa_guard.is_some();
-        if let Some(guard) = qa_guard {
-            guard.restore().map_err(|err| {
-                EngineError::InvalidState(format!("no se pudo restaurar el worktree de QA: {err}"))
-            })?;
-        }
-        if let Some(outcome) = turn_outcome? {
-            return Ok(outcome);
-        }
-        qa_close?;
-        if ran_qa_turn {
-            shared
-                .store
-                .clear_step_evidence(feature_id, &step.id, cycle, Some(&repo.id))
-                .await?;
-            let qa_req = crate::qa_session::QaRunRequest {
-                feature_id: feature_id.to_owned(),
-                workspace_id: feature.workspace_id.clone(),
-                step_id: step.id.clone(),
-                cycle,
-                repo_id: repo.id.clone(),
-                repo_name: repo.name.clone(),
-                worktree: working_dir.clone(),
-                tests_dir: qa_tests_dir.clone(),
-                data_dir: shared.data_dir.clone(),
-                start_command: repo.commands.start.clone(),
-                port: repo.port,
-                env_files: repo.env_files.clone(),
-                repo_checkout_path: PathBuf::from(&repo.path),
+            // The turn is over: the slot goes back before checks, QA or installs run.
+            drop(agent_slot);
+            // Each task has its own session and a session can be a live process. Only an
+            // interrupted task needs it again.
+            if let Some(session) = task_session
+                && matches!(
+                    turn_outcome,
+                    Ok(None) | Ok(Some(InternalStepOutcome::Failed { .. })) | Err(_)
+                )
+                && let Err(err) = provider.close(session).await
+            {
+                tracing::warn!(feature_id = %feature_id, error = %err, "task session did not close");
+            }
+            let qa_close = if let Some(session) = qa_session {
+                provider.close(session).await
+            } else {
+                Ok(())
             };
-            let mut asked_hosts: Vec<String> = Vec::new();
-            let (results, qa_findings) = loop {
-                match shared.qa_runner.run(qa_req.clone()).await {
-                    crate::qa_session::QaRunOutcome::NeedsServicePermission { host } => {
-                        if asked_hosts.contains(&host) {
-                            return Ok(InternalStepOutcome::Blocked {
-                                reason: "El permiso para levantar las apps no se aplicó."
-                                    .to_owned(),
-                            });
-                        }
-                        asked_hosts.push(host.clone());
-                        match ask_service_permission(shared, feature_id, &step.id, &host, cmd_rx)
-                            .await?
-                        {
-                            ServicePermission::Approved => continue,
-                            ServicePermission::Denied => {
+            let ran_qa_turn = qa_guard.is_some();
+            if let Some(guard) = qa_guard {
+                guard.restore().map_err(|err| {
+                    EngineError::InvalidState(format!(
+                        "no se pudo restaurar el worktree de QA: {err}"
+                    ))
+                })?;
+            }
+            if let Some(outcome) = turn_outcome? {
+                if let (Some(task), InternalStepOutcome::Failed { findings }) = (task, &outcome) {
+                    crate::task_flow::set_task_status(
+                        shared,
+                        feature_id,
+                        &repo.id,
+                        &task.id,
+                        store::FeatureTaskUpdate::Failed {
+                            summary: findings.join("\n"),
+                        },
+                    )
+                    .await?;
+                }
+                return Ok(outcome);
+            }
+            qa_close?;
+            if ran_qa_turn {
+                shared
+                    .store
+                    .clear_step_evidence(feature_id, &step.id, cycle, Some(&repo.id))
+                    .await?;
+                let qa_req = crate::qa_session::QaRunRequest {
+                    feature_id: feature_id.to_owned(),
+                    workspace_id: feature.workspace_id.clone(),
+                    step_id: step.id.clone(),
+                    cycle,
+                    repo_id: repo.id.clone(),
+                    repo_name: repo.name.clone(),
+                    worktree: working_dir.clone(),
+                    tests_dir: qa_tests_dir.clone(),
+                    data_dir: shared.data_dir.clone(),
+                    start_command: repo.commands.start.clone(),
+                    port: repo.port,
+                    env_files: repo.env_files.clone(),
+                    repo_checkout_path: PathBuf::from(&repo.path),
+                };
+                let mut asked_hosts: Vec<String> = Vec::new();
+                let (results, qa_findings) = loop {
+                    let Some(qa_outcome) = crate::work_queue::run_heavy_after_turn(
+                        shared,
+                        feature_id,
+                        cmd_rx,
+                        shared.qa_runner.run(qa_req.clone()),
+                    )
+                    .await?
+                    else {
+                        return Ok(InternalStepOutcome::Cancelled);
+                    };
+                    match qa_outcome {
+                        crate::qa_session::QaRunOutcome::NeedsServicePermission { host } => {
+                            if asked_hosts.contains(&host) {
                                 return Ok(InternalStepOutcome::Blocked {
-                                    reason: "El usuario no autorizó levantar las apps.".to_owned(),
+                                    reason: "El permiso para levantar las apps no se aplicó."
+                                        .to_owned(),
                                 });
                             }
-                            ServicePermission::Paused => return Ok(InternalStepOutcome::Paused),
-                            ServicePermission::Cancelled => {
-                                return Ok(InternalStepOutcome::Cancelled);
+                            asked_hosts.push(host.clone());
+                            match ask_service_permission(
+                                shared, feature_id, &step.id, &host, cmd_rx,
+                            )
+                            .await?
+                            {
+                                ServicePermission::Approved => continue,
+                                ServicePermission::Denied => {
+                                    return Ok(InternalStepOutcome::Blocked {
+                                        reason: "El usuario no autorizó levantar las apps."
+                                            .to_owned(),
+                                    });
+                                }
+                                ServicePermission::Paused => {
+                                    return Ok(InternalStepOutcome::Paused);
+                                }
+                                ServicePermission::Cancelled => {
+                                    return Ok(InternalStepOutcome::Cancelled);
+                                }
                             }
                         }
+                        crate::qa_session::QaRunOutcome::Blocked { reason } => {
+                            return Ok(InternalStepOutcome::Blocked { reason });
+                        }
+                        crate::qa_session::QaRunOutcome::Completed { criteria, findings } => {
+                            break (criteria, findings);
+                        }
                     }
-                    crate::qa_session::QaRunOutcome::Blocked { reason } => {
-                        return Ok(InternalStepOutcome::Blocked { reason });
-                    }
-                    crate::qa_session::QaRunOutcome::Completed { criteria, findings } => {
-                        break (criteria, findings);
-                    }
+                };
+                for result in results.into_iter().filter(|item| item.passed) {
+                    shared
+                        .store
+                        .upsert_criterion_evidence(&store::CriterionEvidenceRecord {
+                            id: store::new_row_id(),
+                            feature_id: feature_id.to_owned(),
+                            criterion_id: result.id,
+                            repo_id: Some(repo.id.clone()),
+                            step_id: step.id.clone(),
+                            cycle,
+                            status: "PASSED".to_owned(),
+                            steps_text: None,
+                            expected_text: None,
+                            reason: Some("test de QA".to_owned()),
+                            created_at: String::new(),
+                        })
+                        .await?;
                 }
-            };
-            for result in results.into_iter().filter(|item| item.passed) {
-                shared
-                    .store
-                    .upsert_criterion_evidence(&store::CriterionEvidenceRecord {
-                        id: store::new_row_id(),
-                        feature_id: feature_id.to_owned(),
-                        criterion_id: result.id,
-                        repo_id: Some(repo.id.clone()),
-                        step_id: step.id.clone(),
-                        cycle,
-                        status: "PASSED".to_owned(),
-                        steps_text: None,
-                        expected_text: None,
-                        reason: Some("test de QA".to_owned()),
-                        created_at: String::new(),
-                    })
-                    .await?;
+                if !qa_findings.is_empty() {
+                    let findings_json = serde_json::to_string(&qa_findings)?;
+                    shared
+                        .store
+                        .update_repo_turn(
+                            feature_id,
+                            &step.id,
+                            cycle,
+                            &execution_key,
+                            &repo.id,
+                            RepoTurnUpdate::Failed { findings_json },
+                        )
+                        .await?;
+                    return Ok(InternalStepOutcome::Failed {
+                        findings: qa_findings,
+                    });
+                }
             }
-            if !qa_findings.is_empty() {
-                let findings_json = serde_json::to_string(&qa_findings)?;
-                shared
-                    .store
-                    .update_repo_turn(
-                        feature_id,
-                        &step.id,
-                        cycle,
-                        &execution_key,
-                        &repo.id,
-                        RepoTurnUpdate::Failed { findings_json },
-                    )
-                    .await?;
-                return Ok(InternalStepOutcome::Failed {
-                    findings: qa_findings,
+
+            if shared.should_crash(&CrashPoint::MidAgentTurnBeforeCheckoutGuard {
+                step_id: step.id.clone(),
+                cycle,
+            }) {
+                return Ok(InternalStepOutcome::Crashed);
+            }
+
+            // Verify original user checkouts were NEVER modified outside the worktree (AC-2).
+            let outside_changes = verify_against_baselines(&git_cli, &baselines).await;
+            if !outside_changes.is_empty() {
+                return Ok(InternalStepOutcome::Blocked {
+                    reason: format_outside_writes_reason(&outside_changes),
                 });
             }
-        }
 
-        if shared.should_crash(&CrashPoint::MidAgentTurnBeforeCheckoutGuard {
-            step_id: step.id.clone(),
-            cycle,
-        }) {
-            return Ok(InternalStepOutcome::Crashed);
-        }
-
-        // Verify original user checkouts were NEVER modified outside the worktree (AC-2).
-        let outside_changes = verify_against_baselines(&git_cli, &baselines).await;
-        if !outside_changes.is_empty() {
-            return Ok(InternalStepOutcome::Blocked {
-                reason: format_outside_writes_reason(&outside_changes),
-            });
-        }
-
-        // After write-agent turns, re-run install if any manifest changed.
-        if agent_def.permissions == AgentPermission::Write
-            && let Some(wt_rec) = wt_opt
-        {
-            let mut wt_info = WorktreeInfo {
-                repo_path: PathBuf::from(&repo.path),
-                path: PathBuf::from(&wt_rec.path),
-                branch: wt_rec.branch.clone(),
-                base_branch: wt_rec.base_branch.clone(),
-                base_sha: wt_rec.base_sha.clone(),
-                manifest_fingerprint: wt_rec.manifest_fingerprint.clone(),
-                installed: true,
-            };
-            if let Some(fingerprint) = wt_manager.changed_manifest_fingerprint(&wt_info).await? {
-                if let Some(command) = repo
-                    .commands
-                    .install
-                    .as_deref()
-                    .filter(|command| !command.trim().is_empty())
+            // After write-agent turns, re-run install if any manifest changed.
+            if agent_def.permissions == AgentPermission::Write
+                && let Some(wt_rec) = wt_opt.clone()
+            {
+                let mut wt_info = WorktreeInfo {
+                    repo_path: PathBuf::from(&repo.path),
+                    path: PathBuf::from(&wt_rec.path),
+                    branch: wt_rec.branch.clone(),
+                    base_branch: wt_rec.base_branch.clone(),
+                    base_sha: wt_rec.base_sha.clone(),
+                    manifest_fingerprint: wt_rec.manifest_fingerprint.clone(),
+                    installed: true,
+                };
+                if let Some(fingerprint) = wt_manager.changed_manifest_fingerprint(&wt_info).await?
                 {
-                    if let Err(log) = crate::setup_flow::supervised_install(
-                        &wt_info.path,
-                        command,
-                        &shared.redactor,
-                    )
-                    .await
+                    if let Some(command) = repo
+                        .commands
+                        .install
+                        .as_deref()
+                        .filter(|command| !command.trim().is_empty())
                     {
-                        return Ok(InternalStepOutcome::Blocked {
-                            reason: shared.redactor.redact(&log),
-                        });
+                        let Some(install) = crate::work_queue::run_heavy_after_turn(
+                            shared,
+                            feature_id,
+                            cmd_rx,
+                            crate::setup_flow::supervised_install(
+                                &wt_info.path,
+                                command,
+                                &shared.redactor,
+                            ),
+                        )
+                        .await?
+                        else {
+                            return Ok(InternalStepOutcome::Cancelled);
+                        };
+                        if let Err(log) = install {
+                            return Ok(InternalStepOutcome::Blocked {
+                                reason: shared.redactor.redact(&log),
+                            });
+                        }
+                        wt_info.installed = true;
                     }
-                    wt_info.installed = true;
+                    wt_info.manifest_fingerprint = fingerprint;
+                    shared
+                        .store
+                        .upsert_feature_worktree(UpsertFeatureWorktree {
+                            feature_id: feature_id.to_owned(),
+                            repo_id: repo.id.clone(),
+                            path: wt_rec.path,
+                            branch: wt_rec.branch,
+                            base_branch: wt_rec.base_branch,
+                            base_sha: wt_rec.base_sha,
+                            manifest_fingerprint: wt_info.manifest_fingerprint,
+                            state: WorktreeState::Active,
+                        })
+                        .await?;
                 }
-                wt_info.manifest_fingerprint = fingerprint;
-                shared
-                    .store
-                    .upsert_feature_worktree(UpsertFeatureWorktree {
-                        feature_id: feature_id.to_owned(),
-                        repo_id: repo.id.clone(),
-                        path: wt_rec.path,
-                        branch: wt_rec.branch,
-                        base_branch: wt_rec.base_branch,
-                        base_sha: wt_rec.base_sha,
-                        manifest_fingerprint: wt_info.manifest_fingerprint,
-                        state: WorktreeState::Active,
-                    })
-                    .await?;
+            }
+
+            // The task is done once its changes passed the checkout guard and any reinstall.
+            if let (Some(task), Some(index)) = (task, unit) {
+                let text = shared.redactor.redact(&final_text);
+                let summary = if text.trim().is_empty() {
+                    "(sin resumen)".to_owned()
+                } else {
+                    crate::plan_tasks::truncate_summary(&text)
+                };
+                task_rows[index] = crate::task_flow::set_task_status(
+                    shared,
+                    feature_id,
+                    &repo.id,
+                    &task.id,
+                    store::FeatureTaskUpdate::Done {
+                        summary: summary.clone(),
+                    },
+                )
+                .await?;
+                task_summaries.push(format!("{}: {summary}", task.title));
+                if shared.should_crash(&CrashPoint::AfterTaskDone {
+                    step_id: step.id.clone(),
+                    cycle,
+                    repo_id: repo.id.clone(),
+                    task_id: task.id.clone(),
+                }) {
+                    return Ok(InternalStepOutcome::Crashed);
+                }
             }
         }
 
+        if tasked {
+            final_text = task_summaries.join("\n\n");
+        }
         let repo_output = json!({
             "repoId": repo.id,
             "repoName": repo.name,
@@ -2611,7 +2873,21 @@ async fn execute_kern_step(
                 .await?;
             let mut asked_hosts: Vec<String> = Vec::new();
             let outcome = loop {
-                match shared.kern_runner.run(ctx.clone(), kern).await {
+                let run = match crate::work_queue::run_heavy(
+                    shared,
+                    feature_id,
+                    cmd_rx,
+                    shared.kern_runner.run(ctx.clone(), kern),
+                )
+                .await?
+                {
+                    Ok(result) => result,
+                    Err(crate::work_queue::Halt::Paused) => return Ok(InternalStepOutcome::Paused),
+                    Err(crate::work_queue::Halt::Cancelled) => {
+                        return Ok(InternalStepOutcome::Cancelled);
+                    }
+                };
+                match run {
                     StepResult::NeedsServicePermission { host } => {
                         if asked_hosts.contains(&host) {
                             return Ok(InternalStepOutcome::Blocked {
@@ -3505,7 +3781,10 @@ async fn repo_plan_text(
     let Some(entry) = crate::plan_schema::repo_plan(&plan, &repo.name, &repo.id) else {
         return Ok(None);
     };
-    Ok(Some(serde_json::to_string_pretty(entry)?))
+    // Tasks are handed out one by one; a repair or a plain turn sees the repository plan.
+    let mut without_tasks = entry.clone();
+    without_tasks.tasks.clear();
+    Ok(Some(serde_json::to_string_pretty(&without_tasks)?))
 }
 
 #[allow(clippy::too_many_arguments)]

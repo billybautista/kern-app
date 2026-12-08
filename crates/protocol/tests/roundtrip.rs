@@ -1530,6 +1530,8 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             brief_version: Some(1),
             brief_approved_version: Some(1),
             delivery_revision: None,
+            tasks: vec![],
+            waiting_for: None,
         },
         json!({
             "id": "f1",
@@ -1635,5 +1637,42 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             feature: f_summary.clone(),
         }),
         json!({"method": "feature.updated", "params": {"feature": serde_json::to_value(&f_summary).unwrap()}}),
+    );
+}
+
+#[test]
+fn feature_detail_carries_tasks_and_the_queue_wait_and_old_payloads_still_parse() {
+    use protocol::features::{FeatureTaskInfo, TaskSizeInfo, TaskStatusInfo, WorkSlotInfo};
+
+    let mut base = json!({
+        "id": "f1", "workspaceId": "ws1", "readableId": "FEAT-001", "title": "F",
+        "status": "running", "createdAt": "t", "updatedAt": "t", "description": "d",
+        "attachments": [], "steps": [], "worktrees": [], "deliveries": [],
+        "durations": {"executionMs": 0, "elapsedMs": 0, "totalMs": 0}
+    });
+    let old: FeatureDetail = serde_json::from_value(base.clone()).unwrap();
+    assert!(old.tasks.is_empty() && old.waiting_for.is_none());
+    let text = serde_json::to_string(&old).unwrap();
+    assert!(!text.contains("tasks") && !text.contains("waitingFor"));
+
+    base["tasks"] = json!([{
+        "id": "t1", "repoId": "r1", "title": "Base", "size": "delicate", "status": "running"
+    }]);
+    base["waitingFor"] = json!("heavy");
+    let detail: FeatureDetail = serde_json::from_value(base.clone()).unwrap();
+    assert_eq!(
+        detail.tasks,
+        vec![FeatureTaskInfo {
+            id: "t1".into(),
+            repo_id: "r1".into(),
+            title: "Base".into(),
+            size: TaskSizeInfo::Delicate,
+            status: TaskStatusInfo::Running,
+        }]
+    );
+    assert_eq!(detail.waiting_for, Some(WorkSlotInfo::Heavy));
+    assert_eq!(
+        serde_json::to_value(&detail).unwrap()["tasks"],
+        base["tasks"]
     );
 }

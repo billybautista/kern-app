@@ -1088,6 +1088,7 @@ tests/test_api.py::test_ac_4_creates PASSED      [100%]\n";
                     health_path: Some("/".to_owned()),
                     e2e: None,
                 }],
+                tasks: Vec::new(),
             }],
             local_setup: Vec::new(),
             external_setup: Vec::new(),
