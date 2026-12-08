@@ -20,6 +20,9 @@ pub enum PlannerDecision {
     Block { step_id: String, reason: String },
     /// Every step in the workflow is done.
     Complete,
+    /// The active execution cursor finished every step in its range.
+    /// Escalation and delivery revisions use this path and do not increment cycles.
+    CursorFinished,
 }
 
 /// Computes the active cycle number required for `step_index`, derived purely
@@ -34,7 +37,7 @@ pub fn required_cycle_for_step(
         if j < step_index {
             continue;
         }
-        if let Some(on_failure) = &step.on_failure
+        if let Some(on_failure) = workflow.failure_rule(step)
             && let Some(target_idx) = workflow.step_index(&on_failure.go_to)
             && target_idx <= step_index
         {
@@ -71,6 +74,8 @@ pub fn post_brief_start_index(workflow: &Workflow) -> usize {
 
 /// Purely selects the next step to execute given the persisted step checkpoints
 /// and failure cycle counts.
+///
+/// `agent_performance` is not an input. The workflow never reads it to choose a transition.
 pub fn plan_next_step(
     workflow: &Workflow,
     steps_state: &[FeatureStepRecord],
@@ -80,7 +85,8 @@ pub fn plan_next_step(
     for (idx, step) in workflow.steps.iter().enumerate().skip(start_idx) {
         let req_cycle = required_cycle_for_step(workflow, failure_cycles, idx);
         let is_done = steps_state.iter().any(|rec| {
-            rec.step_id == step.id
+            rec.execution_key.is_empty()
+                && rec.step_id == step.id
                 && rec.cycle == req_cycle
                 && matches!(rec.status, StepStatus::Done | StepStatus::Skipped)
         });
@@ -138,7 +144,7 @@ pub fn plan_after_failure(
         };
     };
 
-    let Some(on_failure) = &step.on_failure else {
+    let Some(on_failure) = workflow.failure_rule(step) else {
         let detail = if findings.is_empty() {
             format!("El paso '{}' falló y no define regla on_failure.", step.id)
         } else {
@@ -196,6 +202,135 @@ pub fn plan_after_failure(
     }
 }
 
+/// Revision of a delivery run key: `delivery:<revision>` for the first run and
+/// `delivery:<revision>:<run>` for every later run of that revision.
+pub fn delivery_revision_of(execution_key: &str) -> Option<u32> {
+    let rest = execution_key.strip_prefix("delivery:")?;
+    rest.split(':').next()?.parse().ok()
+}
+
+/// Key for the next run of a delivery revision, unique among the stored steps.
+pub fn next_delivery_key(steps_state: &[FeatureStepRecord], revision: u32) -> String {
+    let last_run = steps_state
+        .iter()
+        .filter(|rec| delivery_revision_of(&rec.execution_key) == Some(revision))
+        .map(|rec| {
+            rec.execution_key
+                .split(':')
+                .nth(2)
+                .and_then(|run| run.parse::<u32>().ok())
+                .unwrap_or(1)
+        })
+        .max();
+    match last_run {
+        None => format!("delivery:{revision}"),
+        Some(run) => format!("delivery:{revision}:{}", run.saturating_add(1)),
+    }
+}
+
+/// How many times each step failed inside one delivery revision. The revision has
+/// its own limit and never touches `feature_step_cycles`.
+pub fn delivery_failures(
+    steps_state: &[FeatureStepRecord],
+    revision: u32,
+) -> BTreeMap<String, u32> {
+    let mut failures = BTreeMap::new();
+    for rec in steps_state {
+        if rec.status == StepStatus::Failed
+            && delivery_revision_of(&rec.execution_key) == Some(revision)
+        {
+            *failures.entry(rec.step_id.clone()).or_insert(0) += 1;
+        }
+    }
+    failures
+}
+
+/// Newest record of each step across cycles, attempts and delivery runs, oldest
+/// first. Every run inserts its own row, so the ULID gives the order.
+pub fn newest_records(steps_state: &[FeatureStepRecord]) -> Vec<&FeatureStepRecord> {
+    let mut newest: BTreeMap<&str, &FeatureStepRecord> = BTreeMap::new();
+    for rec in steps_state {
+        let entry = newest.entry(rec.step_id.as_str()).or_insert(rec);
+        if rec.id > entry.id {
+            *entry = rec;
+        }
+    }
+    let mut records: Vec<_> = newest.into_values().collect();
+    records.sort_by(|left, right| left.id.cmp(&right.id));
+    records
+}
+
+/// One durable cursor for an escalation attempt or a delivery revision.
+/// These runs reuse `visible_cycle` and never increment `feature_step_cycles`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionCursorView {
+    pub execution_key: String,
+    pub resume_step_index: usize,
+    pub end_step_index: usize,
+    pub visible_cycle: u32,
+}
+
+/// Whether an execution cursor may keep the approval given in the visible run.
+/// Attempts and delivery revisions write new code, so an approval placed after a
+/// write agent (always the case of `approval: delivery`) covers code the user has
+/// not seen and must be asked again.
+pub fn reuses_approval(
+    workflow: &Workflow,
+    steps_state: &[FeatureStepRecord],
+    step_index: usize,
+) -> bool {
+    let Some(step) = workflow.steps.get(step_index) else {
+        return false;
+    };
+    matches!(step.kind, StepKind::Approval { .. })
+        && workflow.previous_write_step_id(step).is_none()
+        && steps_state.iter().any(|rec| {
+            rec.execution_key.is_empty()
+                && rec.step_id == step.id
+                && matches!(rec.status, StepStatus::Done | StepStatus::Skipped)
+        })
+}
+
+/// Selects the next unfinished step inside an execution cursor.
+/// A failed keyed step counts as finished so checks can hand off to review.
+pub fn plan_execution_cursor(
+    workflow: &Workflow,
+    steps_state: &[FeatureStepRecord],
+    cursor: &ExecutionCursorView,
+) -> PlannerDecision {
+    if workflow.steps.is_empty() || cursor.resume_step_index >= workflow.steps.len() {
+        return PlannerDecision::CursorFinished;
+    }
+    let end = cursor
+        .end_step_index
+        .min(workflow.steps.len().saturating_sub(1));
+    if cursor.resume_step_index > end {
+        return PlannerDecision::CursorFinished;
+    }
+    for idx in cursor.resume_step_index..=end {
+        let Some(step) = workflow.steps.get(idx) else {
+            break;
+        };
+        let finished = steps_state.iter().any(|rec| {
+            rec.step_id == step.id
+                && rec.cycle == cursor.visible_cycle
+                && rec.execution_key == cursor.execution_key
+                && matches!(
+                    rec.status,
+                    StepStatus::Done | StepStatus::Skipped | StepStatus::Failed
+                )
+        }) || reuses_approval(workflow, steps_state, idx);
+        if !finished {
+            return PlannerDecision::RunStep {
+                step_index: idx,
+                step_id: step.id.clone(),
+                cycle: cursor.visible_cycle,
+            };
+        }
+    }
+    PlannerDecision::CursorFinished
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -210,6 +345,7 @@ mod tests {
             step_index: i64::try_from(idx).unwrap(),
             step_id: step_id.to_owned(),
             cycle,
+            execution_key: String::new(),
             status: StepStatus::Done,
             output_json: None,
             findings_json: None,
@@ -302,6 +438,63 @@ mod tests {
             plan_next_step(&wf, &records, &cycles),
             PlannerDecision::Complete
         );
+    }
+
+    #[test]
+    fn delivery_runs_get_unique_keys_and_count_failures_per_revision() {
+        assert_eq!(next_delivery_key(&[], 2), "delivery:2");
+        let rec = |id: &str, key: &str, status| FeatureStepRecord {
+            id: id.to_owned(),
+            execution_key: key.to_owned(),
+            status,
+            ..done_rec(3, "checks", 1)
+        };
+        let steps = vec![
+            rec("01", "", StepStatus::Failed),
+            rec("02", "delivery:2", StepStatus::Failed),
+            rec("12", "delivery:2:10", StepStatus::Done),
+            rec("11", "delivery:2:9", StepStatus::Failed),
+            rec("03", "delivery:20", StepStatus::Failed),
+        ];
+        assert_eq!(next_delivery_key(&steps, 2), "delivery:2:11");
+        assert_eq!(delivery_failures(&steps, 2).get("checks"), Some(&2));
+        assert_eq!(newest_records(&steps)[0].id, "12");
+        assert_eq!(delivery_revision_of("attempt:reviewer:1:focused"), None);
+    }
+
+    #[test]
+    fn cursor_keeps_the_plan_approval_and_asks_for_delivery_again() {
+        let template = crate::builtin_templates::find_builtin_template("completo").unwrap();
+        let wf = parse_and_validate_workflow(&template.yaml, None).unwrap();
+        let mut records: Vec<_> = wf
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(idx, step)| done_rec(idx, &step.id, 1))
+            .collect();
+        let plan = wf.step_index("plan_approval").unwrap();
+        let delivery = wf.step_index("delivery_approval").unwrap();
+        assert!(reuses_approval(&wf, &records, plan));
+        assert!(!reuses_approval(&wf, &records, delivery));
+
+        // Also when the run resumes after the review that an attempt closed.
+        let cursor = ExecutionCursorView {
+            execution_key: "delivery:2:2".to_owned(),
+            resume_step_index: delivery,
+            end_step_index: wf.steps.len() - 1,
+            visible_cycle: 1,
+        };
+        let next =
+            |records: &[FeatureStepRecord]| match plan_execution_cursor(&wf, records, &cursor) {
+                PlannerDecision::RunStep { step_id, .. } => step_id,
+                other => panic!("unexpected decision {other:?}"),
+            };
+        assert_eq!(next(&records), "delivery_approval");
+        records.push(FeatureStepRecord {
+            execution_key: cursor.execution_key.clone(),
+            ..done_rec(delivery, "delivery_approval", 1)
+        });
+        assert_eq!(next(&records), "commit");
     }
 
     #[test]

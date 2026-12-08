@@ -86,7 +86,7 @@ Valores permitidos:
 - `browser_tests`: corre pruebas de navegador (Playwright).
 - `commit`: escanea secretos staged, commitea con trailers `Kern-Feature` y `Kern-Step` y pushea fast-forward.
 - `pull_request`: crea o reutiliza el PR con `gh` y linkea PRs entre sí en features multi-repo.
-- `manual_verification`: abre una Human Task de verificación manual.
+- `manual_verification`: abre la checklist de verificación manual después de los PRs. Si el paso no está en el workflow, Kern igual abre esa tarea al entregar cuando hay criterios manuales.
 
 ## Ciclos de fallo (`on_failure`)
 
@@ -100,6 +100,22 @@ on_failure:
 
 - `go_to`: debe apuntar al `id` de un paso **anterior** en el mismo workflow.
 - `max_cycles`: entero entre `1` y `10`. Si el paso vuelve a fallar al superar el máximo, la feature pasa a `blocked` con una Human Task `technical_block`.
+- `escalate_to`: opcional. Id de un agente que puede escribir en los repositorios del paso. Kern lo usa como rescate cuando un hallazgo bloqueante sigue abierto después de dos ciclos de review, o al llegar a `max_cycles` con bloqueantes abiertos. Esos intentos no suman ciclo.
+
+Un paso `review` puede declarar `blocking_severities`, una lista de `CRITICAL`, `HIGH`, `MEDIUM` y `LOW`. Si se omite, bloquean `CRITICAL` y `HIGH`. Una lista vacía no bloquea ninguna severidad.
+
+Si un paso `review` no declara `on_failure`, Kern vuelve al último Developer (agente de escritura con `deliverable: code`) anterior a ese paso y usa un máximo de dos ciclos.
+
+El destino de reparación de un `review` tiene que ser un Developer que pueda escribir en todos los repositorios revisados. Una aprobación, un paso `kern` o un agente de lectura se rechazan.
+
+Un criterio rechazado, un cambio pedido o una reapertura abren una **revisión de entrega**. Dentro de esa revisión valen las mismas reglas `on_failure`: un check fallido o un hallazgo bloqueante vuelve a `go_to`, y los hallazgos pasan por el intento enfocado y el rescate antes de bloquear. Cada revisión cuenta sus fallos desde cero contra `max_cycles` y no suma ciclos a la feature. Las aprobaciones que están después de un agente de escritura se piden de nuevo: ningún código nuevo se commitea con la aprobación de una entrega anterior.
+
+### Agente de rescate
+
+1. Si `escalate_to` está definido, ese agente debe existir, no ser el Developer original del repositorio, tener permiso de escritura y cubrir los repositorios del paso. Un agente de solo lectura o sin acceso al repo se rechaza con el código `invalid_escalate_to`, en la línea y el campo `steps[i].on_failure.escalate_to`.
+2. Si no está definido, Kern elige el primer agente de escritura del workflow que cubre el repositorio y usa otro provider o modelo.
+3. Cuando el alcance real lo resuelve el Setter, Kern vuelve a comprobar ese acceso al iniciar la feature.
+4. Si en la ejecución no hay un agente elegible, Kern abre una Human Task para que el usuario asigne uno. El intento enfocado lo hace el mismo Developer, en una sesión nueva, antes del rescate.
 
 ## Garantías no configurables
 
@@ -134,7 +150,9 @@ Cada error devuelto por `workflow.validate` incluye `{ code, field, line, column
 | `duplicate_step_id` | Dos pasos comparten el mismo `id`. |
 | `unknown_agent` | Un paso referencia un agente no definido en `agents`. |
 | `invalid_go_to` | `on_failure.go_to` apunta a un paso inexistente o no anterior. |
+| `invalid_review_repair` | El destino de reparación de un paso `review` no es un Developer con escritura en todos los repositorios revisados. |
 | `invalid_max_cycles` | `on_failure.max_cycles` está fuera del rango `1..=10`. |
+| `invalid_escalate_to` | `on_failure.escalate_to` apunta al agente original, a un agente de solo lectura, a uno inexistente o a uno sin acceso a los repositorios del paso. |
 | `unknown_repo` | Repositorio no encontrado en el workspace validado. |
 | `unknown_provider` | Provider no registrado en `kernd`. |
 | `guarantee_locked` | Intento de usar una clave prohibida para desactivar una garantía. |

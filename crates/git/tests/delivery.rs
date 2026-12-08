@@ -375,6 +375,59 @@ async fn delivery_commit_idempotent_push_ff_only_pr_reused_and_cross_linked() {
 }
 
 #[tokio::test]
+async fn pr_is_needed_only_for_an_open_pr_or_commits_not_yet_merged() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, _bare) = init_repo_with_bare_remote(dir.path(), "service");
+    let gh_state = dir.path().join("gh-state");
+    let cli = GitCli::new(delivery_config(&dir.path().join("worktrees"), &gh_state));
+    let delivery = Delivery::new(cli.clone());
+    let wt = WorktreeManager::with_cli(cli)
+        .ensure(WorktreeSpec {
+            workspace_slug: "ws".to_owned(),
+            feature_readable_id: "FEAT-013".to_owned(),
+            feature_id: "feat-ulid-13".to_owned(),
+            feature_slug: "needs-pr".to_owned(),
+            repo_name: "service".to_owned(),
+            repo_path: repo,
+            install_cmd: None,
+        })
+        .await
+        .unwrap();
+    let needs_pr = || delivery.needs_pr(&wt.path, &wt.branch, &wt.base_sha);
+    let commit_and_push = async |file: &str| {
+        std::fs::write(wt.path.join(file), "x\n").unwrap();
+        git_ok(&wt.path, &["add", "."]);
+        git_ok(&wt.path, &["commit", "-m", file]);
+        delivery.push_ff_only(&wt, &wt.branch).await.unwrap();
+    };
+    assert!(!needs_pr().await.unwrap());
+
+    commit_and_push("first.txt").await;
+    assert!(needs_pr().await.unwrap());
+    delivery
+        .ensure_pr("service", &wt.path, &wt.branch, "main", "First", "Body")
+        .await
+        .unwrap();
+    assert!(needs_pr().await.unwrap());
+
+    // A squash merge leaves the branch ahead of its base with nothing new to deliver.
+    let state_file = std::fs::read_dir(&gh_state)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
+    state["prs"][0]["state"] = serde_json::json!("merged");
+    std::fs::write(&state_file, state.to_string()).unwrap();
+    assert!(!needs_pr().await.unwrap());
+
+    commit_and_push("second.txt").await;
+    assert!(needs_pr().await.unwrap());
+}
+
+#[tokio::test]
 async fn delivery_blocks_staged_dotenv_secret_and_retries_after_crash_without_duplicates() {
     let dir = tempfile::tempdir().unwrap();
     let (repo, _bare) = init_repo_with_bare_remote(dir.path(), "service");

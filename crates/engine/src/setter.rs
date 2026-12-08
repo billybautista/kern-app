@@ -150,6 +150,7 @@ pub(crate) async fn run_setter_turn(
         feature_id,
         setter_cycle,
         provider.as_ref(),
+        session_req.model.as_deref(),
         &session,
         prompt,
         &repo_names,
@@ -192,6 +193,7 @@ pub(crate) async fn run_setter_turn(
                 feature_id,
                 setter_cycle,
                 provider.as_ref(),
+                session_req.model.as_deref(),
                 &session,
                 repair_prompt,
                 &repo_names,
@@ -480,6 +482,7 @@ async fn execute_and_validate_setter_turn(
     feature_id: &str,
     setter_cycle: u32,
     provider: &dyn agents::AgentProvider,
+    model: Option<&str>,
     session: &SessionHandle,
     prompt: String,
     repo_names: &[String],
@@ -494,9 +497,11 @@ async fn execute_and_validate_setter_turn(
     };
     let _agent_turn =
         crate::engine_handle::AgentTurnGuard::start(Arc::clone(&shared.agent_turns), feature_id);
+    let turn_started = std::time::Instant::now();
 
     let mut final_text = String::new();
     let mut structured_output: Option<Value> = None;
+    let mut usage = crate::review_model::UsageAccumulator::default();
 
     loop {
         tokio::select! {
@@ -560,6 +565,21 @@ async fn execute_and_validate_setter_turn(
                             AgentEvent::TurnFailed { message, .. } => {
                                 return SetterTurnOutcome::Invalid(vec![message]);
                             }
+                            AgentEvent::Usage {
+                                input_tokens,
+                                output_tokens,
+                                cache_read_tokens,
+                                cache_write_tokens,
+                                cost_usd,
+                            } => {
+                                usage.observe(
+                                    input_tokens,
+                                    output_tokens,
+                                    cache_read_tokens,
+                                    cache_write_tokens,
+                                    cost_usd,
+                                );
+                            }
                             _ => {}
                         }
                     }
@@ -576,6 +596,28 @@ async fn execute_and_validate_setter_turn(
         return SetterTurnOutcome::Crashed;
     }
 
+    let elapsed_ms = i64::try_from(turn_started.elapsed().as_millis()).unwrap_or(i64::MAX);
+    let _ = shared
+        .store
+        .upsert_performance(&store::review_state::NewPerformance {
+            feature_id: feature_id.to_owned(),
+            execution_key: format!("setter:{}:{setter_cycle}", provider.id()),
+            run_key: String::new(),
+            step_id: SETTER_STEP.to_owned(),
+            provider: provider.id().to_owned(),
+            model: model.map(str::to_owned),
+            role: "setter".to_owned(),
+            repo_id: None,
+            change_kind: None,
+            cycles: setter_cycle,
+            execution_ms: Some(elapsed_ms),
+            input_tokens: usage.input_tokens.and_then(|n| i64::try_from(n).ok()),
+            output_tokens: usage.output_tokens.and_then(|n| i64::try_from(n).ok()),
+            cache_read_tokens: usage.cache_read_tokens.and_then(|n| i64::try_from(n).ok()),
+            cache_write_tokens: usage.cache_write_tokens.and_then(|n| i64::try_from(n).ok()),
+            cost_usd: usage.cost_usd,
+        })
+        .await;
     match validate_brief_output(structured_output.as_ref(), &final_text, repo_names) {
         Ok(brief) => SetterTurnOutcome::Valid(brief),
         Err(errs) => SetterTurnOutcome::Invalid(errs),

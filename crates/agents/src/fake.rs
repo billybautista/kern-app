@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
@@ -42,6 +42,9 @@ struct FakeProviderInner {
     models: Vec<ProviderModel>,
     recordings: Vec<RecordingSource>,
     sessions: Mutex<HashMap<SessionId, FakeSessionState>>,
+    /// When set, every new session continues the same recording sequence.
+    share_turns: AtomicBool,
+    shared_turn: AtomicUsize,
 }
 
 /// Deterministic provider that replays normalized [`AgentEvent`] JSONL recordings
@@ -103,6 +106,8 @@ impl FakeProvider {
                 }],
                 recordings,
                 sessions: Mutex::new(HashMap::new()),
+                share_turns: AtomicBool::new(false),
+                shared_turn: AtomicUsize::new(0),
             }),
         }
     }
@@ -120,6 +125,8 @@ impl FakeProvider {
                 models: self.inner.models.clone(),
                 recordings: self.inner.recordings.clone(),
                 sessions: Mutex::new(HashMap::new()),
+                share_turns: AtomicBool::new(false),
+                shared_turn: AtomicUsize::new(0),
             }),
         }
     }
@@ -137,6 +144,8 @@ impl FakeProvider {
                 models: self.inner.models.clone(),
                 recordings: self.inner.recordings.clone(),
                 sessions: Mutex::new(HashMap::new()),
+                share_turns: AtomicBool::new(false),
+                shared_turn: AtomicUsize::new(0),
             }),
         }
     }
@@ -154,6 +163,8 @@ impl FakeProvider {
                 models,
                 recordings: self.inner.recordings.clone(),
                 sessions: Mutex::new(HashMap::new()),
+                share_turns: AtomicBool::new(false),
+                shared_turn: AtomicUsize::new(0),
             }),
         }
     }
@@ -170,6 +181,8 @@ impl FakeProvider {
                 models: self.inner.models.clone(),
                 recordings: self.inner.recordings.clone(),
                 sessions: Mutex::new(HashMap::new()),
+                share_turns: AtomicBool::new(false),
+                shared_turn: AtomicUsize::new(0),
             }),
         }
     }
@@ -187,8 +200,15 @@ impl FakeProvider {
                 models: self.inner.models.clone(),
                 recordings: self.inner.recordings.clone(),
                 sessions: Mutex::new(HashMap::new()),
+                share_turns: AtomicBool::new(false),
+                shared_turn: AtomicUsize::new(0),
             }),
         }
+    }
+
+    /// Replays recordings as one sequence even when each turn opens a new session.
+    pub fn share_turns_across_sessions(&self) {
+        self.inner.share_turns.store(true, Ordering::SeqCst);
     }
 
     /// Updates [`ProviderStatus`] in place across all clones of this `FakeProvider`.
@@ -342,17 +362,18 @@ impl AgentProvider for FakeProvider {
                     .get_mut(&session_id)
                     .ok_or_else(|| AgentError::SessionNotFound(session_id.clone()))?;
 
-                let source = inner
-                    .recordings
-                    .get(state.turn_index)
-                    .cloned()
-                    .ok_or_else(|| {
-                        AgentError::InvalidRequest(format!(
-                            "no fake recording configured for turn {}",
-                            state.turn_index
-                        ))
-                    })?;
-                state.turn_index += 1;
+                let turn_index = if inner.share_turns.load(Ordering::SeqCst) {
+                    inner.shared_turn.fetch_add(1, Ordering::SeqCst)
+                } else {
+                    let turn_index = state.turn_index;
+                    state.turn_index += 1;
+                    turn_index
+                };
+                let source = inner.recordings.get(turn_index).cloned().ok_or_else(|| {
+                    AgentError::InvalidRequest(format!(
+                        "no fake recording configured for turn {turn_index}"
+                    ))
+                })?;
 
                 let (cancel_tx, cancel_rx) = watch::channel(false);
                 state.active_cancel = Some(cancel_tx);

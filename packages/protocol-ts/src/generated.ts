@@ -20,6 +20,18 @@ export type AgentFileChangeKindInfo = "created" | "modified" | "deleted" | "rena
 
 export type AgentRequestKindInfo = "permission" | "question";
 
+export type AgentUsageInfo = {
+	agentId: string,
+	role: string,
+	provider: string,
+	model?: string | null,
+	inputTokens?: number | null,
+	outputTokens?: number | null,
+	cacheReadTokens?: number | null,
+	cacheWriteTokens?: number | null,
+	costUsd?: number | null,
+};
+
 export type AttachmentKindInfo = "image" | "link" | "file";
 
 export type Brief = {
@@ -281,6 +293,8 @@ export type FeatureDetail = {
 	durations: FeatureDurationsInfo,
 	briefVersion?: number | null,
 	briefApprovedVersion?: number | null,
+	/**  Active delivery revision. Absent until Kern prepares pull requests. */
+	deliveryRevision?: number | null,
 };
 
 export type FeatureDurationsInfo = {
@@ -289,7 +303,7 @@ export type FeatureDurationsInfo = {
 	totalMs: number,
 };
 
-export type FeatureEventKind = "step_started" | "step_finished" | "step_failed" | "agent_event" | "brief_version" | "delivery" | "worktree";
+export type FeatureEventKind = "step_started" | "step_finished" | "step_failed" | "agent_event" | "brief_version" | "delivery" | "worktree" | "escalation";
 
 /**  Params of `feature.event` (published on `feature:<id>`). */
 export type FeatureEventParams = {
@@ -297,6 +311,15 @@ export type FeatureEventParams = {
 	seq?: number | null,
 	kind: FeatureEventKind,
 	payload: unknown,
+};
+
+export type FeatureFindingsParams = {
+	featureId: string,
+};
+
+export type FeatureFindingsResult = {
+	featureId: string,
+	findings: FindingInfo[],
 };
 
 export type FeatureIdParams = {
@@ -309,6 +332,50 @@ export type FeatureListParams = {
 
 export type FeatureListResult = {
 	features: FeatureSummary[],
+};
+
+export type FeatureReasonParams = {
+	featureId: string,
+	revision: number,
+	reason: string,
+};
+
+export type FeatureRejectCriterionParams = {
+	featureId: string,
+	revision: number,
+	criterionId: string,
+	reason: string,
+};
+
+export type FeatureReport = {
+	featureId: string,
+	status: FeatureStatus,
+	executionMs: number,
+	stepTimes: StepTimeInfo[],
+	humanInterventions: number,
+	cycles: number,
+	attempts: RepairAttemptInfo[],
+	usageByAgent: AgentUsageInfo[],
+	pullRequests: ReportPullRequest[],
+	criteria: ReportCriterion[],
+	waiverReason?: string | null,
+	deliveryRevision: number,
+};
+
+export type FeatureReportParams = {
+	featureId: string,
+};
+
+export type FeatureRequestChangeParams = {
+	featureId: string,
+	revision: number,
+	description: string,
+	repoId?: string | null,
+};
+
+export type FeatureRevisionParams = {
+	featureId: string,
+	revision: number,
 };
 
 export type FeatureStatus = "running" | "waiting_for_user" | "paused" | "blocked" | "interrupted" | "completed" | "failed" | "cancelled";
@@ -342,6 +409,45 @@ export type FeatureWorktreeInfo = {
 	path: string,
 	branch: string,
 	state: WorktreeStateInfo,
+};
+
+export type FindingInfo = {
+	findingId: string,
+	repoId: string,
+	file: string,
+	line: number,
+	category: string,
+	title: string,
+	severity: string,
+	blocking: boolean,
+	status: string,
+	detail: string,
+	recommendation: string,
+	observations: FindingObservationInfo[],
+	responses: FindingResponseInfo[],
+	attempts: RepairAttemptInfo[],
+};
+
+export type FindingObservationInfo = {
+	cycle: number,
+	executionKey: string,
+	severity: string,
+	line: number,
+	status: string,
+	decision?: string | null,
+	decisionReason?: string | null,
+	blocking: boolean,
+	createdAt: string,
+};
+
+export type FindingResponseInfo = {
+	cycle: number,
+	executionKey: string,
+	status: string,
+	description: string,
+	reproductionTest?: string | null,
+	reproductionResult?: string | null,
+	createdAt: string,
 };
 
 export type HandshakeParams = {
@@ -499,6 +605,19 @@ export type ProvidersRefreshResult = {
 	expiresAt: string,
 };
 
+export type RepairAttemptInfo = {
+	executionKey: string,
+	repoId: string,
+	stepId: string,
+	cycle: number,
+	stage: string,
+	agentId: string,
+	provider: string,
+	model?: string | null,
+	status: string,
+	summary: string,
+};
+
 export type RepoAddParams = {
 	workspaceId: string,
 	path: string,
@@ -531,6 +650,20 @@ export type RepoRemoveResult = {
 };
 
 export type RepoStack = "node" | "rust" | "python" | "go" | "expo" | "other";
+
+export type ReportCriterion = {
+	criterionId: string,
+	revision: number,
+	status: string,
+	evidence?: string | null,
+	reason?: string | null,
+};
+
+export type ReportPullRequest = {
+	repoId: string,
+	number: number,
+	url: string,
+};
 
 export type RepositoryConfig = {
 	id: string,
@@ -620,6 +753,11 @@ export type SettingsUpdateParams = {
 };
 
 export type StepExecutionStatus = "pending" | "running" | "done" | "failed" | "skipped";
+
+export type StepTimeInfo = {
+	stepId: string,
+	durationMs: number,
+};
 
 export type SubscriptionParams = {
 	topic: Topic,
@@ -974,6 +1112,13 @@ export const METHODS = {
 	"feature.brief_versions": "feature.brief_versions",
 	"feature.brief_message": "feature.brief_message",
 	"feature.brief_approve": "feature.brief_approve",
+	"feature.findings": "feature.findings",
+	"feature.report": "feature.report",
+	"feature.confirm_manual": "feature.confirm_manual",
+	"feature.reject_criterion": "feature.reject_criterion",
+	"feature.request_change": "feature.request_change",
+	"feature.complete_as_is": "feature.complete_as_is",
+	"feature.reopen": "feature.reopen",
 	"terminal.open": "terminal.open",
 	"terminal.list": "terminal.list",
 	"terminal.read": "terminal.read",
@@ -1027,6 +1172,13 @@ export type MethodMap = {
 	"feature.brief_versions": { params: FeatureIdParams; result: FeatureBriefVersionsResult };
 	"feature.brief_message": { params: FeatureBriefMessageParams; result: FeatureBriefMessageResult };
 	"feature.brief_approve": { params: FeatureBriefApproveParams; result: BriefVersion };
+	"feature.findings": { params: FeatureFindingsParams; result: FeatureFindingsResult };
+	"feature.report": { params: FeatureReportParams; result: FeatureReport };
+	"feature.confirm_manual": { params: FeatureRevisionParams; result: FeatureDetail };
+	"feature.reject_criterion": { params: FeatureRejectCriterionParams; result: FeatureDetail };
+	"feature.request_change": { params: FeatureRequestChangeParams; result: FeatureDetail };
+	"feature.complete_as_is": { params: FeatureReasonParams; result: FeatureDetail };
+	"feature.reopen": { params: FeatureReasonParams; result: FeatureDetail };
 	"terminal.open": { params: TerminalOpenParams; result: TerminalOpenResult };
 	"terminal.list": { params: TerminalListParams; result: TerminalListResult };
 	"terminal.read": { params: TerminalReadParams; result: TerminalReadResult };
