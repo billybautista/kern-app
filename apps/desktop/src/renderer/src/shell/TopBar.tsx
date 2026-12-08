@@ -15,6 +15,7 @@ export type ShellView =
   | "workspace-settings"
   | "workspace-create"
   | "chat"
+  | "inbox"
   | "feature";
 
 const VIEW_LABEL_KEYS: Record<ShellView, I18nKey> = {
@@ -23,6 +24,7 @@ const VIEW_LABEL_KEYS: Record<ShellView, I18nKey> = {
   "workspace-settings": "shell.view.workspaceSettings",
   "workspace-create": "shell.view.workspaceCreate",
   chat: "shell.view.chat",
+  inbox: "shell.view.inbox",
   feature: "shell.view.feature",
 };
 
@@ -49,7 +51,8 @@ export function TopBar({
     activeWorkspaceName !== null &&
     (view === "workspace-home" ||
       view === "workspace-settings" ||
-      view === "chat");
+      view === "chat" ||
+      view === "inbox");
 
   return (
     <header className="app-drag-region flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-3)] border-b border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)] pl-20 pr-[var(--kern-space-4)]">

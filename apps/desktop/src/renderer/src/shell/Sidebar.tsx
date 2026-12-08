@@ -1,6 +1,6 @@
 import type { WorkspaceSummary } from "protocol-ts";
 import { type KeyboardEvent, useRef, useState } from "react";
-import { Button } from "ui";
+import { Badge, Button } from "ui";
 import { useI18n } from "../i18n";
 import { useChats } from "../kernd-data";
 import {
@@ -17,6 +17,9 @@ export interface SidebarProps {
   onCreateWorkspace: () => void;
   onOpenSettings: () => void;
   onOpenChat: (chatId: string | null) => void;
+  onOpenInbox: () => void;
+  /** Tasks that wait for the user in the active workspace. */
+  inboxCount: number;
   "data-testid"?: string | undefined;
 }
 
@@ -27,6 +30,8 @@ export function Sidebar({
   onCreateWorkspace,
   onOpenSettings,
   onOpenChat,
+  onOpenInbox,
+  inboxCount,
   "data-testid": testId,
 }: SidebarProps) {
   const { t } = useI18n();
@@ -262,6 +267,27 @@ export function Sidebar({
         >
           {t("shell.sidebar.features")}
         </h2>
+        {activeWorkspaceId !== null ? (
+          <Button
+            size="sm"
+            variant={inboxCount > 0 ? "secondary" : "ghost"}
+            className="w-full justify-between"
+            data-testid="sidebar-inbox"
+            aria-label={
+              inboxCount > 0
+                ? `${t("shell.sidebar.inbox")}: ${t("shell.sidebar.inboxCount", { count: inboxCount })}`
+                : t("shell.sidebar.inbox")
+            }
+            onClick={onOpenInbox}
+          >
+            <span>{t("shell.sidebar.inbox")}</span>
+            {inboxCount > 0 ? (
+              <Badge tone="warning" data-testid="sidebar-inbox-count">
+                {inboxCount}
+              </Badge>
+            ) : null}
+          </Button>
+        ) : null}
         <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
           {t("shell.sidebar.featuresEmpty")}
         </p>

@@ -1,14 +1,21 @@
 import { RpcRequestError } from "client";
 import {
+  type AgentEventInfo,
   type BriefVersion,
   ErrorCode,
   type FeatureDetail,
   type HumanTaskItem,
+  type TaskRespondResult,
 } from "protocol-ts";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  emptyLiveTurn,
+  type LiveTurn,
+  reduceLiveTurn,
+} from "../chat/live-turn";
 import type { I18nKey } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
-import { mapKerndErrorToI18nKey } from "../kernd-data";
+import { acquireTopic, mapKerndErrorToI18nKey } from "../kernd-data";
 import {
   briefVersionFromPayload,
   deltaTextFromAgentPayload,
@@ -25,6 +32,10 @@ export interface RepoMismatch {
 
 export interface FeatureSession {
   feature: FeatureDetail | null;
+  /** When `feature.durations` was read; the clock extends it while running. */
+  syncedAt: number;
+  /** What the agent is doing now, from `feature.event`. */
+  live: LiveTurn;
   missing: boolean;
   loading: boolean;
   versions: BriefVersion[];
@@ -44,7 +55,29 @@ export interface FeatureSession {
   sendAnswers: (text: string) => Promise<boolean>;
   approve: () => Promise<void>;
   replaceFeature: (detail: FeatureDetail) => void;
+  applyTaskResult: (result: TaskRespondResult) => void;
 }
+
+function agentEventFromPayload(payload: unknown): AgentEventInfo | null {
+  if (
+    typeof payload === "object" &&
+    payload !== null &&
+    "type" in payload &&
+    typeof payload.type === "string"
+  ) {
+    return payload as AgentEventInfo;
+  }
+  return null;
+}
+
+const DETAIL_EVENT_KINDS = new Set([
+  "step_started",
+  "step_finished",
+  "step_failed",
+  "delivery",
+  "worktree",
+  "escalation",
+]);
 
 function sortVersions(versions: readonly BriefVersion[]): BriefVersion[] {
   return [...versions].sort((left, right) => left.version - right.version);
@@ -62,7 +95,9 @@ function upsertVersion(
 
 export function useFeatureSession(featureId: string): FeatureSession {
   const client = getKerndClient();
-  const [feature, setFeature] = useState<FeatureDetail | null>(null);
+  const [feature, setFeatureState] = useState<FeatureDetail | null>(null);
+  const [syncedAt, setSyncedAt] = useState(() => Date.now());
+  const [live, setLive] = useState<LiveTurn>(emptyLiveTurn);
   const [missing, setMissing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [versions, setVersions] = useState<BriefVersion[]>([]);
@@ -78,6 +113,23 @@ export function useFeatureSession(featureId: string): FeatureSession {
   const [answering, setAnswering] = useState(false);
   const [errorKey, setErrorKey] = useState<I18nKey | null>(null);
 
+  const setFeature = useCallback(
+    (
+      next:
+        | FeatureDetail
+        | null
+        | ((current: FeatureDetail | null) => FeatureDetail | null),
+    ): void => {
+      if (typeof next !== "function" && next !== null) {
+        setSyncedAt(Date.now());
+      }
+      setFeatureState(next);
+    },
+    [],
+  );
+  const detailSeqRef = useRef(0);
+  const detailBusyRef = useRef(false);
+  const detailAgainRef = useRef(false);
   const generationRef = useRef(0);
   const actionRef = useRef(0);
   const featureIdRef = useRef(featureId);
@@ -89,35 +141,38 @@ export function useFeatureSession(featureId: string): FeatureSession {
   pendingRepoRef.current = pendingRepoNames;
   versionsRef.current = versions;
 
-  const applyVersion = useCallback((next: BriefVersion) => {
-    setVersions((current) => {
-      const updated = upsertVersion(current, next);
-      versionsRef.current = updated;
-      return updated;
-    });
-    setFeature((current) =>
-      current === null ? current : { ...current, briefVersion: next.version },
-    );
-    setStreamText("");
-    setReviewPending(false);
-    const requested = pendingRepoRef.current;
-    if (requested !== null) {
-      const confirmed = next.brief.affectedRepos.map((repo) => repo.repo);
-      const diff = diffRepoNames(requested, confirmed);
-      setMismatch(
-        diff.same
-          ? null
-          : {
-              requested: [...requested],
-              confirmed,
-              missing: diff.missing,
-              extra: diff.extra,
-            },
+  const applyVersion = useCallback(
+    (next: BriefVersion) => {
+      setVersions((current) => {
+        const updated = upsertVersion(current, next);
+        versionsRef.current = updated;
+        return updated;
+      });
+      setFeature((current) =>
+        current === null ? current : { ...current, briefVersion: next.version },
       );
-      setPendingRepoNames(null);
-      pendingRepoRef.current = null;
-    }
-  }, []);
+      setStreamText("");
+      setReviewPending(false);
+      const requested = pendingRepoRef.current;
+      if (requested !== null) {
+        const confirmed = next.brief.affectedRepos.map((repo) => repo.repo);
+        const diff = diffRepoNames(requested, confirmed);
+        setMismatch(
+          diff.same
+            ? null
+            : {
+                requested: [...requested],
+                confirmed,
+                missing: diff.missing,
+                extra: diff.extra,
+              },
+        );
+        setPendingRepoNames(null);
+        pendingRepoRef.current = null;
+      }
+    },
+    [setFeature],
+  );
 
   const reload = useCallback(async () => {
     const generation = generationRef.current + 1;
@@ -201,11 +256,40 @@ export function useFeatureSession(featureId: string): FeatureSession {
         setLoading(false);
       }
     }
-  }, [client, featureId]);
+  }, [client, featureId, setFeature]);
+
+  const refreshDetail = useCallback(async () => {
+    if (detailBusyRef.current) {
+      detailAgainRef.current = true;
+      return;
+    }
+    detailBusyRef.current = true;
+    const currentId = featureIdRef.current;
+    detailSeqRef.current += 1;
+    const seq = detailSeqRef.current;
+    try {
+      const detail = await client.request("feature.get", {
+        featureId: currentId,
+      });
+      if (seq === detailSeqRef.current && featureIdRef.current === currentId) {
+        featureRef.current = detail;
+        setFeature(detail);
+      }
+    } catch {
+      // The next event or reconnect refreshes again.
+    } finally {
+      detailBusyRef.current = false;
+      if (detailAgainRef.current) {
+        detailAgainRef.current = false;
+        void refreshDetail();
+      }
+    }
+  }, [client, setFeature]);
 
   useEffect(() => {
     featureRef.current = null;
     setFeature(null);
+    setLive(emptyLiveTurn());
     setMissing(false);
     setLoading(true);
     setVersions([]);
@@ -217,11 +301,11 @@ export function useFeatureSession(featureId: string): FeatureSession {
     setViewVersion(null);
     setErrorKey(null);
     void reload();
-  }, [reload]);
+  }, [reload, setFeature]);
 
   useEffect(() => {
     const currentId = featureId;
-    const unsubscribeTopic = client.subscribe(`feature:${currentId}`);
+    const unsubscribeTopic = acquireTopic(client, `feature:${currentId}`);
     const unsubscribeEvent = client.on("feature.event", (params) => {
       if (
         params.featureId !== currentId ||
@@ -241,6 +325,28 @@ export function useFeatureSession(featureId: string): FeatureSession {
         if (delta !== null && delta.length > 0) {
           setStreamText((current) => `${current}${delta}`);
         }
+        const agentEvent = agentEventFromPayload(params.payload);
+        if (agentEvent !== null) {
+          // Agent requests become human tasks, shown in the inbox, not here.
+          setLive((current) => {
+            try {
+              return {
+                ...reduceLiveTurn(current, agentEvent),
+                permissions: [],
+              };
+            } catch {
+              // An event with an unexpected shape must not take the view down.
+              return current;
+            }
+          });
+        }
+        return;
+      }
+      if (params.kind === "step_started") {
+        setLive(emptyLiveTurn());
+      }
+      if (DETAIL_EVENT_KINDS.has(params.kind)) {
+        void refreshDetail();
       }
     });
     const unsubscribeUpdated = client.on("feature.updated", (params) => {
@@ -248,6 +354,7 @@ export function useFeatureSession(featureId: string): FeatureSession {
         return;
       }
       const summary = params.feature;
+      setSyncedAt(Date.now());
       setFeature((current) => {
         if (current === null) {
           return current;
@@ -266,6 +373,7 @@ export function useFeatureSession(featureId: string): FeatureSession {
       if (summary.status !== "running") {
         setReviewPending(false);
       }
+      void refreshDetail();
     });
     const unsubscribeCreated = client.on("task.created", (params) => {
       if (params.task.featureId !== currentId) {
@@ -285,11 +393,13 @@ export function useFeatureSession(featureId: string): FeatureSession {
           task.id === params.task.id ? params.task : task,
         ),
       );
+      setSyncedAt(Date.now());
       setFeature((current) =>
         current === null
           ? current
           : { ...current, status: params.featureStatus },
       );
+      void refreshDetail();
     });
     let sawDisconnect = client.getStatus() !== "connected";
     const unsubscribeStatus = client.onStatus((status) => {
@@ -319,7 +429,7 @@ export function useFeatureSession(featureId: string): FeatureSession {
       unsubscribeStatus();
       unsubscribeTopic();
     };
-  }, [applyVersion, client, featureId, reload]);
+  }, [applyVersion, client, featureId, refreshDetail, reload, setFeature]);
 
   const sendRepoSelection = useCallback(
     async (names: readonly string[]): Promise<boolean> => {
@@ -448,7 +558,7 @@ export function useFeatureSession(featureId: string): FeatureSession {
         }
       }
     },
-    [client, tasks],
+    [client, tasks, setFeature],
   );
 
   const approve = useCallback(async () => {
@@ -508,22 +618,44 @@ export function useFeatureSession(featureId: string): FeatureSession {
         setApproving(false);
       }
     }
-  }, [client, reload]);
+  }, [client, reload, setFeature]);
 
   const acknowledgeMismatch = useCallback(() => {
     setMismatch(null);
   }, []);
 
-  const replaceFeature = useCallback((detail: FeatureDetail) => {
-    if (detail.id !== featureIdRef.current) {
-      return;
-    }
-    featureRef.current = detail;
-    setFeature(detail);
-  }, []);
+  const replaceFeature = useCallback(
+    (detail: FeatureDetail) => {
+      if (detail.id !== featureIdRef.current) {
+        return;
+      }
+      featureRef.current = detail;
+      setFeature(detail);
+    },
+    [setFeature],
+  );
+
+  const applyTaskResult = useCallback(
+    (result: TaskRespondResult) => {
+      setTasks((current) =>
+        current.map((item) =>
+          item.id === result.task.id ? result.task : item,
+        ),
+      );
+      setSyncedAt(Date.now());
+      setFeature((current) =>
+        current === null
+          ? current
+          : { ...current, status: result.featureStatus },
+      );
+    },
+    [setFeature],
+  );
 
   return {
     feature,
+    syncedAt,
+    live,
     missing,
     loading,
     versions,
@@ -543,5 +675,6 @@ export function useFeatureSession(featureId: string): FeatureSession {
     sendAnswers,
     approve,
     replaceFeature,
+    applyTaskResult,
   };
 }
