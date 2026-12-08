@@ -539,6 +539,9 @@ Objetivo: terminar `kernd` y la app corriendo varias features a la vez en Kern. 
 | 3 | F-14c · Recuperación, diagnóstico y CLI | F-11d |
 | 4 | F-13d · Tablero, inbox, documentos, evidencia, entrega y performance | F-12b, F-12c, F-13c |
 | 4 | F-14d · Diff, archivos y navegador integrado | F-11a, F-12c, F-13a |
+| 4 | F-12d · Tasks y cola de trabajo | F-12b, F-12c |
+| 4 | F-12e · Modelo según la task | F-12d |
+| 4 | F-12f · Review que corrige, plantilla Rápido y limpieza | F-12e |
 
 ### Reglas para trabajar en paralelo
 
@@ -955,6 +958,90 @@ Al cerrar esta ola, todo se usa desde la app (**H3**) y el MVP está completo (*
 
 ---
 
+### F-12d · Tasks y cola de trabajo
+
+**Toca:** `crates/engine` (schema del plan, módulos nuevos de tasks y de cola, ejecución del Developer), `crates/store` (migración de tasks), `crates/protocol` (tasks en el detalle de la feature), `prompts/architect.md`, `prompts/developer.md` y el seguimiento de la feature en el renderer.
+
+**Por qué:** hoy el Developer recibe el plan entero de un repo en una sola sesión, cada agente vuelve a explorar el código y nada limita cuántas compilaciones corren a la vez. Eso gasta tokens y RAM de más.
+
+**Pedido para Kern:**
+> **Plan en tasks.** El plan del Arquitecto trae, por repo, una lista de **tasks**: `id`, `title`, `size` (`small`, `normal`, `delicate`), `files`, `context` (lo que el Arquitecto ya averiguó: funciones, contratos y patrones a seguir), `dependsOn` (tasks del mismo repo), `criteria` (`AC-n`) y `tests` (qué probar mientras se trabaja). Una feature chica puede tener una sola. La validación rechaza ids repetidos, dependencias que no existen o cíclicas, tasks sin criterio y criterios del brief sin task. Un plan sin tasks sigue funcionando como hasta ahora.
+>
+> **Ejecución.** El Developer recibe **una task por vez**, en orden de dependencias y en el mismo worktree: hay un worktree por repo y por feature, nunca uno por task. Cada task abre una sesión nueva con el brief, su contexto y un resumen de las tasks ya hechas. Así el contexto no crece y se puede cambiar de modelo entre tasks sin releer todo. El estado de cada task se guarda: al pausar y reanudar no se repiten las terminadas, y la que quedó a medias sigue donde estaba.
+>
+> **Tests.** Durante una task, el Developer corre solo los tests de lo que tocó y los tipos. La suite completa la corre Kern en el paso `checks`, una vez al final, y se repite solo si hubo arreglos.
+>
+> **Cola de trabajo.** Una sola cola para todas las features de `kernd`, con dos tipos de lugar: **agente** (un turno de cualquier rol) y **pesado** (checks, servicios, navegador, instalación de dependencias y comandos delegados). Los lugares salen de la RAM del equipo: con 16 GB, 2 agentes y 1 pesado. Un agente que espera una respuesta del usuario no ocupa lugar. Primero sale la feature a la que le falta menos; la espera suma prioridad, para que ninguna quede siempre última. Pausar o cancelar saca el pedido de la cola. La feature muestra que está en cola y qué espera.
+>
+> **Comandos dentro del turno.** Los agentes también compilan y corren tests por su cuenta, fuera de la cola. Sus sesiones limitan los procesos en paralelo de las herramientas conocidas (Cargo, Make, Go, Vitest) según los núcleos del equipo y los lugares de agente.
+>
+> **Progreso.** El detalle de la feature muestra las tasks con su estado, y el porcentaje cuenta las terminadas dentro del paso de desarrollo. Una task terminada es trabajo hecho, no verificado: la verificación sigue siendo de Kern.
+
+**Criterios de aceptación:**
+- AC-1 Un plan con tasks válido parsea. Ids repetidos, dependencias inexistentes o cíclicas, tasks sin criterio y criterios sin task se rechazan con un mensaje claro; un plan sin tasks sigue corriendo en un solo turno (tests).
+- AC-2 Con el provider falso, tres tasks con dependencias corren en orden, en el mismo worktree, con una sesión por task y el resumen de las anteriores en el prompt; los checks corren una sola vez al final (tests).
+- AC-3 Pausar en la segunda task y reanudar no repite la primera. Reiniciar `kernd` entre dos tasks tampoco (tests).
+- AC-4 Dos features a la vez nunca corren más trabajos pesados ni más agentes que los lugares disponibles. Esperar al usuario libera el lugar, y cancelar en la cola no deja un lugar ocupado (tests).
+- AC-5 La cola elige la feature a la que le falta menos, y una que esperó lo suficiente pasa adelante (tests de la función pura).
+- AC-6 Las sesiones de los agentes reciben los límites de procesos en paralelo (test).
+- AC-7 La app muestra las tasks con su estado, el porcentaje avanza al terminar cada una y se ve cuándo la feature está en cola (tests de browser).
+
+**Nota:** Adelanta el "Plan en tareas" que estaba en F-15a. Dentro de una feature las tasks no corren en paralelo: comparten worktree y se pisarían.
+
+**Depende de:** F-12b, F-12c.
+
+---
+
+### F-12e · Modelo según la task
+
+**Toca:** `crates/engine` (elección de modelo por task), el modelo de workflow y su editor, `crates/store` y `crates/protocol` (modelo de cada task y límites de la cola) y los ajustes de la app.
+
+**Pedido para Kern:**
+> **Modelo por tamaño.** Un agente de escritura puede definir `models` con provider y modelo para `small`, `normal` y `delicate`. Si falta uno, usa el del agente. La aprobación del plan muestra con qué se hará cada task, y el usuario puede cambiar las que no empezaron, también con la feature en marcha.
+>
+> **Subir de modelo.** Si una task falla dos veces, la siguiente vuelta usa el tamaño de arriba en lugar de repetir con el mismo modelo. El cambio queda como evento, con su motivo.
+>
+> **Límite de uso.** Si un provider llega a su límite, sus tasks esperan hasta el reset y las de otros providers siguen. La feature muestra qué espera, y el usuario puede cambiar el modelo para no esperar.
+>
+> **Límites de la cola.** En ajustes se puede cambiar cuántos agentes y cuántos trabajos pesados corren a la vez, con el valor recomendado para el equipo a la vista.
+
+**Criterios de aceptación:**
+- AC-1 Cada task usa el modelo de su tamaño o, si no hay, el del agente; un provider desconocido falla la validación con línea y campo (tests).
+- AC-2 Cambiar el modelo de una task pendiente se aplica al empezarla; no se puede cambiar una que ya terminó (tests).
+- AC-3 Dos fallos de una task suben de tamaño una sola vez por vuelta y dejan el evento (tests con el provider falso).
+- AC-4 Un límite de uso deja en espera solo a las tasks de ese provider (tests).
+- AC-5 Cambiar los límites de la cola se aplica sin reiniciar `kernd` y se conserva después (tests).
+
+**Nota:** Es la versión simple de F-15b: la elección la define el workflow. Reglas, presupuesto e historial siguen en la Fase 5.
+
+**Depende de:** F-12d.
+
+---
+
+### F-12f · Review que corrige, plantilla Rápido y limpieza
+
+**Toca:** `crates/engine` (review y limpieza), `crates/git` (estado de los worktrees), `prompts/reviewer.md`, `templates/`, `docs/` y la lista de worktrees en la app.
+
+**Pedido para Kern:**
+> **Review que corrige.** Con `fixes: small` en el paso de review, después de la revisión de solo lectura el Reviewer puede corregir en el mismo turno los hallazgos chicos y acotados. Kern valida con `git diff` que solo haya tocado los archivos de esos hallazgos y vuelve a correr los checks. Los demás hallazgos bloqueantes vuelven al Developer como **tasks nuevas**, no como el plan entero. Apagado por defecto: el Reviewer sigue siendo de solo lectura en las plantillas actuales.
+>
+> **Plantilla Rápido.** Un modelo fuerte planea y revisa, uno más barato codea por tasks, la review corrige lo chico y los checks corren al final. Mantiene las aprobaciones de brief, plan y entrega.
+>
+> **Medición.** El reporte compara tokens, costo, tiempo y ciclos por rol y por task. `docs/token-usage.md` muestra la misma feature chica con Completo y con Rápido, con los números medidos.
+>
+> **Limpieza.** Al completar una feature, Kern borra lo compilado de sus worktrees (carpetas ignoradas por git y conocidas, como `target`). El worktree se borra cuando el PR está mergeado y no quedan cambios sin commitear ni commits sin subir. La app muestra cuánto ocupa cada uno.
+
+**Criterios de aceptación:**
+- AC-1 Un hallazgo chico se corrige en la review, se repiten los checks y no hay otro turno del Developer. Tocar un archivo fuera de los hallazgos descarta la corrección (tests con el provider falso).
+- AC-2 Un hallazgo bloqueante grande crea una task nueva que recibe solo ese hallazgo (tests).
+- AC-3 La plantilla Rápido valida y llega hasta los PRs con el provider falso (tests).
+- AC-4 El reporte separa tokens y costo por task, y existe `docs/token-usage.md` con una medición real.
+- AC-5 La limpieza nunca borra un worktree con cambios sin commitear, commits sin subir o PR sin mergear, ni una carpeta que git sigue (tests).
+
+**Depende de:** F-12e.
+
+---
+
 ## Fase 5: gobierno y proyectos
 
 Objetivo: que Kern pase de ejecutar features a **gobernar** el trabajo. Dos líneas que avanzan juntas:
@@ -965,7 +1052,7 @@ Arranca después de **H4**: necesita el ciclo de una feature funcionando de punt
 
 | Ola | Features | Depende de |
 |---|---|---|
-| 5 | F-15a · Plan en tareas, catálogo de modelos y cuota | F-12b |
+| 5 | F-15a · Catálogo de modelos y cuota | F-12e |
 | 5 | F-16a · Modelo de proyecto, roadmap y olas | F-11d |
 | 6 | F-15b · Asignador de modelos y reglas de gobierno | F-15a |
 | 6 | F-16b · Setter de proyecto y aprobación del roadmap | F-16a |
@@ -978,25 +1065,25 @@ Arranca después de **H4**: necesita el ciclo de una feature funcionando de punt
 
 ---
 
-### F-15a · Plan en tareas, catálogo de modelos y cuota
+### F-15a · Catálogo de modelos y cuota
 
-**Toca:** `crates/core` (módulos nuevos `task_plan`, `model_catalog`, `quota`), `prompts/architect.md` y el schema del plan.
+**Toca:** `crates/core` (módulos nuevos `model_catalog` y `quota`), `prompts/architect.md` y el schema del plan.
 
 **Pedido para Kern:**
-> **Plan en tareas.** El plan del Arquitecto pasa a ser una lista de **tareas** por repo: id, repo, zona (carpetas o módulos), tipo (`backend`, `frontend`, `migration`, `tests`, `docs`, `research`, `infra`), complejidad (`low`, `medium`, `high`), riesgo (`low`, `medium`, `high`), dependencias entre tareas y criterios `AC-n` que cubre. La validación rechaza dependencias cíclicas, tareas sin criterio y criterios sin tarea. Las tareas sin dependencias pendientes pueden correr en paralelo dentro de la feature.
+> **Datos para asignar.** Las tasks de F-12d suman zona (carpetas o módulos), tipo (`backend`, `frontend`, `migration`, `tests`, `docs`, `research`, `infra`) y riesgo (`low`, `medium`, `high`). Su `size` es la complejidad. Un plan sin estos datos sigue siendo válido.
 >
 > **Catálogo de modelos.** Tabla por provider y modelo con nivel (`fast`, `balanced`, `top`), capacidades (salida estructurada, contexto largo, imágenes) y tipos de tarea recomendados. Viene incorporada, el usuario la puede ajustar en el workspace y se cruza con `providers.list` para usar solo lo instalado y logueado.
 >
 > **Cuota.** Estado puro por provider armado con los eventos `usage` y los errores de límite de uso: consumo en la ventana actual, último límite alcanzado y hora de reset. Si el provider no informa cuánto queda, se estima con el consumo y se marca como estimado.
 
 **Criterios de aceptación:**
-- AC-1 Un plan con tareas válido parsea; dependencias cíclicas, tareas sin criterio y criterios sin tarea son rechazados con mensaje claro (tests).
+- AC-1 Una task con zona, tipo y riesgo parsea; un tipo o riesgo desconocido se rechaza con un mensaje claro, y los planes anteriores siguen siendo válidos (tests).
 - AC-2 El catálogo filtrado por `providers.list` solo devuelve modelos instalados y logueados (tests).
 - AC-3 La cuota con una secuencia grabada de `usage` y un límite alcanzado devuelve consumo, reset y si es estimada (tests).
 
 **Nota:** Todo en `crates/core`, sin IO. Convive con F-16a en módulos distintos del mismo crate.
 
-**Depende de:** F-12b.
+**Depende de:** F-12e.
 
 ---
 
@@ -1260,14 +1347,17 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-13b Composer y modo Chat (UI) (ola 2) | ✅ | #29 | | | |
 | F-14a Terminal y sistema (ola 2) | ✅ | #30 | | | |
 | F-14b Actualizaciones y release (ola 2) | ✅ | #22 | | | |
-| F-12b Arquitecto, Developers y verificación en el ejecutor (ola 3) | ⬜ | | | | |
-| F-12c Reviewer, verificación manual y reporte (ola 3) | ⬜ | | | | |
-| F-13c Builder en la app: composer, Setter y editor de workflow (ola 3) | ⬜ | | | | |
+| F-12b Arquitecto, Developers y verificación en el ejecutor (ola 3) | ✅ | #37 | | | |
+| F-12c Reviewer, verificación manual y reporte (ola 3) | ✅ | #35 | | | |
+| F-13c Builder en la app: composer, Setter y editor de workflow (ola 3) | ✅ | #34 | | | |
 | F-14c Recuperación, diagnóstico y CLI (ola 3) | ⬜ | | | | |
 | F-10b Actividad en vivo de los agentes y Antigravity (ola 3) | ⬜ | | | | |
-| F-13d Tablero, inbox, documentos, evidencia, entrega y performance (ola 4) | ⬜ | | | | |
+| F-13d Tablero, inbox, documentos, evidencia, entrega y performance (ola 4) | 🟡 | #38 | | | Parte 1. Faltan steer, documentos, evidencia, reporte y performance |
 | F-14d Diff, archivos y navegador integrado (ola 4) | ⬜ | | | | |
-| F-15a Plan en tareas, catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
+| F-12d Tasks y cola de trabajo (ola 4) | ⬜ | | | | |
+| F-12e Modelo según la task (ola 4) | ⬜ | | | | |
+| F-12f Review que corrige, plantilla Rápido y limpieza (ola 4) | ⬜ | | | | |
+| F-15a Catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
 | F-16a Modelo de proyecto, roadmap y olas (ola 5) | ⬜ | | | | |
 | F-15b Asignador de modelos y reglas de gobierno (ola 6) | ⬜ | | | | |
 | F-16b Setter de proyecto y aprobación del roadmap (ola 6) | ⬜ | | | | |
