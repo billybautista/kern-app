@@ -89,6 +89,10 @@ pub struct FeatureStepRepoTurnRecord {
     pub findings_json: Option<String>,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
+    /// Automatic recoveries since the turn last finished or the user resumed.
+    pub recoveries: u32,
+    /// An earlier attempt may have left partial work in the worktree.
+    pub interrupted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +121,8 @@ pub enum RepoTurnUpdate {
     Uncertain,
     /// Clean pause: the provider was interrupted before it produced a result.
     Pending,
+    /// A write turn was paused: it runs again, and the worktree may hold part of its work.
+    Interrupted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +201,8 @@ struct RepoTurnRow {
     findings_json: Option<String>,
     started_at: Option<String>,
     finished_at: Option<String>,
+    recoveries: i64,
+    interrupted: i64,
 }
 
 impl TryFrom<RepoTurnRow> for FeatureStepRepoTurnRecord {
@@ -220,6 +228,8 @@ impl TryFrom<RepoTurnRow> for FeatureStepRepoTurnRecord {
             findings_json: row.findings_json,
             started_at: row.started_at,
             finished_at: row.finished_at,
+            recoveries: u32::try_from(row.recoveries).unwrap_or(u32::MAX),
+            interrupted: row.interrupted != 0,
         })
     }
 }
@@ -293,6 +303,7 @@ impl Store {
             if current.status.is_terminal() {
                 return Ok(current);
             }
+            let marks_interrupted = matches!(update, RepoTurnUpdate::Interrupted);
             let (status, output, findings, started, finished) = match update {
                 RepoTurnUpdate::Running => (
                     RepoTurnStatus::Running,
@@ -302,6 +313,7 @@ impl Store {
                     None,
                 ),
                 RepoTurnUpdate::Pending => (RepoTurnStatus::Pending, None, None, None, None),
+                RepoTurnUpdate::Interrupted => (RepoTurnStatus::Pending, None, None, None, None),
                 RepoTurnUpdate::Done { output_json } => (
                     RepoTurnStatus::Done,
                     Some(output_json),
@@ -326,7 +338,8 @@ impl Store {
             };
             sqlx::query(
                 "UPDATE feature_step_repo_turns
-                 SET status = ?, output_json = ?, findings_json = ?, started_at = ?, finished_at = ?
+                 SET status = ?, output_json = ?, findings_json = ?, started_at = ?, finished_at = ?,
+                     interrupted = CASE WHEN ? THEN 1 ELSE interrupted END
                  WHERE id = ?",
             )
             .bind(status.as_str())
@@ -334,6 +347,7 @@ impl Store {
             .bind(&findings)
             .bind(&started)
             .bind(&finished)
+            .bind(marks_interrupted)
             .bind(&current.id)
             .execute(&mut *tx)
             .await?;
@@ -353,7 +367,8 @@ impl Store {
     ) -> Result<Vec<FeatureStepRepoTurnRecord>, StoreError> {
         let rows = sqlx::query_as::<_, RepoTurnRow>(
             "SELECT id, feature_id, step_id, cycle, execution_key, repo_id, repo_name, agent_id, permission,
-                    status, prompt_text, output_json, findings_json, started_at, finished_at
+                    status, prompt_text, output_json, findings_json, started_at, finished_at,
+                    recoveries, interrupted
              FROM feature_step_repo_turns
              WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ''
              ORDER BY id ASC",
@@ -427,7 +442,8 @@ impl Store {
             }
             let rows = sqlx::query_as::<_, RepoTurnRow>(
                 "SELECT id, feature_id, step_id, cycle, execution_key, repo_id, repo_name, agent_id, permission,
-                        status, prompt_text, output_json, findings_json, started_at, finished_at
+                        status, prompt_text, output_json, findings_json, started_at, finished_at,
+                    recoveries, interrupted
                  FROM feature_step_repo_turns
                  WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ''
                  ORDER BY id ASC",
@@ -1232,7 +1248,8 @@ async fn load_repo_turn_tx(
 ) -> Result<Option<FeatureStepRepoTurnRecord>, StoreError> {
     let row = sqlx::query_as::<_, RepoTurnRow>(
         "SELECT id, feature_id, step_id, cycle, execution_key, repo_id, repo_name, agent_id, permission,
-                status, prompt_text, output_json, findings_json, started_at, finished_at
+                status, prompt_text, output_json, findings_json, started_at, finished_at,
+                    recoveries, interrupted
          FROM feature_step_repo_turns
          WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ? AND repo_id = ?",
     )

@@ -1,11 +1,30 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { KerndEndpoint } from "../shared/kern-api";
 
+/** What the endpoint file of a running kernd holds. */
+export interface KerndEndpointFile {
+  port: number;
+  token: string;
+  pid: number;
+  version: string;
+}
+
+export const ENDPOINT_FILE_NAME = "kernd-endpoint.json";
+
 export type KerndSupervisorState =
   | { state: "starting" }
-  | { state: "running"; pid: number; version: string }
+  | {
+      state: "running";
+      pid: number;
+      version: string;
+      /** True when this kernd was not launched by the supervisor. */
+      attached?: boolean;
+    }
+  | { state: "incompatible"; runningVersion: string; expectedVersion: string }
   | { state: "restarting"; attempt: number; delayMs: number }
   | { state: "failed"; reason: string }
   | { state: "stopped" };
@@ -31,12 +50,75 @@ export interface KerndSupervisorOptions {
   backoff?: KerndSupervisorBackoff;
   stopGraceMs?: number;
   generateToken?: () => string;
+  /** Data dir of kernd; where the endpoint file of a running one is read. */
+  dataDir?: string;
+  readEndpoint?: (dataDir: string) => KerndEndpointFile | null;
+  /** True while the attached kernd still answers. */
+  probeAttached?: (endpoint: KerndEndpointFile) => Promise<boolean>;
+  attachPollMs?: number;
+  /** How long to wait for a starting kernd to publish its endpoint file. */
+  attachWaitMs?: number;
 }
 
 interface ReadyLine {
   ready: boolean;
   port: number;
   version: string;
+}
+
+interface AlreadyRunningLine {
+  alreadyRunning: true;
+  version: string;
+}
+
+export function parseEndpointFile(text: string): KerndEndpointFile | null {
+  try {
+    const value = JSON.parse(text) as Partial<KerndEndpointFile>;
+    if (
+      typeof value.port === "number" &&
+      typeof value.token === "string" &&
+      value.token.length > 0 &&
+      typeof value.pid === "number" &&
+      typeof value.version === "string"
+    ) {
+      return {
+        port: value.port,
+        token: value.token,
+        pid: value.pid,
+        version: value.version,
+      };
+    }
+  } catch {
+    // unreadable or half-written: treated as absent
+  }
+  return null;
+}
+
+function readEndpointFromDisk(dataDir: string): KerndEndpointFile | null {
+  try {
+    return parseEndpointFile(
+      readFileSync(join(dataDir, ENDPOINT_FILE_NAME), "utf8"),
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function probeHealth(endpoint: KerndEndpointFile): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${endpoint.port}/health`, {
+      signal: AbortSignal.timeout(1500),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 const noopLogger: KerndSupervisorLogger = {
@@ -87,6 +169,9 @@ export class KerndSupervisor {
   private restartAttempt = 0;
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
   private readyTimer: ReturnType<typeof setTimeout> | undefined;
+  private attachedEndpoint: KerndEndpointFile | null = null;
+  private attachTimer: ReturnType<typeof setTimeout> | undefined;
+  private attachGeneration = 0;
   private runningSince: number | null = null;
   private exitCleanup: (() => void) | null = null;
 
@@ -127,6 +212,12 @@ export class KerndSupervisor {
   }
 
   getConnection(): KerndEndpoint | null {
+    if (this.state.state === "running" && this.attachedEndpoint !== null) {
+      return {
+        url: `ws://127.0.0.1:${this.attachedEndpoint.port}/ws`,
+        token: this.attachedEndpoint.token,
+      };
+    }
     if (
       this.state.state !== "running" ||
       this.url === null ||
@@ -280,6 +371,7 @@ export class KerndSupervisor {
 
     const rl = createInterface({ input: stdout });
     let readyHandled = false;
+    let attachRequested = false;
 
     const finishReady = (line: ReadyLine): void => {
       if (readyHandled) {
@@ -307,8 +399,21 @@ export class KerndSupervisor {
 
     rl.once("line", (text) => {
       try {
-        const parsed = JSON.parse(text) as ReadyLine;
-        if (parsed.ready !== true || typeof parsed.port !== "number") {
+        const parsed = JSON.parse(text) as ReadyLine | AlreadyRunningLine;
+        if ("alreadyRunning" in parsed && parsed.alreadyRunning === true) {
+          readyHandled = true;
+          attachRequested = true;
+          this.clearReadyTimer();
+          rl.close();
+          this.child = null;
+          void this.attachToRunning(parsed.version);
+          return;
+        }
+        if (
+          !("ready" in parsed) ||
+          parsed.ready !== true ||
+          typeof parsed.port !== "number"
+        ) {
           throw new Error("invalid ready line");
         }
         finishReady(parsed);
@@ -344,6 +449,9 @@ export class KerndSupervisor {
 
     child.once("exit", (code, signal) => {
       rl.close();
+      if (attachRequested) {
+        return;
+      }
       if (!readyHandled) {
         this.onChildGone("exited before ready", code, signal);
         return;
@@ -353,6 +461,97 @@ export class KerndSupervisor {
 
     if (this.stopping) {
       this.tryTerminateChild(child);
+    }
+  }
+
+  /**
+   * Another kernd holds the data dir. Work with it when it is this version;
+   * never signal it, since this supervisor did not launch it.
+   */
+  private async attachToRunning(ownVersion: string): Promise<void> {
+    const generation = ++this.attachGeneration;
+    const dataDir = this.options.dataDir;
+    const readEndpoint = this.options.readEndpoint ?? readEndpointFromDisk;
+    const deadline = Date.now() + (this.options.attachWaitMs ?? 15_000);
+    let endpoint: KerndEndpointFile | null = null;
+    while (dataDir !== undefined) {
+      endpoint = readEndpoint(dataDir);
+      if (endpoint !== null || Date.now() >= deadline) {
+        break;
+      }
+      await sleep(100);
+      if (this.stopping || generation !== this.attachGeneration) {
+        return;
+      }
+    }
+    if (this.stopping || generation !== this.attachGeneration) {
+      return;
+    }
+    if (endpoint === null) {
+      this.emitState({
+        state: "failed",
+        reason:
+          "another kernd runs on this data dir but its endpoint is unreadable",
+      });
+      this.scheduleRestart("endpoint of the running kernd unreadable", 2_000);
+      return;
+    }
+    if (endpoint.version !== ownVersion) {
+      this.options.logger.warn(
+        `Kernd supervisor: kernd ${endpoint.version} is running, expected ${ownVersion}`,
+      );
+      this.attachedEndpoint = null;
+      this.emitState({
+        state: "incompatible",
+        runningVersion: endpoint.version,
+        expectedVersion: ownVersion,
+      });
+    } else {
+      this.attachedEndpoint = endpoint;
+      this.runningSince = Date.now();
+      this.emitState({
+        state: "running",
+        pid: endpoint.pid,
+        version: endpoint.version,
+        attached: true,
+      });
+      this.options.logger.info(
+        `Kernd supervisor: attached to kernd ${endpoint.version} (pid ${endpoint.pid})`,
+      );
+    }
+    this.watchAttached(endpoint, generation);
+  }
+
+  private watchAttached(endpoint: KerndEndpointFile, generation: number): void {
+    const probe = this.options.probeAttached ?? probeHealth;
+    const poll = this.options.attachPollMs ?? 2_000;
+    const check = async (): Promise<void> => {
+      this.attachTimer = undefined;
+      const alive = await probe(endpoint);
+      if (this.stopping || generation !== this.attachGeneration) {
+        return;
+      }
+      if (alive) {
+        this.attachTimer = setTimeout(() => void check(), poll);
+        return;
+      }
+      this.options.logger.warn(
+        "Kernd supervisor: the attached kernd is gone, launching our own",
+      );
+      this.attachedEndpoint = null;
+      this.attachGeneration += 1;
+      this.restartAttempt = 0;
+      void this.spawnChild();
+    };
+    this.attachTimer = setTimeout(() => void check(), poll);
+  }
+
+  private clearAttach(): void {
+    this.attachGeneration += 1;
+    this.attachedEndpoint = null;
+    if (this.attachTimer !== undefined) {
+      clearTimeout(this.attachTimer);
+      this.attachTimer = undefined;
     }
   }
 
@@ -402,6 +601,7 @@ export class KerndSupervisor {
     this.stopping = true;
     this.clearRestartTimer();
     this.clearReadyTimer();
+    this.clearAttach();
 
     const pid = this.child?.pid;
     if (pid === undefined || this.child === null) {

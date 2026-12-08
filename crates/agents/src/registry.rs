@@ -139,6 +139,17 @@ impl ProviderRegistry {
             .collect()
     }
 
+    /// The last snapshot, however old, without running any check.
+    pub async fn last_known(&self) -> Option<ProviderListSnapshot> {
+        let guard = self.inner.cache.lock().await;
+        guard.as_ref().map(|cached| ProviderListSnapshot {
+            providers: cached.entries.clone(),
+            cached: true,
+            checked_at: cached.checked_at.clone(),
+            expires_at: cached.expires_at.clone(),
+        })
+    }
+
     /// Returns cached provider states when within TTL, or runs passive checks
     /// across every registered provider and refreshes the cache.
     pub async fn list(&self) -> ProviderListSnapshot {

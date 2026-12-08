@@ -222,10 +222,15 @@ function runCommandOrExit(
   }
 }
 
+/** Executables next to the app code that need their own signature. */
+const BUNDLED_BINARIES = ["kernd", "kern"] as const;
+
 function signAdhocMacApp(appPath: string): void {
-  const kerndPath = join(appPath, "Contents", "Resources", "kernd");
-  if (existsSync(kerndPath)) {
-    runCommandOrExit("codesign", ["--force", "--sign", "-", kerndPath]);
+  for (const name of BUNDLED_BINARIES) {
+    const binaryPath = join(appPath, "Contents", "Resources", name);
+    if (existsSync(binaryPath)) {
+      runCommandOrExit("codesign", ["--force", "--sign", "-", binaryPath]);
+    }
   }
   runCommandOrExit("codesign", ["--force", "--deep", "--sign", "-", appPath]);
 }

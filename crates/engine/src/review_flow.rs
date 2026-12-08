@@ -1116,7 +1116,7 @@ pub(crate) async fn finish_execution_cursor(
                 &format!("La revisión de entrega falló verificación:\n{summary}"),
             )
             .await?;
-            shared.store.clear_execution_cursor(feature_id).await?;
+            // The cursor stays: resuming runs the revision again under a new key.
             return Ok(());
         }
         let resume = usize::try_from(cursor.resume_step_index).unwrap_or(0);
@@ -1409,7 +1409,7 @@ pub(crate) async fn apply_delivery_failure(
         &format!("Revisión de entrega {}: {reason}", cursor.revision),
     )
     .await?;
-    shared.store.clear_execution_cursor(feature_id).await?;
+    // The cursor stays: resuming runs the revision again under a new key.
     Ok(DeliveryFailure::Blocked)
 }
 

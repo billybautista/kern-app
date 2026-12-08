@@ -31,9 +31,8 @@ use crate::review_model::{
     read_finding_responses,
 };
 use crate::setter::{
-    SETTER_STEP, block_feature_with_keyed_technical_task, block_feature_with_technical_task,
-    delivery_proposal_json, ensure_brief_review_task, feature_to_summary, run_setter_turn,
-    task_record_to_protocol,
+    SETTER_STEP, block_feature_with_technical_task, delivery_proposal_json,
+    ensure_brief_review_task, feature_to_summary, run_setter_turn, task_record_to_protocol,
 };
 use crate::step_planner::{
     BudgetState, BudgetVerdict, ExecutionCursorView, PlannerDecision, RepoTurnDisposition,
@@ -1038,6 +1037,14 @@ pub(crate) async fn execute_agent_step(
             ),
             None => repo_turn_disposition(Some(turn.status), write),
         };
+        // A paused write turn is `pending` again, but its worktree may hold part of its work.
+        let disposition = match disposition {
+            RepoTurnDisposition::Start if write && turn.interrupted => {
+                RepoTurnDisposition::Recover { counted: false }
+            }
+            other => other,
+        };
+        let recovered_turn = matches!(disposition, RepoTurnDisposition::Recover { .. });
         match disposition {
             RepoTurnDisposition::Reuse => {
                 let parsed = turn
@@ -1061,34 +1068,26 @@ pub(crate) async fn execute_agent_step(
                     });
                 return Ok(InternalStepOutcome::Failed { findings });
             }
-            RepoTurnDisposition::BlockUncertain => {
-                let _ = shared
-                    .store
-                    .update_repo_turn(
-                        feature_id,
-                        &step.id,
-                        cycle,
-                        &execution_key,
-                        &repo.id,
-                        RepoTurnUpdate::Uncertain,
-                    )
-                    .await?;
-                // Block here, keyed per turn, so a repeated recovery reuses the same task
-                // instead of piling up technical blocks.
-                let reason = format!(
-                    "El turno de escritura del repo '{}' en el paso '{}' (ciclo {cycle}) quedó con resultado incierto y no se reenvía.",
-                    repo.name, step.id
-                );
-                let logical_key = format!("technical:{}:{cycle}:{}", step.id, repo.id);
-                block_feature_with_keyed_technical_task(
+            RepoTurnDisposition::Recover { counted } => {
+                let recovery = crate::turn_recovery::begin_turn_recovery(
                     shared,
-                    feature_id,
-                    &step.id,
-                    &logical_key,
-                    &reason,
+                    store::RepoTurnRef {
+                        feature_id,
+                        step_id: &step.id,
+                        cycle,
+                        execution_key: &execution_key,
+                        repo_id: &repo.id,
+                    },
+                    &repo,
+                    counted,
                 )
                 .await?;
-                return Ok(InternalStepOutcome::Cancelled);
+                if matches!(recovery, crate::turn_recovery::RecoveryStart::Blocked) {
+                    return Ok(InternalStepOutcome::Cancelled);
+                }
+                if let Some(halt) = persisted_halt(shared, feature_id).await? {
+                    return Ok(halt);
+                }
             }
             RepoTurnDisposition::Start => {
                 if let Some(halt) = persisted_halt(shared, feature_id).await? {
@@ -1098,6 +1097,10 @@ pub(crate) async fn execute_agent_step(
         }
 
         let tasked = tasks_state.is_some();
+        if recovered_turn && !tasked {
+            prompt.push_str("\n\n");
+            prompt.push_str(crate::turn_recovery::INTERRUPTED_NOTICE);
+        }
         let (task_plan_text, planned_tasks, mut task_rows) = match tasks_state {
             Some(state) => (state.plan_text, state.tasks, state.rows),
             None => (None, Vec::new(), Vec::new()),
@@ -1220,7 +1223,7 @@ pub(crate) async fn execute_agent_step(
             }
             final_text.clear();
             structured_output = None;
-            let pause_uncertain = write && !tasked;
+            let pause_interrupted = write;
 
             let session_req = SessionRequest {
                 role: agent_def.id.clone(),
@@ -1260,9 +1263,9 @@ pub(crate) async fn execute_agent_step(
             let mut qa_session = None;
             let mut task_session = None;
             let turn_outcome: Result<Option<InternalStepOutcome>, EngineError> = async {
-            // Review and escalation open a new session. Other turns resume when the provider can.
-            // A task opens a new session, unless it was interrupted and can continue.
-            let existing = if scope.fresh_session || (tasked && !interrupted_task) {
+            // Review and escalation open a new session, and so does a task or a turn that
+            // runs again after an interruption. Other turns resume when the provider can.
+            let existing = if scope.fresh_session || tasked || recovered_turn {
                 None
             } else {
                 shared
@@ -1288,7 +1291,7 @@ pub(crate) async fn execute_agent_step(
             if qa_guard.is_some() {
                 qa_session = Some(session.clone());
             }
-            if tasked {
+            if tasked || (write && qa_guard.is_none()) {
                 task_session = Some(session.clone());
             }
             shared
@@ -1360,7 +1363,7 @@ pub(crate) async fn execute_agent_step(
                                         cycle,
                                         &execution_key,
                                         &repo.id,
-                                        pause_uncertain,
+                                        pause_interrupted,
                                         &git_cli,
                                         &baselines,
                                     )
@@ -1447,7 +1450,7 @@ pub(crate) async fn execute_agent_step(
                                                             cycle,
                                                             &execution_key,
                                                             &repo.id,
-                                                            pause_uncertain,
+                                                            pause_interrupted,
                                                             &git_cli,
                                                             &baselines,
                                                         )
@@ -1611,7 +1614,7 @@ pub(crate) async fn execute_agent_step(
                                                         cycle,
                                                         &execution_key,
                                                         &repo.id,
-                                                        pause_uncertain,
+                                                        pause_interrupted,
                                                         &git_cli,
                                                         &baselines,
                                                     )
@@ -1744,7 +1747,7 @@ AgentEvent::Usage {
                                                             cycle,
                                                             &execution_key,
                                                             &repo.id,
-                                                            pause_uncertain,
+                                                            pause_interrupted,
                                                             &git_cli,
                                                             &baselines,
                                                         )
@@ -1833,7 +1836,7 @@ command.request_id = run_request_id(&command.request_id);
                                     crate::delegated::FollowUp::HaltPaused => {
                                         let _ = provider.interrupt_turn(&session).await;
                                         return finish_paused_repo_turn(
-                                            shared, feature_id, &step.id, cycle, &execution_key, &repo.id, pause_uncertain,
+                                            shared, feature_id, &step.id, cycle, &execution_key, &repo.id, pause_interrupted,
                                             &git_cli, &baselines,
                                         )
                                         .await.map(Some);
@@ -1865,7 +1868,7 @@ command.request_id = run_request_id(&command.request_id);
                                 crate::delegated::QuestionAnswer::Paused => {
                                     let _ = provider.interrupt_turn(&session).await;
                                     return finish_paused_repo_turn(
-                                        shared, feature_id, &step.id, cycle, &execution_key, &repo.id, pause_uncertain,
+                                        shared, feature_id, &step.id, cycle, &execution_key, &repo.id, pause_interrupted,
                                         &git_cli, &baselines,
                                     )
                                     .await.map(Some);
@@ -2046,13 +2049,15 @@ command.request_id = run_request_id(&command.request_id);
 
             // The turn is over: the slot goes back before checks, QA or installs run.
             drop(agent_slot);
-            // Each task has its own session and a session can be a live process. Only an
-            // interrupted task needs it again.
+            // Each task has its own session and a session can be a live process. A paused
+            // write turn never resumes it: it runs again in a new one.
+            let session_ends = match &turn_outcome {
+                Ok(Some(InternalStepOutcome::Paused)) => write,
+                Ok(None) | Ok(Some(InternalStepOutcome::Failed { .. })) | Err(_) => tasked,
+                Ok(Some(_)) => false,
+            };
             if let Some(session) = task_session
-                && matches!(
-                    turn_outcome,
-                    Ok(None) | Ok(Some(InternalStepOutcome::Failed { .. })) | Err(_)
-                )
+                && session_ends
                 && let Err(err) = provider.close(session).await
             {
                 tracing::warn!(feature_id = %feature_id, error = %err, "task session did not close");
@@ -3327,10 +3332,10 @@ async fn finish_paused_repo_turn(
         });
     }
     // The baseline check only sees writes outside the allowed area: an interrupted
-    // write turn may already have edited its worktree, so it must never be resent.
+    // write turn may already have edited its worktree, so it runs again knowing that.
     // Read turns have no effects and can be retried on resume.
     let update = if write {
-        RepoTurnUpdate::Uncertain
+        RepoTurnUpdate::Interrupted
     } else {
         RepoTurnUpdate::Pending
     };

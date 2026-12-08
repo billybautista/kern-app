@@ -134,7 +134,7 @@ pub fn plan_key(step_id: &str, cycle: u32, repo: &RepoPlan) -> String {
 /// What to do with the repository turn of a Developer that works by tasks.
 ///
 /// A write turn left `running` between two tasks has no confirmed effect to
-/// distrust: only a task that was `running` when kernd stopped is uncertain.
+/// distrust: only a task that was `running` when kernd stopped is interrupted.
 pub fn tasked_turn_disposition(
     status: Option<RepoTurnStatus>,
     task_in_flight: bool,
@@ -218,11 +218,9 @@ pub fn build_task_prompt(input: &TaskPrompt<'_>) -> String {
         }
     }
     if input.interrupted {
-        out.push_str(
-            "\n# Task interrumpida\nEl trabajo de esta task se interrumpió antes de terminar. \
-             Mirá lo que ya hay en el worktree (`git status` y `git diff`) y seguí desde ahí; \
-             no rehagas lo que ya está.\n",
-        );
+        out.push('\n');
+        out.push_str(crate::turn_recovery::INTERRUPTED_NOTICE);
+        out.push('\n');
     }
     if !input.commands.is_empty() {
         out.push_str("\n# Checks de este repositorio\n");
@@ -362,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn ac_3_a_running_turn_between_tasks_continues_and_with_a_task_in_flight_blocks() {
+    fn ac_3_a_running_turn_between_tasks_continues_and_with_a_task_in_flight_recovers() {
         use RepoTurnDisposition::*;
         assert_eq!(
             tasked_turn_disposition(Some(RepoTurnStatus::Running), false),
@@ -370,7 +368,7 @@ mod tests {
         );
         assert_eq!(
             tasked_turn_disposition(Some(RepoTurnStatus::Running), true),
-            BlockUncertain
+            Recover { counted: true }
         );
         assert_eq!(
             tasked_turn_disposition(Some(RepoTurnStatus::Pending), true),
@@ -382,7 +380,7 @@ mod tests {
         );
         assert_eq!(
             tasked_turn_disposition(Some(RepoTurnStatus::Uncertain), false),
-            BlockUncertain
+            Recover { counted: false }
         );
     }
 

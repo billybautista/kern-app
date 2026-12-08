@@ -15,6 +15,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const desktopDist = join(repoRoot, "apps", "desktop", "dist");
 const packagedApp = join(desktopDist, "mac-universal", "Kern.app");
 const bundledKernd = join(packagedApp, "Contents", "Resources", "kernd");
+const bundledKern = join(packagedApp, "Contents", "Resources", "kern");
 
 const APPLE_ENV_VARS = [
   "CSC_LINK",
@@ -95,6 +96,18 @@ describe.skipIf(!isDarwin)("F-06 DMG installer", () => {
     expect(lipo.status).toBe(0);
     expect(lipo.stdout).toContain("x86_64");
     expect(lipo.stdout).toContain("arm64");
+  });
+
+  it("@AC-2 bundled kern is a universal, signed executable next to kernd", () => {
+    expect(existsSync(bundledKern)).toBe(true);
+    accessSync(bundledKern, constants.X_OK);
+    const lipo = run("lipo", ["-archs", bundledKern]);
+    expect(lipo.status).toBe(0);
+    expect(lipo.stdout).toContain("x86_64");
+    expect(lipo.stdout).toContain("arm64");
+    expect(run("codesign", ["--verify", "--strict", bundledKern]).status).toBe(
+      0,
+    );
   });
 
   it("@AC-3 ad-hoc signing verifies without Developer ID", () => {

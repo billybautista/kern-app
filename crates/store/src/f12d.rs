@@ -258,6 +258,19 @@ impl Store {
             .bind(task_id)
             .execute(&mut *tx)
             .await?;
+            if status == FeatureTaskStatus::Done {
+                // Progress: crashes in earlier tasks do not count against the next one.
+                sqlx::query(
+                    "UPDATE feature_step_repo_turns SET recoveries = 0
+                     WHERE feature_id = ? AND step_id = ? AND repo_id = ?
+                       AND status NOT IN ('done', 'failed')",
+                )
+                .bind(feature_id)
+                .bind(&current.step_id)
+                .bind(repo_id)
+                .execute(&mut *tx)
+                .await?;
+            }
             Ok(FeatureTaskRecord {
                 status,
                 summary,

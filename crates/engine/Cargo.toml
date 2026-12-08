@@ -26,5 +26,8 @@ tempfile = { workspace = true }
 hex = { workspace = true }
 url = { workspace = true }
 
+[dev-dependencies]
+nix = { workspace = true }
+
 [lints]
 workspace = true

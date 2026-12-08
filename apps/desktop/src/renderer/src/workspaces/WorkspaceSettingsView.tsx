@@ -8,6 +8,8 @@ import {
   notifyWorkspacesChanged,
   useWorkspace,
 } from "../kernd-data";
+import { CliInstallSection } from "./CliInstallSection";
+import { DiagnosticsSection } from "./DiagnosticsSection";
 import { RepoFormCard } from "./RepoFormCard";
 import {
   diffRepositoryUpdate,
@@ -199,6 +201,8 @@ export function WorkspaceSettingsView({
         </div>
       </form>
       <WorkspacePreferences workspaceId={workspace.id} />
+      <DiagnosticsSection />
+      <CliInstallSection />
     </div>
   );
 }

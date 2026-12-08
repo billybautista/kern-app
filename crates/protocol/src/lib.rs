@@ -8,6 +8,8 @@
 //! It is a pure library: no IO and no runtime dependencies.
 
 pub mod chat;
+pub mod diagnostics;
+pub mod endpoint;
 pub mod envelope;
 pub mod error;
 pub mod features;
@@ -31,6 +33,11 @@ pub use chat::{
     ChatSendResult, ChatStatus, ChatSteerDelivery, ChatSteerParams, ChatSteerResult, ChatSummary,
     ChatUpdatedParams,
 };
+pub use diagnostics::{
+    DiagnosticsExportResult, DiagnosticsFeatureCount, DiagnosticsParams, DiagnosticsProvider,
+    DiagnosticsReport,
+};
+pub use endpoint::{AlreadyRunning, ENDPOINT_FILE_NAME, EXIT_ALREADY_RUNNING, EndpointFile};
 pub use envelope::{
     ErrorResponse, JsonRpcVersion, Notification, Request, RequestId, SuccessResponse,
 };
@@ -54,11 +61,11 @@ pub use features::{
 pub use incoming::{Incoming, classify};
 pub use methods::{
     BrowserInstall, ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond,
-    ChatSend, ChatSteer, ClientInfo, EmptyParams, FeatureApplyWorkflow, FeatureBrief,
-    FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel,
-    FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate, FeatureFindings, FeatureGet,
-    FeatureList, FeaturePause, FeatureRejectCriterion, FeatureReopen, FeatureReportMethod,
-    FeatureRequestChange, FeatureResume, FeatureStart, FeatureSuggestWorkflow,
+    ChatSend, ChatSteer, ClientInfo, DiagnosticsExport, DiagnosticsGet, EmptyParams,
+    FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove, FeatureBriefMessage,
+    FeatureBriefVersions, FeatureCancel, FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate,
+    FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeatureRejectCriterion, FeatureReopen,
+    FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureStart, FeatureSuggestWorkflow,
     FeatureUpdateWorkflowDraft, Handshake, HandshakeParams, HandshakeResult, InboxList, Method,
     Ping, Pong, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove,
     SettingsGet, SettingsUpdate, Subscribe, SubscriptionParams, SubscriptionResult, SystemActivity,

@@ -2214,16 +2214,16 @@ async fn repo_turn_crash_reuses_first_repo_and_runs_only_the_second() {
 }
 
 #[tokio::test]
-async fn uncertain_write_turn_blocks_without_resending() {
-    assert_uncertain_write_turn_blocks(false).await;
+async fn interrupted_write_turn_runs_again_after_a_crash() {
+    assert_interrupted_write_turn_runs_again(false).await;
 }
 
 #[tokio::test]
-async fn uncertain_write_turn_blocks_even_with_a_pending_question() {
-    assert_uncertain_write_turn_blocks(true).await;
+async fn interrupted_write_turn_runs_again_and_drops_the_question_of_the_dead_session() {
+    assert_interrupted_write_turn_runs_again(true).await;
 }
 
-async fn assert_uncertain_write_turn_blocks(with_pending_question: bool) {
+async fn assert_interrupted_write_turn_runs_again(with_pending_question: bool) {
     let dir = tempfile::tempdir().unwrap();
     let repo = init_temp_repo(dir.path(), "app");
     let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
@@ -2337,10 +2337,21 @@ async fn assert_uncertain_write_turn_blocks(with_pending_question: bool) {
     let engine2 = EngineHandle::new(cfg2);
     engine2.resume_all_on_startup().await.unwrap();
     wait_until(Duration::from_secs(8), || async {
-        engine2.get_feature(&feat.id).await.unwrap().status == FeatureStatus::Blocked
+        engine2.get_feature(&feat.id).await.unwrap().status == FeatureStatus::Completed
     })
     .await;
-    assert_eq!(dev.turns_for_role("developer").len(), 1);
+    let turns = dev.turns_for_role("developer");
+    assert_eq!(turns.len(), 2, "the interrupted turn runs again");
+    assert!(!turns[0].contains("git status"));
+    assert!(
+        turns[1].starts_with(turns[0].as_str()),
+        "the usual prompt comes first"
+    );
+    assert!(
+        turns[1].contains("interrumpió") && turns[1].contains("git diff"),
+        "the new attempt is told about the interruption: {}",
+        turns[1]
+    );
     let inbox = store
         .list_inbox(store::InboxFilter {
             workspace_id: None,
@@ -2348,41 +2359,18 @@ async fn assert_uncertain_write_turn_blocks(with_pending_question: bool) {
         })
         .await
         .unwrap();
-    let block = inbox
-        .iter()
-        .find(|task| task.kind == HumanTaskKind::TechnicalBlock)
-        .expect("technical block");
     assert!(
-        block.instructions_md.contains("incierto"),
-        "block should describe the uncertain write: {}",
-        block.instructions_md
+        inbox
+            .iter()
+            .all(|task| task.status != kern_core::HumanTaskStatus::Pending),
+        "the question of the dead session is cancelled: {inbox:?}"
     );
-    let pending: Vec<_> = inbox
-        .iter()
-        .filter(|task| task.status == kern_core::HumanTaskStatus::Pending)
-        .collect();
-    assert_eq!(
-        pending.len(),
-        1,
-        "only the technical block may stay pending: {pending:?}"
+    assert!(
+        inbox
+            .iter()
+            .all(|task| task.kind != HumanTaskKind::TechnicalBlock),
+        "nothing blocked"
     );
-    assert_eq!(pending[0].kind, HumanTaskKind::TechnicalBlock);
-
-    // Repeating the block reuses the same task and keeps the feature blocked.
-    let again = store
-        .block_feature_with_technical_task(
-            &block.feature_id,
-            &block.step,
-            block.logical_key.as_deref().expect("keyed technical block"),
-            "otra vez",
-            None,
-        )
-        .await
-        .unwrap();
-    assert!(!again.status_changed);
-    assert!(again.cancelled_tasks.is_empty());
-    assert_eq!(again.task.id, block.id);
-    assert_eq!(again.feature.status, "blocked");
 }
 
 #[tokio::test]
@@ -2593,7 +2581,7 @@ steps:
 }
 
 #[tokio::test]
-async fn pausing_a_write_turn_blocks_on_resume_instead_of_resending() {
+async fn pausing_a_write_turn_runs_it_again_on_resume() {
     let dir = tempfile::tempdir().unwrap();
     let repo_path = init_temp_repo(dir.path(), "app");
     let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
@@ -2701,30 +2689,25 @@ steps:
             .await
             .unwrap()
             .iter()
-            .any(|turn| turn.status == store::RepoTurnStatus::Uncertain)
+            .any(|turn| turn.interrupted && turn.status == store::RepoTurnStatus::Pending)
     })
     .await;
 
     engine.resume_feature(&feat.id).await.unwrap();
     wait_until(Duration::from_secs(8), || async {
-        engine.get_feature(&feat.id).await.unwrap().status == FeatureStatus::Blocked
+        turns.load(Ordering::SeqCst) == 2
     })
     .await;
-    assert_eq!(turns.load(Ordering::SeqCst), 1, "write turn was resent");
-    let inbox = store
-        .list_inbox(store::InboxFilter {
-            workspace_id: None,
-            feature_id: Some(feat.id.clone()),
-        })
+    assert_ne!(
+        engine.get_feature(&feat.id).await.unwrap().status,
+        FeatureStatus::Blocked
+    );
+    let stored = store
+        .list_repo_turns(&feat.id, "developer", 1)
         .await
         .unwrap();
-    let block = inbox
-        .iter()
-        .find(|task| task.kind == HumanTaskKind::TechnicalBlock)
-        .expect("technical block");
-    assert!(
-        block.instructions_md.contains("incierto"),
-        "block should describe the uncertain write: {}",
-        block.instructions_md
+    assert_eq!(
+        stored[0].recoveries, 0,
+        "a pause is not an automatic recovery"
     );
 }

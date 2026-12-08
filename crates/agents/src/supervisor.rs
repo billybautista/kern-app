@@ -20,6 +20,7 @@ use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::watch;
 
 use crate::error::AgentError;
+use crate::process_ledger::ProcessLedger;
 
 /// Default grace period between `SIGINT` and `SIGKILL` during process-group cancellation.
 pub const DEFAULT_CANCEL_GRACE: Duration = Duration::from_secs(2);
@@ -135,6 +136,9 @@ impl ProcessRegistry {
             Err(poisoned) => poisoned.into_inner(),
         };
         guard.remove(&pid);
+        if let Some(ledger) = ProcessLedger::global() {
+            ledger.forget(pid);
+        }
     }
 }
 
@@ -286,6 +290,9 @@ impl ProcessSupervisor {
         })?;
 
         self.registry.insert(pid);
+        if let Some(ledger) = ProcessLedger::global() {
+            ledger.record(pid, &spec.program);
+        }
         let (cancel_tx, cancel_rx) = watch::channel(false);
 
         Ok(SupervisedChild {

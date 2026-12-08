@@ -22,6 +22,7 @@ pub mod setup_flow;
 pub mod step_planner;
 pub(crate) mod suggestion;
 pub(crate) mod task_flow;
+pub(crate) mod turn_recovery;
 pub mod verification;
 pub mod work_queue;
 pub mod workflow_model;

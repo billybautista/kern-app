@@ -9,9 +9,14 @@ import {
   type WebContents,
 } from "electron";
 import { buildAppMenu } from "./app-menu";
+import { DEFAULT_CLI_LINK_DIR, registerCliIpc } from "./cli-installer";
 import { createDesktopUpdater } from "./desktop-updater";
+import { registerDiagnosticsIpc } from "./diagnostics-reveal";
 import { registerFolderDialogIpc } from "./folder-dialog-ipc";
-import { resolveKerndBinaryPath } from "./kernd-binary-path";
+import {
+  resolveKernBinaryPath,
+  resolveKerndBinaryPath,
+} from "./kernd-binary-path";
 import { registerKerndIpc } from "./kernd-ipc";
 import { createKerndShutdown, handleBeforeQuit } from "./kernd-shutdown";
 import { KerndSupervisor } from "./kernd-supervisor";
@@ -42,6 +47,8 @@ let mainWindow: BrowserWindow | null = null;
 let kerndSupervisor: KerndSupervisor | null = null;
 let unregisterKerndIpc: (() => void) | null = null;
 let unregisterFolderDialogIpc: (() => void) | null = null;
+let unregisterDiagnosticsIpc: (() => void) | null = null;
+let unregisterCliIpc: (() => void) | null = null;
 let isQuitting = false;
 let systemPresence: SystemPresence | null = null;
 let onWindowClose: (
@@ -57,6 +64,10 @@ const kerndShutdown = createKerndShutdown({
     }
     unregisterFolderDialogIpc?.();
     unregisterFolderDialogIpc = null;
+    unregisterDiagnosticsIpc?.();
+    unregisterDiagnosticsIpc = null;
+    unregisterCliIpc?.();
+    unregisterCliIpc = null;
     unregisterKerndIpc?.();
     unregisterKerndIpc = null;
     kerndSupervisor = null;
@@ -198,14 +209,18 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
-    const binaryPath = resolveKerndBinaryPath({
+    const binaryLocation = {
       isPackaged: app.isPackaged,
       resourcesPath: process.resourcesPath,
       appPath: app.getAppPath(),
       cargoTargetDir: process.env.CARGO_TARGET_DIR ?? null,
-    });
+    };
+    const binaryPath = resolveKerndBinaryPath(binaryLocation);
+    const dataDir = app.getPath("userData");
     kerndSupervisor = new KerndSupervisor({
       binaryPath,
+      dataDir,
+      args: ["--data-dir", dataDir, "--exit-when-idle"],
       logger: {
         info: (msg) => console.log(msg),
         warn: (msg) => console.warn(msg),
@@ -218,6 +233,31 @@ if (!gotSingleInstanceLock) {
       getWindows: () => BrowserWindow.getAllWindows(),
       allowedFileRoot,
       rendererDevUrl,
+    });
+    const isAllowedInvoker = (event: {
+      senderFrame: { url: string } | null | undefined;
+    }): boolean => {
+      const frame = event.senderFrame;
+      return (
+        frame !== null &&
+        frame !== undefined &&
+        isAllowedRendererNavigation(frame.url, {
+          allowedFileRoot,
+          rendererDevUrl,
+        })
+      );
+    };
+    unregisterDiagnosticsIpc = registerDiagnosticsIpc({
+      ipc: ipcMain,
+      dataDir: () => dataDir,
+      showItemInFolder: (path) => shell.showItemInFolder(path),
+      isAllowed: isAllowedInvoker,
+    });
+    unregisterCliIpc = registerCliIpc({
+      ipc: ipcMain,
+      linkDir: process.env.KERN_CLI_LINK_DIR ?? DEFAULT_CLI_LINK_DIR,
+      bundledBinary: resolveKernBinaryPath(binaryLocation),
+      isAllowed: isAllowedInvoker,
     });
     unregisterFolderDialogIpc = registerFolderDialogIpc({
       ipc: ipcMain,

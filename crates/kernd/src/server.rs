@@ -69,6 +69,7 @@ async fn handle_socket(
     rpc: Arc<RpcContext>,
 ) {
     tracing::debug!("ws connection opened");
+    let _client = rpc.clients.connect();
     let mut connection = Connection::default();
     let mut event_rx = rpc.events.subscribe();
     loop {

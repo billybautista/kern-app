@@ -9,10 +9,13 @@ pub mod chat_rpc;
 pub mod cli;
 pub mod config;
 pub mod debug_agent;
+pub mod diagnostics_rpc;
 pub mod energy;
 pub mod error;
 pub mod events;
 pub mod feature_rpc;
+pub mod idle;
+pub mod instance;
 pub mod logging;
 pub mod rpc;
 pub mod secrets;
@@ -43,6 +46,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Interval between active-clock heartbeats persisted to SQLite.
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Directory of the data dir where launched process groups are recorded.
+pub const PROCESS_LEDGER_DIR: &str = "process-groups";
 
 /// How long sockets get to close after a shutdown signal before we give up.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
@@ -122,6 +128,20 @@ pub async fn run_with_runtime(
 
     let store = store::Store::open(&config.db_path()).await?;
 
+    // Every process group the supervisor launches is recorded, so a later `kernd`
+    // can stop the ones this one leaves alive if it is killed.
+    let process_ledger = match agents::ProcessLedger::open(config.data_dir.join(PROCESS_LEDGER_DIR))
+    {
+        Ok(ledger) => {
+            ledger.clone().install_global();
+            Some(ledger)
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "process ledger unavailable; orphaned agents will not be stopped");
+            None
+        }
+    };
+
     // Load `.env` files from registered workspaces strictly into memory.
     let loaded_env_files = secrets.load_workspace_env_files(&store).await?;
     if loaded_env_files > 0 {
@@ -148,6 +168,15 @@ pub async fn run_with_runtime(
         "kernd listening"
     );
     let signals = shutdown::ShutdownSignals::install()?;
+    let _endpoint = instance::EndpointGuard::publish(
+        &config.data_dir,
+        &protocol::EndpointFile {
+            port,
+            token: config.token.as_str().to_owned(),
+            pid: std::process::id(),
+            version: VERSION.to_owned(),
+        },
+    )?;
     announce_ready(port)?;
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -161,13 +190,14 @@ pub async fn run_with_runtime(
     let git_config = git::GitConfig::new(&config.worktrees_dir)
         .with_gh_bin(&config.gh_path)
         .with_redactor(secrets.redactor());
-    let rpc = Arc::new(rpc::RpcContext::new(
+    let rpc = Arc::new(rpc::RpcContext::with_process_ledger(
         rpc::ServerInfo { data_dir, logs_dir },
         store.clone(),
         events,
         secrets,
         agents::ProviderRegistry::default_providers(),
         git_config,
+        process_ledger,
     ));
 
     // Recover any chats left in `running` and resume non-terminal features from checkpoints.
@@ -192,6 +222,16 @@ pub async fn run_with_runtime(
     }
 
     let rpc_for_shutdown = Arc::clone(&rpc);
+    let idle_timeout = config.idle_timeout;
+    let idle = {
+        let rpc = Arc::clone(&rpc);
+        async move {
+            match idle_timeout {
+                Some(timeout) => idle::wait_until_idle(rpc, timeout).await,
+                None => std::future::pending::<()>().await,
+            }
+        }
+    };
     let state = server::AppState {
         token: Arc::new(config.token),
         shutdown_rx,
@@ -206,6 +246,9 @@ pub async fn run_with_runtime(
 
     tokio::select! {
         () = signals.wait() => {}
+        () = idle => {
+            tracing::info!("no clients and no running work: exiting");
+        }
         served = &mut serving => {
             let _ = shutdown_tx.send(true);
             let _ = heartbeat_handle.await;
