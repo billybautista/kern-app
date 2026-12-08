@@ -268,6 +268,23 @@ const TOOL_PATHS: &[&str] = &[
     "go/pkg/mod",
 ];
 
+/// Where macOS records the developer directory the user selected. Only root writes it.
+const XCODE_SELECT_LINK: &str = "/private/var/db/xcode_select_link";
+
+/// The selected Xcode when it has another name or place than `/Applications/Xcode.app`,
+/// such as a beta. Anything that is not an app bundle stays closed.
+fn selected_xcode(link: &Path) -> Option<PathBuf> {
+    let developer = std::fs::read_link(link).ok()?;
+    if !developer.is_absolute() || !developer.ends_with("Contents/Developer") {
+        return None;
+    }
+    developer
+        .ancestors()
+        .nth(2)
+        .filter(|bundle| bundle.extension().is_some_and(|name| name == "app"))
+        .map(Path::to_owned)
+}
+
 fn tool_home(variable: &str, default: &str) -> Option<PathBuf> {
     std::env::var_os(variable)
         .map(PathBuf::from)
@@ -377,6 +394,9 @@ pub fn shell_profile(
             path_rule(&mut policy, READ, "subpath", &home.join(tool_path))?;
         }
     }
+    if let Some(xcode) = selected_xcode(Path::new(XCODE_SELECT_LINK)) {
+        path_rule(&mut policy, READ, "subpath", &xcode)?;
+    }
     if let Some(rustup) = rustup_home() {
         path_rule(&mut policy, READ, "subpath", &rustup)?;
     }
@@ -453,4 +473,37 @@ pub fn shell_profile(
         ),
     }
     Ok(policy)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_selected_app_bundle_opens_besides_the_default_xcode() {
+        let dir = tempfile::tempdir().unwrap();
+        for (index, (target, expected)) in [
+            (
+                "/Applications/Xcode_26.6.app/Contents/Developer",
+                Some("/Applications/Xcode_26.6.app"),
+            ),
+            ("/Library/Developer/CommandLineTools", None),
+            ("/Users/someone/Contents/Developer", None),
+            ("Xcode.app/Contents/Developer", None),
+            ("/", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let link = dir.path().join(index.to_string());
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            assert_eq!(
+                selected_xcode(&link),
+                expected.map(PathBuf::from),
+                "{target}"
+            );
+        }
+        assert_eq!(selected_xcode(&dir.path().join("missing")), None);
+    }
 }
