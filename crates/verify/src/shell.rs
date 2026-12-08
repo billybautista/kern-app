@@ -79,6 +79,7 @@ pub async fn run_shell(
         redactor: request.redactor,
         log_path: &log_path,
         capture_stdout: false,
+        tracker: None,
     })
     .await
     .map_err(VerifyError::Io)?;

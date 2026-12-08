@@ -18,7 +18,7 @@ use crate::evidence::{prepare_private_dir, relative_inside, safe_component};
 use crate::functional::{inject_users, origin};
 use crate::playwright_report::parse_playwright_report;
 use crate::process::{SpawnRequest, SupervisedProcess, WaitEnd, isolated_env};
-use crate::services::{ServiceSession, resolve_service, worktree_ready};
+use crate::services::{ServiceSession, SessionFailure, resolve_service, worktree_ready};
 use crate::types::{
     BrowserReport, BrowserSpec, CaseResult, CriterionResult, OutcomeStatus, RunContext,
     valid_env_name,
@@ -60,45 +60,57 @@ if (!exe || !fs.existsSync(exe)) {
 }
 "#;
 
+/// Runs the suite on services started only for it.
 pub async fn run_browser_tests(
     spec: &BrowserSpec,
     ctx: &RunContext,
 ) -> Result<BrowserReport, VerifyError> {
-    ctx.prepare_evidence()?;
-    if let Some(report) = validate_browser(spec, ctx) {
+    if let Some(report) = browser_preflight(spec, ctx).await? {
         return Ok(report);
     }
-    if let Some(report) = probe_browser(spec, ctx).await {
-        return Ok(report);
-    }
-
     let mut session = match ServiceSession::start(&spec.services, ctx).await {
         Ok(session) => session,
-        Err(failure) => {
-            return Ok(finish(
-                failure.status,
-                None,
-                failure.log,
-                Some(failure.diagnosis),
-                Vec::new(),
-                Vec::new(),
-            ));
-        }
+        Err(failure) => return Ok(not_ready(failure)),
     };
+    let report = run_browser_suite(spec, &mut session, ctx).await;
+    session.close().await;
+    report
+}
 
-    let report = match session.recheck(ctx).await {
-        Ok(()) => execute_suite(spec, &session, ctx).await,
-        Err(failure) => finish(
-            failure.status,
-            None,
-            failure.log,
-            Some(failure.diagnosis),
-            Vec::new(),
-            Vec::new(),
-        ),
-    };
-    session.close(ctx).await;
-    Ok(report)
+/// The result when the suite cannot run, before any service starts.
+pub async fn browser_preflight(
+    spec: &BrowserSpec,
+    ctx: &RunContext,
+) -> Result<Option<BrowserReport>, VerifyError> {
+    ctx.prepare_evidence()?;
+    if let Some(report) = validate_browser(spec, ctx) {
+        return Ok(Some(report));
+    }
+    Ok(probe_browser(spec, ctx).await)
+}
+
+/// Runs the suite on services that are already up and leaves them up.
+pub async fn run_browser_suite(
+    spec: &BrowserSpec,
+    session: &mut ServiceSession,
+    ctx: &RunContext,
+) -> Result<BrowserReport, VerifyError> {
+    ctx.prepare_evidence()?;
+    Ok(match session.recheck(ctx).await {
+        Ok(()) => execute_suite(spec, session, ctx).await,
+        Err(failure) => not_ready(failure),
+    })
+}
+
+fn not_ready(failure: SessionFailure) -> BrowserReport {
+    finish(
+        failure.status,
+        None,
+        failure.log,
+        Some(failure.diagnosis),
+        Vec::new(),
+        Vec::new(),
+    )
 }
 
 fn validate_browser(spec: &BrowserSpec, ctx: &RunContext) -> Option<BrowserReport> {
@@ -251,6 +263,10 @@ async fn execute_suite(
     args.push(config_path.display().to_string());
     args.push("--browser".to_owned());
     args.push("chromium".to_owned());
+    if !spec.only_criteria.is_empty() {
+        args.push("--grep".to_owned());
+        args.push(format!("@({})\\b", spec.only_criteria.join("|")));
+    }
 
     let program = if let Some(profile) = &spec.sandbox_profile {
         args.splice(..0, ["-p".to_owned(), profile.clone(), program]);
@@ -268,6 +284,7 @@ async fn execute_suite(
         redactor: &ctx.redactor,
         log_path: &log_path,
         capture_stdout: true,
+        tracker: ctx.processes.as_ref(),
     })
     .await;
 

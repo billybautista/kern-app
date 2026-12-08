@@ -1,8 +1,10 @@
 //! Service session: port preflight, owned health checks and group shutdown.
+//!
+//! A session outlives one suite: the caller keeps it and runs several suites on it.
 
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::time::Instant;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::evidence::{relative_inside, safe_component};
 use crate::health::{is_success, probe_status, valid_health_path};
@@ -10,7 +12,14 @@ use crate::listeners::{ListenInspect, Ownership, inspect_listeners};
 use crate::process::SupervisedProcess;
 use crate::types::{OutcomeStatus, RunContext, ServiceSpec};
 
-pub(crate) struct SessionFailure {
+/// How long a stopped service may take to let its port go.
+const PORT_RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Why the services are not ready for a suite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionFailure {
+    /// The service that failed, when the failure belongs to one.
+    pub service: Option<String>,
     pub status: OutcomeStatus,
     pub diagnosis: String,
     pub log: Option<String>,
@@ -20,19 +29,37 @@ struct RunningService {
     id: String,
     port: u16,
     health_path: String,
-    log: Option<String>,
+    log_path: PathBuf,
     process: SupervisedProcess,
 }
 
-pub(crate) struct ServiceSession {
+/// Healthy services in their own process groups. Dropping it stops them too, but
+/// without giving them time to close: prefer [`ServiceSession::close`].
+pub struct ServiceSession {
     services: Vec<RunningService>,
+    grace: Duration,
+}
+
+impl std::fmt::Debug for ServiceSession {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_list()
+            .entries(
+                self.services
+                    .iter()
+                    .map(|service| (&service.id, service.port)),
+            )
+            .finish()
+    }
 }
 
 impl ServiceSession {
-    pub(crate) async fn start(
-        specs: &[ServiceSpec],
-        ctx: &RunContext,
-    ) -> Result<Self, SessionFailure> {
+    /// Starts every service in order, each one after the previous is healthy. On a
+    /// failure nothing stays running.
+    pub async fn start(specs: &[ServiceSpec], ctx: &RunContext) -> Result<Self, SessionFailure> {
+        if let Err(err) = ctx.prepare_evidence() {
+            return Err(failure(ctx, OutcomeStatus::Failed, err.to_string(), None));
+        }
         if let Some(failure) = validate_specs(specs, ctx) {
             return Err(failure);
         }
@@ -44,7 +71,7 @@ impl ServiceSession {
         let mut services = Vec::new();
         for (index, spec) in specs.iter().enumerate() {
             if ctx.cancel.is_cancelled() {
-                close_all(&mut services, ctx).await;
+                close_all(&mut services, ctx.cancel_grace).await;
                 return Err(failure(
                     ctx,
                     OutcomeStatus::Failed,
@@ -52,7 +79,7 @@ impl ServiceSession {
                         "operación cancelada durante el arranque del servicio {}",
                         spec.id
                     ),
-                    None,
+                    Some(&spec.id),
                 ));
             }
             let log_path = ctx.evidence_dir.join("services").join(format!(
@@ -70,12 +97,13 @@ impl ServiceSession {
                 redactor: &ctx.redactor,
                 log_path: &log_path,
                 capture_stdout: false,
+                tracker: ctx.processes.as_ref(),
             })
             .await;
             let mut process = match spawned {
                 Ok(process) => process,
                 Err(err) => {
-                    close_all(&mut services, ctx).await;
+                    close_all(&mut services, ctx.cancel_grace).await;
                     let line = ctx.redact(&err.to_string());
                     let _ = std::fs::write(&log_path, &line);
                     let status = if err.kind() == std::io::ErrorKind::NotFound
@@ -86,90 +114,41 @@ impl ServiceSession {
                         OutcomeStatus::Failed
                     };
                     return Err(SessionFailure {
+                        service: Some(spec.id.clone()),
                         status,
                         diagnosis: line,
                         log: relative_inside(&ctx.evidence_dir, &log_path),
                     });
                 }
             };
+            let healthy = wait_healthy(&mut process, spec, ctx).await;
             let log = relative_inside(&ctx.evidence_dir, &log_path);
-            if let Err(failure) = wait_healthy(&mut process, spec, ctx).await {
-                let mut started = services;
-                started.push(RunningService {
-                    id: spec.id.clone(),
-                    port: spec.port,
-                    health_path: spec.health_path.clone(),
-                    log: log.clone(),
-                    process,
-                });
-                close_all(&mut started, ctx).await;
-                return Err(SessionFailure {
-                    status: failure.status,
-                    diagnosis: failure.diagnosis,
-                    log: failure.log.or(log),
-                });
-            }
             services.push(RunningService {
                 id: spec.id.clone(),
                 port: spec.port,
                 health_path: spec.health_path.clone(),
-                log,
+                log_path,
                 process,
             });
+            if let Err(failure) = healthy {
+                close_all(&mut services, ctx.cancel_grace).await;
+                return Err(SessionFailure { log, ..failure });
+            }
         }
-        Ok(Self { services })
+        Ok(Self {
+            services,
+            grace: ctx.cancel_grace,
+        })
     }
 
-    pub(crate) async fn recheck(&mut self, ctx: &RunContext) -> Result<(), SessionFailure> {
+    /// Every service is still the one this session started and answers HTTP 2xx.
+    pub async fn recheck(&mut self, ctx: &RunContext) -> Result<(), SessionFailure> {
         for service in &mut self.services {
-            if ctx.cancel.is_cancelled() {
-                return Err(failure(
-                    ctx,
-                    OutcomeStatus::Failed,
-                    format!(
-                        "operación cancelada antes de iniciar la suite del servicio {}",
-                        service.id
-                    ),
-                    service.log.clone(),
-                ));
-            }
-            if let Some(code) = service.process.poll_leader() {
-                return Err(failure(
-                    ctx,
-                    OutcomeStatus::Failed,
-                    early_exit_message(&service.id, code),
-                    service.log.clone(),
-                ));
-            }
-            match confirm_owned_health(
-                service.process.pgid(),
-                service.port,
-                &service.health_path,
-                &service.id,
-                ctx,
-            )
-            .await
-            {
-                Ok(()) => {}
-                Err(HealthWait::Fail(message)) => {
-                    return Err(failure(
-                        ctx,
-                        OutcomeStatus::Failed,
-                        message,
-                        service.log.clone(),
-                    ));
-                }
-                Err(HealthWait::Retry) => {
-                    return Err(failure(
-                        ctx,
-                        OutcomeStatus::Failed,
-                        format!(
-                            "el servicio {} ya no responde HTTP 2xx en 127.0.0.1:{}{}",
-                            service.id, service.port, service.health_path
-                        ),
-                        service.log.clone(),
-                    ));
-                }
+            if let Err(diagnosis) = recheck_service(service, ctx).await {
+                return Err(SessionFailure {
+                    log: relative_inside(&ctx.evidence_dir, &service.log_path),
+                    ..failure(ctx, OutcomeStatus::Failed, diagnosis, Some(&service.id))
+                });
             }
         }
         Ok(())
@@ -182,14 +161,56 @@ impl ServiceSession {
             .map(|service| service.port)
     }
 
-    pub(crate) async fn close(&mut self, ctx: &RunContext) {
-        close_all(&mut self.services, ctx).await;
+    /// Stops every service and waits until their ports are free.
+    pub async fn close(mut self) {
+        close_all(&mut self.services, self.grace).await;
     }
 }
 
-async fn close_all(services: &mut [RunningService], ctx: &RunContext) {
+async fn recheck_service(service: &mut RunningService, ctx: &RunContext) -> Result<(), String> {
+    if ctx.cancel.is_cancelled() {
+        return Err(format!(
+            "operación cancelada antes de iniciar la suite del servicio {}",
+            service.id
+        ));
+    }
+    if let Some(code) = service.process.poll_leader() {
+        return Err(early_exit_message(&service.id, code));
+    }
+    match confirm_owned_health(
+        service.process.pgid(),
+        service.port,
+        &service.health_path,
+        &service.id,
+        ctx,
+    )
+    .await
+    {
+        Ok(()) => Ok(()),
+        Err(HealthWait::Fail(message)) => Err(message),
+        Err(HealthWait::Retry) => Err(format!(
+            "el servicio {} ya no responde HTTP 2xx en 127.0.0.1:{}{}",
+            service.id, service.port, service.health_path
+        )),
+    }
+}
+
+async fn close_all(services: &mut [RunningService], grace: Duration) {
     for service in services.iter_mut() {
-        service.process.close(Some(ctx.cancel_grace)).await;
+        service.process.close(Some(grace)).await;
+    }
+    // A killed descendant may hold its socket for a moment after the leader is gone.
+    let deadline = Instant::now() + PORT_RELEASE_TIMEOUT;
+    for service in services.iter() {
+        while Instant::now() < deadline
+            && let ListenInspect::Pids(pids) = inspect_listeners(service.port).await
+            && !matches!(
+                crate::listeners::ownership(&pids, service.process.pgid()),
+                Ownership::Foreign { .. }
+            )
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 }
 
@@ -208,7 +229,7 @@ async fn wait_healthy(
                     "operación cancelada durante el arranque del servicio {}",
                     spec.id
                 ),
-                None,
+                Some(&spec.id),
             ));
         }
         if let Some(code) = process.poll_leader() {
@@ -216,7 +237,7 @@ async fn wait_healthy(
                 ctx,
                 OutcomeStatus::Failed,
                 early_exit_message(&spec.id, code),
-                None,
+                Some(&spec.id),
             ));
         }
         if Instant::now() >= deadline {
@@ -227,7 +248,7 @@ async fn wait_healthy(
                     "el servicio {} no respondió HTTP 2xx en 127.0.0.1:{}{} dentro del plazo",
                     spec.id, spec.port, spec.health_path
                 ),
-                None,
+                Some(&spec.id),
             ));
         }
         match confirm_owned_health(process.pgid(), spec.port, &spec.health_path, &spec.id, ctx)
@@ -236,7 +257,7 @@ async fn wait_healthy(
             Ok(()) => return Ok(()),
             Err(HealthWait::Retry) => {}
             Err(HealthWait::Fail(message)) => {
-                return Err(failure(ctx, OutcomeStatus::Failed, message, None));
+                return Err(failure(ctx, OutcomeStatus::Failed, message, Some(&spec.id)));
             }
         }
         tokio::time::sleep(ctx.health_poll).await;
@@ -321,14 +342,15 @@ async fn inspect_ports(specs: &[ServiceSpec], ctx: &RunContext) -> Option<Sessio
         match inspect_listeners(spec.port).await {
             ListenInspect::None => {}
             ListenInspect::Pids(_) => {
+                // Only the user can free it: no change in the code would fix this.
                 return Some(failure(
                     ctx,
-                    OutcomeStatus::Failed,
+                    OutcomeStatus::Blocked,
                     format!(
                         "el puerto {} ya está ocupado por otro proceso; no se inició el servicio {}",
                         spec.port, spec.id
                     ),
-                    None,
+                    Some(&spec.id),
                 ));
             }
             ListenInspect::Failed {
@@ -341,6 +363,7 @@ async fn inspect_ports(specs: &[ServiceSpec], ctx: &RunContext) -> Option<Sessio
                     spec.port, spec.id, detail
                 );
                 return Some(SessionFailure {
+                    service: Some(spec.id.clone()),
                     status: if missing_tool {
                         OutcomeStatus::Blocked
                     } else {
@@ -364,7 +387,7 @@ fn validate_specs(specs: &[ServiceSpec], ctx: &RunContext) -> Option<SessionFail
                 ctx,
                 OutcomeStatus::Failed,
                 "un servicio no tiene identificador".to_owned(),
-                None,
+                Some(&spec.id),
             ));
         }
         if seen_ids.insert(spec.id.clone(), ()).is_some() {
@@ -372,7 +395,7 @@ fn validate_specs(specs: &[ServiceSpec], ctx: &RunContext) -> Option<SessionFail
                 ctx,
                 OutcomeStatus::Failed,
                 format!("el servicio {} está declarado más de una vez", spec.id),
-                None,
+                Some(&spec.id),
             ));
         }
         if spec.port == 0 {
@@ -380,7 +403,7 @@ fn validate_specs(specs: &[ServiceSpec], ctx: &RunContext) -> Option<SessionFail
                 ctx,
                 OutcomeStatus::Failed,
                 format!("el servicio {} declara un puerto inválido", spec.id),
-                None,
+                Some(&spec.id),
             ));
         }
         if spec.start.trim().is_empty() {
@@ -388,7 +411,7 @@ fn validate_specs(specs: &[ServiceSpec], ctx: &RunContext) -> Option<SessionFail
                 ctx,
                 OutcomeStatus::Failed,
                 format!("el servicio {} no tiene comando de arranque", spec.id),
-                None,
+                Some(&spec.id),
             ));
         }
         if !spec.worktree.is_dir() {
@@ -396,7 +419,7 @@ fn validate_specs(specs: &[ServiceSpec], ctx: &RunContext) -> Option<SessionFail
                 ctx,
                 OutcomeStatus::Failed,
                 format!("el worktree del servicio {} no existe", spec.id),
-                None,
+                Some(&spec.id),
             ));
         }
         if !valid_health_path(&spec.health_path) {
@@ -404,7 +427,7 @@ fn validate_specs(specs: &[ServiceSpec], ctx: &RunContext) -> Option<SessionFail
                 ctx,
                 OutcomeStatus::Failed,
                 format!("el servicio {} tiene un health_path inválido", spec.id),
-                None,
+                Some(&spec.id),
             ));
         }
         ports.entry(spec.port).or_default().push(spec.id.clone());
@@ -444,12 +467,13 @@ fn failure(
     ctx: &RunContext,
     status: OutcomeStatus,
     diagnosis: String,
-    log: Option<String>,
+    service: Option<&str>,
 ) -> SessionFailure {
     SessionFailure {
+        service: service.map(str::to_owned),
         status,
         diagnosis: ctx.redact(&diagnosis),
-        log,
+        log: None,
     }
 }
 

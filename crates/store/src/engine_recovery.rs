@@ -383,6 +383,52 @@ impl Store {
             .collect()
     }
 
+    /// Forgets the result of one run of a step, so that it runs again from the start.
+    /// Its turns go too: their saved prompts describe code that changed.
+    /// `approval_key` also retires the answer the user gave in it: it stays in the
+    /// history, but the next run asks again.
+    pub async fn restart_feature_step(
+        &self,
+        feature_id: &str,
+        step_id: &str,
+        cycle: u32,
+        execution_key: &str,
+        approval_key: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.begin_write().await?;
+        let result = async {
+            for query in [
+                "UPDATE feature_steps
+                 SET status = 'pending', output_json = NULL, findings_json = NULL,
+                     started_at = NULL, finished_at = NULL
+                 WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ?",
+                "DELETE FROM feature_step_repo_turns
+                 WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ?",
+            ] {
+                sqlx::query(query)
+                    .bind(feature_id)
+                    .bind(step_id)
+                    .bind(i64::from(cycle))
+                    .bind(execution_key)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            if let Some(key) = approval_key {
+                sqlx::query(
+                    "UPDATE human_tasks SET logical_key = 'retired:' || id || ':' || logical_key
+                     WHERE feature_id = ? AND logical_key = ?",
+                )
+                .bind(feature_id)
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+            }
+            Ok(())
+        }
+        .await;
+        finish_tx(tx, result).await
+    }
+
     /// Inserts done turns from a pre-0006 step aggregate (`{"repos":[...]}`) when
     /// this step has no per-repo rows yet. Existing rows are left untouched.
     pub async fn materialize_legacy_repo_turns(

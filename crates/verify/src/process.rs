@@ -24,7 +24,7 @@ use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 
 use crate::evidence::prepare_private_dir;
-use crate::types::CancelToken;
+use crate::types::{CancelToken, ProcessTracker};
 
 /// Stays in the command's process group until this supervisor reaps it.
 const ANCHOR_SCRIPT: &str = "trap '' INT TERM; while :; do sleep 3600; done";
@@ -45,6 +45,7 @@ pub(crate) struct SpawnRequest<'a> {
     pub redactor: &'a Redactor,
     pub log_path: &'a Path,
     pub capture_stdout: bool,
+    pub tracker: Option<&'a Arc<dyn ProcessTracker>>,
 }
 
 pub(crate) struct SupervisedProcess {
@@ -61,6 +62,20 @@ pub(crate) struct SupervisedProcess {
     stdout_buf: Option<Arc<Mutex<Vec<u8>>>>,
     io_finished: bool,
     closed: bool,
+    /// Dropped with the process, after its group is gone.
+    _tracked: Option<TrackedGroup>,
+}
+
+/// Tells the tracker that the group is gone when the process that owns it ends.
+struct TrackedGroup {
+    tracker: Arc<dyn ProcessTracker>,
+    pgid: u32,
+}
+
+impl Drop for TrackedGroup {
+    fn drop(&mut self) {
+        self.tracker.stopped(self.pgid);
+    }
 }
 
 impl SupervisedProcess {
@@ -88,6 +103,13 @@ impl SupervisedProcess {
             io::Error::other(format!("spawned process '{}' had no pid", request.program))
         })?;
         let pgid = leader_pid;
+        let tracked = request.tracker.map(|tracker| {
+            tracker.started(pgid, request.program);
+            TrackedGroup {
+                tracker: Arc::clone(tracker),
+                pgid,
+            }
+        });
 
         let anchor = match spawn_anchor(leader_pid).await {
             Ok(anchor) => anchor,
@@ -143,6 +165,7 @@ impl SupervisedProcess {
             stdout_buf,
             io_finished: false,
             closed: false,
+            _tracked: tracked,
         })
     }
 
@@ -635,6 +658,7 @@ mod tests {
             redactor: &redactor,
             log_path: &log,
             capture_stdout: false,
+            tracker: None,
         })
         .await
         .unwrap()
@@ -801,6 +825,7 @@ mod tests {
             redactor: &redactor,
             log_path: &log,
             capture_stdout: false,
+            tracker: None,
         })
         .await
         .unwrap();

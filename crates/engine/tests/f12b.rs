@@ -2230,6 +2230,7 @@ async fn service_permission_shows_only_the_host_and_an_occupied_port_stays_up() 
             branch: "main".to_owned(),
             base_branch: "main".to_owned(),
         }],
+        ..KernStepContext::default()
     };
     let first = runner.run(ctx.clone(), KernStepKind::FunctionalTests).await;
     match first {
@@ -2263,10 +2264,10 @@ async fn service_permission_shows_only_the_host_and_an_occupied_port_stays_up() 
         .unwrap();
     let occupied = runner.run(ctx, KernStepKind::FunctionalTests).await;
     match occupied {
-        StepResult::Failed { findings } => {
-            let text = findings.join("\n");
-            assert!(text.contains("ocupado"), "{text}");
-            assert!(text.contains(&port.to_string()), "{text}");
+        // Nothing the Developer can fix: it goes to the user with the port number.
+        StepResult::Blocked { reason } => {
+            assert!(reason.contains("ocupado"), "{reason}");
+            assert!(reason.contains(&port.to_string()), "{reason}");
         }
         other => panic!("expected an occupied port, got {other:?}"),
     }
@@ -2918,6 +2919,7 @@ async fn browser_tests_asks_service_permission_even_without_e2e_and_qa_never_fak
                     branch: "main".to_owned(),
                     base_branch: "main".to_owned(),
                 }],
+                ..KernStepContext::default()
             },
             KernStepKind::BrowserTests,
         )
@@ -2948,14 +2950,12 @@ async fn browser_tests_asks_service_permission_even_without_e2e_and_qa_never_fak
             step_id: "qa".to_owned(),
             cycle: 1,
             repo_id,
-            repo_name: "web".to_owned(),
             worktree: repo.clone(),
             tests_dir,
             data_dir,
-            start_command: None,
-            port: None,
             env_files: vec![".env".to_owned()],
             repo_checkout_path: repo,
+            session: Default::default(),
         },
     )
     .await;

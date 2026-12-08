@@ -43,6 +43,7 @@ async fn missing_chromium_is_blocked_without_running_an_installer() {
         repo_id: "app".to_owned(),
         worktree: work.clone(),
         tests_dir: cases,
+        only_criteria: Vec::new(),
         playwright_bin: runner,
         sandbox_profile: None,
         playwright_package: None,
@@ -57,6 +58,7 @@ async fn missing_chromium_is_blocked_without_running_an_installer() {
             port,
         )],
     };
+    spec.only_criteria = vec!["AC-2".to_owned(), "AC-5".to_owned()];
     spec.env
         .insert("KERN_ARGV_FILE".to_owned(), argv.display().to_string());
     let mut ctx = context(root.path(), redactor_with(&[]));
@@ -80,6 +82,10 @@ async fn missing_chromium_is_blocked_without_running_an_installer() {
         "invalid run must not invent criteria"
     );
     let recorded = std::fs::read_to_string(&argv).unwrap();
+    assert!(
+        recorded.contains("--grep\n@(AC-2|AC-5)\\b\n"),
+        "only the chosen criteria run: {recorded}"
+    );
     assert!(
         !recorded.split_whitespace().any(|token| token == "install"),
         "runner arguments included an installer: {recorded}"
@@ -112,6 +118,7 @@ async fn browser_suite_maps_criteria_when_local_chromium_is_installed() {
         repo_id: "app".to_owned(),
         worktree: work.clone(),
         tests_dir: cases,
+        only_criteria: Vec::new(),
         playwright_bin: cli,
         sandbox_profile: None,
         playwright_package: Some(package),

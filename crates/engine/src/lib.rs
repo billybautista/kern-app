@@ -19,6 +19,7 @@ mod review_evidence;
 pub mod review_flow;
 pub mod review_model;
 pub mod role_assignments;
+mod session_services;
 pub mod setter;
 pub mod setup_flow;
 pub mod step_planner;
@@ -26,6 +27,8 @@ pub(crate) mod suggestion;
 pub(crate) mod task_attempts;
 pub(crate) mod task_flow;
 pub(crate) mod task_models;
+mod test_reruns;
+pub mod test_session;
 pub(crate) mod turn_recovery;
 pub(crate) mod usage_limits;
 pub mod verification;
@@ -45,8 +48,8 @@ pub use engine_handle::{CrashHook, EngineConfig, EngineHandle};
 pub use error::EngineError;
 pub use events::{AgentTurnObserver, NoopAgentTurnObserver};
 pub use events::{
-    CrashPoint, DefaultKernStepRunner, EngineEvents, FeatureNotification, KernStepContext,
-    KernStepRepo, KernStepRunner, NoopEngineEvents, StepResult,
+    CrashPoint, DefaultKernStepRunner, EngineEvents, FailedCheck, FeatureNotification,
+    KernStepContext, KernStepRepo, KernStepRunner, NoopEngineEvents, StepResult,
 };
 pub use evidence::{ManualPending, pending_manual_checks};
 pub use qa_session::{

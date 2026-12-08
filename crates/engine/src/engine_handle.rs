@@ -65,6 +65,8 @@ pub struct EngineConfig {
     pub work_limits: crate::work_queue::WorkLimits,
     /// Process groups the previous `kernd` left alive are stopped from it at startup.
     pub process_ledger: Option<agents::ProcessLedger>,
+    /// Time without use after which the services of a feature close.
+    pub test_session_idle: std::time::Duration,
     /// Time source for the usage-limit waits.
     pub clock: Arc<dyn kern_core::Clock>,
 }
@@ -89,6 +91,7 @@ impl EngineConfig {
             qa_runner,
             work_limits: crate::work_queue::WorkLimits::detect(),
             process_ledger: None,
+            test_session_idle: crate::test_session::DEFAULT_IDLE_TIMEOUT,
             clock: Arc::new(agents::SystemClock),
         }
     }
@@ -114,6 +117,7 @@ pub(crate) struct EngineShared {
     /// Cores of the machine, for the process limits of the tools of an agent session.
     cores: usize,
     pub(crate) process_ledger: Option<agents::ProcessLedger>,
+    pub(crate) test_sessions: crate::test_session::TestSessions,
     pub(crate) usage_limits: crate::usage_limits::UsageLimits,
     pub(crate) clock: Arc<dyn kern_core::Clock>,
 }
@@ -330,6 +334,10 @@ impl EngineHandle {
                 qa_runner: config.qa_runner,
                 work_queue: crate::work_queue::WorkQueue::new(config.work_limits),
                 cores: std::thread::available_parallelism().map_or(1, usize::from),
+                test_sessions: crate::test_session::TestSessions::new(
+                    config.test_session_idle,
+                    config.process_ledger.clone(),
+                ),
                 process_ledger: config.process_ledger,
                 usage_limits: crate::usage_limits::UsageLimits::default(),
                 clock: config.clock,
@@ -668,6 +676,8 @@ impl EngineHandle {
             )
             .await?;
         self.send_cmd(feature_id, RunnerCommand::Pause);
+        // The runner may be in an agent turn, with the services waiting for the next test.
+        self.shared.test_sessions.of(feature_id).close().await;
         self.shared
             .events
             .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
@@ -848,7 +858,10 @@ impl EngineHandle {
         if let Some(entry) = handle {
             let _ = entry.cmd_tx.try_send(RunnerCommand::Cancel);
             entry.handle.abort();
+            // Whatever the runner was using must be gone before its worktrees are.
+            let _ = entry.handle.await;
         }
+        self.shared.test_sessions.forget(feature_id).await;
         self.shared.usage_limits.clear_waiting(feature_id);
 
         // Transition feature to `cancelled` (atomically cancels pending Human Tasks too).
@@ -1374,6 +1387,25 @@ impl EngineHandle {
         }
 
         Ok(resumed_ids)
+    }
+
+    /// Stops every feature without changing its state, so that the next `kernd`
+    /// resumes it, and closes the services they left running.
+    pub async fn shutdown(&self) {
+        let entries: Vec<FeatureTaskEntry> = {
+            let mut guard = match self.tasks.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard.drain().map(|(_, entry)| entry).collect()
+        };
+        for entry in &entries {
+            entry.handle.abort();
+        }
+        for entry in entries {
+            let _ = entry.handle.await;
+        }
+        self.shared.test_sessions.close_all().await;
     }
 
     /// Two agents must never write one worktree: whatever the previous `kernd`

@@ -17,11 +17,12 @@ mod services;
 mod shell;
 mod types;
 
-pub use browser::run_browser_tests;
+pub use browser::{browser_preflight, run_browser_suite, run_browser_tests};
 pub use checks::run_checks;
 pub use error::VerifyError;
-pub use functional::run_functional_tests;
+pub use functional::{functional_preflight, run_functional_suite, run_functional_tests};
 pub use kern_core::{Redactor, RedactorBuilder};
 pub use playwright_report::{ParsedReport, parse_playwright_report};
+pub use services::{ServiceSession, SessionFailure};
 pub use shell::{ShellOutput, ShellRequest, run_shell};
 pub use types::*;
