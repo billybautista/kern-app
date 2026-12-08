@@ -63,13 +63,49 @@ pub struct KernStepRepo {
     pub base_branch: String,
 }
 
+/// One check or suite of one repository that failed in an earlier run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedCheck {
+    pub repo_id: String,
+    /// `lint`, `test`, `e2e`, `browser`, … or the criterion (`AC-1`) of a browser case.
+    pub check: String,
+}
+
+impl FailedCheck {
+    pub fn is_criterion(&self) -> bool {
+        self.check
+            .strip_prefix("AC-")
+            .is_some_and(|number| number.bytes().all(|byte| byte.is_ascii_digit()))
+    }
+}
+
 /// Execution context for deterministic `kern:` verification steps.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct KernStepContext {
     pub feature_id: String,
     pub step_id: String,
     pub cycle: u32,
     pub repos: Vec<KernStepRepo>,
+    /// Run only this, after a fix. Empty runs everything.
+    pub only: Vec<FailedCheck>,
+    /// The running services of the feature, shared with its other test steps.
+    pub session: crate::test_session::TestSession,
+}
+
+impl KernStepContext {
+    /// Whether anything of this repository has to run.
+    pub fn includes_repo(&self, repo_id: &str) -> bool {
+        self.only.is_empty() || self.only.iter().any(|item| item.repo_id == repo_id)
+    }
+
+    /// Whether this check of the repository has to run.
+    pub fn includes_check(&self, repo_id: &str, check: &str) -> bool {
+        self.only.is_empty()
+            || self
+                .only
+                .iter()
+                .any(|item| item.repo_id == repo_id && item.check == check)
+    }
 }
 
 /// Outcome returned by [`KernStepRunner::run`].

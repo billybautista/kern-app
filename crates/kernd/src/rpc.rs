@@ -128,8 +128,10 @@ impl RpcContext {
         }
     }
 
-    /// Stops PTY children and the sleep-assertion process, waiting for each PID.
+    /// Stops the features with their services, PTY children and the sleep-assertion
+    /// process, waiting for each PID.
     pub async fn shutdown_children(&self) {
+        self.engine.shutdown().await;
         self.terminals.shutdown().await;
         self.energy.shutdown();
     }

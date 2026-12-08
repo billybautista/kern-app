@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use kern_core::Redactor;
@@ -116,6 +117,14 @@ impl CancelToken {
     }
 }
 
+/// Told about every process group this library starts and stops, so that the
+/// caller can stop the ones it leaves alive if it is killed.
+pub trait ProcessTracker: std::fmt::Debug + Send + Sync {
+    /// `pgid` is also the PID of the group leader.
+    fn started(&self, pgid: u32, label: &str);
+    fn stopped(&self, pgid: u32);
+}
+
 /// Per-run context. Values live in memory; the library does not read `.env` files.
 #[derive(Clone, Debug)]
 pub struct RunContext {
@@ -130,6 +139,7 @@ pub struct RunContext {
     /// When set, child environments are resolved from this map instead of the
     /// parent process. Tests use it to inject an unauthorized sentinel.
     pub host_env: Option<BTreeMap<String, String>>,
+    pub processes: Option<Arc<dyn ProcessTracker>>,
 }
 
 impl RunContext {
@@ -144,6 +154,7 @@ impl RunContext {
             health_poll: DEFAULT_HEALTH_POLL,
             cancel_grace: DEFAULT_CANCEL_GRACE,
             host_env: None,
+            processes: None,
         }
     }
 
@@ -191,7 +202,7 @@ impl RepoSpec {
 }
 
 /// A service the suite starts in its own process group.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceSpec {
     pub id: String,
     pub worktree: PathBuf,
@@ -227,6 +238,8 @@ pub struct BrowserSpec {
     pub repo_id: String,
     pub worktree: PathBuf,
     pub tests_dir: PathBuf,
+    /// Criteria (`AC-1`) to run. Empty runs every case.
+    pub only_criteria: Vec<String>,
     pub playwright_bin: PathBuf,
     pub playwright_package: Option<PathBuf>,
     pub sandbox_profile: Option<String>,

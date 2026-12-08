@@ -62,7 +62,7 @@ async fn occupied_port_is_not_accepted_as_our_health() {
     )];
     let ctx = context(root.path(), redactor_with(&[]));
     let report = run_functional_tests(&spec, &ctx).await.unwrap();
-    assert_eq!(report.status, OutcomeStatus::Failed);
+    assert_eq!(report.status, OutcomeStatus::Blocked);
     let diagnosis = report.diagnosis.unwrap();
     assert!(diagnosis.contains(&port.to_string()), "{diagnosis}");
     assert!(diagnosis.contains("web"), "{diagnosis}");

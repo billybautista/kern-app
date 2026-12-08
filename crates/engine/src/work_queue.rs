@@ -5,8 +5,11 @@
 //! the RAM of the machine. Who goes first is a pure function; the queue only
 //! holds the requests in memory, because the persisted step and task state
 //! already lets a feature ask again after a restart.
+//!
+//! A heavy request may also name the ports it will listen on. Two requests that
+//! share a port never run at once, however many slots are free.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -122,6 +125,8 @@ pub struct Waiting {
     /// Steps and tasks the feature still has to run.
     pub remaining: u32,
     pub waited: Duration,
+    /// Ports the work listens on.
+    pub ports: Vec<u16>,
 }
 
 /// Lower goes first: remaining work, less one step per `WAIT_PER_STEP` waited.
@@ -131,25 +136,38 @@ fn priority(waiting: &Waiting) -> i128 {
 }
 
 /// Which requests get a slot now. `waiting` is in arrival order, which breaks ties.
+/// A request whose port is in use keeps its place and lets the next one go.
 pub fn pick_grants(
     limits: WorkLimits,
     running_agents: usize,
     running_heavy: usize,
+    busy_ports: &BTreeSet<u16>,
     waiting: &[Waiting],
 ) -> Vec<u64> {
     let mut granted = Vec::new();
+    let mut busy_ports = busy_ports.clone();
     for (kind, running) in [
         (WorkKind::Agent, running_agents),
         (WorkKind::Heavy, running_heavy),
     ] {
-        let free = limits.of(kind).saturating_sub(running);
+        let mut free = limits.of(kind).saturating_sub(running);
         let mut candidates: Vec<(usize, &Waiting)> = waiting
             .iter()
             .enumerate()
             .filter(|(_, item)| item.kind == kind)
             .collect();
         candidates.sort_by_key(|(arrival, item)| (priority(item), *arrival));
-        granted.extend(candidates.into_iter().take(free).map(|(_, item)| item.id));
+        for (_, item) in candidates {
+            if free == 0 {
+                break;
+            }
+            if item.ports.iter().any(|port| busy_ports.contains(port)) {
+                continue;
+            }
+            busy_ports.extend(&item.ports);
+            granted.push(item.id);
+            free -= 1;
+        }
     }
     granted
 }
@@ -159,6 +177,7 @@ struct Entry {
     kind: WorkKind,
     feature_id: String,
     remaining: u32,
+    ports: Vec<u16>,
     since: Instant,
     grant: Option<oneshot::Sender<()>>,
 }
@@ -167,6 +186,8 @@ struct State {
     limits: WorkLimits,
     running_agents: usize,
     running_heavy: usize,
+    /// Ports of the work that runs.
+    busy_ports: BTreeSet<u16>,
     waiting: Vec<Entry>,
     next_id: u64,
 }
@@ -177,6 +198,15 @@ impl State {
             WorkKind::Agent => &mut self.running_agents,
             WorkKind::Heavy => &mut self.running_heavy,
         }
+    }
+
+    fn release(&mut self, kind: WorkKind, ports: &[u16]) {
+        let running = self.running_mut(kind);
+        *running = running.saturating_sub(1);
+        for port in ports {
+            self.busy_ports.remove(port);
+        }
+        self.dispatch();
     }
 
     /// Hands out every slot that is free to the requests that should get it.
@@ -190,12 +220,14 @@ impl State {
                 kind: entry.kind,
                 remaining: entry.remaining,
                 waited: now.saturating_duration_since(entry.since),
+                ports: entry.ports.clone(),
             })
             .collect();
         for id in pick_grants(
             self.limits,
             self.running_agents,
             self.running_heavy,
+            &self.busy_ports,
             &waiting,
         ) {
             let Some(index) = self.waiting.iter().position(|entry| entry.id == id) else {
@@ -203,6 +235,7 @@ impl State {
             };
             let entry = self.waiting.remove(index);
             *self.running_mut(entry.kind) += 1;
+            self.busy_ports.extend(&entry.ports);
             if let Some(grant) = entry.grant {
                 // The receiver is gone when the request was dropped: its
                 // ticket gives the slot back.
@@ -230,6 +263,7 @@ impl WorkQueue {
                 limits,
                 running_agents: 0,
                 running_heavy: 0,
+                busy_ports: BTreeSet::new(),
                 waiting: Vec::new(),
                 next_id: 0,
             })),
@@ -258,6 +292,17 @@ impl WorkQueue {
     /// Asks for a slot. The request is in line from this call on; it leaves
     /// the line when the ticket is dropped.
     pub fn enqueue(&self, kind: WorkKind, feature_id: &str, remaining: u32) -> Ticket {
+        self.enqueue_with_ports(kind, feature_id, remaining, &[])
+    }
+
+    /// Same as [`Self::enqueue`], for work that listens on `ports`.
+    pub fn enqueue_with_ports(
+        &self,
+        kind: WorkKind,
+        feature_id: &str,
+        remaining: u32,
+        ports: &[u16],
+    ) -> Ticket {
         let (grant, granted) = oneshot::channel();
         let mut state = self.lock();
         let id = state.next_id;
@@ -267,6 +312,7 @@ impl WorkQueue {
             kind,
             feature_id: feature_id.to_owned(),
             remaining,
+            ports: ports.to_vec(),
             since: Instant::now(),
             grant: Some(grant),
         });
@@ -276,6 +322,7 @@ impl WorkQueue {
             queue: self.clone(),
             id,
             kind,
+            ports: ports.to_vec(),
             granted,
             settled: false,
         }
@@ -298,13 +345,6 @@ impl WorkQueue {
     pub fn waiting_len(&self) -> usize {
         self.lock().waiting.len()
     }
-
-    fn release(&self, kind: WorkKind) {
-        let mut state = self.lock();
-        let running = state.running_mut(kind);
-        *running = running.saturating_sub(1);
-        state.dispatch();
-    }
 }
 
 /// A request in line. Dropping it before it becomes a permit leaves the line,
@@ -313,6 +353,7 @@ pub struct Ticket {
     queue: WorkQueue,
     id: u64,
     kind: WorkKind,
+    ports: Vec<u16>,
     granted: oneshot::Receiver<()>,
     /// The slot belongs to a permit.
     settled: bool,
@@ -335,10 +376,11 @@ impl Ticket {
             ));
         }
         self.settled = true;
-        Ok(WorkPermit {
+        Ok(WorkPermit(Arc::new(HeldSlot {
             queue: self.queue.clone(),
             kind: self.kind,
-        })
+            ports: std::mem::take(&mut self.ports),
+        })))
     }
 }
 
@@ -352,22 +394,30 @@ impl Drop for Ticket {
             state.waiting.remove(index);
             return;
         }
-        let running = state.running_mut(self.kind);
-        *running = running.saturating_sub(1);
-        state.dispatch();
+        state.release(self.kind, &self.ports);
     }
 }
 
-/// A slot in use. It goes back to the queue when dropped.
 #[derive(Debug)]
-pub struct WorkPermit {
+struct HeldSlot {
     queue: WorkQueue,
     kind: WorkKind,
+    ports: Vec<u16>,
 }
 
-impl Drop for WorkPermit {
+impl Drop for HeldSlot {
     fn drop(&mut self) {
-        self.queue.release(self.kind);
+        self.queue.lock().release(self.kind, &self.ports);
+    }
+}
+
+/// A slot in use. It goes back to the queue when its last clone is dropped.
+#[derive(Debug, Clone)]
+pub struct WorkPermit(Arc<HeldSlot>);
+
+impl WorkPermit {
+    pub(crate) fn covers(&self, ports: &[u16]) -> bool {
+        ports.iter().all(|port| self.0.ports.contains(port))
     }
 }
 
@@ -430,20 +480,35 @@ pub(crate) async fn acquire_slot(
     feature_id: &str,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<SlotOutcome, EngineError> {
-    wait_in_line(shared, kind, feature_id, cmd_rx, true).await
+    wait_in_line(shared, kind, feature_id, &[], cmd_rx, true).await
 }
 
 async fn wait_in_line(
     shared: &EngineShared,
     kind: WorkKind,
     feature_id: &str,
+    ports: &[u16],
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
     stop_on_pause: bool,
 ) -> Result<SlotOutcome, EngineError> {
+    // The services the feature left running for its next test already hold a heavy
+    // slot. Asking for another one would make the feature wait for itself.
+    if kind == WorkKind::Heavy
+        && let Some(permit) = shared.test_sessions.of(feature_id).slot(ports).await
+    {
+        return Ok(SlotOutcome::Granted(permit));
+    }
     let remaining = remaining_work(shared, feature_id).await;
-    let ticket = shared.work_queue.enqueue(kind, feature_id, remaining);
+    let ticket = shared
+        .work_queue
+        .enqueue_with_ports(kind, feature_id, remaining, ports);
     if ticket.is_ready() {
         return Ok(SlotOutcome::Granted(ticket.wait().await?));
+    }
+    if kind == WorkKind::Agent {
+        // Services nobody is using must not hold a slot while their feature waits:
+        // the one it waits for may need that slot.
+        shared.test_sessions.of(feature_id).close().await;
     }
     publish_queue_change(shared, feature_id).await;
     let outcome = {
@@ -482,8 +547,18 @@ pub(crate) async fn acquire_heavy(
     feature_id: &str,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<Result<WorkPermit, Halt>, EngineError> {
+    acquire_heavy_with_ports(shared, feature_id, &[], cmd_rx).await
+}
+
+/// Same as [`acquire_heavy`], for work that listens on `ports`.
+pub(crate) async fn acquire_heavy_with_ports(
+    shared: &EngineShared,
+    feature_id: &str,
+    ports: &[u16],
+    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+) -> Result<Result<WorkPermit, Halt>, EngineError> {
     Ok(
-        match acquire_slot(shared, WorkKind::Heavy, feature_id, cmd_rx).await? {
+        match wait_in_line(shared, WorkKind::Heavy, feature_id, ports, cmd_rx, true).await? {
             SlotOutcome::Granted(permit) => Ok(permit),
             SlotOutcome::Paused => Err(Halt::Paused),
             SlotOutcome::Cancelled => Err(Halt::Cancelled),
@@ -517,7 +592,7 @@ pub(crate) async fn run_heavy_after_turn<F: std::future::Future>(
     work: F,
 ) -> Result<Option<F::Output>, EngineError> {
     Ok(
-        match wait_in_line(shared, WorkKind::Heavy, feature_id, cmd_rx, false).await? {
+        match wait_in_line(shared, WorkKind::Heavy, feature_id, &[], cmd_rx, false).await? {
             SlotOutcome::Granted(_permit) => Some(work.await),
             SlotOutcome::Paused | SlotOutcome::Cancelled => None,
         },
@@ -615,6 +690,7 @@ mod tests {
             kind,
             remaining,
             waited: Duration::from_secs(waited_secs),
+            ports: Vec::new(),
         }
     }
 
@@ -673,9 +749,12 @@ mod tests {
             waiting(3, WorkKind::Agent, 5, 0),
         ];
         let limits = WorkLimits::new(2, 1);
-        assert_eq!(pick_grants(limits, 0, 0, &line), vec![2, 3]);
-        assert_eq!(pick_grants(limits, 1, 0, &line), vec![2]);
-        assert!(pick_grants(limits, 2, 0, &line).is_empty());
+        assert_eq!(
+            pick_grants(limits, 0, 0, &BTreeSet::new(), &line),
+            vec![2, 3]
+        );
+        assert_eq!(pick_grants(limits, 1, 0, &BTreeSet::new(), &line), vec![2]);
+        assert!(pick_grants(limits, 2, 0, &BTreeSet::new(), &line).is_empty());
     }
 
     #[test]
@@ -689,13 +768,20 @@ mod tests {
                     kind: WorkKind::Agent,
                     remaining: 9,
                     waited,
+                    ports: Vec::new(),
                 },
                 waiting(2, WorkKind::Agent, 2, 0),
             ]
             .to_vec()
         };
-        assert_eq!(pick_grants(limits, 0, 0, &line(Duration::ZERO)), vec![2]);
-        assert_eq!(pick_grants(limits, 0, 0, &line(slow)), vec![1]);
+        assert_eq!(
+            pick_grants(limits, 0, 0, &BTreeSet::new(), &line(Duration::ZERO)),
+            vec![2]
+        );
+        assert_eq!(
+            pick_grants(limits, 0, 0, &BTreeSet::new(), &line(slow)),
+            vec![1]
+        );
     }
 
     #[test]
@@ -707,7 +793,10 @@ mod tests {
             waiting(9, WorkKind::Agent, 3, 0),
             waiting(10, WorkKind::Heavy, 1, 0),
         ];
-        assert_eq!(pick_grants(limits, 0, 0, &line), vec![7, 10]);
+        assert_eq!(
+            pick_grants(limits, 0, 0, &BTreeSet::new(), &line),
+            vec![7, 10]
+        );
     }
 
     #[test]
@@ -788,5 +877,50 @@ mod tests {
         assert_eq!(queue.running(WorkKind::Agent), 2);
         drop((second, third));
         assert_eq!(queue.running(WorkKind::Agent), 0);
+    }
+
+    #[test]
+    fn two_requests_with_the_same_port_never_run_at_once() {
+        let heavy = |id: u64, ports: &[u16]| Waiting {
+            ports: ports.to_vec(),
+            ..waiting(id, WorkKind::Heavy, 3, 0)
+        };
+        let limits = WorkLimits::new(1, 2);
+        let line = [
+            heavy(1, &[3000, 4000]),
+            heavy(2, &[4000]),
+            heavy(3, &[5000]),
+        ];
+        assert_eq!(
+            pick_grants(limits, 0, 0, &BTreeSet::new(), &line),
+            vec![1, 3],
+            "the second slot goes to whoever does not need the port"
+        );
+        assert!(pick_grants(limits, 0, 1, &BTreeSet::from([4000]), &line[..2]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_port_is_free_again_when_the_last_holder_lets_the_slot_go() {
+        let queue = WorkQueue::new(WorkLimits::new(1, 2));
+        let holder = queue
+            .enqueue_with_ports(WorkKind::Heavy, "a", 1, &[3000])
+            .wait()
+            .await
+            .unwrap();
+        let next = queue.enqueue_with_ports(WorkKind::Heavy, "b", 1, &[3000]);
+        assert!(!next.is_ready());
+        let shared = holder.clone();
+        drop(holder);
+        assert!(!next.is_ready());
+        assert_eq!(queue.running(WorkKind::Heavy), 1);
+        drop(shared);
+        assert!(next.is_ready());
+        // Granted but never taken: the port goes back with the slot.
+        drop(next);
+        assert!(
+            queue
+                .enqueue_with_ports(WorkKind::Heavy, "c", 1, &[3000])
+                .is_ready()
+        );
     }
 }

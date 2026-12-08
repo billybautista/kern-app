@@ -77,6 +77,7 @@ async fn run_one(
         redactor: &ctx.redactor,
         log_path: &log_path,
         capture_stdout: false,
+        tracker: ctx.processes.as_ref(),
     })
     .await;
 

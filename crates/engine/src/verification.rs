@@ -1,7 +1,8 @@
 //! Production `KernStepRunner`: checks, functional suites and browser tests.
 //!
 //! The runner is injected from `kernd`. Tests keep using their own runner.
-//! Services start only after a permission that shows the database host.
+//! Services start only after a permission that shows the database host, and the
+//! suites share the session of the feature instead of starting their own.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -13,18 +14,20 @@ use kern_core::{Redactor, RedactorBuilder, parse_dotenv_values};
 use serde_json::json;
 use store::{CriterionEvidenceRecord, Store, VerificationResultRecord, new_row_id};
 use verify::{
-    BrowserSpec, CaseResult, CaseStatus, CheckKind, FunctionalSpec, OutcomeStatus, RepoSpec,
-    RunContext, ServiceSpec, TestVar, run_browser_tests, run_checks, run_functional_tests,
+    BrowserReport, BrowserSpec, CaseResult, CaseStatus, CheckKind, FunctionalReport,
+    FunctionalSpec, OutcomeStatus, RepoSpec, RunContext, SessionFailure, TestVar,
+    browser_preflight, functional_preflight, run_browser_suite, run_browser_tests, run_checks,
+    run_functional_suite, run_functional_tests,
 };
 
-use crate::delegated::{
-    DATABASE_HOST_VARS, database_host, load_all_env, load_named_env, redactor_with_env,
-    resolve_env_files,
-};
 use crate::error::EngineError;
 use crate::events::{KernStepContext, KernStepRunner, StepResult};
 use crate::evidence::plan_from_json;
-use crate::plan_schema::ServicePlan;
+use crate::session_services::{
+    ApprovedServices, SERVICES_DENIED, ServiceRefusal, approve_services, owner_of,
+    session_services, suite_uses_services,
+};
+use crate::test_session::{ReadyServices, TestSession, code_version};
 use crate::workflow_model::KernStepKind;
 
 const MAX_FAILURE_EXCERPT_LINES: usize = 30;
@@ -67,7 +70,7 @@ impl ProductionKernStepRunner {
             return Ok(Vec::new());
         };
         let root = PathBuf::from(&worktree.path);
-        let git = GitCli::new(GitConfig::new(self.data_dir.join("worktrees")));
+        let git = local_git(&self.data_dir);
         let diff = git
             .run(
                 &root,
@@ -130,7 +133,8 @@ impl ProductionKernStepRunner {
         let (test_users, user_secrets) =
             load_workspace_test_users(&self.data_dir, &feature.workspace_id);
         let run_redactor = extend_redactor(&self.redactor, &user_secrets);
-        let run_ctx = RunContext::new(&evidence, run_redactor.clone());
+        let mut run_ctx = RunContext::new(&evidence, run_redactor.clone());
+        run_ctx.processes = ctx.session.processes();
         let mut findings = Vec::new();
         let mut rows = Vec::new();
         let mut passed_evidence = Vec::new();
@@ -144,16 +148,22 @@ impl ProductionKernStepRunner {
                         .repositories
                         .iter()
                         .find(|item| item.id == repo.repo_id)
+                        .filter(|item| ctx.includes_repo(&item.id))
                     else {
                         continue;
+                    };
+                    let wanted = |kind: CheckKind, command: &Option<String>| {
+                        command
+                            .clone()
+                            .filter(|_| ctx.includes_check(&repo.repo_id, kind.as_str()))
                     };
                     specs.push(RepoSpec {
                         id: repo.repo_id.clone(),
                         worktree: repo.worktree_path.clone(),
-                        lint: stored.commands.lint.clone(),
-                        typecheck: stored.commands.typecheck.clone(),
-                        test: stored.commands.test.clone(),
-                        build: stored.commands.build.clone(),
+                        lint: wanted(CheckKind::Lint, &stored.commands.lint),
+                        typecheck: wanted(CheckKind::Typecheck, &stored.commands.typecheck),
+                        test: wanted(CheckKind::Test, &stored.commands.test),
+                        build: wanted(CheckKind::Build, &stored.commands.build),
                         e2e: None,
                         env: crate::setup_flow::tools_env(&self.data_dir),
                     });
@@ -216,14 +226,17 @@ impl ProductionKernStepRunner {
                 }
             }
             KernStepKind::FunctionalTests | KernStepKind::BrowserTests => {
-                for repo in &ctx.repos {
-                    let Some(stored) = workspace
-                        .repositories
-                        .iter()
-                        .find(|item| item.id == repo.repo_id)
-                    else {
+                let worktrees: Vec<(String, PathBuf)> = ctx
+                    .repos
+                    .iter()
+                    .map(|repo| (repo.repo_id.clone(), repo.worktree_path.clone()))
+                    .collect();
+                let repos = session_services(&workspace.repositories, plan.as_ref(), &worktrees);
+                let mut approved: Option<ApprovedServices> = None;
+                for repo in &repos {
+                    if !ctx.includes_repo(&repo.repo_id) {
                         continue;
-                    };
+                    }
                     let tests_dir = crate::qa_session::private_tests_dir(
                         &self.data_dir,
                         &ctx.feature_id,
@@ -245,74 +258,85 @@ impl ProductionKernStepRunner {
                         ));
                         continue;
                     }
-                    let mut services = plan
-                        .as_ref()
-                        .map(|plan| {
-                            services_for(plan, &repo.repo_name, &repo.repo_id, &repo.worktree_path)
-                        })
-                        .unwrap_or_default();
-                    // The workspace configuration wins; the plan is the alternative.
-                    let e2e = stored
-                        .commands
-                        .e2e
-                        .clone()
-                        .filter(|command| !command.trim().is_empty())
-                        .or_else(|| {
-                            plan.as_ref()?
-                                .repos
-                                .iter()
-                                .find(|item| {
-                                    item.repo == repo.repo_name || item.repo == repo.repo_id
-                                })?
-                                .services
-                                .iter()
-                                .find_map(|service| service.e2e.clone())
-                        });
-                    if services.is_empty()
-                        && (kind == KernStepKind::BrowserTests || e2e.is_some())
-                        && let Some(fallback) =
-                            fallback_repo_service(stored, &repo.repo_name, &repo.worktree_path)
-                    {
-                        services.push(fallback);
-                    }
-                    let starts_services = match kind {
-                        KernStepKind::FunctionalTests => e2e.is_some() && !services.is_empty(),
-                        KernStepKind::BrowserTests => !services.is_empty(),
-                        _ => false,
-                    };
-                    let mut run_redactor = run_redactor.clone();
-                    if starts_services {
-                        let env_files =
-                            resolve_env_files(Path::new(&stored.path), &stored.env_files);
-                        match service_gate(&self.store, &ctx.feature_id, &env_files).await? {
-                            ServiceGate::Approved => {}
-                            ServiceGate::Denied => {
+                    let uses_services = suite_uses_services(kind, repo, &repos);
+                    if uses_services && approved.is_none() {
+                        match approve_services(&self.store, &ctx.feature_id, &repos, &run_redactor)
+                            .await?
+                        {
+                            Ok(services) => approved = Some(services),
+                            Err(ServiceRefusal::Denied) => {
                                 return Ok(StepResult::Blocked {
-                                    reason: "El usuario no autorizó levantar las apps.".to_owned(),
+                                    reason: SERVICES_DENIED.to_owned(),
                                 });
                             }
-                            ServiceGate::Ask { host } => {
+                            Err(ServiceRefusal::Ask { host }) => {
                                 return Ok(StepResult::NeedsServicePermission { host });
                             }
                         }
-                        run_redactor =
-                            give_env_to_services(&mut services, &run_redactor, &env_files);
                     }
-                    let run_ctx = RunContext::new(&evidence, run_redactor.clone());
+                    let shared = approved.as_ref().filter(|_| uses_services);
+                    let run_redactor =
+                        shared.map_or_else(|| run_redactor.clone(), |item| item.redactor.clone());
+                    let run_ctx = RunContext {
+                        redactor: run_redactor.clone(),
+                        ..run_ctx.clone()
+                    };
+                    let services = shared.map(|item| item.specs.clone()).unwrap_or_default();
+                    let suite = SharedSuite {
+                        session: &ctx.session,
+                        git: local_git(&self.data_dir),
+                        worktrees: &worktrees,
+                        ctx: &run_ctx,
+                    };
+                    let check = if kind == KernStepKind::FunctionalTests {
+                        "e2e"
+                    } else {
+                        "browser"
+                    };
+                    // The apps did not start: no other suite of this step can run.
+                    let not_started = |failure: SessionFailure| {
+                        let stopped = row(
+                            &ctx,
+                            &repo.repo_id,
+                            Some(check.to_owned()),
+                            None,
+                            status_name(failure.status),
+                            Some(failure.diagnosis.clone()),
+                            failure
+                                .log
+                                .as_deref()
+                                .map(|rel| format!("cycle-{}/{rel}", ctx.cycle)),
+                        );
+                        let owner = failure
+                            .service
+                            .as_deref()
+                            .and_then(|id| owner_of(&repos, id));
+                        (stopped, owner.map(str::to_owned), failure)
+                    };
                     if kind == KernStepKind::FunctionalTests {
+                        let e2e = repo.e2e.clone();
                         let spec = FunctionalSpec {
                             repo_id: repo.repo_id.clone(),
-                            worktree: repo.worktree_path.clone(),
+                            worktree: repo.worktree.clone(),
                             e2e: e2e.clone(),
                             env: Default::default(),
-                            base_service: services.first().map(|service| service.id.clone()),
+                            base_service: repo.services.first().map(|service| service.id.clone()),
                             api_service: None,
                             test_users: test_users.clone(),
                             services,
                         };
-                        let report = run_functional_tests(&spec, &run_ctx)
-                            .await
-                            .map_err(|err| EngineError::InvalidState(err.to_string()))?;
+                        let report = match suite.functional(&spec).await? {
+                            Ok(report) => report,
+                            Err(failure) => {
+                                let (stopped, owner, failure) = not_started(failure);
+                                rows.push(stopped);
+                                match session_finding(&repo.repo_id, check, owner, &failure) {
+                                    Some(finding) => findings.push(finding),
+                                    None => blocked_reason = Some(failure.diagnosis),
+                                }
+                                break;
+                            }
+                        };
                         let cycle_log_ref = report
                             .log
                             .as_deref()
@@ -353,17 +377,24 @@ impl ProductionKernStepRunner {
                         ));
                     } else {
                         let (playwright_bin, playwright_package) =
-                            resolve_playwright(&self.data_dir, &repo.worktree_path);
+                            resolve_playwright(&self.data_dir, &repo.worktree);
                         let env = browser_env(&self.data_dir);
                         let spec = BrowserSpec {
                             repo_id: repo.repo_id.clone(),
-                            worktree: repo.worktree_path.clone(),
+                            worktree: repo.worktree.clone(),
                             tests_dir,
+                            only_criteria: ctx
+                                .only
+                                .iter()
+                                .filter(|item| item.repo_id == repo.repo_id && item.is_criterion())
+                                .map(|item| item.check.clone())
+                                .collect(),
                             playwright_bin,
                             sandbox_profile: None,
                             playwright_package,
                             env,
-                            base_service: services
+                            base_service: repo
+                                .services
                                 .first()
                                 .map(|service| service.id.clone())
                                 .unwrap_or_else(|| "app".to_owned()),
@@ -371,9 +402,18 @@ impl ProductionKernStepRunner {
                             test_users: test_users.clone(),
                             services,
                         };
-                        let report = run_browser_tests(&spec, &run_ctx)
-                            .await
-                            .map_err(|err| EngineError::InvalidState(err.to_string()))?;
+                        let report = match suite.browser(&spec).await? {
+                            Ok(report) => report,
+                            Err(failure) => {
+                                let (stopped, owner, failure) = not_started(failure);
+                                rows.push(stopped);
+                                match session_finding(&repo.repo_id, check, owner, &failure) {
+                                    Some(finding) => findings.push(finding),
+                                    None => blocked_reason = Some(failure.diagnosis),
+                                }
+                                break;
+                            }
+                        };
                         let cycle_log_ref = report
                             .log
                             .as_deref()
@@ -466,54 +506,82 @@ impl KernStepRunner for ProductionKernStepRunner {
     }
 }
 
-pub(crate) enum ServiceGate {
-    Approved,
-    Denied,
-    Ask { host: String },
+pub(crate) fn local_git(data_dir: &Path) -> GitCli {
+    GitCli::new(GitConfig::new(data_dir.join("worktrees")))
 }
 
-/// Hosts the user approved for a feature, in one text column.
-pub(crate) const HOST_SEPARATOR: &str = ", ";
-
-/// The approval covers the database hosts the user saw. A repository that points
-/// to another database asks again.
-pub(crate) async fn service_gate(
-    store: &Store,
-    feature_id: &str,
-    env_files: &[String],
-) -> Result<ServiceGate, EngineError> {
-    let values = load_named_env(env_files, &DATABASE_HOST_VARS.map(str::to_owned));
-    let host = database_host(&values);
-    Ok(match store.get_service_permission(feature_id).await? {
-        Some(record) if record.status == "denied" => ServiceGate::Denied,
-        Some(record)
-            if record.status == "approved"
-                && (values.is_empty()
-                    || record
-                        .host
-                        .as_deref()
-                        .unwrap_or_default()
-                        .split(HOST_SEPARATOR)
-                        .any(|approved| approved == host)) =>
-        {
-            ServiceGate::Approved
-        }
-        _ => ServiceGate::Ask { host },
-    })
+/// Runs one suite on the session of the feature, started or restarted when needed.
+pub(crate) struct SharedSuite<'a> {
+    pub session: &'a TestSession,
+    pub git: GitCli,
+    /// Every worktree whose code the services run.
+    pub worktrees: &'a [(String, PathBuf)],
+    pub ctx: &'a RunContext,
 }
 
-/// Gives the approved apps their project env and returns a redactor that masks it.
-/// The test suites never receive these values.
-pub(crate) fn give_env_to_services(
-    services: &mut [ServiceSpec],
-    redactor: &Redactor,
-    env_files: &[String],
-) -> Redactor {
-    let env = load_all_env(env_files);
-    for service in services {
-        service.env.clone_from(&env);
+impl SharedSuite<'_> {
+    async fn ready(&self, specs: &[verify::ServiceSpec]) -> Result<ReadyServices, SessionFailure> {
+        // Read right before the suite: whatever it tests is this code.
+        let version = code_version(&self.git, self.worktrees).await;
+        self.session.ready(specs, version, self.ctx).await
     }
-    redactor_with_env(redactor, env_files)
+
+    async fn functional(
+        &self,
+        spec: &FunctionalSpec,
+    ) -> Result<Result<FunctionalReport, SessionFailure>, EngineError> {
+        let report = if spec.services.is_empty() {
+            run_functional_tests(spec, self.ctx).await
+        } else if let Some(report) = functional_preflight(spec, self.ctx) {
+            Ok(report)
+        } else {
+            match self.ready(&spec.services).await {
+                Ok(mut services) => run_functional_suite(spec, services.get(), self.ctx).await,
+                Err(failure) => return Ok(Err(failure)),
+            }
+        };
+        report
+            .map(Ok)
+            .map_err(|err| EngineError::InvalidState(err.to_string()))
+    }
+
+    pub(crate) async fn browser(
+        &self,
+        spec: &BrowserSpec,
+    ) -> Result<Result<BrowserReport, SessionFailure>, EngineError> {
+        let invalid = |err: verify::VerifyError| EngineError::InvalidState(err.to_string());
+        if spec.services.is_empty() {
+            return run_browser_tests(spec, self.ctx)
+                .await
+                .map(Ok)
+                .map_err(invalid);
+        }
+        if let Some(report) = browser_preflight(spec, self.ctx).await.map_err(invalid)? {
+            return Ok(Ok(report));
+        }
+        match self.ready(&spec.services).await {
+            Ok(mut services) => run_browser_suite(spec, services.get(), self.ctx)
+                .await
+                .map(Ok)
+                .map_err(invalid),
+            Err(failure) => Ok(Err(failure)),
+        }
+    }
+}
+
+/// The finding for the repository whose service did not start. `None` when no code
+/// change would fix it, such as a port another program uses: that is for the user.
+pub(crate) fn session_finding(
+    suite_repo: &str,
+    check: &str,
+    owner: Option<String>,
+    failure: &SessionFailure,
+) -> Option<String> {
+    if failure.status == OutcomeStatus::Blocked || failure.service.is_none() {
+        return None;
+    }
+    let repo = owner.unwrap_or_else(|| suite_repo.to_owned());
+    Some(format!("{repo}|{check}|{}", failure.diagnosis))
 }
 
 /// `AC-n` ids tagged as `@AC-n` in `text`.
@@ -807,63 +875,6 @@ fn tail_excerpt(text: &str, max_lines: usize, max_chars: usize) -> String {
     }
 }
 
-pub(crate) fn services_for(
-    plan: &crate::plan_schema::TechnicalPlan,
-    repo_name: &str,
-    repo_id: &str,
-    worktree: &Path,
-) -> Vec<ServiceSpec> {
-    let Some(repo) = plan
-        .repos
-        .iter()
-        .find(|item| item.repo == repo_name || item.repo == repo_id)
-    else {
-        return Vec::new();
-    };
-    repo.services
-        .iter()
-        .map(|service| service_spec(service, worktree))
-        .collect()
-}
-
-pub(crate) fn fallback_repo_service(
-    repo: &store::Repository,
-    repo_name: &str,
-    worktree: &Path,
-) -> Option<ServiceSpec> {
-    let start = repo
-        .commands
-        .start
-        .as_deref()
-        .map(str::trim)
-        .filter(|cmd| !cmd.is_empty())?;
-    let port = repo.port?;
-    Some(ServiceSpec {
-        id: repo_name.to_owned(),
-        worktree: worktree.to_path_buf(),
-        start: start.to_owned(),
-        port,
-        // Browser suites open the app itself; a web app has no `/health` by convention.
-        health_path: "/".to_owned(),
-        env: Default::default(),
-    })
-}
-
-fn service_spec(service: &ServicePlan, worktree: &Path) -> ServiceSpec {
-    ServiceSpec {
-        id: service.id.clone(),
-        worktree: worktree.to_path_buf(),
-        start: service.start.clone(),
-        port: service.port,
-        health_path: service
-            .health_path
-            .clone()
-            .filter(|path| !path.is_empty())
-            .unwrap_or_else(|| "/health".to_owned()),
-        env: Default::default(),
-    }
-}
-
 fn status_name(status: OutcomeStatus) -> &'static str {
     match status {
         OutcomeStatus::Passed => "passed",
@@ -901,7 +912,6 @@ fn row(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::plan_schema::{RepoPlan, TechnicalPlan};
 
     fn case(status: CaseStatus) -> CaseResult {
         CaseResult {
@@ -981,77 +991,6 @@ tests/test_api.py::test_ac_4_creates PASSED      [100%]\n";
         );
     }
 
-    #[tokio::test]
-    async fn service_approval_covers_only_the_hosts_the_user_saw() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
-        let workspace = store
-            .create_workspace(store::NewWorkspace {
-                name: "Hosts".to_owned(),
-                root_path: None,
-                repositories: Vec::new(),
-            })
-            .await
-            .unwrap();
-        let feature_id = store
-            .create_running_feature_at(&workspace.workspace.id, "t", "d", "setter", 1)
-            .await
-            .unwrap()
-            .0
-            .id;
-        let env_file = |name: &str, host: &str| {
-            let path = dir.path().join(name);
-            std::fs::write(
-                &path,
-                format!("DATABASE_HOST={host}\nAPP_KEY=app-key-value\n"),
-            )
-            .unwrap();
-            vec![path.display().to_string()]
-        };
-        let seen = env_file("a.env", "a.example.test");
-        let unseen = env_file("b.env", "b.example.test");
-        store
-            .save_service_permission(&store::ServicePermissionRecord {
-                feature_id: feature_id.clone(),
-                status: "approved".to_owned(),
-                host: Some("a.example.test".to_owned()),
-                decided_at: String::new(),
-            })
-            .await
-            .unwrap();
-        assert!(matches!(
-            service_gate(&store, &feature_id, &seen).await.unwrap(),
-            ServiceGate::Approved
-        ));
-        assert!(matches!(
-            service_gate(&store, &feature_id, &[]).await.unwrap(),
-            ServiceGate::Approved
-        ));
-        assert!(matches!(
-            service_gate(&store, &feature_id, &unseen).await.unwrap(),
-            ServiceGate::Ask { host } if host == "b.example.test"
-        ));
-
-        let mut services = vec![ServiceSpec {
-            id: "web".to_owned(),
-            worktree: dir.path().to_path_buf(),
-            start: "true".to_owned(),
-            port: 1,
-            health_path: "/".to_owned(),
-            env: Default::default(),
-        }];
-        let redactor = give_env_to_services(&mut services, &Redactor::new(), &seen);
-        assert_eq!(
-            services[0].env.get("APP_KEY").map(String::as_str),
-            Some("app-key-value")
-        );
-        assert!(
-            !redactor
-                .redact("boot app-key-value")
-                .contains("app-key-value")
-        );
-    }
-
     #[test]
     fn failure_detail_reads_and_redacts_log_when_diagnosis_is_none() {
         let dir = tempfile::tempdir().unwrap();
@@ -1069,34 +1008,6 @@ tests/test_api.py::test_ac_4_creates PASSED      [100%]\n";
         assert!(detail.contains("broke assertion"), "{detail}");
         assert!(!detail.contains("secret-token-123"), "{detail}");
         assert!(detail.contains(kern_core::REDACTED), "{detail}");
-    }
-
-    #[test]
-    fn services_for_keeps_services_without_e2e_for_browser_tests() {
-        let plan = TechnicalPlan {
-            repos: vec![RepoPlan {
-                repo: "web".to_owned(),
-                steps: vec!["ui".to_owned()],
-                likely_files: Vec::new(),
-                env_vars: Vec::new(),
-                risks: Vec::new(),
-                verification: Vec::new(),
-                services: vec![ServicePlan {
-                    id: "frontend".to_owned(),
-                    start: "pnpm dev:web".to_owned(),
-                    port: 5173,
-                    health_path: Some("/".to_owned()),
-                    e2e: None,
-                }],
-                tasks: Vec::new(),
-            }],
-            local_setup: Vec::new(),
-            external_setup: Vec::new(),
-        };
-        let services = services_for(&plan, "web", "repo-1", Path::new("/tmp/wt"));
-        assert_eq!(services.len(), 1);
-        assert_eq!(services[0].id, "frontend");
-        assert_eq!(services[0].port, 5173);
     }
 
     #[test]

@@ -11,25 +11,15 @@ use crate::types::{
     valid_env_name,
 };
 
+/// Runs the suite on services started only for it.
 pub async fn run_functional_tests(
     spec: &FunctionalSpec,
     ctx: &RunContext,
 ) -> Result<FunctionalReport, VerifyError> {
     ctx.prepare_evidence()?;
-    if present_command(&spec.e2e).is_none() {
-        return Ok(FunctionalReport {
-            repo_id: spec.repo_id.clone(),
-            status: OutcomeStatus::NotRun,
-            exit_code: None,
-            log: None,
-            diagnosis: None,
-        });
-    }
-
-    if let Some(report) = validate_suite(spec, ctx) {
+    if let Some(report) = functional_preflight(spec, ctx) {
         return Ok(report);
     }
-
     let mut session = match ServiceSession::start(&spec.services, ctx).await {
         Ok(session) => session,
         Err(failure) => {
@@ -42,10 +32,27 @@ pub async fn run_functional_tests(
             ));
         }
     };
+    let outcome = run_functional_suite(spec, &mut session, ctx).await;
+    session.close().await;
+    outcome
+}
 
-    let outcome = run_e2e(spec, &mut session, ctx).await;
-    session.close(ctx).await;
-    Ok(outcome)
+/// The result when the suite cannot or need not run, before any service starts.
+pub fn functional_preflight(spec: &FunctionalSpec, ctx: &RunContext) -> Option<FunctionalReport> {
+    if present_command(&spec.e2e).is_none() {
+        return Some(report(spec, OutcomeStatus::NotRun, None, None, None));
+    }
+    validate_suite(spec, ctx)
+}
+
+/// Runs the suite on services that are already up and leaves them up.
+pub async fn run_functional_suite(
+    spec: &FunctionalSpec,
+    session: &mut ServiceSession,
+    ctx: &RunContext,
+) -> Result<FunctionalReport, VerifyError> {
+    ctx.prepare_evidence()?;
+    Ok(run_e2e(spec, session, ctx).await)
 }
 
 async fn run_e2e(
@@ -89,6 +96,7 @@ async fn run_e2e(
         redactor: &ctx.redactor,
         log_path: &log_path,
         capture_stdout: false,
+        tracker: ctx.processes.as_ref(),
     })
     .await;
 

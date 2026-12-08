@@ -17,16 +17,17 @@ use kern_core::Redactor;
 use store::Store;
 use tokio::process::Command;
 use verify::{
-    BrowserSpec, DEFAULT_COMMAND_TIMEOUT, OutcomeStatus, RunContext, ServiceSpec,
-    parse_playwright_report, run_browser_tests,
+    BrowserSpec, DEFAULT_COMMAND_TIMEOUT, OutcomeStatus, RunContext, parse_playwright_report,
 };
 
-use crate::delegated::resolve_env_files;
-use crate::evidence::plan_from_json;
+use crate::error::EngineError;
+use crate::session_services::{
+    RepoServices, SERVICES_DENIED, ServiceRefusal, active_worktrees, all_services,
+    approve_services, load_session_services, owner_of,
+};
 use crate::verification::{
-    ServiceGate, browser_env, criterion_passed, extend_redactor, failure_detail,
-    give_env_to_services, load_workspace_test_users, resolve_playwright, service_gate,
-    services_for,
+    SharedSuite, browser_env, criterion_passed, extend_redactor, failure_detail,
+    load_workspace_test_users, local_git, resolve_playwright, session_finding,
 };
 
 const STANDALONE_CONFIG_JS: &str = r#"module.exports = {
@@ -60,14 +61,13 @@ pub struct QaRunRequest {
     pub step_id: String,
     pub cycle: u32,
     pub repo_id: String,
-    pub repo_name: String,
     pub worktree: PathBuf,
     pub tests_dir: PathBuf,
     pub data_dir: PathBuf,
-    pub start_command: Option<String>,
-    pub port: Option<u16>,
     pub env_files: Vec<String>,
     pub repo_checkout_path: PathBuf,
+    /// The running services of the feature, shared with its other test steps.
+    pub session: crate::test_session::TestSession,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +98,25 @@ pub struct PlaywrightQaRunner {
 impl PlaywrightQaRunner {
     pub fn new(store: Store, redactor: Redactor) -> Arc<Self> {
         Arc::new(Self { store, redactor })
+    }
+
+    /// Every worktree of the feature and the services they bring to its session.
+    async fn session_of(
+        &self,
+        request: &QaRunRequest,
+    ) -> Result<(Vec<(String, PathBuf)>, Vec<RepoServices>), EngineError> {
+        let mut worktrees = active_worktrees(&self.store, &request.feature_id).await?;
+        if !worktrees.iter().any(|(id, _)| *id == request.repo_id) {
+            worktrees.push((request.repo_id.clone(), request.worktree.clone()));
+        }
+        let repos = load_session_services(
+            &self.store,
+            &request.feature_id,
+            &request.workspace_id,
+            &worktrees,
+        )
+        .await?;
+        Ok((worktrees, repos))
     }
 
     async fn execute(&self, request: QaRunRequest) -> QaRunOutcome {
@@ -142,43 +161,19 @@ impl PlaywrightQaRunner {
             load_workspace_test_users(&request.data_dir, &request.workspace_id);
         let run_redactor = extend_redactor(&self.redactor, &user_secrets);
 
-        let plan = self
-            .store
-            .latest_feature_plan(&request.feature_id)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|record| plan_from_json(&record.plan_json));
-        let mut services = plan
-            .as_ref()
-            .map(|plan| {
-                services_for(
-                    plan,
-                    &request.repo_name,
-                    &request.repo_id,
-                    &request.worktree,
-                )
-            })
-            .unwrap_or_default();
-        if services.is_empty()
-            && let (Some(start), Some(port)) = (
-                request
-                    .start_command
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|cmd| !cmd.is_empty()),
-                request.port,
-            )
-        {
-            services.push(ServiceSpec {
-                id: request.repo_name.clone(),
-                worktree: request.worktree.clone(),
-                start: start.to_owned(),
-                port,
-                health_path: "/".to_owned(),
-                env: Default::default(),
-            });
-        }
+        let (worktrees, repos) = match self.session_of(&request).await {
+            Ok(session) => session,
+            Err(err) => {
+                return QaRunOutcome::Blocked {
+                    reason: run_redactor.redact(&err.to_string()),
+                };
+            }
+        };
+        let base_service = repos
+            .iter()
+            .find(|repo| repo.repo_id == request.repo_id)
+            .and_then(|repo| repo.services.first())
+            .map(|service| service.id.clone());
 
         let runtime = evidence_dir.join("browser");
         if let Err(err) = fs::create_dir_all(&runtime) {
@@ -196,7 +191,14 @@ impl PlaywrightQaRunner {
                 ]
             })
             .collect();
-        let service_ports: Vec<_> = services.iter().map(|service| service.port).collect();
+        let service_ports: Vec<_> = if base_service.is_some() {
+            all_services(&repos)
+                .iter()
+                .map(|service| service.port)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let profile = match agents::filesystem_sandbox::qa_test_profile(
             &request.data_dir,
             &runtime,
@@ -212,45 +214,68 @@ impl PlaywrightQaRunner {
             }
         };
 
-        if !services.is_empty() {
-            let env_files = resolve_env_files(&request.repo_checkout_path, &request.env_files);
-            match service_gate(&self.store, &request.feature_id, &env_files).await {
-                Ok(ServiceGate::Approved) => {}
-                Ok(ServiceGate::Denied) => {
-                    return QaRunOutcome::Blocked {
-                        reason: "El usuario no autorizó levantar las apps.".to_owned(),
-                    };
-                }
-                Ok(ServiceGate::Ask { host }) => {
-                    return QaRunOutcome::NeedsServicePermission { host };
-                }
-                Err(err) => {
-                    return QaRunOutcome::Blocked {
-                        reason: run_redactor.redact(&err.to_string()),
-                    };
-                }
-            }
-            let run_redactor = give_env_to_services(&mut services, &run_redactor, &env_files);
-            let run_ctx = RunContext::new(&evidence_dir, run_redactor.clone());
+        if let Some(base_service) = base_service {
+            let approved =
+                match approve_services(&self.store, &request.feature_id, &repos, &run_redactor)
+                    .await
+                {
+                    Ok(Ok(approved)) => approved,
+                    Ok(Err(ServiceRefusal::Denied)) => {
+                        return QaRunOutcome::Blocked {
+                            reason: SERVICES_DENIED.to_owned(),
+                        };
+                    }
+                    Ok(Err(ServiceRefusal::Ask { host })) => {
+                        return QaRunOutcome::NeedsServicePermission { host };
+                    }
+                    Err(err) => {
+                        return QaRunOutcome::Blocked {
+                            reason: run_redactor.redact(&err.to_string()),
+                        };
+                    }
+                };
+            let run_redactor = approved.redactor;
+            let mut run_ctx = RunContext::new(&evidence_dir, run_redactor.clone());
+            run_ctx.processes = request.session.processes();
 
             let spec = BrowserSpec {
                 repo_id: request.repo_id.clone(),
                 worktree: request.worktree.clone(),
                 tests_dir: request.tests_dir.clone(),
+                only_criteria: Vec::new(),
                 playwright_bin,
                 playwright_package,
                 env: qa_browser_env(&request.data_dir, &runtime),
                 sandbox_profile: Some(profile),
-                base_service: services
-                    .first()
-                    .map(|service| service.id.clone())
-                    .unwrap_or_else(|| "app".to_owned()),
+                base_service,
                 api_service: None,
                 test_users,
-                services,
+                services: approved.specs,
             };
-            let report = match run_browser_tests(&spec, &run_ctx).await {
-                Ok(report) => report,
+            let suite = SharedSuite {
+                session: &request.session,
+                git: local_git(&request.data_dir),
+                worktrees: &worktrees,
+                ctx: &run_ctx,
+            };
+            let report = match suite.browser(&spec).await {
+                Ok(Ok(report)) => report,
+                Ok(Err(failure)) => {
+                    let owner = failure
+                        .service
+                        .as_deref()
+                        .and_then(|id| owner_of(&repos, id))
+                        .map(str::to_owned);
+                    return match session_finding(&request.repo_id, "qa", owner, &failure) {
+                        Some(finding) => QaRunOutcome::Completed {
+                            criteria: Vec::new(),
+                            findings: vec![finding],
+                        },
+                        None => QaRunOutcome::Blocked {
+                            reason: failure.diagnosis,
+                        },
+                    };
+                }
                 Err(err) => {
                     return QaRunOutcome::Blocked {
                         reason: run_redactor.redact(&err.to_string()),
@@ -680,6 +705,51 @@ fn restore_directory(
     Ok(())
 }
 
+fn matches_snapshot(root: &Path, snapshot: &WorktreeSnapshot) -> io::Result<bool> {
+    let mut seen = 0;
+    Ok(
+        matches_directory(root, Path::new(""), &snapshot.entries, &mut seen)?
+            && seen == snapshot.entries.len(),
+    )
+}
+
+/// Reads one file at a time: a second full snapshot would double the memory.
+fn matches_directory(
+    root: &Path,
+    relative: &Path,
+    entries: &BTreeMap<PathBuf, SnapshotEntry>,
+    seen: &mut usize,
+) -> io::Result<bool> {
+    for entry in fs::read_dir(root.join(relative))? {
+        let entry = entry?;
+        let child = relative.join(entry.file_name());
+        let metadata = fs::symlink_metadata(entry.path())?;
+        let mode = metadata.permissions().mode() & 0o7777;
+        let same = match entries.get(&child) {
+            Some(SnapshotEntry::Directory(saved)) => {
+                metadata.is_dir()
+                    && mode == *saved
+                    && matches_directory(root, &child, entries, seen)?
+            }
+            Some(SnapshotEntry::Symlink(target)) => {
+                metadata.is_symlink() && fs::read_link(entry.path())? == *target
+            }
+            Some(SnapshotEntry::File { mode: saved, bytes }) => {
+                metadata.is_file()
+                    && mode == *saved
+                    && metadata.len() == bytes.len() as u64
+                    && fs::read(entry.path())? == *bytes
+            }
+            None => false,
+        };
+        if !same {
+            return Ok(false);
+        }
+        *seen += 1;
+    }
+    Ok(true)
+}
+
 fn restore_mode(path: &Path, mode: u32) -> io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() {
@@ -705,6 +775,13 @@ impl QaWorktreeGuard {
             root: root.to_path_buf(),
             snapshot: Some(snapshot_worktree(root)?),
         })
+    }
+
+    /// Whether the turn left every file as it was, ignored ones included.
+    pub(crate) fn is_unchanged(&self) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| matches_snapshot(&self.root, snapshot).unwrap_or(false))
     }
 
     pub(crate) fn restore(mut self) -> io::Result<()> {
@@ -805,6 +882,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join("app.rs"), "original\n").unwrap();
         let guard = QaWorktreeGuard::new(root.path()).unwrap();
+        assert!(guard.is_unchanged());
+        fs::write(root.path().join("app.rs"), "qa\n").unwrap();
+        assert!(!guard.is_unchanged());
+        fs::write(root.path().join("app.rs"), "original\n").unwrap();
+        fs::write(root.path().join("extra.rs"), "").unwrap();
+        assert!(!guard.is_unchanged());
+        fs::remove_file(root.path().join("extra.rs")).unwrap();
+        assert!(guard.is_unchanged());
         fs::write(root.path().join("app.rs"), "qa\n").unwrap();
         drop(guard);
         assert_eq!(
@@ -820,6 +905,14 @@ mod tests {
         let store = Store::open(&root.path().join("kern.db")).await.unwrap();
         let data_dir = root.path().join("data");
         let worktree = root.path().join("wt");
+        let workspace = store
+            .create_workspace(store::NewWorkspace {
+                name: "QA".to_owned(),
+                root_path: None,
+                repositories: Vec::new(),
+            })
+            .await
+            .unwrap();
         let tests_dir = private_tests_dir(&data_dir, "feat-1", "repo-1");
         fs::create_dir_all(&worktree).unwrap();
         fs::create_dir_all(&tests_dir).unwrap();
@@ -832,18 +925,16 @@ mod tests {
         let runner = PlaywrightQaRunner::new(store.clone(), Redactor::new());
         let base_req = QaRunRequest {
             feature_id: "feat-1".to_owned(),
-            workspace_id: "ws-1".to_owned(),
+            workspace_id: workspace.workspace.id,
             step_id: "qa".to_owned(),
             cycle: 1,
             repo_id: "repo-1".to_owned(),
-            repo_name: "app".to_owned(),
             worktree: worktree.clone(),
             tests_dir: tests_dir.clone(),
             data_dir: data_dir.clone(),
-            start_command: None,
-            port: None,
             env_files: Vec::new(),
             repo_checkout_path: worktree.clone(),
+            session: Default::default(),
         };
 
         // No here-documents in this script: Bash on macOS puts them in the host temp
