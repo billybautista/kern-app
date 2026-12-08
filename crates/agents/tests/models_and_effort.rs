@@ -63,6 +63,18 @@ fn claude_and_cursor_take_the_effort_as_a_flag() {
     assert!(has(&cursor(&request), "--reasoning-effort"));
 }
 
+#[test]
+fn claude_opens_the_other_repositories_without_making_them_writable() {
+    let mut request = SessionRequest::new("chat", "/work");
+    request.readable_roots = vec!["/api".into(), "/web".into()];
+    let plan = build_claude_launch_plan(&request, Path::new("s"), Path::new("m"), None, None);
+    for root in ["/api", "/web"] {
+        assert!(plan.args.windows(2).any(|pair| pair == ["--add-dir", root]));
+    }
+    let deny = plan.settings["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.iter().any(|rule| rule == "Edit"));
+}
+
 #[tokio::test]
 async fn codex_takes_the_effort_in_every_turn() {
     let dir = tempfile::tempdir().unwrap();

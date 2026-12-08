@@ -1,10 +1,8 @@
 import type {
-  DetectedRepository,
   PackageManager,
   RepoCommands,
   RepoStack,
   RepositoryConfig,
-  RepositoryInput,
   RepositoryUpdate,
 } from "protocol-ts";
 
@@ -31,14 +29,6 @@ export interface RepoFormDraft {
   envFiles: string[];
 }
 
-export function defaultWorkspaceNameFromPath(rootPath: string): string {
-  const segments = rootPath
-    .split(/[/\\]+/)
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0);
-  return segments[segments.length - 1] ?? "workspace";
-}
-
 function commandsToDraft(commands: RepoCommands): Record<CommandField, string> {
   return {
     install: commands.install ?? "",
@@ -48,19 +38,6 @@ function commandsToDraft(commands: RepoCommands): Record<CommandField, string> {
     build: commands.build ?? "",
     start: commands.start ?? "",
     e2e: commands.e2e ?? "",
-  };
-}
-
-export function draftFromDetected(repo: DetectedRepository): RepoFormDraft {
-  return {
-    name: repo.name,
-    path: repo.path,
-    stack: repo.stack,
-    packageManager: repo.packageManager ?? null,
-    commands: commandsToDraft(repo.commands),
-    portText:
-      repo.port !== undefined && repo.port !== null ? String(repo.port) : "",
-    envFiles: [...repo.envFiles],
   };
 }
 
@@ -113,21 +90,6 @@ export function draftCommandsToRepoCommands(
     build: normalizeCommandValue(commands.build),
     start: normalizeCommandValue(commands.start),
     e2e: normalizeCommandValue(commands.e2e),
-  };
-}
-
-export function draftToRepositoryInput(
-  draft: RepoFormDraft,
-  portValue: number | null,
-): RepositoryInput {
-  return {
-    name: draft.name,
-    path: draft.path,
-    stack: draft.stack,
-    packageManager: draft.packageManager,
-    commands: draftCommandsToRepoCommands(draft.commands),
-    port: portValue,
-    envFiles: [...draft.envFiles],
   };
 }
 

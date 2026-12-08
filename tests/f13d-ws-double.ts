@@ -598,13 +598,13 @@ export async function startFollowDouble(
       case "workspace.create": {
         const id = `ws-${workspaces.length + 1}`;
         const repositories = (
-          params.repositories as Array<{ path: string }>
+          (params.repositories ?? []) as Array<{ path: string }>
         ).map((repo) => addRepo(id, repo.path));
         const workspace: WorkspaceDetail = {
           ...WORKSPACE,
           id,
           name: String(params.name),
-          rootPath: String(params.rootPath),
+          rootPath: (params.rootPath as string | undefined) ?? null,
           repositories,
         };
         workspaces = [...workspaces, workspace];
@@ -668,6 +668,11 @@ export async function startFollowDouble(
         );
         return projects.find((project) => project.id === params.projectId);
       }
+      case "project.delete":
+        projects = projects.filter(
+          (project) => project.id !== params.projectId,
+        );
+        return { movedThreads: 0 };
       case "thread.board":
         return {
           cards: threads()
