@@ -20,7 +20,7 @@
 11. [Ola 3](#ola-3)
 12. [Ola 4](#ola-4)
 13. [Fase 4b: fábrica de tasks](#fase-4b-fábrica-de-tasks)
-14. [Fase 5: gobierno y proyectos](#fase-5-gobierno-y-proyectos)
+14. [Fase 5: gobierno de modelos](#fase-5-gobierno-de-modelos)
 15. [Fase 6: deploy](#fase-6-deploy)
 16. [Después del MVP](#después-del-mvp)
 17. [Riesgos y cómo cubrirlos](#riesgos-y-cómo-cubrirlos)
@@ -36,7 +36,7 @@
 
 ### Principios
 
-1. **Vos decidís en los puntos importantes.** Cuánto se aprueba depende del [tamaño de la task](#tamaños-de-task). La entrega se aprueba siempre, antes de que se suba nada.
+1. **Vos decidís en los puntos importantes.** Cuánto se aprueba depende del [tamaño de la task](#tamaños-de-task). Con un backlog, se decide por backlog y por etapa, no task por task. La entrega se aprueba siempre, antes de que se suba nada.
 2. **Kern verifica, no le cree al agente.** Corre los checks del repo, levanta las apps, prueba cada criterio y guarda evidencia. Los cambios se leen de `git diff`.
 3. **Los agentes nunca ven secretos.** Si necesitan el `.env`, Kern pide permiso, corre el comando y devuelve la salida con los valores tapados.
 4. **Tu checkout no se toca.** Cada repo trabaja en su propio worktree.
@@ -47,45 +47,68 @@
 ### La estructura
 
 ```
-Workspace          el producto y sus repos
-└─ Proyecto        un objetivo, con su workflow y su tablero
-   └─ Thread       la conversación donde se pide, se decide y se sigue el trabajo
-      └─ Task      lo que sale del thread: termina en PRs verificados
+Workspace          agrupa proyectos: trabajo, personales
+└─ Proyecto        los repos donde se trabaja, con su workflow
+   └─ Sesión       un chat: para preguntar o para pedir trabajo
+      └─ Task      termina en PRs verificados. Una sesión tiene ninguna, una o muchas
          └─ Subtask    una parte chica del plan de la task
 ```
 
 | Nivel | Qué es | Quién lo gobierna |
 |---|---|---|
-| **Workspace** | Los repos de un producto, sus agentes, reglas y límites | El usuario |
-| **Proyecto** | Un objetivo que puede tocar varios repos. Cada workspace tiene uno llamado "General" para el trabajo suelto | Orquestador: divide, ordena, encola e integra |
-| **Thread** | Una conversación. Puede quedar en preguntas o tener una task, nunca más de una | El usuario |
+| **Workspace** | Un grupo de proyectos, con sus agentes, reglas y límites. Ejemplo: uno de trabajo y otro personal | El usuario |
+| **Proyecto** | Los repos donde se trabaja, que elige el usuario, y su workflow. Un repo puede estar en más de un proyecto | El usuario |
+| **Sesión** | Un chat dentro de un proyecto. Según lo que se pida queda en preguntas o tiene tasks, y con varias abre su tablero | El usuario confirma el backlog; Kern ordena, encola e integra |
 | **Task** | Del pedido a los PRs verificados | El workflow del proyecto o el propio de la task |
 | **Subtask** | Una parte del plan, con archivos, dependencias y criterios | Developer líder y cola de trabajo |
 
-**Para el usuario, "feature" no existe: todo es una task.** En el código, la base y las features ya entregadas de este plan se conservan los nombres viejos: una task es una `feature` y una subtask es una fila de `feature_tasks`. Desde la [Fase 4b](#fase-4b-fábrica-de-tasks), este plan usa los nombres nuevos. "F-xx" sigue siendo el número de cada pedido de construcción.
+**Para el usuario, "feature" no existe: todo es una task.** En el código, la base y las features ya entregadas de este plan se conservan los nombres viejos: una task es una `feature`, una subtask es una fila de `feature_tasks` y una sesión es un `thread`. Desde la [Fase 4b](#fase-4b-fábrica-de-tasks), este plan usa los nombres nuevos. "F-xx" sigue siendo el número de cada pedido de construcción.
+
+### Qué sale de una sesión
+
+| Pedido | Qué crea | Tablero |
+|---|---|---|
+| "¿Cómo funciona el login?" | Nada: el agente responde | No |
+| "Agregá un color a un mail" | Una task | No: se sigue en el chat |
+| "Agregá la funcionalidad de mail" | Un conjunto de tasks | Sí, al lado del chat |
+| "Quiero crear una app de gastos personales" | Etapas, cada una con su conjunto de tasks | Sí, agrupado por etapa |
+
+El agente arma el backlog y el usuario lo confirma o pide cambios. Nada empieza antes. Con etapas, se confirman primero las etapas y después el detalle de cada una cuando le toca. Una vez confirmado, Kern lleva las tasks solo.
+
+### Qué aprueba el usuario en un backlog
+
+| Momento | Qué decide |
+|---|---|
+| **Al empezar** | Confirma el backlog. Eso aprueba el brief y los criterios de cada task; el plan de cada una ya no se aprueba aparte |
+| **Mientras corre** | Nada, salvo que una task tenga una duda que no se puede deducir, un riesgo (esquema, permisos o pagos) o un bloqueo. Frena esa task y las que dependen de ella; el resto sigue |
+| **Al terminar cada etapa** | Hace una sola verificación manual y una sola aprobación de la entrega, con todo integrado. Un backlog sin etapas cuenta como una |
+
+No se sube nada antes de aprobar la entrega de la etapa. Kern sigue corriendo los checks, las pruebas y la review de cada task: lo que se agrupa son las decisiones del usuario, no la verificación. Una task suelta se aprueba según su tamaño.
 
 ### Tamaños de task
+
+Esta tabla vale para una task suelta. Las de un backlog siguen [sus propias aprobaciones](#qué-aprueba-el-usuario-en-un-backlog).
 
 | Tamaño | Ejemplo | Qué aprueba el usuario |
 |---|---|---|
 | **Chica** | Un arreglo o un cambio de texto | La entrega |
 | **Normal** | Varios criterios o decisiones de producto | El brief con el plan, la entrega y la verificación manual |
-| **Grande** | Una feature grande o un plan entero | La división. Se convierte en un proyecto y cada parte corre como task normal o chica |
+| **Grande** | Una feature grande o un plan entero | El backlog. Se divide en tasks de la misma sesión, y la entrega se aprueba por etapa |
 
 Kern propone el tamaño y el usuario lo puede cambiar. Una task chica que necesita una decisión de producto, un cambio de esquema, un contrato entre repos, permisos, pagos o configuración nueva pasa a normal y avisa.
 
 ### El tablero
 
-Cada proyecto tiene un tablero, que también se ve como lista. Kern mueve las tarjetas según lo que verificó; no se arrastran ni se mueven porque un agente diga que terminó.
+Cada sesión con más de una task tiene su tablero, en un panel al lado del chat, que también se ve como lista. Kern mueve las tarjetas según lo que verificó; no se arrastran ni se mueven porque un agente diga que terminó.
 
 | Columna | Una task entra cuando |
 |---|---|
 | **Por hacer** | Está aprobada y espera lugar, otra task o una respuesta. La tarjeta dice qué espera |
 | **En curso** | Un agente la toma, o vuelve con un hallazgo o una prueba fallida |
-| **Code review** | Terminaron sus subtasks: corren las pruebas, el QA y la review final, y después espera la aprobación de la entrega |
-| **Listo** | Pasó todo, el usuario aprobó la entrega y el PR está abierto |
+| **Code review** | Terminaron sus subtasks: corren las pruebas, el QA y la review final, y después espera la aprobación de la entrega o, en un backlog, su turno para integrarse |
+| **Listo** | Suelta: el usuario aprobó la entrega y el PR está abierto. De un backlog: está integrada y verificada en la rama de la sesión; los PRs se abren al aprobar la etapa |
 
-Una decisión pendiente se muestra como una sola tarjeta arriba del tablero, con las opciones. Si una task necesita el código de otra, espera a que esté integrado, no solo en "Listo".
+Una decisión pendiente se muestra como una sola tarjeta arriba del tablero, con las opciones. Si una task necesita el código de otra, espera a que esté integrado.
 
 ### El workflow de un proyecto
 
@@ -103,7 +126,7 @@ El orden, los pasos y las aprobaciones se pueden cambiar. Las garantías de Kern
 
 ### Un solo lugar para pedir
 
-El usuario escribe en un thread. Si es una pregunta, un agente responde. Si hay que construir algo, Kern propone la task ahí mismo, y el brief, las aprobaciones, el avance y los PRs aparecen en ese thread. Esto reemplaza los modos **Chat** y **Builder**, que siguen separados hasta F-18b.
+El usuario escribe en una sesión. Si es una pregunta, un agente responde. Si hay que construir algo, Kern propone la task o el backlog ahí mismo, y las aprobaciones, el avance y los PRs aparecen en esa sesión. Esto reemplaza los modos **Chat** y **Builder**.
 
 ### El recorrido de una task
 
@@ -133,11 +156,11 @@ flowchart LR
 
 | Término | Significado |
 |---|---|
-| Workspace | Conjunto de repos de un producto (por ejemplo `api`, `web`, `mobile`). |
-| Thread | Conversación dentro de un proyecto. Tiene como máximo una task. |
+| Workspace | Grupo de proyectos (por ejemplo, trabajo o personales). |
+| Sesión | Chat dentro de un proyecto, con ninguna, una o muchas tasks. En el código se llama `thread`. |
 | Task | Unidad de trabajo: del pedido a los PRs. En el código se llama `feature`. |
 | Subtask | Parte chica del plan de una task. En el código es una fila de `feature_tasks`. |
-| Orquestador | Agente que propone cómo dividir un proyecto en tasks. El orden y la cola los decide Kern. |
+| Orquestador | Agente que propone cómo dividir el pedido de una sesión en tasks. El orden y la cola los decide Kern. |
 | Developer líder | Agente que define los contratos entre subtasks y resuelve los choques al juntarlas. |
 | Brief | Salida del Setter: alcance, explicación simple, casos de uso y criterios. |
 | Workflow | Secuencia de pasos que se aplica a una feature. |
@@ -149,11 +172,11 @@ flowchart LR
 | Asignador | Código de Kern que elige provider y modelo para cada tarea y explica por qué. |
 | Reglas de gobierno | Políticas del workspace: modelos por tipo de tarea, providers permitidos por repo, presupuesto, aprobaciones. |
 | Historial de rendimiento | Qué modelo pasó la verificación en cada tipo de tarea y repo, guardado solo en tu máquina. |
-| Proyecto | Objetivo que agrupa threads y tasks. Si es grande, el orquestador lo divide en tasks con dependencias. |
-| Roadmap | La división que propone el orquestador: tasks, zonas, dependencias y orden. Versionado y aprobable. |
+| Proyecto | Los repos donde se trabaja y sus sesiones (por ejemplo `api`, `web`, `mobile`). |
+| Backlog | La división que propone el orquestador para una sesión: etapas, tasks, zonas, dependencias y orden. Versionado y aprobable. |
 | Zona | Repos, carpetas y módulos que una feature puede tocar. |
 | Ola | Grupo de features sin dependencias pendientes entre sí y con zonas que no se pisan. Corren en paralelo. |
-| Rama de integración | Rama del proyecto donde se mergean las features de a una, verificando lo ya integrado después de cada merge. |
+| Rama de integración | Rama de la sesión donde se mergean las features de a una, verificando lo ya integrado después de cada merge. |
 
 > Los nombres "Setter", "agentes" y "plantillas" son provisorios. Todo texto visible va por i18n para poder cambiarlos sin tocar código.
 
@@ -1092,18 +1115,27 @@ Al cerrar esta ola, todo se usa desde la app (**H3**) y el MVP está completo (*
 
 ## Fase 4b: fábrica de tasks
 
-Objetivo: que el usuario vea una sola cosa, la **task**, y que el trabajo no se trabe: varios developers a la vez, review mientras se desarrolla y una sola instancia de la app para probar. El modelo está en [La estructura](#la-estructura).
+Objetivo: que el usuario vea una sola cosa, la **task**, y que un pedido grande salga entero: se divide en un backlog, las tasks corren a la vez y Kern las integra verificando. Después, que cada task tarde menos: review mientras se desarrolla y varios developers. El modelo está en [La estructura](#la-estructura).
 
 | Orden | Feature | Depende de |
 |---|---|---|
-| 1 | F-18a · Proyectos y threads | F-12e |
-| 2 | F-18b · Threads y tablero en la app | F-18a |
-| 2 | F-18c · Workflow por proyecto y tamaños de task | F-18a |
-| 2 | F-18d · Una sola instancia para probar | F-12e |
-| 3 | F-18e · Review mientras se desarrolla | F-12f |
-| 4 | F-18f · Varios developers con un líder | F-18c, F-18e |
+| Hecha | F-18a · Proyectos y threads | F-12e |
+| Hecha | F-18b · Threads y tablero en la app | F-18a |
+| Hecha | F-18d · Una sola instancia para probar | F-12e |
+| 1 | F-18g · Repos en el proyecto y sesiones con varias tasks | F-18a |
+| 2 | F-18h · Sesiones y su tablero en la app | F-18b, F-18g |
+| 2 | F-16a · Backlog y olas | F-18g |
+| 3 | F-16b · Orquestador y aprobación de la división | F-16a, F-18h |
+| 3 | F-16d · Integración de la sesión | F-16a, F-12b |
+| 4 | F-16c · Planificador de ejecución de la sesión | F-16b, F-16d |
+| 5 | F-16e · La fábrica en la app | F-16b, F-16c, F-16d |
+| 6 | F-18e · Review mientras se desarrolla | F-12f |
+| 6 | F-18c · Workflow por proyecto y tamaños de task | F-18a, F-16b |
+| 7 | F-18f · Varios developers con un líder | F-18c, F-18e |
 
-La división automática de un proyecto llega en F-16b, sobre esta base. Hasta entonces, el tablero muestra las tasks que crea el usuario.
+**Con F-16e, Kern ya es una fábrica:** pedís "funcionalidad de mail", confirmás el backlog y recibís el conjunto integrado y probado. Por eso va antes que F-18e, F-18c y F-18f, que la hacen más rápida y barata, y que el gobierno de modelos de la [Fase 5](#fase-5-gobierno-de-modelos). F-18f puede ir a la par de la Fase 5: varias tasks en paralelo ya dan buena parte de esa velocidad.
+
+F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una task por thread y un tablero por proyecto. F-18g y F-18h lo corrigen. Hasta F-16b, el tablero muestra las tasks que crea el usuario.
 
 ---
 
@@ -1160,7 +1192,7 @@ La división automática de un proyecto llega en F-16b, sobre esta base. Hasta e
 **Pedido para Kern:**
 > **Workflow del proyecto.** Un proyecto guarda un workflow, elegido de una plantilla y editable. Sus tasks lo usan salvo que tengan el suyo. Cambiarlo afecta solo a las que no empezaron. La vista simple muestra los pasos (planner, developers, testing, QA y code review) con su modelo e interruptor; el editor completo queda detrás de "Personalizar".
 >
-> **Tamaños.** El Setter propone `small`, `normal` o `large` con su motivo y el usuario lo puede cambiar. `small` usa un workflow corto: desarrollo, checks, review y aprobación de entrega. `normal` usa el del proyecto, con brief y plan en una sola aprobación. `large` ofrece convertirla en un proyecto. Una task chica que cumple una de las condiciones de [Tamaños de task](#tamaños-de-task) pasa a normal antes de escribir código y deja el evento con el motivo.
+> **Tamaños.** El Setter propone `small`, `normal` o `large` con su motivo y el usuario lo puede cambiar. `small` usa un workflow corto: desarrollo, checks, review y aprobación de entrega. `normal` usa el del proyecto, con brief y plan en una sola aprobación. `large` ofrece dividirla en un backlog de F-16b, en la misma sesión y con su conversación. Las tasks de un backlog conservan las aprobaciones de F-16c, sea cual sea su tamaño. Una task chica que cumple una de las condiciones de [Tamaños de task](#tamaños-de-task) pasa a normal antes de escribir código y deja el evento con el motivo.
 
 **Criterios de aceptación:**
 - AC-1 Una task usa el workflow de su proyecto o el propio, y cambiar el del proyecto no afecta a las empezadas (tests).
@@ -1169,7 +1201,7 @@ La división automática de un proyecto llega en F-16b, sobre esta base. Hasta e
 - AC-4 Brief y plan se aprueban juntos en una task normal, y pedir un cambio en uno no pierde el otro (tests).
 - AC-5 Configurar los pasos desde la vista simple guarda un workflow válido, y ninguna garantía se puede apagar (tests de browser).
 
-**Depende de:** F-18a.
+**Depende de:** F-18a, F-16b.
 
 ---
 
@@ -1252,26 +1284,174 @@ La división automática de un proyecto llega en F-16b, sobre esta base. Hasta e
 
 ---
 
-## Fase 5: gobierno y proyectos
+### F-18g · Repos en el proyecto y sesiones con varias tasks
 
-Objetivo: que Kern pase de ejecutar features a **gobernar** el trabajo. Dos líneas que avanzan juntas:
-- **Gobierno (F-15):** el plan de una feature se parte en tareas y Kern asigna a cada una el provider y el modelo según lo conectado, la cuota, el presupuesto, las reglas del workspace y el historial de qué modelo pasa la verificación en cada tipo de tarea.
-- **Proyectos (F-16):** un objetivo grande (una feature grande o un MVP) se parte en tasks con zonas y dependencias; Kern arma olas, corre en paralelo lo que no choca, encola el resto e integra de a una, verificando lo ya integrado. Usa los proyectos, threads y tablero de la [Fase 4b](#fase-4b-fábrica-de-tasks). En F-15 y F-16, "feature" es la task del usuario y "tarea" es la subtask. Es lo que este plan hace a mano, convertido en producto.
+**Toca:** `crates/store` (migración y repositorios), `crates/protocol`, `crates/engine` (qué repos ve una task y tablero de la sesión), `crates/kernd`, `docs/protocol.md` y la adaptación mínima del renderer.
 
-Arranca después de **H4**: necesita el ciclo de una feature funcionando de punta a punta. Mismas reglas de trabajo en paralelo que la Fase 4.
+**Por qué:** F-18a dejó los repos en el workspace y una sola task por thread. Así un workspace no puede agrupar proyectos distintos, y un pedido grande no entra en un chat.
+
+**Pedido para Kern:**
+> **Repos del proyecto.** Un proyecto tiene sus repos, elegidos al crearlo y editables. Un repo puede estar en más de uno. Los chats y las tasks de un proyecto solo ven esos repos. Una task empezada conserva los suyos aunque el proyecto cambie. La migración le da a cada proyecto existente todos los repos de su workspace, que son los que ya podía usar.
+>
+> **Varias tasks.** Una sesión acepta las tasks que haga falta, en orden. Cada una guarda la conversación tal como estaba cuando se creó. La migración conserva la task y la conversación de cada thread.
+>
+> **Tablero de la sesión.** Pedido `thread.board`: las tarjetas de las tasks de una sesión, en orden. `project.board` sigue hasta F-18h.
+
+**Criterios de aceptación:**
+- AC-1 La migración sobre una base con proyectos, threads y tasks conserva todo y da a cada proyecto los repos de su workspace (tests).
+- AC-2 El Setter, el workflow y los worktrees de una task solo usan los repos de su proyecto; una empezada conserva los suyos si el proyecto cambia (tests).
+- AC-3 Una sesión acepta varias tasks, cada una con su conversación, y `thread.board` las devuelve en orden (tests).
+- AC-4 No se puede abrir un chat con un repo de otro proyecto, ni mover una sesión a un proyecto que no tiene el repo de su chat (tests).
+- AC-5 Borrar un proyecto no borra sus repos ni sus sesiones (tests).
+
+**Depende de:** F-18a.
+
+---
+
+### F-18h · Sesiones y su tablero en la app
+
+**Toca:** el renderer de `apps/desktop` (barra lateral, crear proyecto, sesión, tablero y textos) y sacar `project.board`.
+
+**Pedido para Kern:**
+> **Barra lateral.** Selector de workspace arriba; debajo, sus proyectos y las sesiones de cada uno. Se ve cuáles esperan al usuario.
+>
+> **Proyecto.** Crearlo es ponerle nombre y elegir sus repos, entre los del workspace o una carpeta nueva. Los repos se cambian desde el proyecto. "General" solo se muestra si tiene sesiones.
+>
+> **Sesión.** El chat ocupa el centro. Con una sola task, todo se sigue en el chat. Con más de una aparece el tablero en un panel al costado, que se puede cerrar y volver a abrir. Abrir una tarjeta muestra esa task sin salir de la sesión.
+>
+> **Textos.** "Sesión" en toda la app; "thread" no aparece en ningún texto visible.
+
+**Criterios de aceptación:**
+- AC-1 Crear un workspace, un proyecto con dos repos elegidos y una sesión; el chat solo ofrece esos repos (tests de browser).
+- AC-2 Con una task no hay tablero; al crear la segunda aparece al lado del chat, y las tarjetas cambian con los avisos de `kernd` (tests de browser).
+- AC-3 Abrir una task desde el tablero, responder una decisión y volver al chat sin perder lo escrito (tests de browser).
+- AC-4 Ningún texto visible dice "thread" (test).
+
+**Depende de:** F-18b, F-18g.
+
+---
+
+### F-16a · Backlog y olas
+
+**Toca:** `crates/core` (módulos nuevos `backlog` y `waves`), `crates/store` (migración del backlog) y los pedidos `thread.backlog` y `thread.waves`.
+
+**Pedido para Kern:**
+> **Backlog.** Las sesiones de F-18g suman una rama de integración y un **backlog**: tasks con brief resumido, criterios, **zona** (repos y rutas), dependencias, tamaño y, si el pedido es muy grande, su **etapa**. Cada task del backlog es una task normal de Kern, en la misma sesión.
+>
+> **Olas.** Función pura: con dependencias y zonas calcula olas (tasks sin dependencias pendientes y con zonas que no se pisan) y la ruta crítica. Rechaza ciclos y dependencias a tasks inexistentes. Recalcula cuando una task termina, se bloquea o cambia el backlog. Pedidos: `thread.backlog`, `thread.waves`.
+
+**Criterios de aceptación:**
+- AC-1 Grafo válido → olas y ruta crítica esperadas; ciclo o dependencia inexistente → error claro (tests).
+- AC-2 Dos tasks sin dependencias pero con zonas que se pisan van en olas distintas (tests).
+- AC-3 El backlog se guarda y se lee por API; la migración corre sobre una base existente (tests).
+
+**Depende de:** F-18g.
+
+---
+
+### F-16b · Orquestador y aprobación de la división
+
+**Toca:** `crates/engine` (paso de la sesión), `prompts/orchestrator.md`, los pedidos `thread.backlog_*` y el backlog en el chat del renderer.
+
+**Pedido para Kern:**
+> **Orquestador.** Agente de solo lectura que recibe la conversación y los adjuntos (documentos, links, un PRD), lee los repos y propone el backlog: tasks chicas, cada una con un resultado que se puede probar por separado, con brief resumido, criterios, zona, dependencias y tamaño. Parte toda task que supere el máximo de criterios del workspace (por defecto 6). Pregunta solo lo que no puede deducir. Un pedido como una app entera se divide primero en etapas, y el detalle de cada etapa se propone cuando le toca.
+>
+> **Aprobación.** El backlog es versionado y aprobable, igual que el brief: el usuario puede sacar, agregar, reordenar, cambiar dependencias o marcar "esta primero", y cada ajuste es una versión nueva. Al aprobar, cada task se crea en "Por hacer" en la misma sesión con su brief inicial, se abre el tablero y entran al planificador. La sesión ofrece armar un backlog cuando el pedido no entra en una task, y el usuario también lo puede pedir. Confirmarlo aprueba el brief y los criterios de cada task. Pedidos: `thread.backlog_message`, `thread.backlog_versions`, `thread.backlog_approve`.
+>
+> **En el chat.** El backlog aparece en la conversación, con sus tasks, dependencias y etapas, la diferencia con la versión anterior, Confirmar y Pedir cambios.
+
+**Criterios de aceptación:**
+- AC-1 Con el provider falso: backlog completo, backlog con preguntas, ajuste que crea versión y aprobación que crea las tasks (tests).
+- AC-2 Una task con más criterios que el máximo se parte; el schema rechaza tasks sin zona (tests).
+- AC-3 El orquestador corre con solo lectura (test).
+- AC-4 Aprobar la división crea las tarjetas en "Por hacer", y nada empieza antes (tests).
+- AC-5 Un pedido con etapas crea solo las tasks de la etapa confirmada (tests).
+- AC-6 Pedir algo grande en una sesión, ajustar el backlog y confirmarlo desde el chat abre el tablero con sus tasks (tests de browser).
+
+**Depende de:** F-16a, F-18h.
+
+---
+
+### F-16c · Planificador de ejecución de la sesión
+
+**Toca:** `crates/core` (módulo `scheduler`), `crates/engine` (lanzar y encolar tasks, y aprobaciones de un backlog) y `AGENTS.md` (principio 1).
+
+**Pedido para Kern:**
+> **Cuántas a la vez.** Función pura que decide qué tasks de la sesión arrancan ahora según las olas, `max_parallel_features`, los lugares de agente libres y las Human Tasks pendientes (si el usuario tiene muchas sin responder, no arranca más). Las demás quedan en cola con el motivo visible. La cuota y el presupuesto se suman en F-15b.
+>
+> **Sin frenos de más.** Una task de un backlog confirmado no espera la aprobación del brief, del plan, de la verificación manual ni de la entrega propias. Frena con una Human Task solo por una duda que el agente no puede deducir, un cambio de esquema, permisos o pagos, o un bloqueo. El riesgo lo decide Kern con el plan antes de escribir código y lo vuelve a comprobar con el `git diff` antes de integrar. Cada aprobación que se da por hecha queda como evento, con la versión del backlog que la cubre. Las tasks sueltas no cambian.
+>
+> **Bloqueos.** Si una task queda `blocked` o espera al usuario, las que dependen de ella esperan y el resto sigue; la ruta crítica se recalcula. Las tasks en cola arrancan desde la rama de integración actualizada, no desde una vieja.
+
+**Criterios de aceptación:**
+- AC-1 Planificador: respeta concurrencia, olas, lugares de agente y Human Tasks pendientes, con el motivo de cada task encolada (tests).
+- AC-2 Task bloqueada o en espera del usuario → sus dependientes esperan y las demás siguen (tests con el provider falso).
+- AC-3 Una task encolada arranca desde la punta actual de la rama de integración (test con repos temporales).
+- AC-4 Una task sin riesgos de un backlog confirmado llega a estar lista para integrar sin ninguna Human Task, y sus eventos nombran la versión del backlog (tests con el provider falso).
+- AC-5 Una duda y cada riesgo frenan la task, también si el riesgo aparece recién en el `git diff`; una task suelta conserva todas sus aprobaciones (tests).
+- AC-6 Reiniciar `kernd` con tasks en curso y en cola no repite ni pierde ninguna (tests).
+
+**Depende de:** F-16b, F-16d.
+
+---
+
+### F-16d · Integración de la sesión
+
+**Toca:** `crates/git` (rama de integración y merge en orden), `crates/engine` (paso de integración y entrega por etapa), `crates/verify` (verificar lo integrado), `crates/store` y los pedidos `thread.delivery_*`.
+
+**Pedido para Kern:**
+> **Merge de a una.** Cuando una task de la sesión termina, se mergea a la rama de integración, que es local, en orden de dependencias. Después de cada merge se vuelven a correr los checks y los criterios de las tasks ya integradas. Un conflicto o algo que antes pasaba y ahora falla vuelve al desarrollo de esa task con el error como contexto (cuenta como ciclo de fallo).
+>
+> **Zonas y archivos compartidos.** Antes del merge, Kern compara el `git diff` de la task con su zona; tocar fuera de ella es una Human Task con los archivos. Archivos que todos tocan tienen reglas: migraciones se renumeran al siguiente número libre, lockfiles se regeneran, tipos generados se regeneran; nunca se editan a mano. Las reglas por archivo se configuran en el workspace.
+>
+> **Entrega por etapa.** Con todas las tasks de la etapa integradas y una corrida completa en verde, Kern pide una sola verificación manual y una sola aprobación de la entrega. Si el usuario encuentra un problema, vuelve a la task que corresponde, o crea una nueva en la etapa, y se integra y verifica otra vez. Si el código cambia después de aprobar, la aprobación no vale. Al aprobar se abre un PR por task contra la rama base o un PR de integración por repo, según elija el usuario, con el reporte de la etapa: tasks, criterios con evidencia, Execution Time total y por ola, y costo por task y por modelo. La etapa siguiente sale de lo ya integrado. Pedidos: `thread.delivery_get`, `thread.delivery_approve`, `thread.delivery_reject`.
+
+**Criterios de aceptación:**
+- AC-1 Tres tasks mergeadas en orden de dependencias; después de cada merge se verifican las anteriores (tests con repos temporales).
+- AC-2 Un merge que rompe un criterio ya integrado vuelve a la task con el log y suma ciclo (tests).
+- AC-3 Cambio fuera de la zona → Human Task con los archivos; dos migraciones con el mismo número → la segunda se renumera (tests).
+- AC-4 Una etapa de tres tasks pide una verificación manual y una aprobación, y nada se sube antes; un cambio posterior invalida la aprobación (tests).
+- AC-5 Un problema encontrado al verificar la etapa vuelve a su task sin perder las demás (tests).
+- AC-6 El reporte de la etapa suma bien tiempos y costos de un caso conocido (test).
+
+**Nota:** Va antes que F-16c: el planificador necesita la rama de integración para lanzar las tasks que dependen de otras.
+
+**Depende de:** F-16a, F-12b.
+
+---
+
+### F-16e · La fábrica en la app
+
+**Toca:** el renderer de `apps/desktop` (sesión y tablero). No toca `crates/`.
+
+**Pedido para Kern:**
+> **Tablero.** El de F-18h suma etapas, dependencias, cola con motivo, bloqueadas y Execution Time total. Lo que espera al usuario aparece arriba, como una sola tarjeta.
+>
+> **Entrega de la etapa.** Una sola pantalla con lo integrado: criterios con evidencia, la app para probar, los PRs que se van a abrir y su reporte. Desde ahí se aprueba o se marca un problema.
+
+**Criterios de aceptación:**
+- AC-1 Con un backlog confirmado, el tablero muestra la cola con sus motivos y avanza solo hasta la entrega, con el engine y el provider falso (tests de browser).
+- AC-2 Aprobar la entrega de la etapa muestra los PRs; marcar un problema devuelve la task a "En curso" (tests de browser).
+- AC-3 Una task que frena por una duda se responde desde el tablero mientras las otras siguen (tests de browser).
+
+**Depende de:** F-16b, F-16c, F-16d.
+
+---
+
+## Fase 5: gobierno de modelos
+
+Objetivo: que Kern pase de ejecutar tasks a **gobernar** con qué se hacen. El plan de una task se parte en subtasks y Kern asigna a cada una el provider y el modelo según lo conectado, la cuota, el presupuesto, las reglas del workspace y el historial de qué modelo pasa la verificación en cada tipo de trabajo. En F-15, "feature" es la task del usuario y "tarea" es la subtask.
+
+Arranca después de **H4b**, con la fábrica funcionando. Mismas reglas de trabajo en paralelo que la Fase 4.
 
 | Ola | Features | Depende de |
 |---|---|---|
 | 5 | F-15a · Catálogo de modelos y cuota | F-12e |
-| 5 | F-16a · Roadmap y olas | F-18a |
-| 6 | F-15b · Asignador de modelos y reglas de gobierno | F-15a |
-| 6 | F-16b · Orquestador y aprobación de la división | F-16a, F-18b |
-| 6 | F-16d · Integración del proyecto | F-16a, F-12b |
+| 6 | F-15b · Asignador de modelos y reglas de gobierno | F-15a, F-16c |
 | 7 | F-15c · Historial de rendimiento | F-15b |
-| 7 | F-16c · Planificador de ejecución del proyecto | F-16a, F-15b |
-| 8 | F-16e · Gobierno y proyectos en la app | F-15c, F-16b, F-16c, F-16d, F-13d |
+| 8 | F-15d · Gobierno en la app | F-15c, F-13d |
 
-> **Decisiones son código:** en toda esta fase la IA propone (tareas, roadmap, estimaciones) y `crates/core` decide (asignación, olas, cola, orden de merge) con funciones puras y testeadas. Toda decisión se guarda como evento con su motivo.
+> **Decisiones son código:** en toda esta fase y en F-16 la IA propone (tareas, backlog, estimaciones) y `crates/core` decide (asignación, olas, cola, orden de merge) con funciones puras y testeadas. Toda decisión se guarda como evento con su motivo.
 
 ---
 
@@ -1291,7 +1471,7 @@ Arranca después de **H4**: necesita el ciclo de una feature funcionando de punt
 - AC-2 El catálogo filtrado por `providers.list` solo devuelve modelos instalados y logueados (tests).
 - AC-3 La cuota con una secuencia grabada de `usage` y un límite alcanzado devuelve consumo, reset y si es estimada (tests).
 
-**Nota:** Todo en `crates/core`, sin IO. Convive con F-16a en módulos distintos del mismo crate.
+**Nota:** Todo en `crates/core`, sin IO.
 
 **Depende de:** F-12e.
 
@@ -1299,18 +1479,20 @@ Arranca después de **H4**: necesita el ciclo de una feature funcionando de punt
 
 ### F-15b · Asignador de modelos y reglas de gobierno
 
-**Toca:** `crates/core` (módulo `assigner`), `crates/engine` (aplicar y reasignar), `.kern/governance.yaml` (formato y validación), `docs/governance.md` y los pedidos `governance.*` en un módulo propio de `crates/protocol`.
+**Toca:** `crates/core` (módulo `assigner` y cuota en `scheduler`), `crates/engine` (aplicar y reasignar), `.kern/governance.yaml` (formato y validación), `docs/governance.md` y los pedidos `governance.*` en un módulo propio de `crates/protocol`.
 
 **Pedido para Kern:**
 > **Asignador.** Función pura: entra una tarea, el catálogo, la cuota, el presupuesto restante, las reglas y (cuando exista) el historial; sale provider, modelo y **motivo** concreto en una línea ("migración de riesgo alto → modelo top por regla"; "pasó 9 de 10 tareas de front en este repo, con un tercio de la cuota"). Nunca un motivo genérico como "recomendado". Es determinista: la misma entrada da la misma salida. Si ningún modelo cumple las reglas, devuelve un error que explica qué regla lo impide.
 >
 > **Qué optimiza, en orden.** 1) Que la tarea pase la verificación. 2) Que no se agote la cuota de un provider en medio de la feature: con suscripciones, la ventana de uso es el recurso escaso. 3) El costo en dinero, que pesa solo con API keys o cuando hay presupuesto configurado. Las reglas del usuario están por encima de los tres.
 >
-> **Recomienda, no decide.** En esta feature el asignador solo **recomienda**: la asignación se aprueba con el plan y el usuario puede cambiarla. El modo automático llega en F-15c, cuando haya historial que lo respalde.
+> **Recomienda, no decide.** En esta feature el asignador solo **recomienda**: la asignación se aprueba con el plan y el usuario puede cambiarla. En un backlog, confirmar el backlog aprueba las reglas, y cada asignación se puede cambiar sin frenar la task. El modo automático llega en F-15c, cuando haya historial que lo respalde.
 >
-> **Reglas de gobierno.** `.kern/governance.yaml`: modelo mínimo por tipo o riesgo de tarea, providers permitidos o prohibidos por repo, "review con un provider distinto al del Developer", presupuesto por feature y por mes, y qué pasos requieren aprobación. Las garantías de Kern siguen sin poder apagarse.
+> **Reglas de gobierno.** `.kern/governance.yaml`: modelo mínimo por tipo o riesgo de tarea, providers permitidos o prohibidos por repo, "review con un provider distinto al del Developer", presupuesto por feature, por sesión y por mes, y qué pasos requieren aprobación. Las garantías de Kern siguen sin poder apagarse.
 >
-> **En el ejecutor.** La asignación se calcula al aprobar el plan y se muestra en esa aprobación; el usuario puede cambiar cualquier asignación (queda registrado). Mientras corre: si un provider llega al límite, la tarea se reasigna a otro modelo que cumpla las reglas o espera al reset, lo que termine antes según la estimación; si una tarea falla la verificación dos veces, sube un nivel de modelo. El agente de rescate de F-12c también se asigna con estas reglas, prefiriendo un provider distinto al del Developer que no pudo cerrar el hallazgo. Antes de pasar el presupuesto, Human Task para aprobar o frenar; nunca se pasa sin aviso. Cada asignación, reasignación y cambio manual es un evento con motivo. Pedidos: `governance.get`, `governance.validate`, `feature.assignments`, `feature.override_assignment`.
+> **En el ejecutor.** La asignación se calcula con el plan y se muestra en su aprobación o, en un backlog, en la task; el usuario puede cambiar cualquier asignación (queda registrado). Mientras corre: si un provider llega al límite, la tarea se reasigna a otro modelo que cumpla las reglas o espera al reset, lo que termine antes según la estimación; si una tarea falla la verificación dos veces, sube un nivel de modelo. El agente de rescate de F-12c también se asigna con estas reglas, prefiriendo un provider distinto al del Developer que no pudo cerrar el hallazgo. Antes de pasar el presupuesto, Human Task para aprobar o frenar; nunca se pasa sin aviso. Cada asignación, reasignación y cambio manual es un evento con motivo. Pedidos: `governance.get`, `governance.validate`, `feature.assignments`, `feature.override_assignment`.
+>
+> **En la cola de la sesión.** El planificador de F-16c suma la cuota por provider (no lanza varias features que van a depender del mismo provider casi sin cuota) y el presupuesto restante de la sesión, con su motivo visible.
 
 **Criterios de aceptación:**
 - AC-1 Asignador: regla de modelo mínimo, provider prohibido en un repo, review con provider distinto y sin modelo posible (error con la regla), con salida determinista (tests).
@@ -1318,8 +1500,9 @@ Arranca después de **H4**: necesita el ciclo de una feature funcionando de punt
 - AC-3 Límite de uso a mitad de una tarea → reasignación o espera según el reset; dos fallos de verificación → sube de nivel (tests con el provider falso).
 - AC-4 Presupuesto: al llegar al tope se crea la Human Task y la feature no sigue sin respuesta (tests).
 - AC-5 Cada asignación y cambio queda como evento con motivo y aparece en el reporte (tests); existe `docs/governance.md`.
+- AC-6 Con poca cuota o presupuesto, el planificador encola en vez de lanzar y muestra el motivo (tests).
 
-**Depende de:** F-15a.
+**Depende de:** F-15a, F-16c.
 
 ---
 
@@ -1336,7 +1519,7 @@ Arranca después de **H4**: necesita el ciclo de una feature funcionando de punt
 >
 > **Probar a propósito (opt-in).** Si el usuario lo activa en las reglas de gobierno, en tareas de riesgo bajo el asignador puede recomendar de vez en cuando un modelo de nivel menor para juntar datos, marcado como prueba en el motivo y en el reporte. Apagado por defecto; nunca en riesgo medio o alto.
 >
-> **Modo automático (opt-in).** Recién con historial suficiente: para tareas de riesgo bajo cuyo puntaje supera el umbral con el mínimo de muestras, el usuario puede dejar que Kern aplique la asignación sin pedir aprobación. Riesgo medio y alto siempre se aprueban. Toda asignación automática queda como evento con su motivo y aparece en el reporte. Apagado por defecto.
+> **Modo automático (opt-in).** Recién con historial suficiente: para tareas de riesgo bajo cuyo puntaje supera el umbral con el mínimo de muestras, el usuario puede dejar que Kern aplique la asignación sin pedir aprobación. En una task suelta, riesgo medio y alto siempre se aprueban; en un backlog vale lo que define F-15b. Toda asignación automática queda como evento con su motivo y aparece en el reporte. Apagado por defecto.
 
 **Criterios de aceptación:**
 - AC-1 Cerrar tareas con el provider falso guarda los registros esperados, y las filas de F-12c siguen legibles después de la migración (tests).
@@ -1350,99 +1533,18 @@ Arranca después de **H4**: necesita el ciclo de una feature funcionando de punt
 
 ---
 
-### F-16a · Roadmap y olas
+### F-15d · Gobierno en la app
 
-**Toca:** `crates/core` (módulos nuevos `roadmap` y `waves`), `crates/store` (migración del roadmap) y los pedidos `project.roadmap` y `project.waves`.
-
-**Pedido para Kern:**
-> **Roadmap.** Los proyectos de F-18a suman una rama de integración y un **roadmap**: tasks con brief resumido, criterios, **zona** (repos y rutas), dependencias y tamaño. Cada task del roadmap es una task normal de Kern, con su thread en el proyecto.
->
-> **Olas.** Función pura: con dependencias y zonas calcula olas (features sin dependencias pendientes y con zonas que no se pisan) y la ruta crítica. Rechaza ciclos y dependencias a features inexistentes. Recalcula cuando una feature termina, se bloquea o cambia el roadmap. Pedidos: `project.roadmap`, `project.waves`.
-
-**Criterios de aceptación:**
-- AC-1 Grafo válido → olas y ruta crítica esperadas; ciclo o dependencia inexistente → error claro (tests).
-- AC-2 Dos features sin dependencias pero con zonas que se pisan van en olas distintas (tests).
-- AC-3 El roadmap se guarda y se lee por API; la migración corre sobre una base existente (tests).
-
-**Depende de:** F-18a.
-
----
-
-### F-16b · Orquestador y aprobación de la división
-
-**Toca:** `crates/engine` (paso de proyecto), `prompts/orchestrator.md` y los pedidos `project.roadmap_*`.
-
-**Pedido para Kern:**
-> **Orquestador.** Agente de solo lectura que recibe objetivo y adjuntos (documentos, links, un PRD), lee los repos y propone el roadmap: tasks chicas, cada una con un resultado que se puede probar y su propia entrega, con brief resumido, criterios, zona, dependencias y tamaño. Parte toda task que supere el máximo de criterios del workspace (por defecto 6). Pregunta solo lo que no puede deducir.
->
-> **Aprobación.** El roadmap es versionado y aprobable, igual que el brief: el usuario puede sacar, agregar, reordenar, cambiar dependencias o marcar "esta primero", y cada ajuste es una versión nueva. Al aprobar, cada task se crea en "Por hacer" con su thread y su brief inicial, se abre el tablero y entran al planificador. Una task grande de F-18c llega acá con su conversación. Pedidos: `project.roadmap_message`, `project.roadmap_versions`, `project.roadmap_approve`.
-
-**Criterios de aceptación:**
-- AC-1 Con el provider falso: roadmap completo, roadmap con preguntas, ajuste que crea versión y aprobación que crea las features (tests).
-- AC-2 Una feature con más criterios que el máximo se parte; el schema rechaza features sin zona (tests).
-- AC-3 El orquestador corre con solo lectura (test).
-- AC-4 Aprobar la división crea las tarjetas en "Por hacer", y nada empieza antes (tests).
-
-**Depende de:** F-16a, F-18b.
-
----
-
-### F-16c · Planificador de ejecución del proyecto
-
-**Toca:** `crates/core` (módulo `scheduler`), `crates/engine` (lanzar y encolar features de un proyecto).
-
-**Pedido para Kern:**
-> **Cuántas a la vez.** Función pura que decide qué features del proyecto arrancan ahora según: olas, `max_parallel_features`, cuota por provider (no lanza varias features que van a depender del mismo provider casi sin cuota), presupuesto restante del proyecto y Human Tasks pendientes (si el usuario tiene muchas sin responder, no arranca más). Las demás quedan en cola con el motivo visible.
->
-> **Bloqueos.** Si una feature queda `blocked`, las que dependen de ella esperan y el resto sigue; la ruta crítica se recalcula. Las features en cola arrancan desde la rama de integración actualizada, no desde una vieja.
-
-**Criterios de aceptación:**
-- AC-1 Planificador: respeta concurrencia, olas, cuota, presupuesto y Human Tasks pendientes, con el motivo de cada feature encolada (tests).
-- AC-2 Feature bloqueada → sus dependientes esperan y las demás siguen (tests con el provider falso).
-- AC-3 Una feature encolada arranca desde la punta actual de la rama de integración (test con repos temporales).
-
-**Depende de:** F-16a, F-15b.
-
----
-
-### F-16d · Integración del proyecto
-
-**Toca:** `crates/git` (rama de integración y merge en orden), `crates/engine` (paso de integración) y `crates/verify` (verificar lo integrado).
-
-**Pedido para Kern:**
-> **Merge de a una.** Cuando una feature del proyecto termina, se mergea a la rama de integración en orden de dependencias. Después de cada merge se vuelven a correr los checks y los criterios de las features ya integradas. Un conflicto o algo que antes pasaba y ahora falla vuelve al desarrollo de esa feature con el error como contexto (cuenta como ciclo de fallo).
->
-> **Zonas y archivos compartidos.** Antes del merge, Kern compara el `git diff` de la feature con su zona; tocar fuera de ella es una Human Task con los archivos. Archivos que todos tocan tienen reglas: migraciones se renumeran al siguiente número libre, lockfiles se regeneran, tipos generados se regeneran; nunca se editan a mano. Las reglas por archivo se configuran en el workspace.
->
-> **Entrega.** Al final, un PR por feature contra la rama base o un PR de integración, según elija el usuario, con reporte del proyecto: features, criterios con evidencia, Execution Time total y por ola, costo por feature y por modelo.
-
-**Criterios de aceptación:**
-- AC-1 Tres features mergeadas en orden de dependencias; después de cada merge se verifican las anteriores (tests con repos temporales).
-- AC-2 Un merge que rompe un criterio ya integrado vuelve a la feature con el log y suma ciclo (tests).
-- AC-3 Cambio fuera de la zona → Human Task con los archivos; dos migraciones con el mismo número → la segunda se renumera (tests).
-- AC-4 El reporte del proyecto suma bien tiempos y costos de un caso conocido (test).
-
-**Nota:** Puede trabajar al mismo tiempo que F-16c porque toca `crates/git` y `crates/verify`, y en `crates/engine` un paso en archivo propio.
-
-**Depende de:** F-16a, F-12b.
-
----
-
-### F-16e · Gobierno y proyectos en la app
-
-**Toca:** el renderer de `apps/desktop` (pantallas de gobierno y proyecto). No toca `crates/`.
+**Toca:** el renderer de `apps/desktop` (pantallas de gobierno). No toca `crates/`.
 
 **Pedido para Kern:**
 > **Gobierno.** En la aprobación del plan, cada tarea con su modelo asignado, el motivo y un selector para cambiarlo. Editor de reglas de gobierno con validación en vivo. Presupuesto de la feature y del mes con consumo actual. Vista de cuota por provider (marcando lo estimado). **Historial de rendimiento** por modelo, tipo y riesgo de tarea en tu repo: se muestra desde el primer día, aunque todavía no influya, para que el usuario vea en qué se basan las recomendaciones antes de confiar en ellas. Interruptores de "probar a propósito" y "modo automático", apagados por defecto, con lo que habilita cada uno; las asignaciones de prueba y las automáticas se marcan en el plan y en el reporte.
->
-> **Proyecto.** Crear un proyecto con objetivo y adjuntos. División del orquestador con versiones, diff, chat para ajustar y Aprobar. El tablero de F-18b suma dependencias, olas, cola con motivo, bloqueadas, ruta crítica y Execution Time total. Estado de la rama de integración y reporte del proyecto.
 
 **Criterios de aceptación:**
-- AC-1 Cambiar una asignación en la aprobación del plan llega a `kernd` y queda en el reporte (tests de browser).
+- AC-1 Cambiar una asignación en la aprobación del plan o en una task de un backlog llega a `kernd` y queda en el reporte (tests de browser).
 - AC-2 Una regla inválida muestra el error y no se guarda; los interruptores de prueba y modo automático arrancan apagados y las asignaciones marcadas se ven como tales (tests de browser).
-- AC-3 Crear un proyecto, ajustar y aprobar el roadmap, y ver las olas y la cola en el tablero con el engine y el provider falso (tests de browser).
 
-**Depende de:** F-15c, F-16b, F-16c, F-16d, F-13d.
+**Depende de:** F-15c, F-13d.
 
 ---
 
@@ -1450,7 +1552,7 @@ Arranca después de **H4**: necesita el ciclo de una feature funcionando de punt
 
 Es el último paso: pasar de "funciona en mi Mac" a "cualquiera lo instala y se actualiza solo". Hasta acá, el `.dmg` y las actualizaciones usan firma ad-hoc (F-06, F-14b), que alcanza para probar internamente pero en otra Mac muestra la advertencia de Gatekeeper ("no se puede verificar el desarrollador"), y las actualizaciones automáticas no son confiables porque macOS compara la firma de la versión nueva con la instalada.
 
-Si querés distribuir el MVP antes de terminar la Fase 5, esta fase puede correr apenas se llegue a **H4**: no depende de gobierno ni de proyectos.
+Si querés distribuir el MVP antes de terminar la Fase 5, esta fase puede correr apenas se llegue a **H4**: no depende de la fábrica ni del gobierno.
 
 ### 6.0 Preparación (a mano)
 
@@ -1484,20 +1586,20 @@ Ningún valor se guarda en el repo ni lo ven los agentes: solo los secretos del 
 
 ## Después del MVP
 
-Además de la [Fase 5](#fase-5-gobierno-y-proyectos), por orden de valor estimado:
+Además de la [Fase 5](#fase-5-gobierno-de-modelos), por orden de valor estimado:
 
-1. **Aprobar desde el teléfono:** `kernd` con autenticación para conexiones de otra máquina (por Tailscale o SSH, sin relay propio) y una app mobile chica: inbox, aprobaciones de brief, plan, roadmap y entrega, permisos y evidencia. No es una terminal remota. Toda aprobación remota queda auditada y los secretos siguen sin salir de `kernd`.
-2. **Adapter ACP genérico:** suma muchos agentes con un solo adapter. Parte de la base ya existe por F-10b (Antigravity habla ACP).
-3. **Agente genérico de terminal:** un paso que lanza cualquier CLI de agente en el worktree, lee su estado si lo reporta por secuencias de escape (OSC) y, al terminar, verifica igual con `git diff`, checks y criterios. Kern no necesita conocer al agente para garantizar el resultado.
-4. **Ciclo de PR:** un check fallido o un comentario de review en el PR vuelve al workflow de la feature como un ciclo nuevo, con el log o el comentario como contexto.
-5. **Checkpoints por paso:** volver una feature al último estado verificado, y traspasar contexto entre providers al reasignar una tarea.
-6. **Secretos pedidos en el momento:** un agente pide un secreto por nombre, el usuario lo carga en una tarjeta privada (o desde un gestor de contraseñas) y el valor nunca entra al historial ni al prompt.
-7. **Varias máquinas:** correr un paso o una feature en otro host (un devbox o servidor Linux) con worktree y verificación allá y resultado acá.
-8. **API pública y CLI estable:** la API de `kernd` documentada y versionada para disparar features o proyectos desde CI, scripts o issues.
-9. **GitLab y otros forges**, más issues de Linear y Jira como origen de features y proyectos.
-10. **Dispositivos:** iOS Simulator y Android Emulator para features mobile, con tests y evidencia.
-11. **Galería de plantillas** compartidas entre equipos (workflows y reglas de gobierno).
-12. **Automatizaciones:** features disparadas por un issue nuevo, un check fallido o un horario.
+1. **Ciclo de PR:** un check fallido o un comentario de review en el PR vuelve al workflow de la feature como un ciclo nuevo, con el log o el comentario como contexto.
+2. **Automatizaciones:** features disparadas por un issue nuevo, un check fallido o un horario.
+3. **Aprobar desde el teléfono:** `kernd` con autenticación para conexiones de otra máquina (por Tailscale o SSH, sin relay propio) y una app mobile chica: inbox, aprobaciones de brief, plan, backlog y entrega, permisos y evidencia. No es una terminal remota. Toda aprobación remota queda auditada y los secretos siguen sin salir de `kernd`.
+4. **Adapter ACP genérico:** suma muchos agentes con un solo adapter. Parte de la base ya existe por F-10b (Antigravity habla ACP).
+5. **Agente genérico de terminal:** un paso que lanza cualquier CLI de agente en el worktree, lee su estado si lo reporta por secuencias de escape (OSC) y, al terminar, verifica igual con `git diff`, checks y criterios. Kern no necesita conocer al agente para garantizar el resultado.
+6. **Checkpoints por paso:** volver una feature al último estado verificado, y traspasar contexto entre providers al reasignar una tarea.
+7. **Secretos pedidos en el momento:** un agente pide un secreto por nombre, el usuario lo carga en una tarjeta privada (o desde un gestor de contraseñas) y el valor nunca entra al historial ni al prompt.
+8. **Varias máquinas:** correr un paso o una feature en otro host (un devbox o servidor Linux) con worktree y verificación allá y resultado acá.
+9. **API pública y CLI estable:** la API de `kernd` documentada y versionada para disparar features o proyectos desde CI, scripts o issues.
+10. **GitLab y otros forges**, más issues de Linear y Jira como origen de features y proyectos.
+11. **Dispositivos:** iOS Simulator y Android Emulator para features mobile, con tests y evidencia.
+12. **Galería de plantillas** compartidas entre equipos (workflows y reglas de gobierno).
 13. **Métricas de equipo:** Execution Time, costo y tasa de éxito por feature, por tipo de workflow, por agente y por modelo, a lo largo del tiempo.
 14. **Windows y Linux** para la app.
 
@@ -1524,7 +1626,8 @@ Además de la [Fase 5](#fase-5-gobierno-y-proyectos), por orden de valor estimad
 | Historial sesgado | El modelo top parece peor porque recibe las tareas difíciles | Comparación dentro del mismo tipo, riesgo y complejidad, con mínimo de muestras (F-15c). |
 | Modelos nuevos cada pocas semanas | Catálogo viejo y modelos sin datos | Un modelo nuevo hereda el puntaje de su nivel; el catálogo se actualiza con la app (F-15c). |
 | Asignaciones malas en silencio | El usuario deja de confiar en la función | Recomendar y aprobar por defecto; modo automático opcional, solo en riesgo bajo y con historial (F-15b, F-15c). |
-| Gasto que se dispara con varias features en paralelo | Costo inesperado | Presupuesto por feature, proyecto y mes, con Human Task antes del tope (F-15b, F-16c). |
+| Gasto que se dispara con varias features en paralelo | Costo inesperado | Hasta F-15b, máximo de tasks en paralelo (F-16c) y costo en el reporte. Después, presupuesto por feature, sesión y mes, con Human Task antes del tope (F-15b). |
+| Menos aprobaciones dejan pasar un error de rumbo | Una etapa entera construida sobre un malentendido | El backlog se confirma con criterios, las etapas son chicas, las dudas y los riesgos frenan la task, y nada se sube sin aprobar la etapa (F-16c, F-16d). |
 | Features que pasan solas pero rompen al juntarse | Proyecto que no funciona integrado | Merge de a una en la rama de integración y nueva verificación de lo ya integrado (F-16d). |
 | Varios developers se pisan o gastan de más | Choques al juntar, más RAM y más cuota | Reparto por dependencias y archivos, un worktree por developer, unión de a uno y máximo configurable (F-18f). |
 | La app de prueba no es la del código final | Se aprueba algo que no se probó | La sesión se reinicia si cambió el código y la entrega exige una corrida completa en verde (F-18d). |
@@ -1569,20 +1672,23 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-12d Tasks y cola de trabajo (ola 4) | ✅ | #40 | | | |
 | F-12e Modelo según la task (ola 4) | ⬜ | | | | |
 | F-12f Review que corrige, plantilla Rápido y limpieza (ola 4) | ⬜ | | | | |
-| F-18a Proyectos y threads (fase 4b) | 🟡 | | | | |
-| F-18b Threads y tablero en la app (fase 4b) | 🟡 | | | | |
+| F-18a Proyectos y threads (fase 4b) | ✅ | #45 | | | Modelo corregido en F-18g |
+| F-18b Threads y tablero en la app (fase 4b) | ✅ | #45 | | | Pantallas corregidas en F-18h |
 | F-18c Workflow por proyecto y tamaños de task (fase 4b) | ⬜ | | | | |
-| F-18d Una sola instancia para probar (fase 4b) | 🟡 | | | | |
+| F-18d Una sola instancia para probar (fase 4b) | ✅ | #46 | | | |
 | F-18e Review mientras se desarrolla (fase 4b) | ⬜ | | | | |
 | F-18f Varios developers con un líder (fase 4b) | ⬜ | | | | |
+| F-18g Repos en el proyecto y sesiones con varias tasks (fase 4b) | 🟡 | | | | |
+| F-18h Sesiones y su tablero en la app (fase 4b) | ⬜ | | | | |
+| F-16a Backlog y olas (fase 4b) | ⬜ | | | | |
+| F-16b Orquestador y aprobación de la división (fase 4b) | ⬜ | | | | |
+| F-16d Integración de la sesión (fase 4b) | ⬜ | | | | |
+| F-16c Planificador de ejecución de la sesión (fase 4b) | ⬜ | | | | |
+| F-16e La fábrica en la app (fase 4b) | ⬜ | | | | |
 | F-15a Catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
-| F-16a Roadmap y olas (ola 5) | ⬜ | | | | |
 | F-15b Asignador de modelos y reglas de gobierno (ola 6) | ⬜ | | | | |
-| F-16b Orquestador y aprobación de la división (ola 6) | ⬜ | | | | |
-| F-16d Integración del proyecto (ola 6) | ⬜ | | | | |
 | F-15c Historial de rendimiento (ola 7) | ⬜ | | | | |
-| F-16c Planificador de ejecución del proyecto (ola 7) | ⬜ | | | | |
-| F-16e Gobierno y proyectos en la app (ola 8) | ⬜ | | | | |
+| F-15d Gobierno en la app (ola 8) | ⬜ | | | | |
 | F-17 Firma, notarización y primera versión pública (deploy) | ⬜ | | | | |
 
 ### Hitos
@@ -1593,9 +1699,10 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | **H2: Builder por API** | F-12b y F-12c | Una feature completa de punta a punta, controlada por API y tests. |
 | **H3: Builder en la app** | F-13d | Chat con agentes, crear una feature, Setter, workflow, ejecución, inbox y entrega desde la app. |
 | **H4: MVP y release** | todas las de la ola 4, más F-14a a F-14c | Todo lo anterior más diff, terminal, browser y sistema, con release y auto-actualización (firma ad-hoc, para uso interno). |
-| **H4b: Fábrica de tasks** | F-18f | Proyectos con threads y tablero, workflow por proyecto, varios developers con un líder, review mientras se desarrolla y una sola instancia para probar. |
-| **H5: Gobierno** | F-15c | Kern recomienda modelo por tarea con reglas, cuota, presupuesto e historial, explica cada decisión y, si lo activás, aplica solo en tareas de riesgo bajo. |
-| **H6: Proyectos** | F-16e | Pasar un MVP entero: división aprobada, tasks en olas paralelas, cola, integración verificada y reporte del proyecto. |
+| **H4b: Fábrica** | F-16e | Pedir algo grande en una sesión, confirmar el backlog y recibir cada etapa integrada y probada, con una sola aprobación de entrega. No espera a H4. |
+| **H4c: Fábrica más rápida** | F-18c y F-18e | Review mientras se desarrolla, workflow por proyecto y un recorrido corto para las tasks chicas. |
+| **H5: Gobierno** | F-15d | Kern recomienda modelo por tarea con reglas, cuota, presupuesto e historial, explica cada decisión y, si lo activás, aplica solo en tareas de riesgo bajo. |
+| **H6: Equipo de developers** | F-18f | Varios developers en una misma task, con un líder. Puede llegar antes que H5. |
 | **H7: Deploy** | F-17 | Kern firmado y notarizado: cualquiera lo instala sin advertencias y se actualiza solo. |
 
 A partir de **H3** se puede empezar a construir Kern App **con Kern App** en vez de con Kern terminal.

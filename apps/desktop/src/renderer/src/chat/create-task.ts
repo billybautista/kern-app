@@ -91,13 +91,13 @@ async function requestTask(
     });
     return detail.id;
   }
-  const thread = await client.request("thread.create_task", {
+  const created = await client.request("thread.create_task", {
     ...(place.threadId !== null
       ? { threadId: place.threadId }
       : { projectId: place.projectId }),
     ...body,
   });
-  return thread.feature?.id ?? "";
+  return created.featureId;
 }
 
 /**

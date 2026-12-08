@@ -190,6 +190,9 @@ pub struct WorkspaceUpdateParams {
 #[serde(rename_all = "camelCase")]
 pub struct RepoAddParams {
     pub workspace_id: String,
+    /// The project that gets the repository. General without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,

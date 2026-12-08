@@ -49,7 +49,6 @@ export interface ThreadViewProps {
   inboxTasks: readonly HumanTaskItem[];
   onChooseProject: (projectId: string | null) => void;
   onNewThread: () => void;
-  onOpenThread: (thread: ThreadInfo) => void;
   onOpenFeature: (featureId: string) => void;
 }
 
@@ -80,7 +79,6 @@ export function ThreadView({
   inboxTasks,
   onChooseProject,
   onNewThread,
-  onOpenThread,
   onOpenFeature,
 }: ThreadViewProps) {
   const { t } = useI18n();
@@ -115,13 +113,17 @@ export function ThreadView({
       permission: chatPermission,
     };
   }, [chatEffort, chatModel, chatPermission, chatProvider, chatRepoId]);
+  const projectId = isNew ? newThreadProjectId : (thread?.projectId ?? null);
+  const project =
+    projects.find((item) =>
+      projectId === null ? item.isGeneral : item.id === projectId,
+    ) ?? null;
   const repositories = useMemo(
     () =>
-      (workspace.data?.repositories ?? []).map((repo) => ({
-        id: repo.id,
-        name: repo.name,
-      })),
-    [workspace.data?.repositories],
+      (workspace.data?.repositories ?? [])
+        .filter((repo) => project?.repoIds.includes(repo.id))
+        .map((repo) => ({ id: repo.id, name: repo.name })),
+    [project?.repoIds, workspace.data?.repositories],
   );
   const threadId = thread?.id ?? null;
   const submitTask = useCallback(
@@ -216,6 +218,7 @@ export function ThreadView({
         <FeatureFocusView
           key={taskId}
           featureId={taskId}
+          projectRepoIds={project?.repoIds ?? null}
           conversation={
             session.chat !== null && session.chat.id === thread?.chatId ? (
               <TaskConversation
@@ -357,7 +360,7 @@ export function ThreadView({
             threads={threads}
             projects={projects}
             inboxTasks={inboxTasks}
-            onOpenThread={onOpenThread}
+            onOpenFeature={onOpenFeature}
           />
         </div>
       ) : null}

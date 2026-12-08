@@ -44,7 +44,7 @@ pub(crate) async fn run_setter_turn(
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<(), EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
-    let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+    let ws = shared.store.feature_workspace(&feature.id).await?;
     let attachments = shared.store.list_feature_attachments(feature_id).await?;
 
     let latest_brief_version = shared

@@ -285,6 +285,8 @@ export function createFakeKerndClient(
       name: "General",
       goal: null,
       isGeneral: true,
+      repoIds:
+        workspaces.get(workspaceId)?.repositories.map((repo) => repo.id) ?? [],
       createdAt: now,
       updatedAt: now,
     };
@@ -301,16 +303,18 @@ export function createFakeKerndClient(
         workspaceId: detail.workspaceId,
         title: detail.title,
         chatId,
-        feature: {
-          id: detail.id,
-          workspaceId: detail.workspaceId,
-          readableId: detail.readableId,
-          title: detail.title,
-          status: detail.status,
-          currentStep: detail.currentStep ?? null,
-          createdAt: detail.createdAt,
-          updatedAt: detail.updatedAt,
-        },
+        features: [
+          {
+            id: detail.id,
+            workspaceId: detail.workspaceId,
+            readableId: detail.readableId,
+            title: detail.title,
+            status: detail.status,
+            currentStep: detail.currentStep ?? null,
+            createdAt: detail.createdAt,
+            updatedAt: detail.updatedAt,
+          },
+        ],
         archived: false,
         createdAt: detail.createdAt,
         updatedAt: detail.updatedAt,
@@ -327,7 +331,7 @@ export function createFakeKerndClient(
         workspaceId: chat.workspaceId,
         title: chat.title,
         chatId: chat.id,
-        feature: null,
+        features: [],
         archived: chat.status === "archived",
         createdAt: chat.createdAt,
         updatedAt: chat.updatedAt,
@@ -1212,10 +1216,13 @@ export function createFakeKerndClient(
             attachments: body.attachments ?? [],
           });
           chatOfFeature.set(detail.id, chat.id);
-          const thread = threadsOf(`general-${chat.workspaceId}`).find(
-            (item) => item.feature?.id === detail.id,
+          const thread = threadsOf(`general-${chat.workspaceId}`).find((item) =>
+            item.features.some((feature) => feature.id === detail.id),
           );
-          return finish(clone(thread)) as MethodMap[M]["result"];
+          return finish({
+            thread: clone(thread),
+            featureId: detail.id,
+          }) as MethodMap[M]["result"];
         }
 
         case "feature.create": {

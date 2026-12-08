@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::str::FromStr;
 
 use sqlx::{FromRow, Sqlite, Transaction};
@@ -6,8 +7,9 @@ use crate::db::{Store, map_sqlx_error, new_ulid, now_rfc3339};
 use crate::error::StoreError;
 use crate::models::{
     NewRepository, PackageManager, RepoCommands, RepoStack, Repository, UpdateRepository,
-    validate_env_file_name, validate_new_repository, validate_port,
+    WorkspaceWithRepos, validate_env_file_name, validate_new_repository, validate_port,
 };
+use crate::projects::{add_project_repo_tx, general_project_tx, project_tx};
 
 #[derive(Debug, FromRow)]
 pub(crate) struct RepositoryRow {
@@ -249,9 +251,20 @@ pub(crate) async fn list_repositories_tx(
 }
 
 impl Store {
+    /// Adds a repository to the workspace and to the General project.
     pub async fn add_repository(
         &self,
         workspace_id: &str,
+        input: NewRepository,
+    ) -> Result<Repository, StoreError> {
+        self.add_repository_in(workspace_id, None, input).await
+    }
+
+    /// Adds a repository to the workspace and to `project_id`, or to General without one.
+    pub async fn add_repository_in(
+        &self,
+        workspace_id: &str,
+        project_id: Option<&str>,
         input: NewRepository,
     ) -> Result<Repository, StoreError> {
         let mut tx = self.begin_write().await?;
@@ -271,9 +284,54 @@ impl Store {
                 return Err(err);
             }
         };
+        let project_id = match project_id {
+            Some(id) => {
+                let project = project_tx(&mut tx, id).await?;
+                if project.workspace_id != workspace_id {
+                    return Err(StoreError::InvalidData(
+                        "el proyecto es de otro workspace".to_owned(),
+                    ));
+                }
+                project.id
+            }
+            None => general_project_tx(&mut tx, workspace_id, &repo.created_at).await?,
+        };
+        add_project_repo_tx(&mut tx, &project_id, &repo.id).await?;
 
         tx.commit().await?;
         Ok(repo)
+    }
+
+    /// The workspace as a task sees it: only with the repositories of its project, and
+    /// with those the task already works on even if the project dropped them. Without all
+    /// the repositories there is no `root_path` either, because it holds the others too.
+    pub async fn feature_workspace(
+        &self,
+        feature_id: &str,
+    ) -> Result<WorkspaceWithRepos, StoreError> {
+        let feature = self.get_feature(feature_id).await?;
+        let mut workspace = self.get_workspace(&feature.workspace_id).await?;
+        let visible: HashSet<String> = sqlx::query_scalar(
+            "SELECT pr.repo_id FROM thread_tasks tt
+             JOIN threads t ON t.id = tt.thread_id
+             JOIN project_repositories pr ON pr.project_id = t.project_id
+             WHERE tt.feature_id = ?1
+             UNION
+             SELECT repo_id FROM feature_worktrees WHERE feature_id = ?1",
+        )
+        .bind(feature_id)
+        .fetch_all(self.pool())
+        .await?
+        .into_iter()
+        .collect();
+        let total = workspace.repositories.len();
+        workspace
+            .repositories
+            .retain(|repo| visible.contains(&repo.id));
+        if workspace.repositories.len() < total {
+            workspace.workspace.root_path = None;
+        }
+        Ok(workspace)
     }
 
     pub async fn list_repositories(

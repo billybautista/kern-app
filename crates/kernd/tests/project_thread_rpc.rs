@@ -135,14 +135,10 @@ async fn projects_threads_and_board_over_rpc() {
     assert_eq!(empty["cards"], json!([]), "a conversation is not a card");
 
     let create = json!({ "threadId": thread["id"], "title": "Cobros", "description": "Cobrar" });
-    let with_task = ok(conn, &ctx, "thread.create_task", create.clone()).await;
-    assert_eq!(with_task["id"], thread["id"]);
-    assert_eq!(with_task["title"], "Cobros");
-    let second = call(conn, &ctx, "thread.create_task", create).await;
-    assert_eq!(
-        second["error"]["code"],
-        json!(ErrorCode::InvalidState.code())
-    );
+    let created = ok(conn, &ctx, "thread.create_task", create).await;
+    assert_eq!(created["thread"]["id"], thread["id"]);
+    assert_eq!(created["thread"]["title"], "Charla");
+    assert_eq!(created["thread"]["features"][0]["id"], created["featureId"]);
     let both = call(
         conn,
         &ctx,
@@ -177,6 +173,40 @@ async fn projects_threads_and_board_over_rpc() {
     assert_eq!(card["column"], "todo");
     assert_eq!(card["threadId"], thread["id"]);
 
+    let second = ok(
+        conn,
+        &ctx,
+        "thread.create_task",
+        json!({ "threadId": thread["id"], "title": "Avisos", "description": "Avisar" }),
+    )
+    .await;
+    let other = ok(
+        conn,
+        &ctx,
+        "thread.create_task",
+        json!({ "projectId": project_id, "title": "Suelta", "description": "x" }),
+    )
+    .await;
+    assert_ne!(other["thread"]["id"], thread["id"]);
+    let board = ok(
+        conn,
+        &ctx,
+        "thread.board",
+        json!({ "threadId": thread["id"] }),
+    )
+    .await;
+    let cards: Vec<_> = board["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|card| card["feature"]["id"].clone())
+        .collect();
+    assert_eq!(
+        cards,
+        [created["featureId"].clone(), second["featureId"].clone()],
+        "only the tasks of this thread, in order"
+    );
+
     let moved = ok(
         conn,
         &ctx,
@@ -192,7 +222,7 @@ async fn projects_threads_and_board_over_rpc() {
         json!({ "projectId": general_id }),
     )
     .await;
-    assert_eq!(threads["threads"][0]["feature"]["title"], "Cobros");
+    assert_eq!(threads["threads"][0]["features"][0]["title"], "Cobros");
 
     let deleted = ok(
         conn,
@@ -201,7 +231,7 @@ async fn projects_threads_and_board_over_rpc() {
         json!({ "projectId": project_id }),
     )
     .await;
-    assert_eq!(deleted["movedThreads"], 0);
+    assert_eq!(deleted["movedThreads"], 1);
     let refused = call(
         conn,
         &ctx,
@@ -213,4 +243,104 @@ async fn projects_threads_and_board_over_rpc() {
         refused["error"]["code"],
         json!(ErrorCode::InvalidState.code())
     );
+}
+
+#[tokio::test]
+async fn a_project_only_offers_its_own_repositories() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["api", "web", "nuevo"] {
+        std::fs::create_dir_all(dir.path().join(name)).unwrap();
+    }
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let repo = |name: &str| NewRepository {
+        name: name.to_owned(),
+        path: dir.path().join(name).to_string_lossy().into_owned(),
+        stack: RepoStack::Rust,
+        package_manager: None,
+        commands: RepoCommands::default(),
+        port: None,
+        env_files: vec![],
+    };
+    let created = store
+        .create_workspace(NewWorkspace {
+            name: "WS".to_owned(),
+            root_path: None,
+            repositories: vec![repo("api"), repo("web")],
+        })
+        .await
+        .unwrap();
+    let workspace = created.workspace.id;
+    let (api, web) = (&created.repositories[0].id, &created.repositories[1].id);
+    let ctx = RpcContext::new(
+        ServerInfo {
+            data_dir: dir.path().to_path_buf(),
+            logs_dir: dir.path().join("logs"),
+        },
+        store.clone(),
+        EventBus::new(),
+        SecretRegistry::new(),
+        ProviderRegistry::new(vec![Arc::new(
+            FakeProvider::from_jsonl_turns([String::new()]).with_id("fake"),
+        )]),
+        git::GitConfig::new(dir.path().join("worktrees")),
+    );
+    let conn = &mut Connection::default();
+    ok(
+        conn,
+        &ctx,
+        "handshake",
+        json!({ "protocolVersion": PROTOCOL_VERSION }),
+    )
+    .await;
+
+    let project = ok(
+        conn,
+        &ctx,
+        "project.create",
+        json!({ "workspaceId": workspace, "name": "Panel", "repoIds": [web] }),
+    )
+    .await;
+    assert_eq!(project["repoIds"], json!([web]));
+    let chat = |repo_id: &str| {
+        json!({ "projectId": project["id"], "repoId": repo_id, "provider": "fake",
+                "permission": "read_only", "title": "Charla" })
+    };
+    let refused = call(conn, &ctx, "thread.create", chat(api)).await;
+    assert_eq!(
+        refused["error"]["code"],
+        json!(ErrorCode::InvalidParams.code())
+    );
+    ok(conn, &ctx, "thread.create", chat(web)).await;
+
+    let added = ok(
+        conn,
+        &ctx,
+        "repo.add",
+        json!({ "workspaceId": workspace, "projectId": project["id"],
+                "path": dir.path().join("nuevo").to_string_lossy() }),
+    )
+    .await;
+    let listed = ok(
+        conn,
+        &ctx,
+        "project.list",
+        json!({ "workspaceId": workspace }),
+    )
+    .await;
+    assert_eq!(
+        listed["projects"][0]["repoIds"],
+        json!([api, web]),
+        "the new repository is not in General"
+    );
+    assert_eq!(listed["projects"][1]["repoIds"], json!([added["id"], web]));
+
+    let updated = ok(
+        conn,
+        &ctx,
+        "project.update",
+        json!({ "projectId": project["id"], "repoIds": [api] }),
+    )
+    .await;
+    assert_eq!(updated["repoIds"], json!([api]));
+    assert_eq!(updated["name"], "Panel");
 }

@@ -21,9 +21,10 @@ use crate::features::{
     FeatureUpdateWorkflowDraftResult,
 };
 use crate::projects::{
-    ProjectBoardResult, ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo,
+    BoardResult, ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo,
     ProjectListParams, ProjectListResult, ProjectUpdateParams, ThreadCreateParams,
-    ThreadCreateTaskParams, ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
+    ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadIdParams, ThreadInfo, ThreadListParams,
+    ThreadListResult, ThreadMoveParams,
 };
 use crate::providers::{ProvidersListResult, ProvidersRefreshResult};
 use crate::tasks::{
@@ -117,11 +118,12 @@ pub const PROJECT_DELETE: &str = "project.delete";
 pub const PROJECT_BOARD: &str = "project.board";
 pub const THREAD_CREATE: &str = "thread.create";
 pub const THREAD_LIST: &str = "thread.list";
+pub const THREAD_BOARD: &str = "thread.board";
 pub const THREAD_MOVE: &str = "thread.move";
 pub const THREAD_CREATE_TASK: &str = "thread.create_task";
 
 /// Every request method name.
-pub const ALL: [&str; 77] = [
+pub const ALL: [&str; 78] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -197,6 +199,7 @@ pub const ALL: [&str; 77] = [
     PROJECT_BOARD,
     THREAD_CREATE,
     THREAD_LIST,
+    THREAD_BOARD,
     THREAD_MOVE,
     THREAD_CREATE_TASK,
 ];
@@ -283,6 +286,7 @@ pub struct ProjectDelete;
 pub struct ProjectBoard;
 pub struct ThreadCreate;
 pub struct ThreadList;
+pub struct ThreadBoard;
 pub struct ThreadMove;
 pub struct ThreadCreateTask;
 
@@ -721,7 +725,7 @@ impl Method for ProjectDelete {
 impl Method for ProjectBoard {
     const NAME: &'static str = PROJECT_BOARD;
     type Params = ProjectIdParams;
-    type Result = ProjectBoardResult;
+    type Result = BoardResult;
 }
 
 impl Method for ThreadCreate {
@@ -736,6 +740,12 @@ impl Method for ThreadList {
     type Result = ThreadListResult;
 }
 
+impl Method for ThreadBoard {
+    const NAME: &'static str = THREAD_BOARD;
+    type Params = ThreadIdParams;
+    type Result = BoardResult;
+}
+
 impl Method for ThreadMove {
     const NAME: &'static str = THREAD_MOVE;
     type Params = ThreadMoveParams;
@@ -745,7 +755,7 @@ impl Method for ThreadMove {
 impl Method for ThreadCreateTask {
     const NAME: &'static str = THREAD_CREATE_TASK;
     type Params = ThreadCreateTaskParams;
-    type Result = ThreadInfo;
+    type Result = ThreadCreateTaskResult;
 }
 
 /// Optional identification of the client.

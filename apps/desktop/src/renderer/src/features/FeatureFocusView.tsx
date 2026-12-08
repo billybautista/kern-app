@@ -42,9 +42,12 @@ function CollapsibleBrief({
 
 export function FeatureFocusView({
   featureId,
+  projectRepoIds = null,
   conversation = null,
 }: {
   featureId: string;
+  /** The task can only choose among these. `null` until the project is known. */
+  projectRepoIds?: readonly string[] | null;
   /** The conversation the task came from. */
   conversation?: ReactNode;
 }) {
@@ -93,6 +96,9 @@ export function FeatureFocusView({
     id: repo.id,
     name: repo.name,
   }));
+  const projectRepositories = repositories.filter(
+    (repo) => projectRepoIds?.includes(repo.id) ?? true,
+  );
 
   return (
     <div
@@ -128,7 +134,7 @@ export function FeatureFocusView({
       <CollapsibleBrief key={feature.id} initiallyOpen={!started}>
         <SetterReview
           approved={approved}
-          workspaceRepoNames={repositories.map((repo) => repo.name)}
+          workspaceRepoNames={projectRepositories.map((repo) => repo.name)}
           versions={session.versions}
           tasks={session.tasks}
           streamText={session.streamText}
@@ -153,7 +159,7 @@ export function FeatureFocusView({
             briefRepos={
               latest?.brief.affectedRepos.map((repo) => repo.repo) ?? []
             }
-            repositories={repositories}
+            repositories={projectRepositories}
             suggestedTemplate={latest?.brief.suggestedTemplate ?? null}
             providers={providers.data ?? []}
             onFeature={session.replaceFeature}

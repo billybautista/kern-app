@@ -18,6 +18,8 @@ pub struct ProjectInfo {
     pub goal: Option<String>,
     /// The project for loose work. Every workspace has one and it cannot be deleted.
     pub is_general: bool,
+    /// The only repositories its chats and tasks see. One can be in several projects.
+    pub repo_ids: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -29,6 +31,9 @@ pub struct ProjectCreateParams {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
+    /// Absent takes every repository of the workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -44,7 +49,7 @@ pub struct ProjectListResult {
     pub projects: Vec<ProjectInfo>,
 }
 
-/// Only the given fields change. An empty `goal` clears it.
+/// Only the given fields change. An empty `goal` clears it and `repoIds` replaces the list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectUpdateParams {
@@ -53,6 +58,8 @@ pub struct ProjectUpdateParams {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -111,11 +118,11 @@ pub struct BoardCard {
 /// Cancelled tasks are not on the board.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct ProjectBoardResult {
+pub struct BoardResult {
     pub cards: Vec<BoardCard>,
 }
 
-/// One conversation (`chatId`), one task (`feature`), or both.
+/// A conversation (`chatId`) and its tasks. The user sees it as a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadInfo {
@@ -125,8 +132,8 @@ pub struct ThreadInfo {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub feature: Option<FeatureSummary>,
+    /// In the order they were created. Empty while the conversation is only questions.
+    pub features: Vec<FeatureSummary>,
     pub archived: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -171,8 +178,14 @@ pub struct ThreadMoveParams {
     pub project_id: String,
 }
 
-/// Exactly one of `threadId` and `projectId`. With a thread, its conversation goes to
-/// the task; a thread takes only one. With a project, the task gets a new thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadIdParams {
+    pub thread_id: String,
+}
+
+/// Exactly one of `threadId` and `projectId`. With a thread, the task goes after
+/// the others and takes the conversation so far. With a project, it gets a new thread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadCreateTaskParams {
@@ -184,4 +197,12 @@ pub struct ThreadCreateTaskParams {
     pub description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<FeatureAttachmentInput>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadCreateTaskResult {
+    pub thread: ThreadInfo,
+    /// The new task, among those of the thread.
+    pub feature_id: String,
 }

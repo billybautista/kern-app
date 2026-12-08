@@ -716,7 +716,7 @@ impl Connection {
 
                 let added = ctx
                     .store
-                    .add_repository(&params.workspace_id, new_repo)
+                    .add_repository_in(&params.workspace_id, params.project_id.as_deref(), new_repo)
                     .await
                     .map_err(|err| map_store_error(err, &ctx.secrets))?;
                 ctx.secrets
@@ -929,6 +929,7 @@ impl Connection {
             methods::PROJECT_BOARD => project_rpc::handle_board(params, ctx).await?,
             methods::THREAD_CREATE => project_rpc::handle_thread_create(params, ctx).await?,
             methods::THREAD_LIST => project_rpc::handle_thread_list(params, ctx).await?,
+            methods::THREAD_BOARD => project_rpc::handle_thread_board(params, ctx).await?,
             methods::THREAD_MOVE => project_rpc::handle_thread_move(params, ctx).await?,
             methods::THREAD_CREATE_TASK => {
                 project_rpc::handle_thread_create_task(params, ctx).await?

@@ -45,7 +45,7 @@ pub async fn suggest_workflow(
         ));
     }
     let brief: Brief = serde_json::from_str(&brief_rec.brief_json)?;
-    let workspace = shared.store.get_workspace(&feature.workspace_id).await?;
+    let workspace = shared.store.feature_workspace(&feature.id).await?;
     let settings = shared
         .store
         .list_workspace_role_settings(&feature.workspace_id)
@@ -128,7 +128,7 @@ pub async fn update_workflow_draft(
         )));
     }
     let feature = shared.store.get_feature(&params.feature_id).await?;
-    let workspace = shared.store.get_workspace(&feature.workspace_id).await?;
+    let workspace = shared.store.feature_workspace(&feature.id).await?;
     let known_repos: BTreeSet<String> = workspace
         .repositories
         .iter()
@@ -204,7 +204,7 @@ pub async fn apply_draft(
         ));
     }
     let feature = shared.store.get_feature(feature_id).await?;
-    let workspace = shared.store.get_workspace(&feature.workspace_id).await?;
+    let workspace = shared.store.feature_workspace(&feature.id).await?;
     let known_repos: BTreeSet<String> = workspace
         .repositories
         .iter()

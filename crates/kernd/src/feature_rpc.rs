@@ -120,22 +120,18 @@ pub async fn handle_apply_workflow(
     let mut params: FeatureApplyWorkflowParams = parse_params(params)?;
 
     // If a templateId is given and is not a built-in template, resolve it from the
-    // feature workspace's `.kern/workflows/<slug>.yaml` files.
+    // feature project's `.kern/workflows/<slug>.yaml` files.
     if params.yaml.is_none()
         && let Some(ref tid) = params.template_id
         && engine::find_builtin_template(tid).is_none()
     {
         let slug = validate_template_slug(tid)?;
-        let feature = ctx
-            .store
-            .get_feature(&params.feature_id)
-            .await
-            .map_err(|e| map_store_error(e, &ctx.secrets))?;
         let repos = ctx
             .store
-            .list_repositories(&feature.workspace_id)
+            .feature_workspace(&params.feature_id)
             .await
-            .map_err(|e| map_store_error(e, &ctx.secrets))?;
+            .map_err(|e| map_store_error(e, &ctx.secrets))?
+            .repositories;
         let found_yaml = tokio::task::spawn_blocking(move || {
             for repo in repos {
                 let candidate = Path::new(&repo.path)

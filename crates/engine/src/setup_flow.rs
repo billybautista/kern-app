@@ -112,7 +112,7 @@ async fn install_dependencies(
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<SetupGate, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
-    let workspace = shared.store.get_workspace(&feature.workspace_id).await?;
+    let workspace = shared.store.feature_workspace(&feature.id).await?;
     for worktree in shared.store.list_feature_worktrees(feature_id).await? {
         if worktree.state != WorktreeState::Active {
             continue;
@@ -559,7 +559,7 @@ async fn setup_dir(
         return Ok(private_setup_dir(&shared.data_dir, TOOLS_DIR));
     };
     let feature = shared.store.get_feature(feature_id).await?;
-    let workspace = shared.store.get_workspace(&feature.workspace_id).await?;
+    let workspace = shared.store.feature_workspace(&feature.id).await?;
     let repo = workspace
         .repositories
         .iter()

@@ -38,7 +38,7 @@ import {
 } from "./state/theme-store";
 import { TerminalSurface } from "./terminal/TerminalSurface";
 import { ThreadView } from "./threads/ThreadView";
-import { findOpenThread } from "./threads/thread-state";
+import { currentTask, findOpenThread } from "./threads/thread-state";
 import { CreateWorkspaceView, WorkspaceSettingsView } from "./workspaces";
 
 /** Opens another conversation, or none, without the messages of this one. */
@@ -81,7 +81,7 @@ export function App() {
   }, []);
   const openThread = useCallback((thread: ThreadInfo) => {
     switchChat(thread.chatId ?? null);
-    setFocusedFeatureId(thread.feature?.id ?? null);
+    setFocusedFeatureId(currentTask(thread)?.id ?? null);
     setExplicitView("thread");
   }, []);
   const openProject = useCallback((projectId: string) => {
@@ -118,7 +118,9 @@ export function App() {
     focusedFeatureId,
     activeChatId,
   );
-  const taskId = focusedFeatureId ?? openedThread?.feature?.id ?? null;
+  const taskId =
+    focusedFeatureId ??
+    (openedThread === null ? null : (currentTask(openedThread)?.id ?? null));
   const focusedProject =
     work.projects.find((project) => project.id === focusedProjectId) ?? null;
   const newThreadProject =
@@ -393,7 +395,6 @@ export function App() {
                 project === undefined || project.isGeneral ? null : project.id,
               );
             }}
-            onOpenThread={openThread}
             onOpenFeature={openFeature}
           />
         ) : (
