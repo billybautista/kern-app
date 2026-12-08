@@ -128,8 +128,8 @@ async fn projects_threads_and_board_over_rpc() {
     let empty = ok(
         conn,
         &ctx,
-        "project.board",
-        json!({ "projectId": project_id }),
+        "thread.board",
+        json!({ "threadId": thread["id"] }),
     )
     .await;
     assert_eq!(empty["cards"], json!([]), "a conversation is not a card");
@@ -157,8 +157,8 @@ async fn projects_threads_and_board_over_rpc() {
         let board = ok(
             conn,
             &ctx,
-            "project.board",
-            json!({ "projectId": project_id }),
+            "thread.board",
+            json!({ "threadId": thread["id"] }),
         )
         .await;
         if board["cards"][0]["waitingFor"] == "user" {

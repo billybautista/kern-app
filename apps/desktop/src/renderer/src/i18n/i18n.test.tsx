@@ -47,9 +47,9 @@ describe("visible words", () => {
   it.each([
     ["es", messagesEs],
     ["en", messagesEn],
-  ])("no text in %s says feature or Builder @AC-4", (_, messages) => {
+  ])("no text in %s says feature, Builder or thread @AC-4", (_, messages) => {
     const wrong = Object.entries(messages).filter(([, text]) =>
-      /feature|builder/i.test(text),
+      /feature|builder|thread/i.test(text),
     );
     expect(wrong).toEqual([]);
   });

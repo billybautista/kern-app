@@ -1503,7 +1503,6 @@ export const METHODS = {
 	"project.list": "project.list",
 	"project.update": "project.update",
 	"project.delete": "project.delete",
-	"project.board": "project.board",
 	"thread.create": "thread.create",
 	"thread.list": "thread.list",
 	"thread.board": "thread.board",
@@ -1585,7 +1584,6 @@ export type MethodMap = {
 	"project.list": { params: ProjectListParams; result: ProjectListResult };
 	"project.update": { params: ProjectUpdateParams; result: ProjectInfo };
 	"project.delete": { params: ProjectIdParams; result: ProjectDeleteResult };
-	"project.board": { params: ProjectIdParams; result: BoardResult };
 	"thread.create": { params: ThreadCreateParams; result: ThreadInfo };
 	"thread.list": { params: ThreadListParams; result: ThreadListResult };
 	"thread.board": { params: ThreadIdParams; result: BoardResult };

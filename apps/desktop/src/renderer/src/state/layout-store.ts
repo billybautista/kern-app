@@ -4,11 +4,21 @@ export const RIGHT_PANEL_DEFAULT_WIDTH = 360;
 export const RIGHT_PANEL_MIN_WIDTH = 280;
 export const RIGHT_PANEL_MAX_WIDTH = 720;
 
+export const BOARD_DEFAULT_WIDTH = 300;
+export const BOARD_MIN_WIDTH = 240;
+export const BOARD_MAX_WIDTH = 520;
+
 export function clampRightPanelWidth(value: number): number {
   return Math.min(
     RIGHT_PANEL_MAX_WIDTH,
     Math.max(RIGHT_PANEL_MIN_WIDTH, Math.round(value)),
   );
+}
+
+function parseBoardWidth(raw: unknown): number | undefined {
+  return typeof raw === "number" && Number.isFinite(raw)
+    ? Math.min(BOARD_MAX_WIDTH, Math.max(BOARD_MIN_WIDTH, Math.round(raw)))
+    : undefined;
 }
 
 function parseRightPanelWidth(raw: unknown): number | undefined {
@@ -53,3 +63,16 @@ export function toggleRightPanel(): void {
 export function setRightPanelWidth(width: number): void {
   rightPanelWidthStore.set(clampRightPanelWidth(width));
 }
+
+/** The board beside the chat of a session with several tasks. */
+export const boardOpenStore = createPersistedStore<boolean>(
+  "kern.board.open",
+  parseBoolean,
+  true,
+);
+
+export const boardWidthStore = createPersistedStore<number>(
+  "kern.board.width",
+  parseBoardWidth,
+  BOARD_DEFAULT_WIDTH,
+);

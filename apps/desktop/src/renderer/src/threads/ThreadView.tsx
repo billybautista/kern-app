@@ -1,4 +1,4 @@
-import { SquareKanban } from "lucide-react";
+import { ArrowLeft, Folder, SquareKanban } from "lucide-react";
 import type {
   HumanTaskItem,
   ProjectInfo,
@@ -6,19 +6,14 @@ import type {
   ThreadInfo,
   WorkspaceSummary,
 } from "protocol-ts";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Select } from "ui";
 import { ChatActivity } from "../chat/ChatActivity";
 import { ChatHistory } from "../chat/ChatHistory";
 import {
   CONTEXT_SELECT,
   Composer,
+  type ComposerSubmit,
   type LockedChatConfig,
 } from "../chat/Composer";
 import {
@@ -32,7 +27,10 @@ import { FeatureFocusView } from "../features/FeatureFocusView";
 import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { useProviders, useWorkspace } from "../kernd-data";
+import { boardOpenStore } from "../state/layout-store";
+import { usePersistedStore } from "../state/persisted-store";
 import { HomeWork } from "./HomeWork";
+import { SessionBoard } from "./SessionBoard";
 
 export interface ThreadViewProps {
   workspace: WorkspaceSummary;
@@ -40,15 +38,16 @@ export interface ThreadViewProps {
   threads: readonly ThreadInfo[];
   /** The open thread, once `kernd` lists it. `null` in a new one. */
   thread: ThreadInfo | null;
-  /** The task of the thread. With one, the thread shows its progress. */
+  /** The task on screen. `null` shows the chat. */
   taskId: string | null;
   /** Nothing open: the home, which is a thread waiting for its first message. */
   isNew: boolean;
   /** Project of a new thread. `null` is General. */
   newThreadProjectId: string | null;
   inboxTasks: readonly HumanTaskItem[];
-  onChooseProject: (projectId: string | null) => void;
+  onChooseProject: (projectId: string) => void;
   onNewThread: () => void;
+  onShowChat: () => void;
   onOpenFeature: (featureId: string) => void;
 }
 
@@ -79,6 +78,7 @@ export function ThreadView({
   inboxTasks,
   onChooseProject,
   onNewThread,
+  onShowChat,
   onOpenFeature,
 }: ThreadViewProps) {
   const { t } = useI18n();
@@ -212,63 +212,50 @@ export function ThreadView({
     </Button>
   ) : null;
 
-  if (taskId !== null) {
-    return (
-      <div data-testid="task-thread" className="h-full overflow-y-auto">
-        <FeatureFocusView
-          key={taskId}
-          featureId={taskId}
-          projectRepoIds={project?.repoIds ?? null}
-          conversation={
-            session.chat !== null && session.chat.id === thread?.chatId ? (
-              <TaskConversation
-                key={session.chat.id}
-                active={running || asksPermission}
-              >
-                <div className="flex h-96 flex-col border-y border-[var(--kern-color-border)]">
-                  {history}
-                </div>
-                {session.error !== null ? (
-                  <p
-                    role="alert"
-                    className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
-                  >
-                    {t(session.error)}
-                  </p>
-                ) : null}
-                {activity}
-                {interruptButton}
-              </TaskConversation>
-            ) : null
-          }
-        />
-      </div>
-    );
-  }
+  const several = (thread?.features.length ?? 0) > 1;
+  // A task that was just created has no known session for a moment.
+  const sessionKnown = taskId === null || thread !== null;
+  const hasChat = taskId === null || thread === null || thread.chatId != null;
+  const boardOpen = usePersistedStore(boardOpenStore);
+  const [conversationOpen, setConversationOpen] = useState<{
+    threadId: string | null;
+    open: boolean;
+  } | null>(null);
+  const conversationRef = useRef<HTMLElement | null>(null);
+  const showConversation =
+    conversationOpen !== null && conversationOpen.threadId === threadId
+      ? conversationOpen.open
+      : running || asksPermission;
 
-  return (
-    <div
-      data-testid="chat-view"
-      data-chat-id={session.chat?.id ?? ""}
-      className={`flex h-full min-h-0 flex-col ${isNew ? "overflow-y-auto" : ""}`}
-    >
-      {isNew ? null : (
-        <header className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-3)] border-b border-[var(--kern-color-border)] pl-[var(--kern-space-6)] pr-[var(--kern-space-3)]">
-          <div className="flex min-w-0 items-center gap-[var(--kern-space-3)]">
-            <h2 className="truncate text-[length:var(--kern-font-size-md)] font-medium">
-              {session.chat?.title ?? thread?.title ?? t("chat.loading")}
-            </h2>
-            <Badge
-              data-testid="chat-status-badge"
-              tone={running ? "info" : "neutral"}
-            >
-              {t(statusKey(session.chat?.status ?? null))}
-            </Badge>
-          </div>
-          {interruptButton}
-        </header>
-      )}
+  // Stable, so the composer does not render again with each word of the agent.
+  const submit = session.submit;
+  const submitMessage = useCallback(
+    async (payload: ComposerSubmit): Promise<boolean> => {
+      const accepted = await submit(payload);
+      if (accepted && taskId !== null) {
+        // The answer must be on screen, and stay there when the agent ends.
+        setConversationOpen({ threadId, open: true });
+        conversationRef.current?.scrollIntoView?.({ block: "start" });
+      }
+      return accepted;
+    },
+    [submit, taskId, threadId],
+  );
+  const firstTask = (thread?.features.length ?? 0) === 0;
+  const threadHasChat = thread?.chatId != null;
+  const taskCreated = useCallback(
+    (featureId: string) => {
+      if (firstTask) {
+        onOpenFeature(featureId);
+      } else if (threadHasChat) {
+        onShowChat();
+      }
+    },
+    [firstTask, onOpenFeature, onShowChat, threadHasChat],
+  );
 
+  const chatNotices = (
+    <>
       {session.error !== null ? (
         <p
           role="alert"
@@ -292,108 +279,202 @@ export function ThreadView({
           {t("chat.archived.readOnlyNotice")}
         </p>
       ) : null}
+    </>
+  );
 
-      {isNew ? (
-        <div className="mx-auto mt-auto flex w-full max-w-3xl flex-col items-center gap-[var(--kern-space-2)] px-[var(--kern-space-6)] pb-[var(--kern-space-5)] pt-[var(--kern-space-8)] text-center">
-          <p
-            data-testid="workspace-home-heading"
-            className="max-w-full truncate text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
+  // One tree for the home, the chat and the task: the composer keeps its place
+  // in it, so what the user wrote survives going from one to another.
+  return (
+    <div className="flex h-full min-h-0">
+      <div
+        data-testid="chat-view"
+        data-chat-id={session.chat?.id ?? ""}
+        className={`flex h-full min-h-0 min-w-0 flex-1 flex-col ${isNew ? "overflow-y-auto" : ""}`}
+      >
+        {isNew || (taskId !== null && !several) ? null : (
+          <header className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-3)] border-b border-[var(--kern-color-border)] pl-[var(--kern-space-6)] pr-[var(--kern-space-3)]">
+            <div className="flex min-w-0 items-center gap-[var(--kern-space-3)]">
+              {taskId !== null && hasChat ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="-ml-[var(--kern-space-2)] shrink-0"
+                  data-testid="session-back-to-chat"
+                  onClick={onShowChat}
+                >
+                  <ArrowLeft aria-hidden size={14} strokeWidth={1.75} />
+                  {t("session.backToChat")}
+                </Button>
+              ) : null}
+              <h2 className="truncate text-[length:var(--kern-font-size-md)] font-medium">
+                {thread?.title ?? session.chat?.title ?? t("chat.loading")}
+              </h2>
+              {taskId !== null && asksPermission ? (
+                <Badge tone="warning">{t("feature.waitsForYou")}</Badge>
+              ) : null}
+              {taskId === null ? (
+                <Badge
+                  data-testid="chat-status-badge"
+                  tone={running ? "info" : "neutral"}
+                >
+                  {t(statusKey(session.chat?.status ?? null))}
+                </Badge>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-[var(--kern-space-2)]">
+              {taskId === null ? interruptButton : null}
+              {several && !boardOpen ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="session-board-open"
+                  onClick={() => boardOpenStore.set(true)}
+                >
+                  <SquareKanban aria-hidden size={14} strokeWidth={1.75} />
+                  {t("board.open")}
+                </Button>
+              ) : null}
+            </div>
+          </header>
+        )}
+
+        {taskId !== null ? (
+          <div
+            data-testid="task-thread"
+            className="min-h-0 flex-1 overflow-y-auto"
           >
-            {summary.name}
-          </p>
-          <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
-            {t("home.heading")}
-          </h2>
-        </div>
-      ) : (
-        history
-      )}
-      <div className="mx-auto w-full max-w-3xl px-[var(--kern-space-6)]">
-        {isNew ? null : activity}
-      </div>
-      <Composer
-        providers={providers.data ?? NO_PROVIDERS}
-        repositories={repositories}
-        lockedConfig={locked}
-        running={running}
-        disabled={archived}
-        sending={session.sending}
-        taskReady={isNew || threadId !== null}
-        conversationTitle={
-          session.messages.length > 0 && threadId !== null
-            ? (session.chat?.title ?? null)
-            : null
-        }
-        projectPicker={
-          isNew && projects.length > 1 ? (
-            <Select
-              aria-label={t("home.project")}
-              className={CONTEXT_SELECT}
-              icon={<SquareKanban size={14} strokeWidth={1.75} />}
-              value={
-                newThreadProjectId ??
-                projects.find((project) => project.isGeneral)?.id
-              }
-              options={projects.map((project) => ({
-                value: project.id,
-                label: project.name,
-              }))}
-              onValueChange={(id) =>
-                onChooseProject(
-                  projects.find((project) => project.id === id)?.isGeneral
-                    ? null
-                    : id,
-                )
+            <FeatureFocusView
+              key={taskId}
+              featureId={taskId}
+              projectRepoIds={project?.repoIds ?? null}
+              conversation={
+                !several &&
+                session.chat !== null &&
+                session.chat.id === thread?.chatId ? (
+                  <section
+                    ref={conversationRef}
+                    className="flex flex-col gap-[var(--kern-space-3)]"
+                  >
+                    <div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="-ml-[var(--kern-space-2)]"
+                        data-testid="thread-conversation"
+                        aria-expanded={showConversation}
+                        onClick={() =>
+                          setConversationOpen({
+                            threadId,
+                            open: !showConversation,
+                          })
+                        }
+                      >
+                        {showConversation
+                          ? t("thread.conversation.hide")
+                          : t("thread.conversation.show")}
+                      </Button>
+                    </div>
+                    {showConversation ? (
+                      <>
+                        <div className="flex h-96 flex-col border-y border-[var(--kern-color-border)]">
+                          {history}
+                        </div>
+                        {activity}
+                        {interruptButton}
+                      </>
+                    ) : null}
+                  </section>
+                ) : null
               }
             />
-          ) : null
-        }
-        onSubmit={session.submit}
-        onStartNewChat={onNewThread}
-        onCreateTask={submitTask}
-        onResolveUncertainTask={resolveUncertainTask}
-        onOpenFeature={onOpenFeature}
-      />
-      {isNew ? (
-        <div className="mb-auto">
-          <HomeWork
-            threads={threads}
-            projects={projects}
-            inboxTasks={inboxTasks}
+          </div>
+        ) : (
+          <>
+            {isNew ? (
+              <div className="mx-auto mt-auto flex w-full max-w-3xl flex-col items-center gap-[var(--kern-space-2)] px-[var(--kern-space-6)] pb-[var(--kern-space-5)] pt-[var(--kern-space-8)] text-center">
+                <p
+                  data-testid="workspace-home-heading"
+                  className="max-w-full truncate text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
+                >
+                  {summary.name}
+                </p>
+                <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
+                  {t("home.heading")}
+                </h2>
+              </div>
+            ) : (
+              history
+            )}
+            <div className="mx-auto w-full max-w-3xl px-[var(--kern-space-6)]">
+              {isNew ? null : activity}
+            </div>
+          </>
+        )}
+        <div
+          data-testid="session-composer"
+          hidden={taskId !== null && several && hasChat}
+        >
+          {several && taskId !== null ? null : chatNotices}
+          <Composer
+            providers={providers.data ?? NO_PROVIDERS}
+            repositories={repositories}
+            lockedConfig={locked}
+            running={running}
+            disabled={archived || !sessionKnown}
+            sending={session.sending}
+            taskReady={isNew || threadId !== null}
+            conversationTitle={
+              session.messages.length > 0 && thread?.features.length === 0
+                ? (session.chat?.title ?? null)
+                : null
+            }
+            projectPicker={
+              isNew && projects.length > 1 ? (
+                <Select
+                  aria-label={t("home.project")}
+                  className={CONTEXT_SELECT}
+                  icon={<Folder size={14} strokeWidth={1.75} />}
+                  value={
+                    newThreadProjectId ??
+                    projects.find((project) => project.isGeneral)?.id
+                  }
+                  options={projects.map((project) => ({
+                    value: project.id,
+                    label: project.name,
+                  }))}
+                  onValueChange={onChooseProject}
+                />
+              ) : null
+            }
+            onSubmit={submitMessage}
+            onStartNewChat={onNewThread}
+            onCreateTask={submitTask}
+            onResolveUncertainTask={resolveUncertainTask}
             onOpenFeature={onOpenFeature}
+            onTaskCreated={taskCreated}
+            canChat={hasChat}
           />
         </div>
+        {isNew ? (
+          <div className="mb-auto">
+            <HomeWork
+              threads={threads}
+              projects={projects}
+              inboxTasks={inboxTasks}
+              onOpenFeature={onOpenFeature}
+            />
+          </div>
+        ) : null}
+      </div>
+      {several && boardOpen && threadId !== null ? (
+        <SessionBoard
+          key={threadId}
+          threadId={threadId}
+          openTaskId={taskId}
+          repositories={workspace.data?.repositories ?? []}
+          onOpenFeature={onOpenFeature}
+        />
       ) : null}
     </div>
-  );
-}
-
-/** Closed once there is a task, unless the agent still works or asks. */
-function TaskConversation({
-  active,
-  children,
-}: {
-  active: boolean;
-  children: ReactNode;
-}) {
-  const { t } = useI18n();
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  const open = chosen ?? active;
-  return (
-    <section className="flex flex-col gap-[var(--kern-space-3)]">
-      <div>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="-ml-[var(--kern-space-2)]"
-          data-testid="thread-conversation"
-          aria-expanded={open}
-          onClick={() => setChosen(!open)}
-        >
-          {open ? t("thread.conversation.hide") : t("thread.conversation.show")}
-        </Button>
-      </div>
-      {open ? children : null}
-    </section>
   );
 }

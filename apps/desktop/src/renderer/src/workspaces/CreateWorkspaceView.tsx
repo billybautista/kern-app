@@ -1,12 +1,11 @@
 import type { RepositoryInput } from "protocol-ts";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { Button, Input, useToast } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { mapKerndErrorToI18nKey, notifyWorkspacesChanged } from "../kernd-data";
 import { setActiveWorkspaceId } from "../state/active-workspace-store";
 import { setOnboardingCompleted } from "../state/onboarding-store";
-import { createFolderPicker } from "./folder-picker";
 import { RepoFormCard } from "./RepoFormCard";
 import {
   defaultWorkspaceNameFromPath,
@@ -15,7 +14,7 @@ import {
   type RepoFormDraft,
   validatePort,
 } from "./repo-form";
-import { SimulatedFolderPickerDialog } from "./SimulatedFolderPickerDialog";
+import { useFolderPicker } from "./use-folder-picker";
 
 export interface CreateWorkspaceViewProps {
   onCreated: (workspaceId: string) => void;
@@ -31,30 +30,11 @@ export function CreateWorkspaceView({ onCreated }: CreateWorkspaceViewProps) {
   const [detecting, setDetecting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorKey, setErrorKey] = useState<I18nKey | null>(null);
-  const [simulatedOpen, setSimulatedOpen] = useState(false);
-
-  const pendingPickerResolveRef = useRef<
-    ((path: string | null) => void) | null
-  >(null);
-
-  function openSimulatedPicker(): Promise<string | null> {
-    return new Promise<string | null>((resolve) => {
-      pendingPickerResolveRef.current = resolve;
-      setSimulatedOpen(true);
-    });
-  }
-
-  function handleSimulatedResolve(chosen: string | null): void {
-    setSimulatedOpen(false);
-    const resolve = pendingPickerResolveRef.current;
-    pendingPickerResolveRef.current = null;
-    resolve?.(chosen);
-  }
+  const folderPicker = useFolderPicker();
 
   async function handlePickFolder(): Promise<void> {
     setErrorKey(null);
-    const picker = createFolderPicker(openSimulatedPicker);
-    const chosen = await picker.pick();
+    const chosen = await folderPicker.pickFolder();
     if (chosen === null) {
       return;
     }
@@ -222,10 +202,7 @@ export function CreateWorkspaceView({ onCreated }: CreateWorkspaceViewProps) {
         </form>
       ) : null}
 
-      <SimulatedFolderPickerDialog
-        open={simulatedOpen}
-        onResolve={handleSimulatedResolve}
-      />
+      {folderPicker.dialog}
     </div>
   );
 }

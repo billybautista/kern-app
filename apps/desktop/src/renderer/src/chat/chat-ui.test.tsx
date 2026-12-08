@@ -339,7 +339,7 @@ describe("composer and chat session", () => {
     });
     expect(
       await screen.findByText(
-        "Este thread está archivado. Su historial es de solo lectura.",
+        "Esta sesión está archivada. Su historial es de solo lectura.",
       ),
     ).toBeTruthy();
     const archivedComposer = screen.getByTestId(
@@ -359,7 +359,7 @@ describe("composer and chat session", () => {
     expect(await screen.findByText("Texto persistido")).toBeTruthy();
     expect(
       screen.getByText(
-        "Este thread está archivado. Su historial es de solo lectura.",
+        "Esta sesión está archivada. Su historial es de solo lectura.",
       ),
     ).toBeTruthy();
   });

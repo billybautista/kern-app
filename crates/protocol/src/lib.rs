@@ -70,7 +70,7 @@ pub use methods::{
     FeatureRejectCriterion, FeatureReopen, FeatureReportMethod, FeatureRequestChange,
     FeatureResume, FeatureSetTaskModel, FeatureStart, FeatureSuggestWorkflow,
     FeatureUpdateWorkflowDraft, Handshake, HandshakeParams, HandshakeResult, InboxList, Method,
-    Ping, Pong, ProjectBoard, ProjectCreate, ProjectDelete, ProjectList, ProjectUpdate,
+    Ping, Pong, ProjectCreate, ProjectDelete, ProjectList, ProjectUpdate,
     ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet,
     SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SubscriptionParams,
     SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet, TaskRespond,

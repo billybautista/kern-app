@@ -12,11 +12,11 @@ export interface UseBoardResult {
   reload: () => void;
 }
 
-/** The board of a project. `kernd` decides the column of each card. */
-export function useBoard(projectId: string): UseBoardResult {
+/** The board of a session. `kernd` decides the column of each card. */
+export function useBoard(threadId: string): UseBoardResult {
   const client = getKerndClient();
   const [loaded, setLoaded] = useState<{
-    projectId: string;
+    threadId: string;
     cards: BoardCard[];
   } | null>(null);
   const [error, setError] = useState<I18nKey | null>(null);
@@ -26,9 +26,9 @@ export function useBoard(projectId: string): UseBoardResult {
     requestRef.current += 1;
     const current = requestRef.current;
     try {
-      const { cards } = await client.request("project.board", { projectId });
+      const { cards } = await client.request("thread.board", { threadId });
       if (requestRef.current === current) {
-        setLoaded({ projectId, cards });
+        setLoaded({ threadId, cards });
         setError(null);
       }
     } catch (err: unknown) {
@@ -36,7 +36,7 @@ export function useBoard(projectId: string): UseBoardResult {
         setError(mapKerndErrorToI18nKey(err));
       }
     }
-  }, [client, projectId]);
+  }, [client, threadId]);
 
   useEffect(() => {
     setError(null);
@@ -49,8 +49,8 @@ export function useBoard(projectId: string): UseBoardResult {
   }, [client, load]);
 
   return {
-    cards: loaded?.projectId === projectId ? loaded.cards : [],
-    loading: loaded?.projectId !== projectId && error === null,
+    cards: loaded?.threadId === threadId ? loaded.cards : [],
+    loading: loaded?.threadId !== threadId && error === null,
     error,
     reload: useCallback(() => void load(), [load]),
   };

@@ -22,9 +22,9 @@ export const messagesEs = {
   "shell.sidebar.newWorkspace": "Nuevo workspace",
   "shell.sidebar.noWorkspaces": "Todavía no hay workspaces.",
   "shell.sidebar.workspaceSettings": "Ajustes del workspace",
-  "shell.sidebar.newChat": "Nuevo thread",
+  "shell.sidebar.newChat": "Nueva sesión",
   "shell.sidebar.archivedChats": "Archivados",
-  "shell.sidebar.noArchivedChats": "No hay threads archivados.",
+  "shell.sidebar.noArchivedChats": "No hay sesiones archivadas.",
   "shell.sidebar.loadingChats": "Cargando proyectos…",
   "shell.sidebar.archiveChat": "Archivar",
   "shell.sidebar.archiveChatAria": "Archivar {title}",
@@ -48,7 +48,7 @@ export const messagesEs = {
   "commands.section.appearance": "Apariencia",
   "commands.section.layout": "Diseño",
   "commands.section.workspaces": "Workspaces",
-  "commands.section.chat": "Threads",
+  "commands.section.chat": "Sesiones",
 
   // Command titles
   "commands.palette.open": "Abrir paleta de comandos",
@@ -62,8 +62,8 @@ export const messagesEs = {
   "commands.workspace.switch": "Cambiar al workspace {name}",
   "commands.onboarding.open": "Abrir bienvenida y chequeo de entorno",
   "commands.shortcuts.open": "Configurar atajos de teclado",
-  "commands.chat.new": "Nuevo thread",
-  "commands.chat.archived": "Ver threads archivados",
+  "commands.chat.new": "Nueva sesión",
+  "commands.chat.archived": "Ver sesiones archivadas",
 
   // Command palette
   "palette.title": "Paleta de comandos",
@@ -138,7 +138,7 @@ export const messagesEs = {
   "onboarding.actions.skip": "Saltar por ahora",
 
   // Folder picker (simulated web dialog)
-  "folderPicker.title": "Elegir carpeta del workspace",
+  "folderPicker.title": "Elegir una carpeta",
   "folderPicker.description":
     "En modo web, ingresá la ruta absoluta de la carpeta que querés inspeccionar.",
   "folderPicker.pathLabel": "Ruta absoluta",
@@ -208,8 +208,8 @@ export const messagesEs = {
   "composer.permission.writeCheckout": "Escribir en checkout",
   "composer.permission.readOnlyHint":
     "Sin repositorio seleccionado solo se permite modo de solo lectura.",
-  "composer.existingConfig.label": "Configuración del thread",
-  "composer.existingConfig.startNew": "Nuevo thread con otra configuración",
+  "composer.existingConfig.label": "Configuración de la sesión",
+  "composer.existingConfig.startNew": "Nueva sesión con otra configuración",
   "composer.chat.inputAria": "Mensaje",
   "composer.chat.placeholder":
     "Contá qué necesitás. @ para rutas, / para comandos",
@@ -242,9 +242,9 @@ export const messagesEs = {
   "chat.status.running": "Trabajando",
   "chat.status.archived": "Archivado",
   "chat.archived.readOnlyNotice":
-    "Este thread está archivado. Su historial es de solo lectura.",
+    "Esta sesión está archivada. Su historial es de solo lectura.",
   "chat.empty.title": "Empezá una conversación",
-  "chat.empty.subtitle": "Este thread todavía no tiene mensajes.",
+  "chat.empty.subtitle": "Esta sesión todavía no tiene mensajes.",
   "chat.loading": "Cargando conversación…",
   "chat.history.aria": "Historial de mensajes",
   "chat.history.loadOlder": "Cargar mensajes anteriores",
@@ -293,7 +293,7 @@ export const messagesEs = {
   "errors.invalidPath": "La carpeta elegida no existe o no es una ruta válida.",
   "errors.invalidParams": "Algunos datos ingresados no son válidos.",
   "errors.invalidState": "La operación no está disponible en el estado actual.",
-  "errors.chatBusy": "El agente de este thread todavía está trabajando.",
+  "errors.chatBusy": "El agente de esta sesión todavía está trabajando.",
   "errors.notConnected":
     "No hay conexión con kernd. Revisá el estado de conexión.",
   "errors.generic":
@@ -535,7 +535,7 @@ export const messagesEs = {
   "task.kind.manual_verification": "Verificación manual",
   "task.kind.delivery_approval": "Entrega",
   "task.kind.technical_block": "Bloqueo técnico",
-  "task.openFeature": "Abrir el thread",
+  "task.openFeature": "Abrir la sesión",
   "task.answer.label": "Respuesta o motivo",
   "task.answer.placeholder": "Escribí acá. Rechazar pide un motivo.",
   "task.answer.send": "Responder",
@@ -655,14 +655,34 @@ export const messagesEs = {
   "settings.queue.error":
     "No se pudieron leer o guardar los límites. Probá de nuevo.",
 
-  // Projects, threads and board
-  "shell.view.thread": "Thread",
+  // Projects, sessions and board
+  "shell.sidebar.noProjects": "Creá un proyecto y elegí en qué repos trabajar.",
+  "project.open": "Abrir {name}",
+  "project.repos": "Repos",
+  "project.changeRepos": "Cambiar repos",
+  "project.withoutRepos":
+    "Este proyecto no tiene repos. Agregá uno para que los agentes puedan trabajar.",
+  "project.sessions": "Sesiones",
+  "project.withoutSessions":
+    "Todavía no hay sesiones. Abrí una para pedir algo o preguntar.",
+  "project.form.repos": "Repos",
+  "project.form.noRepos": "Este workspace todavía no tiene repos.",
+  "project.form.addFolder": "Agregar una carpeta",
+  "project.form.folderWithoutRepos": "No hay repos de git en esa carpeta.",
+  "session.tasksDone": "{done} de {total} tasks",
+  "session.backToChat": "Volver al chat",
+  "board.title": "Tablero de la sesión",
+  "board.open": "Ver el tablero",
+  "board.close": "Cerrar el tablero",
+  "board.resizeAria": "Cambiar el ancho del tablero",
+  "composer.task.placeholder": "Describí otra task para esta sesión",
+  "shell.view.thread": "Sesión",
   "shell.view.project": "Proyecto",
   "shell.sidebar.projects": "Proyectos",
   "shell.sidebar.showMore": "Ver más ({count})",
   "shell.sidebar.showLess": "Ver menos",
   "home.heading": "¿Qué querés hacer?",
-  "home.project": "Proyecto del thread",
+  "home.project": "Proyecto de la sesión",
   "home.inProgress": "En curso",
   "thread.conversation.show": "Ver la conversación",
   "thread.conversation.hide": "Ocultar la conversación",
@@ -670,10 +690,9 @@ export const messagesEs = {
   "decisions.next": "Ver la siguiente",
   "project.create.title": "Nuevo proyecto",
   "project.create.description":
-    "Un proyecto agrupa los threads y las tasks que buscan lo mismo.",
+    "Un proyecto tiene sus repos y sus sesiones. Los agentes solo trabajan en los repos que elijas.",
   "project.edit": "Editar proyecto",
-  "project.openBoard": "Abrir el tablero de {name}",
-  "project.newThreadIn": "Nuevo thread en {name}",
+  "project.newThreadIn": "Nueva sesión en {name}",
   "project.form.name": "Nombre",
   "project.form.goal": "Objetivo (opcional)",
   "project.form.goalPlaceholder": "Qué querés lograr con este proyecto",
@@ -683,19 +702,14 @@ export const messagesEs = {
   "project.delete": "Borrar proyecto",
   "project.delete.title": "¿Borrar {name}?",
   "project.delete.description":
-    "Sus threads y tasks no se pierden: pasan a General.",
+    "Sus sesiones, tasks y repos no se pierden: pasan a General.",
   "project.delete.confirm": "Borrar",
   "project.delete.busy":
     "El proyecto tiene tasks en curso. Esperá a que terminen o cancelalas.",
-  "board.viewAria": "Vista del proyecto",
-  "board.view.board": "Tablero",
-  "board.view.list": "Lista",
   "board.column.todo": "Por hacer",
   "board.column.inProgress": "En curso",
   "board.column.review": "Code review",
   "board.column.done": "Hecho",
-  "board.empty":
-    "Todavía no hay tasks. Abrí un thread y contá qué querés hacer.",
   "board.wait.user": "Te espera",
   "board.wait.agentSlot": "Espera un agente libre",
   "board.wait.heavySlot": "Espera turno para verificar",
