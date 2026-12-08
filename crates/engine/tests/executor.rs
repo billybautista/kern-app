@@ -85,7 +85,7 @@ fn valid_brief_jsonl(repo_name: &str) -> String {
             {"title": "Empty input", "description": "Rejects an empty request", "edgeCase": true}
         ],
         "acceptanceCriteria": [
-            {"id": "AC-1", "statement": "Feature passes all checks", "verification": "integration"}
+            {"id": "AC-1", "statement": "Feature passes `stub-test`", "verification": "integration"}
         ],
         "questions": []
     });
@@ -317,15 +317,37 @@ struct StubKernRunner {
     pass: bool,
     finding: String,
     calls: AtomicUsize,
+    store: Option<Store>,
 }
 
 impl KernStepRunner for StubKernRunner {
-    fn run(&self, _ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
+    fn run(&self, ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         let pass = self.pass;
         let finding = format!("{} (run {n})", self.finding);
+        let store = self.store.clone();
         Box::pin(async move {
             if pass {
+                if let Some(store) = store {
+                    let rows: Vec<store::VerificationResultRecord> = ctx
+                        .repos
+                        .iter()
+                        .map(|repo| store::VerificationResultRecord {
+                            id: store::new_row_id(),
+                            feature_id: ctx.feature_id.clone(),
+                            repo_id: repo.repo_id.clone(),
+                            step_id: ctx.step_id.clone(),
+                            cycle: ctx.cycle,
+                            check_name: Some("test".to_owned()),
+                            command: Some("stub-test".to_owned()),
+                            status: "passed".to_owned(),
+                            diagnosis: None,
+                            log_ref: None,
+                            created_at: String::new(),
+                        })
+                        .collect();
+                    let _ = store.insert_verification_results(&rows).await;
+                }
                 StepResult::Passed {
                     output: Some(json!({"ok": true})),
                 }
@@ -459,6 +481,7 @@ async fn e2e_workflow_runs_steps_approvals_permissions_delivery_edit_and_complet
         pass: true,
         finding: String::new(),
         calls: AtomicUsize::new(0),
+        store: Some(store.clone()),
     });
 
     let mut cfg = EngineConfig::new(
@@ -503,6 +526,7 @@ async fn e2e_workflow_runs_steps_approvals_permissions_delivery_edit_and_complet
             feature_id: feat.id.clone(),
             yaml: Some(TEST_WORKFLOW_YAML.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -750,6 +774,7 @@ steps:
         pass: true,
         finding: String::new(),
         calls: AtomicUsize::new(0),
+        store: Some(store.clone()),
     });
     cfg1.crash_hook = Some(Arc::new(move |pt| {
         if matches!(pt, CrashPoint::AfterAgentTurnBeforeCheckpoint { step_id, .. } if step_id == "developer")
@@ -792,6 +817,7 @@ steps:
             feature_id: feat.id.clone(),
             yaml: Some(simple_wf.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -819,6 +845,7 @@ steps:
         pass: true,
         finding: String::new(),
         calls: AtomicUsize::new(0),
+        store: Some(store.clone()),
     });
     cfg2.crash_hook = Some(Arc::new(move |pt| {
         if matches!(pt, CrashPoint::AfterApprovalTaskCreated { step_id } if step_id == "delivery_approval")
@@ -869,6 +896,7 @@ steps:
         pass: true,
         finding: String::new(),
         calls: AtomicUsize::new(0),
+        store: Some(store.clone()),
     });
     cfg3.crash_hook = Some(Arc::new(move |pt| {
         if matches!(pt, CrashPoint::AfterCommitAndPushBeforePr { step_id } if step_id == "commit") {
@@ -926,6 +954,7 @@ steps:
         pass: true,
         finding: String::new(),
         calls: AtomicUsize::new(0),
+        store: Some(store.clone()),
     });
     let engine4 = EngineHandle::new(cfg4);
     engine4.resume_all_on_startup().await.unwrap();
@@ -1061,6 +1090,7 @@ steps:
         pass: false,
         finding: "cargo clippy failed on line 42".to_owned(),
         calls: AtomicUsize::new(0),
+        store: None,
     });
     let engine_fail = EngineHandle::new(cfg_fail);
 
@@ -1093,6 +1123,7 @@ steps:
             feature_id: f_fail.id.clone(),
             yaml: Some(fail_wf.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -1246,6 +1277,7 @@ steps:
             feature_id: fa.id.clone(),
             yaml: Some(wf_a.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -1254,6 +1286,7 @@ steps:
             feature_id: fb.id.clone(),
             yaml: Some(wf_b.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -1390,6 +1423,7 @@ steps:
             feature_id: feat.id.clone(),
             yaml: Some(wf_yaml.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -1806,6 +1840,7 @@ steps:
             feature_id: feat_pause.id.clone(),
             yaml: Some(wf_pause.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -1946,6 +1981,7 @@ steps:
             feature_id: feat_crash.id.clone(),
             yaml: Some(wf_crash.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -2028,7 +2064,7 @@ fn brief_turn_for_repos(repos: &[&str]) -> String {
             {"title": "Empty input", "description": "Rejects an empty request", "edgeCase": true}
         ],
         "acceptanceCriteria": [
-            {"id": "AC-1", "statement": "Feature passes all checks", "verification": "integration"}
+            {"id": "AC-1", "statement": "Feature passes `stub-test`", "verification": "integration"}
         ],
         "questions": []
     });
@@ -2143,6 +2179,7 @@ async fn repo_turn_crash_reuses_first_repo_and_runs_only_the_second() {
             feature_id: feat.id.clone(),
             yaml: Some(SHORT_DEV_WF.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -2170,7 +2207,7 @@ async fn repo_turn_crash_reuses_first_repo_and_runs_only_the_second() {
     let sessions = dev.sessions_for_role("developer");
     assert_eq!(sessions.len(), 2);
     for session in sessions {
-        assert!(session.instructions.contains("Kern Workflow Agent"));
+        assert!(session.instructions.contains("Kern's Developer"));
         assert_eq!(session.permission, PermissionMode::WorkspaceWrite);
         assert_eq!(session.writable_roots.len(), 1);
     }
@@ -2259,6 +2296,7 @@ async fn assert_uncertain_write_turn_blocks(with_pending_question: bool) {
             feature_id: feat.id.clone(),
             yaml: Some(SHORT_DEV_WF.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -2409,6 +2447,7 @@ steps:
         pass: false,
         finding: "check failed".to_owned(),
         calls: AtomicUsize::new(0),
+        store: None,
     });
     let providers = ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]);
     let crashed = Arc::new(AtomicBool::new(false));
@@ -2448,6 +2487,7 @@ steps:
             feature_id: feat.id.clone(),
             yaml: Some(wf.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -2509,6 +2549,7 @@ steps:
         pass: true,
         finding: String::new(),
         calls: AtomicUsize::new(0),
+        store: Some(store.clone()),
     });
     let engine3 = EngineHandle::new(cfg3);
     let feat2 = engine3
@@ -2534,6 +2575,7 @@ steps:
             feature_id: feat2.id.clone(),
             yaml: Some(SHORT_DEV_WF.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -2643,6 +2685,7 @@ steps:
             feature_id: feat.id.clone(),
             yaml: Some(wf.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();

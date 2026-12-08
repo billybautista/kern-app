@@ -125,6 +125,8 @@ pub struct RepoCommands {
     pub build: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub e2e: Option<String>,
 }
 
 impl RepoCommands {
@@ -135,6 +137,7 @@ impl RepoCommands {
             && self.test.is_none()
             && self.build.is_none()
             && self.start.is_none()
+            && self.e2e.is_none()
     }
 }
 

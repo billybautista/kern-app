@@ -130,6 +130,28 @@ impl WorktreeManager {
         .await
     }
 
+    /// Creates the worktree and branch without running the repository install command.
+    ///
+    /// Installation is a supervised setup step owned by the executor, so a pnpm
+    /// retry or a local-setup failure does not get mixed into checkout creation.
+    pub async fn ensure_checkout(&self, mut spec: WorktreeSpec) -> Result<WorktreeInfo, GitError> {
+        spec.install_cmd = None;
+        self.ensure(spec).await
+    }
+
+    /// Returns the new manifest fingerprint when it differs from `info`.
+    pub async fn changed_manifest_fingerprint(
+        &self,
+        info: &WorktreeInfo,
+    ) -> Result<Option<String>, GitError> {
+        let current = compute_manifest_fingerprint(&info.path).await?;
+        if current == info.manifest_fingerprint {
+            Ok(None)
+        } else {
+            Ok(Some(current))
+        }
+    }
+
     /// Ensures a dedicated worktree for a Chat session (`kern/chat-<id>`).
     pub async fn ensure_chat_worktree(
         &self,

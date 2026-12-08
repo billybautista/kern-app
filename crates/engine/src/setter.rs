@@ -80,8 +80,13 @@ pub(crate) async fn run_setter_turn(
 
     let session_req = SessionRequest {
         role: "setter".to_owned(),
+        sandbox_profile: Some(shared.agent_filesystem_profile(
+            &ws.repositories,
+            &working_dir,
+            &[],
+        )?),
         working_dir,
-        writable_roots: Vec::new(), // Guarantee: strictly read-only, no writable roots.
+        writable_roots: Vec::new(),
         permission_mode: PermissionMode::ReadOnly,
         env_policy: EnvPolicy::minimal(),
         env_overrides: Default::default(),

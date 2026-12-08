@@ -151,6 +151,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "workspace.repo.command.test": "Tests",
   "workspace.repo.command.build": "Build",
   "workspace.repo.command.start": "Start",
+  "workspace.repo.command.e2e": "End-to-end tests",
   "workspace.repo.portLabel": "Port",
   "workspace.repo.portPlaceholder": "e.g. 3000",
   "workspace.repo.portInvalid":

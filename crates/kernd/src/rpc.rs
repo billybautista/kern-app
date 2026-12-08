@@ -86,6 +86,13 @@ impl RpcContext {
         ));
         engine_cfg.redactor = secrets.redactor();
         engine_cfg.agent_turns = energy.clone();
+        engine_cfg.data_dir = info.data_dir.clone();
+        engine_cfg.kern_runner = engine::ProductionKernStepRunner::new(
+            store.clone(),
+            info.data_dir.clone(),
+            secrets.redactor(),
+        );
+        engine_cfg.qa_runner = engine::PlaywrightQaRunner::new(store.clone(), secrets.redactor());
         let engine = engine::EngineHandle::new(engine_cfg);
 
         Self {
@@ -327,6 +334,7 @@ fn commands_to_store(commands: RepoCommands) -> store::RepoCommands {
         test: commands.test,
         build: commands.build,
         start: commands.start,
+        e2e: commands.e2e,
     }
 }
 
@@ -338,6 +346,7 @@ fn commands_from_store(commands: store::RepoCommands) -> RepoCommands {
         test: commands.test,
         build: commands.build,
         start: commands.start,
+        e2e: commands.e2e,
     }
 }
 
@@ -811,6 +820,22 @@ impl Connection {
             methods::FEATURE_CREATE => feature_rpc::handle_create(params, ctx).await?,
             methods::FEATURE_APPLY_WORKFLOW => {
                 feature_rpc::handle_apply_workflow(params, ctx).await?
+            }
+            methods::FEATURE_SUGGEST_WORKFLOW => {
+                feature_rpc::handle_suggest_workflow(params, ctx).await?
+            }
+            methods::FEATURE_UPDATE_WORKFLOW_DRAFT => {
+                feature_rpc::handle_update_workflow_draft(params, ctx).await?
+            }
+            methods::BROWSER_INSTALL => feature_rpc::handle_browser_install(params, ctx).await?,
+            methods::WORKSPACE_TEST_USERS_SET => {
+                feature_rpc::handle_test_users_set(params, ctx).await?
+            }
+            methods::WORKSPACE_TEST_USERS_LIST => {
+                feature_rpc::handle_test_users_list(params, ctx).await?
+            }
+            methods::WORKSPACE_TEST_USERS_REMOVE => {
+                feature_rpc::handle_test_users_remove(params, ctx).await?
             }
             methods::FEATURE_START => feature_rpc::handle_start(params, ctx).await?,
             methods::FEATURE_PAUSE => feature_rpc::handle_pause(params, ctx).await?,

@@ -132,10 +132,16 @@ pub fn build_cursor_turn_plan(
             args.push("--mode".to_owned());
             args.push("ask".to_owned());
         }
-        PermissionMode::WorkspaceWrite => {
+        PermissionMode::WorkspaceWrite if request.sandbox_profile.is_none() => {
             args.push("--sandbox".to_owned());
             args.push("enabled".to_owned());
         }
+        PermissionMode::WorkspaceWrite => {}
+    }
+    if request.sandbox_profile.is_some() {
+        // The process already inherits Seatbelt from the supervisor.
+        args.push("--sandbox".to_owned());
+        args.push("disabled".to_owned());
     }
 
     if let Some(model) = &request.model
@@ -218,7 +224,7 @@ fn build_cursor_cli_config(request: &SessionRequest) -> Value {
                 "version": 1,
                 "mode": "ask",
                 "sandbox": {
-                    "enabled": true,
+                    "enabled": request.sandbox_profile.is_none(),
                     "network": false,
                     "writableRoots": []
                 },
@@ -252,7 +258,7 @@ fn build_cursor_cli_config(request: &SessionRequest) -> Value {
                 "version": 1,
                 "mode": "agent",
                 "sandbox": {
-                    "enabled": true,
+                    "enabled": request.sandbox_profile.is_none(),
                     "network": false,
                     "writableRoots": roots
                 },
@@ -804,10 +810,34 @@ async fn run_cursor_process_attempt(
         config_dir.path().to_string_lossy().into_owned(),
     );
 
+    let sandbox_profile = match request
+        .sandbox_profile
+        .as_deref()
+        .map(|profile| {
+            crate::filesystem_sandbox::with_cli_state(
+                profile,
+                crate::filesystem_sandbox::CliState::Cursor,
+            )
+        })
+        .transpose()
+    {
+        Ok(profile) => profile,
+        Err(err) => {
+            drop(config_dir);
+            return AttemptOutcome::Failed {
+                error_class: ErrorClass::Environment,
+                message: format!("failed to build the sandbox profile: {err}"),
+                reset_at: None,
+                exit_code: None,
+            };
+        }
+    };
+
     let mut spec = SpawnSpec::new(
         inner.binary.to_string_lossy().into_owned(),
         &request.working_dir,
     );
+    spec.sandbox_profile = sandbox_profile;
     spec.args = plan.args;
     spec.env_policy = plan.env_policy;
     spec.env_overrides = env_overrides;

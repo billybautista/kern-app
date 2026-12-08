@@ -42,6 +42,9 @@ pub struct FeatureApplyWorkflowParams {
     pub yaml: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_id: Option<String>,
+    /// Revision of a stored workflow draft. Exclusive with `yaml` and `template_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_revision: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -283,6 +286,7 @@ pub enum FeatureEventKind {
     BriefVersion,
     Delivery,
     Worktree,
+    Setup,
 }
 
 /// Params of `feature.event` (published on `feature:<id>`).
@@ -303,4 +307,50 @@ pub struct FeatureEventParams {
 #[serde(rename_all = "camelCase")]
 pub struct FeatureUpdatedParams {
     pub feature: FeatureSummary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowAssignmentInfo {
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
+    pub provider: String,
+    pub model: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureSuggestWorkflowResult {
+    pub revision: u32,
+    pub brief_version: u32,
+    pub template_id: String,
+    pub yaml: String,
+    pub rationale: String,
+    pub assignments: Vec<WorkflowAssignmentInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureUpdateWorkflowDraftParams {
+    pub feature_id: String,
+    pub revision: u32,
+    pub yaml: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureUpdateWorkflowDraftResult {
+    pub applied: bool,
+    pub revision: u32,
+    pub yaml: String,
+    pub issues: Vec<crate::workflows::WorkflowIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserInstallResult {
+    pub status: String,
+    pub path: String,
 }

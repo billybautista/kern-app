@@ -37,26 +37,30 @@ pub use envelope::{
 pub use error::{ErrorCode, RpcError};
 pub use features::{
     AttachmentKindInfo, Brief, BriefAcceptanceCriterion, BriefAffectedRepo, BriefQuestion,
-    BriefUseCase, BriefVersion, FeatureApplyWorkflowParams, FeatureAttachmentInput,
-    FeatureBriefApproveParams, FeatureBriefMessageParams, FeatureBriefMessageResult,
-    FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams, FeatureCreateParams,
-    FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo, FeatureEventKind, FeatureEventParams,
-    FeatureIdParams, FeatureListParams, FeatureListResult, FeatureStepInfo, FeatureSummary,
-    FeatureUpdatedParams, FeatureWorktreeInfo, StepExecutionStatus, VerificationMethod,
+    BriefUseCase, BriefVersion, BrowserInstallResult, FeatureApplyWorkflowParams,
+    FeatureAttachmentInput, FeatureBriefApproveParams, FeatureBriefMessageParams,
+    FeatureBriefMessageResult, FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams,
+    FeatureCreateParams, FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo,
+    FeatureEventKind, FeatureEventParams, FeatureIdParams, FeatureListParams, FeatureListResult,
+    FeatureStepInfo, FeatureSuggestWorkflowResult, FeatureSummary,
+    FeatureUpdateWorkflowDraftParams, FeatureUpdateWorkflowDraftResult, FeatureUpdatedParams,
+    FeatureWorktreeInfo, StepExecutionStatus, VerificationMethod, WorkflowAssignmentInfo,
     WorktreeStateInfo,
 };
 pub use incoming::{Incoming, classify};
 pub use methods::{
-    ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond, ChatSend, ChatSteer,
-    ClientInfo, EmptyParams, FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove,
-    FeatureBriefMessage, FeatureBriefVersions, FeatureCancel, FeatureCreate, FeatureGet,
-    FeatureList, FeaturePause, FeatureResume, FeatureStart, Handshake, HandshakeParams,
-    HandshakeResult, InboxList, Method, Ping, Pong, ProtocolVersionMismatchData, ProvidersList,
-    ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet, SettingsUpdate, Subscribe,
-    SubscriptionParams, SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet,
-    TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
-    TerminalWrite, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
-    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceUpdate,
+    BrowserInstall, ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond,
+    ChatSend, ChatSteer, ClientInfo, EmptyParams, FeatureApplyWorkflow, FeatureBrief,
+    FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel, FeatureCreate,
+    FeatureGet, FeatureList, FeaturePause, FeatureResume, FeatureStart, FeatureSuggestWorkflow,
+    FeatureUpdateWorkflowDraft, Handshake, HandshakeParams, HandshakeResult, InboxList, Method,
+    Ping, Pong, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove,
+    SettingsGet, SettingsUpdate, Subscribe, SubscriptionParams, SubscriptionResult, SystemActivity,
+    SystemInfo, SystemInfoResult, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen,
+    TerminalRead, TerminalResize, TerminalWrite, Unsubscribe, WorkflowSaveTemplate,
+    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
+    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
+    WorkspaceUpdate,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
@@ -94,8 +98,10 @@ pub use workflows::{
 pub use workspaces::{
     DetectedRepository, PackageManager, RepoAddParams, RepoCommands, RepoRemoveParams,
     RepoRemoveResult, RepoStack, RepositoryConfig, RepositoryInput, RepositoryUpdate,
-    WorkspaceCreateParams, WorkspaceDetail, WorkspaceDetectParams, WorkspaceDetectResult,
-    WorkspaceGetParams, WorkspaceListResult, WorkspaceSummary, WorkspaceUpdateParams,
+    TestUserVariable, WorkspaceCreateParams, WorkspaceDetail, WorkspaceDetectParams,
+    WorkspaceDetectResult, WorkspaceGetParams, WorkspaceListResult, WorkspaceSummary,
+    WorkspaceTestUserNamesResult, WorkspaceTestUsersListParams, WorkspaceTestUsersRemoveParams,
+    WorkspaceTestUsersSetParams, WorkspaceUpdateParams,
 };
 
 /// Version of the wire protocol. Client and server must match exactly.

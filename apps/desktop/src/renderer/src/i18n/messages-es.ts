@@ -185,6 +185,7 @@ export const messagesEs = {
   "workspace.repo.command.test": "Tests (test)",
   "workspace.repo.command.build": "Build (build)",
   "workspace.repo.command.start": "Arranque (start)",
+  "workspace.repo.command.e2e": "Tests end-to-end (e2e)",
   "workspace.repo.portLabel": "Puerto",
   "workspace.repo.portPlaceholder": "Ej. 3000",
   "workspace.repo.portInvalid": "El puerto debe ser un número entre 1 y 65535.",

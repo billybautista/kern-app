@@ -191,6 +191,15 @@ impl Redactor {
         self.literals.len()
     }
 
+    /// Returns a new redactor covering every registered literal in `self` and `other`.
+    pub fn merged_with(&self, other: &Redactor) -> Redactor {
+        let mut builder = RedactorBuilder::new();
+        for secret in self.literals.iter().chain(other.literals.iter()) {
+            builder.add_secret(secret);
+        }
+        builder.build()
+    }
+
     /// Redacts all registered secrets and built-in secret patterns in `input`.
     pub fn redact(&self, input: &str) -> String {
         if input.is_empty() {

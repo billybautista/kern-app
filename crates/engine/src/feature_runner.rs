@@ -17,7 +17,7 @@ use store::{
 };
 use tokio::sync::mpsc;
 
-use crate::builtin_templates::builtin_prompt;
+use crate::builtin_templates::builtin_prompt_for;
 use crate::checkout_guard::{
     clear_persisted_baselines, ensure_persisted_baselines, format_outside_writes_reason,
     verify_against_baselines, verify_persisted_baselines,
@@ -31,11 +31,15 @@ use crate::setter::{
     task_record_to_protocol,
 };
 use crate::step_planner::{
-    PlannerDecision, RepoTurnDisposition, plan_after_failure, plan_next_step, repo_turn_disposition,
+    BudgetState, BudgetVerdict, PlannerDecision, RepoTurnDisposition, failure_fingerprint,
+    judge_budget, plan_after_failure, plan_failure_jump, plan_next_step, repo_turn_disposition,
 };
 use crate::workflow_model::{
-    AgentDef, AgentPermission, ApprovalKind, KernStepKind, Step, StepKind, Workflow,
+    AgentDef, AgentPermission, ApprovalKind, Deliverable, KernStepKind, Step, StepKind, Workflow,
 };
+
+/// Extra turns one Developer turn may get to read Kern's command results.
+const MAX_KERN_FOLLOW_UPS: u32 = 5;
 
 #[derive(Debug)]
 pub(crate) enum RunnerCommand {
@@ -222,6 +226,37 @@ async fn run_feature_loop_inner(
                     return Ok(());
                 };
 
+                let deliverable = match &step.kind {
+                    StepKind::Agent { agent_id } => {
+                        workflow.find_agent(agent_id).map(|agent| agent.deliverable)
+                    }
+                    _ => None,
+                };
+                let needs_dependencies =
+                    matches!(deliverable, Some(Deliverable::Code | Deliverable::Tests))
+                        || matches!(
+                            step.kind,
+                            StepKind::Kern {
+                                kern: KernStepKind::Checks
+                                    | KernStepKind::FunctionalTests
+                                    | KernStepKind::BrowserTests
+                            }
+                        );
+                match crate::setup_flow::prepare_before_step(
+                    shared,
+                    feature_id,
+                    &step_id,
+                    deliverable,
+                    needs_dependencies,
+                    cmd_rx,
+                )
+                .await?
+                {
+                    crate::setup_flow::SetupGate::Continue => {}
+                    crate::setup_flow::SetupGate::Paused => continue,
+                    crate::setup_flow::SetupGate::Stop => return Ok(()),
+                }
+
                 // Record step running and advance feature current_step when running.
                 let step_idx_i64 = i64::try_from(step_index).unwrap_or(0);
                 let current_feature = shared.store.get_feature(feature_id).await?;
@@ -290,6 +325,7 @@ async fn run_feature_loop_inner(
                         execute_approval_step(
                             shared,
                             feature_id,
+                            &workflow,
                             &step,
                             *approval,
                             title.as_deref(),
@@ -300,7 +336,10 @@ async fn run_feature_loop_inner(
                         .await?
                     }
                     StepKind::Kern { kern } => {
-                        execute_kern_step(shared, feature_id, &step, *kern, cycle, cmd_rx).await?
+                        execute_kern_step(
+                            shared, feature_id, &workflow, step_index, &step, *kern, cycle, cmd_rx,
+                        )
+                        .await?
                     }
                 };
 
@@ -342,12 +381,38 @@ async fn run_feature_loop_inner(
                         let findings_json = serde_json::to_string(&redacted_findings)?;
                         let latest_cycles = shared.store.get_step_cycles(feature_id).await?;
                         let expected_count = latest_cycles.get(&step_id).copied().unwrap_or(0);
-                        let decision = plan_after_failure(
-                            &workflow,
-                            step_index,
-                            &latest_cycles,
-                            &redacted_findings,
+                        let verification = matches!(
+                            step.kind,
+                            StepKind::Kern {
+                                kern: KernStepKind::Checks
+                                    | KernStepKind::FunctionalTests
+                                    | KernStepKind::BrowserTests
+                            }
                         );
+                        let (decision, budget) = if verification {
+                            verification_failure_decision(
+                                shared,
+                                feature_id,
+                                &step,
+                                &step_id,
+                                step_index,
+                                &workflow,
+                                &latest_cycles,
+                                &redacted_findings,
+                                &findings_json,
+                            )
+                            .await?
+                        } else {
+                            (
+                                plan_after_failure(
+                                    &workflow,
+                                    step_index,
+                                    &latest_cycles,
+                                    &redacted_findings,
+                                ),
+                                None,
+                            )
+                        };
                         let action = match &decision {
                             PlannerDecision::Block { reason, .. } => StepFailureAction::Block {
                                 reason: reason.clone(),
@@ -357,22 +422,38 @@ async fn run_feature_loop_inner(
                                 StepFailureAction::Jump { expected_count }
                             }
                         };
-                        let receipt = shared
-                            .store
-                            .record_step_failure(
-                                UpsertFeatureStep {
-                                    feature_id: feature_id.to_owned(),
-                                    step_index: step_idx_i64,
-                                    step_id: step_id.clone(),
-                                    cycle,
-                                    status: StepStatus::Failed,
-                                    output_json: None,
-                                    findings_json: Some(findings_json),
-                                },
-                                action,
-                                Some(&shared.redactor),
-                            )
-                            .await?;
+                        let failed_step = UpsertFeatureStep {
+                            feature_id: feature_id.to_owned(),
+                            step_index: step_idx_i64,
+                            step_id: step_id.clone(),
+                            cycle,
+                            status: StepStatus::Failed,
+                            output_json: None,
+                            findings_json: Some(findings_json),
+                        };
+                        let receipt = match budget {
+                            Some(budget) => {
+                                shared
+                                    .store
+                                    .record_step_failure_with_budget(
+                                        failed_step,
+                                        action,
+                                        Some(&shared.redactor),
+                                        &budget,
+                                    )
+                                    .await?
+                            }
+                            None => {
+                                shared
+                                    .store
+                                    .record_step_failure(
+                                        failed_step,
+                                        action,
+                                        Some(&shared.redactor),
+                                    )
+                                    .await?
+                            }
+                        };
                         emit_feature_event(
                             shared,
                             feature_id,
@@ -520,7 +601,46 @@ async fn execute_agent_step(
     let mut repo_outputs = Vec::new();
 
     for (repo, wt_opt) in target_repos {
-        let (working_dir, writable_roots, perm_mode) = match agent_def.permissions {
+        if agent_def.deliverable == Deliverable::Code
+            && cycle > 1
+            && !latest_findings.is_empty()
+            && filter_findings_for_repo(&latest_findings, &repo, &ws.repositories).is_empty()
+        {
+            let turn = shared
+                .store
+                .ensure_repo_turn(BeginRepoTurn {
+                    feature_id: feature_id.to_owned(),
+                    step_id: step.id.clone(),
+                    cycle,
+                    repo_id: repo.id.clone(),
+                    repo_name: repo.name.clone(),
+                    agent_id: agent_def.id.clone(),
+                    permission: "write".to_owned(),
+                    prompt_text: "skipped: el fallo no corresponde a este repositorio".to_owned(),
+                })
+                .await?;
+            if turn.status != store::RepoTurnStatus::Done {
+                shared
+                    .store
+                    .update_repo_turn(
+                        feature_id,
+                        &step.id,
+                        cycle,
+                        &repo.id,
+                        RepoTurnUpdate::Done {
+                            output_json: "{\"skipped\":true}".to_owned(),
+                        },
+                    )
+                    .await?;
+            }
+            repo_outputs.push(json!({
+                "repoId": repo.id,
+                "repoName": repo.name,
+                "skipped": true
+            }));
+            continue;
+        }
+        let (working_dir, mut writable_roots, perm_mode) = match agent_def.permissions {
             AgentPermission::Read => {
                 let dir = wt_opt
                     .as_ref()
@@ -546,17 +666,72 @@ async fn execute_agent_step(
             }
         };
 
+        let qa_tests_dir =
+            crate::qa_session::private_tests_dir(&shared.data_dir, feature_id, &repo.id);
+        if agent_def.deliverable == Deliverable::Tests {
+            std::fs::create_dir_all(&qa_tests_dir).map_err(|err| {
+                EngineError::InvalidState(format!("no se pudo preparar el directorio de QA: {err}"))
+            })?;
+            let canonical_data = shared
+                .data_dir
+                .canonicalize()
+                .map_err(|err| EngineError::InvalidState(err.to_string()))?;
+            let expected =
+                crate::qa_session::private_tests_dir(&canonical_data, feature_id, &repo.id);
+            if qa_tests_dir.canonicalize().as_ref().ok() != Some(&expected) {
+                return Ok(InternalStepOutcome::Blocked {
+                    reason:
+                        "El directorio de tests de QA está fuera del directorio privado previsto."
+                            .to_owned(),
+                });
+            }
+            writable_roots.clear();
+            writable_roots.push(qa_tests_dir.clone());
+        }
         let instructions = build_agent_instructions(agent_def);
-        let prompt = build_agent_turn_prompt(
+        let plan_for_prompt = if agent_def.deliverable == Deliverable::Code {
+            repo_plan_text(shared, feature_id, &repo).await?
+        } else {
+            None
+        };
+        let repo_findings = filter_findings_for_repo(&latest_findings, &repo, &ws.repositories);
+        let mut prompt = build_agent_turn_prompt(
             &feature,
             agent_def,
             &repo,
             &brief_json,
             &previous_steps,
-            &latest_findings,
+            &repo_findings,
             cycle,
+            plan_for_prompt.as_deref(),
         );
+        if agent_def.deliverable == Deliverable::Plan {
+            for other in ws.repositories.iter().filter(|item| item.id != repo.id) {
+                prompt.push_str(&format!("\n\n# Checks de `{}`\n", other.name));
+                push_repo_commands(&mut prompt, other);
+            }
+            prompt.push_str("\n\n# Pasos que pueden consumir setup (`consumerStep`)\n");
+            for id in later_step_ids(workflow, step_index) {
+                prompt.push_str(&format!("- `{id}`\n"));
+            }
+        }
+        if agent_def.deliverable == Deliverable::Tests {
+            let users = shared
+                .store
+                .list_test_user_names(&feature.workspace_id)
+                .await?;
+            prompt.push_str(&format!(
+                "\n\n# Directorio privado de tests\nEscribí los tests de Playwright (`*.spec.ts`) en `{}`. `baseURL` ya apunta a la app. Variables de usuarios de prueba disponibles en `process.env`: {}.",
+                qa_tests_dir.display(),
+                if users.is_empty() {
+                    "ninguna".to_owned()
+                } else {
+                    users.join(", ")
+                }
+            ));
+        }
         let write = agent_def.permissions == AgentPermission::Write;
+        let is_developer = agent_def.deliverable == Deliverable::Code && write;
         let turn = shared
             .store
             .ensure_repo_turn(BeginRepoTurn {
@@ -644,11 +819,16 @@ async fn execute_agent_step(
 
         let session_req = SessionRequest {
             role: agent_def.id.clone(),
-            working_dir,
+            working_dir: working_dir.clone(),
+            sandbox_profile: Some(shared.agent_filesystem_profile(
+                &ws.repositories,
+                &working_dir,
+                &writable_roots,
+            )?),
             writable_roots,
             permission_mode: perm_mode,
             env_policy: EnvPolicy::minimal(),
-            env_overrides: Default::default(),
+            env_overrides: crate::setup_flow::tools_env(&shared.data_dir),
             instructions,
             output_schema: None,
             model: agent_def.model.clone(),
@@ -656,288 +836,457 @@ async fn execute_agent_step(
             redactor: shared.redactor.clone(),
         };
 
-        // Open or resume session per (feature_id, agent_id, repo_id).
-        let session = match shared
-            .store
-            .get_agent_session(feature_id, &agent_def.id, &repo.id)
-            .await?
-        {
-            Some(existing)
-                if existing.provider == agent_def.provider && provider.capabilities().resume =>
-            {
-                match provider
-                    .resume_session(existing.session_id.clone(), session_req.clone())
-                    .await
-                {
-                    Ok(h) => h,
-                    Err(_) => provider.open_session(session_req.clone()).await?,
-                }
-            }
-            _ => provider.open_session(session_req.clone()).await?,
-        };
-
-        shared
-            .store
-            .upsert_agent_session(
-                feature_id,
-                &step.id,
-                &agent_def.id,
-                &repo.id,
-                &agent_def.provider,
-                &session.id,
-                "open",
+        let qa_guard = if agent_def.deliverable == Deliverable::Tests {
+            Some(
+                crate::qa_session::QaWorktreeGuard::new(&working_dir).map_err(|err| {
+                    EngineError::InvalidState(format!(
+                        "no se pudo guardar el estado del worktree antes de QA: {err}"
+                    ))
+                })?,
             )
-            .await?;
-
-        let mut stream = provider
-            .start_turn(&session, TurnInput::new(prompt))
-            .await?;
-        let _agent_turn = crate::engine_handle::AgentTurnGuard::start(
-            std::sync::Arc::clone(&shared.agent_turns),
-            feature_id,
-        );
+        } else {
+            None
+        };
 
         let mut final_text = String::new();
         let mut structured_output: Option<Value> = None;
-
-        loop {
-            tokio::select! {
-                maybe_cmd = cmd_rx.recv() => {
-                    match maybe_cmd {
-                        Some(RunnerCommand::Cancel) | None => {
-                            let _ = provider.interrupt_turn(&session).await;
-                            let _ = provider.close(session).await;
-                            return Ok(InternalStepOutcome::Cancelled);
-                        }
-                        Some(RunnerCommand::Pause) => {
-                            let _ = provider.interrupt_turn(&session).await;
-                            return finish_paused_repo_turn(
-                                shared,
-                                feature_id,
-                                &step.id,
-                                cycle,
-                                &repo.id,
-                                write,
-                                &git_cli,
-                                &baselines,
-                            )
-                            .await;
-                        }
-                        Some(RunnerCommand::Resume | RunnerCommand::TaskResolved { .. } | RunnerCommand::BriefMessage { .. }) => {}
+        let mut qa_session = None;
+        let turn_outcome: Result<Option<InternalStepOutcome>, EngineError> = async {
+            // Open or resume session per (feature_id, agent_id, repo_id).
+            let session = match shared
+                .store
+                .get_agent_session(feature_id, &agent_def.id, &repo.id)
+                .await?
+            {
+                Some(existing)
+                    if existing.provider == agent_def.provider && provider.capabilities().resume =>
+                {
+                    match provider
+                        .resume_session(existing.session_id.clone(), session_req.clone())
+                        .await
+                    {
+                        Ok(h) => h,
+                        Err(_) => provider.open_session(session_req.clone()).await?,
                     }
                 }
-                maybe_ev = stream.next() => {
-                    let Some(item) = maybe_ev else {
-                        break;
-                    };
-                    match item {
-                        Ok(ev) => {
-                            if let Ok(payload) = serde_json::to_value(&ev) {
-                                shared.events.publish(FeatureNotification::FeatureEvent(
-                                    FeatureEventParams {
-                                        feature_id: feature_id.to_owned(),
-                                        seq: None,
-                                        kind: FeatureEventKind::AgentEvent,
-                                        payload: shared.redactor.redact_json(&payload),
-                                    },
-                                ));
-                            }
-                            match ev {
-                                AgentEvent::Request {
-                                    request_id,
-                                    kind,
-                                    title,
-                                    details,
-                                    payload: _,
-                                } => {
-                                    let task_kind = match kind {
-                                        AgentRequestKind::Permission => HumanTaskKind::Permission,
-                                        AgentRequestKind::Question => HumanTaskKind::Question,
-                                    };
-                                    let options = if kind == AgentRequestKind::Permission {
-                                        vec![
-                                            HumanTaskOption {
-                                                id: "approve".to_owned(),
-                                                label: "Permitir".to_owned(),
-                                                description: None,
-                                            },
-                                            HumanTaskOption {
-                                                id: "deny".to_owned(),
-                                                label: "Denegar".to_owned(),
-                                                description: None,
-                                            },
-                                        ]
-                                    } else {
-                                        vec![]
-                                    };
-                                    let logical_key = format!(
-                                        "{}:{}:{cycle}:{}:{request_id}",
-                                        if kind == AgentRequestKind::Permission {
-                                            "permission"
-                                        } else {
-                                            "question"
-                                        },
-                                        step.id,
-                                        repo.id
-                                    );
-                                    let resolved_now = if let Some(existing) = shared
-                                        .store
-                                        .find_task_by_logical_key(feature_id, &logical_key)
-                                        .await?
-                                    {
-                                        match existing.status {
-                                            HumanTaskStatus::Resolved => Some(existing),
-                                            HumanTaskStatus::Pending => None,
-                                            HumanTaskStatus::Cancelled => None,
-                                        }
-                                    } else {
-                                        None
-                                    };
-                                    let task_id = if let Some(existing) = shared
-                                        .store
-                                        .find_task_by_logical_key(feature_id, &logical_key)
-                                        .await?
-                                        && existing.status == HumanTaskStatus::Pending
-                                    {
-                                        existing.id
-                                    } else if resolved_now.is_none() {
-                                        let created = shared
-                                            .store
-                                            .create_human_task_with_key(
-                                                NewHumanTask {
-                                                    feature_id: feature_id.to_owned(),
-                                                    step: step.id.clone(),
-                                                    kind: task_kind,
-                                                    title,
-                                                    instructions_md: details.unwrap_or_default(),
-                                                    options,
-                                                    expected_response: "Responder al pedido del agente.".to_owned(),
-                                                },
-                                                Some(&logical_key),
-                                                Some(&shared.redactor),
-                                            )
-                                            .await?;
-                                        let id = created.task.id.clone();
-                                        shared.events.publish(FeatureNotification::TaskCreated(
-                                            task_record_to_protocol(created.task),
-                                        ));
-                                        shared.events.publish(FeatureNotification::FeatureUpdated(
-                                            feature_to_summary(&created.feature),
-                                        ));
-                                        id
-                                    } else {
-                                        resolved_now
-                                            .as_ref()
-                                            .map(|task| task.id.clone())
-                                            .unwrap_or_default()
-                                    };
+                _ => provider.open_session(session_req.clone()).await?,
+            };
 
-                                    if let Some(existing) = resolved_now {
-                                        let resp = existing.response.unwrap_or_default();
-                                        let decision = match (kind, resp.selected_option.as_deref()) {
-                                            (AgentRequestKind::Permission, Some("deny" | "reject")) => {
-                                                AgentRequestDecision::Deny
-                                            }
-                                            (AgentRequestKind::Permission, _) => {
-                                                AgentRequestDecision::Approve
-                                            }
-                                            (AgentRequestKind::Question, _) => AgentRequestDecision::Answer,
-                                        };
-                                        provider
-                                            .respond_to_request(
-                                                &session,
-                                                AgentRequestResponse {
-                                                    request_id,
-                                                    decision,
-                                                    text: resp.text,
-                                                    payload: resp.data,
-                                                },
-                                            )
-                                            .await?;
-                                        continue;
+            if qa_guard.is_some() {
+                qa_session = Some(session.clone());
+            }
+            shared
+                .store
+                .upsert_agent_session(
+                    feature_id,
+                    &step.id,
+                    &agent_def.id,
+                    &repo.id,
+                    &agent_def.provider,
+                    &session.id,
+                    "open",
+                )
+                .await?;
+
+            let env_files =
+                crate::delegated::resolve_env_files(std::path::Path::new(&repo.path), &repo.env_files);
+            let _agent_turn = crate::engine_handle::AgentTurnGuard::start(
+                std::sync::Arc::clone(&shared.agent_turns),
+                feature_id,
+            );
+
+            let mut next_prompt = prompt;
+            let mut follow_ups = 0_u32;
+
+            // One pass per provider turn. Kern's answers to delegated commands go back
+            // to the Developer as another turn of the same session.
+            loop {
+                let previous_text = std::mem::take(&mut final_text);
+                let previous_output = structured_output.take();
+                let mut kern_notes: Vec<String> = Vec::new();
+                let mut answered_question = false;
+                let mut tool_commands: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::new();
+                let mut stream = provider
+                    .start_turn(&session, TurnInput::new(next_prompt))
+                    .await?;
+                loop {
+                    tokio::select! {
+                        maybe_cmd = cmd_rx.recv() => {
+                            match maybe_cmd {
+                                Some(RunnerCommand::Cancel) | None => {
+                                    let _ = provider.interrupt_turn(&session).await;
+                                    if qa_session.is_none() {
+                                        let _ = provider.close(session).await;
                                     }
-
-                                    match wait_for_task_resolution(shared, &task_id, cmd_rx).await? {
-                                        TaskWaitOutcome::Resolved(resolved_task) => {
-                                            let resp = resolved_task.response.unwrap_or_default();
-                                            let decision = match (kind, resp.selected_option.as_deref()) {
-                                                (AgentRequestKind::Permission, Some("deny" | "reject")) => {
-                                                    AgentRequestDecision::Deny
+                                    return Ok(Some(InternalStepOutcome::Cancelled));
+                                }
+                                Some(RunnerCommand::Pause) => {
+                                    let _ = provider.interrupt_turn(&session).await;
+                                    return finish_paused_repo_turn(
+                                        shared,
+                                        feature_id,
+                                        &step.id,
+                                        cycle,
+                                        &repo.id,
+                                        write,
+                                        &git_cli,
+                                        &baselines,
+                                    )
+                                    .await.map(Some);
+                                }
+                                Some(RunnerCommand::Resume | RunnerCommand::TaskResolved { .. } | RunnerCommand::BriefMessage { .. }) => {}
+                            }
+                        }
+                        maybe_ev = stream.next() => {
+                            let Some(item) = maybe_ev else {
+                                break;
+                            };
+                            match item {
+                                Ok(ev) => {
+                                    if let Ok(payload) = serde_json::to_value(&ev) {
+                                        shared.events.publish(FeatureNotification::FeatureEvent(
+                                            FeatureEventParams {
+                                                feature_id: feature_id.to_owned(),
+                                                seq: None,
+                                                kind: FeatureEventKind::AgentEvent,
+                                                payload: shared.redactor.redact_json(&payload),
+                                            },
+                                        ));
+                                    }
+                                    match ev {
+                                        AgentEvent::Request {
+                                            request_id,
+                                            kind,
+                                            title,
+                                            details,
+                                            payload,
+                                        } => {
+                                            if let Some(command) = crate::delegated::parse_kern_command(&request_id, &payload) {
+                                                if !is_developer {
+                                                    provider
+                                                        .respond_to_request(
+                                                            &session,
+                                                            AgentRequestResponse {
+                                                                request_id,
+                                                                decision: AgentRequestDecision::Deny,
+                                                                text: Some(
+                                                                    "Solo un Developer con permiso de escritura puede delegar comandos a Kern."
+                                                                        .to_owned(),
+                                                                ),
+                                                                payload: Some(json!({
+                                                                    "kern": {
+                                                                        "handled": true,
+                                                                        "status": "denied",
+                                                                        "reason": "role_not_allowed"
+                                                                    }
+                                                                })),
+                                                            },
+                                                        )
+                                                        .await?;
+                                                    continue;
                                                 }
-                                                (AgentRequestKind::Permission, _) => {
-                                                    AgentRequestDecision::Approve
+                                                match crate::delegated::handle_kern_command(
+                                                    shared,
+                                                    feature_id,
+                                                    &step.id,
+                                                    cycle,
+                                                    &repo.id,
+                                                    &working_dir,
+                                                    &env_files,
+                                                    &command,
+                                                    cmd_rx,
+                                                )
+                                                .await?
+                                                {
+                                                    crate::delegated::FollowUp::Continue(mut response) => {
+                                                        // The payload may carry its own id; the provider waits on this one.
+                                                        response.request_id = request_id;
+                                                        provider.respond_to_request(&session, response).await?;
+                                                        continue;
+                                                    }
+                                                    crate::delegated::FollowUp::HaltPaused => {
+                                                        let _ = provider.interrupt_turn(&session).await;
+                                                        return finish_paused_repo_turn(
+                                                            shared,
+                                                            feature_id,
+                                                            &step.id,
+                                                            cycle,
+                                                            &repo.id,
+                                                            write,
+                                                            &git_cli,
+                                                            &baselines,
+                                                        )
+                                                        .await.map(Some);
+                                                    }
+                                                    crate::delegated::FollowUp::HaltCancelled => {
+                                                        let _ = provider.interrupt_turn(&session).await;
+                                                        if qa_session.is_none() {
+                                        let _ = provider.close(session).await;
+                                    }
+                                                        return Ok(Some(InternalStepOutcome::Cancelled));
+                                                    }
                                                 }
-                                                (AgentRequestKind::Question, _) => {
-                                                    AgentRequestDecision::Answer
-                                                }
+                                            }
+                                            let task_kind = match kind {
+                                                AgentRequestKind::Permission => HumanTaskKind::Permission,
+                                                AgentRequestKind::Question => HumanTaskKind::Question,
                                             };
-                                            provider
-                                                .respond_to_request(
-                                                    &session,
-                                                    AgentRequestResponse {
-                                                        request_id,
-                                                        decision,
-                                                        text: resp.text,
-                                                        payload: resp.data,
+                                            let options = if kind == AgentRequestKind::Permission {
+                                                vec![
+                                                    HumanTaskOption {
+                                                        id: "approve".to_owned(),
+                                                        label: "Permitir".to_owned(),
+                                                        description: None,
                                                     },
+                                                    HumanTaskOption {
+                                                        id: "deny".to_owned(),
+                                                        label: "Denegar".to_owned(),
+                                                        description: None,
+                                                    },
+                                                ]
+                                            } else {
+                                                vec![]
+                                            };
+                                            let logical_key = format!(
+                                                "{}:{}:{cycle}:{}:{request_id}",
+                                                if kind == AgentRequestKind::Permission {
+                                                    "permission"
+                                                } else {
+                                                    "question"
+                                                },
+                                                step.id,
+                                                repo.id
+                                            );
+                                            let resolved_now = if let Some(existing) = shared
+                                                .store
+                                                .find_task_by_logical_key(feature_id, &logical_key)
+                                                .await?
+                                            {
+                                                match existing.status {
+                                                    HumanTaskStatus::Resolved => Some(existing),
+                                                    HumanTaskStatus::Pending => None,
+                                                    HumanTaskStatus::Cancelled => None,
+                                                }
+                                            } else {
+                                                None
+                                            };
+                                            let task_id = if let Some(existing) = shared
+                                                .store
+                                                .find_task_by_logical_key(feature_id, &logical_key)
+                                                .await?
+                                                && existing.status == HumanTaskStatus::Pending
+                                            {
+                                                existing.id
+                                            } else if resolved_now.is_none() {
+                                                let created = shared
+                                                    .store
+                                                    .create_human_task_with_key(
+                                                        NewHumanTask {
+                                                            feature_id: feature_id.to_owned(),
+                                                            step: step.id.clone(),
+                                                            kind: task_kind,
+                                                            title,
+                                                            instructions_md: details.unwrap_or_default(),
+                                                            options,
+                                                            expected_response: "Responder al pedido del agente.".to_owned(),
+                                                        },
+                                                        Some(&logical_key),
+                                                        Some(&shared.redactor),
+                                                    )
+                                                    .await?;
+                                                let id = created.task.id.clone();
+                                                shared.events.publish(FeatureNotification::TaskCreated(
+                                                    task_record_to_protocol(created.task),
+                                                ));
+                                                shared.events.publish(FeatureNotification::FeatureUpdated(
+                                                    feature_to_summary(&created.feature),
+                                                ));
+                                                id
+                                            } else {
+                                                resolved_now
+                                                    .as_ref()
+                                                    .map(|task| task.id.clone())
+                                                    .unwrap_or_default()
+                                            };
+
+                                            if let Some(existing) = resolved_now {
+                                                let resp = existing.response.unwrap_or_default();
+                                                let decision = match (kind, resp.selected_option.as_deref()) {
+                                                    (AgentRequestKind::Permission, Some("deny" | "reject")) => {
+                                                        AgentRequestDecision::Deny
+                                                    }
+                                                    (AgentRequestKind::Permission, _) => {
+                                                        AgentRequestDecision::Approve
+                                                    }
+                                                    (AgentRequestKind::Question, _) => AgentRequestDecision::Answer,
+                                                };
+                                                provider
+                                                    .respond_to_request(
+                                                        &session,
+                                                        AgentRequestResponse {
+                                                            request_id,
+                                                            decision,
+                                                            text: resp.text,
+                                                            payload: resp.data,
+                                                        },
+                                                    )
+                                                    .await?;
+                                                continue;
+                                            }
+
+                                            match wait_for_task_resolution(shared, &task_id, cmd_rx).await? {
+                                                TaskWaitOutcome::Resolved(resolved_task) => {
+                                                    let resp = resolved_task.response.unwrap_or_default();
+                                                    let decision = match (kind, resp.selected_option.as_deref()) {
+                                                        (AgentRequestKind::Permission, Some("deny" | "reject")) => {
+                                                            AgentRequestDecision::Deny
+                                                        }
+                                                        (AgentRequestKind::Permission, _) => {
+                                                            AgentRequestDecision::Approve
+                                                        }
+                                                        (AgentRequestKind::Question, _) => {
+                                                            AgentRequestDecision::Answer
+                                                        }
+                                                    };
+                                                    provider
+                                                        .respond_to_request(
+                                                            &session,
+                                                            AgentRequestResponse {
+                                                                request_id,
+                                                                decision,
+                                                                text: resp.text,
+                                                                payload: resp.data,
+                                                            },
+                                                        )
+                                                        .await?;
+                                                }
+                                                TaskWaitOutcome::Cancelled => {
+                                                    let _ = provider.interrupt_turn(&session).await;
+                                                    if qa_session.is_none() {
+                                        let _ = provider.close(session).await;
+                                    }
+                                                    return Ok(Some(InternalStepOutcome::Cancelled));
+                                                }
+                                                TaskWaitOutcome::Paused => {
+                                                    let _ = provider.interrupt_turn(&session).await;
+                                                    return finish_paused_repo_turn(
+                                                        shared,
+                                                        feature_id,
+                                                        &step.id,
+                                                        cycle,
+                                                        &repo.id,
+                                                        write,
+                                                        &git_cli,
+                                                        &baselines,
+                                                    )
+                                                    .await.map(Some);
+                                                }
+                                            }
+                                        }
+                                        AgentEvent::Message {
+                                            text,
+                                            structured_output: so,
+                                            ..
+                                        } => {
+                                            if !text.is_empty() {
+                                                final_text = text;
+                                            }
+                                            if so.is_some() {
+                                                structured_output = so;
+                                            }
+                                        }
+                                        AgentEvent::TurnCompleted {
+                                            final_text: ft,
+                                            structured_output: so,
+                                            ..
+                                        } => {
+                                            if !ft.is_empty() {
+                                                final_text = ft;
+                                            }
+                                            if so.is_some() {
+                                                structured_output = so;
+                                            }
+                                            break;
+                                        }
+                                        AgentEvent::TurnFailed { message, .. } => {
+                                            let outside =
+                                                verify_against_baselines(&git_cli, &baselines).await;
+                                            if !outside.is_empty() {
+                                                return Ok(Some(InternalStepOutcome::Blocked {
+                                                    reason: format_outside_writes_reason(&outside),
+                                                }));
+                                            }
+                                            let findings = vec![message];
+                                            let findings_json = serde_json::to_string(&findings)?;
+                                            shared
+                                                .store
+                                                .update_repo_turn(
+                                                    feature_id,
+                                                    &step.id,
+                                                    cycle,
+                                                    &repo.id,
+                                                    RepoTurnUpdate::Failed { findings_json },
                                                 )
                                                 .await?;
+                                            return Ok(Some(InternalStepOutcome::Failed { findings }));
                                         }
-                                        TaskWaitOutcome::Cancelled => {
-                                            let _ = provider.interrupt_turn(&session).await;
-                                            let _ = provider.close(session).await;
-                                            return Ok(InternalStepOutcome::Cancelled);
+                                        AgentEvent::ToolStarted { call_id, input, .. } => {
+                                            if let Some(command) = tool_command_text(&input) {
+                                                tool_commands.insert(call_id, command);
+                                            }
                                         }
-                                        TaskWaitOutcome::Paused => {
-                                            let _ = provider.interrupt_turn(&session).await;
-                                            return finish_paused_repo_turn(
-                                                shared,
-                                                feature_id,
-                                                &step.id,
-                                                cycle,
-                                                &repo.id,
-                                                write,
-                                                &git_cli,
-                                                &baselines,
-                                            )
-                                            .await;
+                                        AgentEvent::ToolFinished { call_id, output, is_error, .. } => {
+                                            let rendered = output.as_str().unwrap_or("").to_owned();
+                                            let rendered = if rendered.is_empty() {
+                                                output.to_string()
+                                            } else {
+                                                rendered
+                                            };
+                                            // Tools can run in parallel: only the call that failed is retried.
+                                            let command = tool_commands.remove(&call_id);
+                                            if is_developer
+                                                && is_error
+                                                && crate::delegated::output_is_sandbox_block(&rendered)
+                                                && let Some(command) = command
+                                                && !crate::delegated::command_exposes(&command)
+                                            {
+                                                let command = crate::delegated::KernCommand {
+                                                    request_id: format!("sandbox-{call_id}"),
+                                                    purpose: "sandbox".to_owned(),
+                                                    command,
+                                                    variables: Vec::new(),
+                                                    criteria: Vec::new(),
+                                                    sandbox_blocked: true,
+                                                };
+                                                if let crate::delegated::FollowUp::Continue(response) = crate::delegated::handle_kern_command(
+                                                    shared,
+                                                    feature_id,
+                                                    &step.id,
+                                                    cycle,
+                                                    &repo.id,
+                                                    &working_dir,
+                                                    &env_files,
+                                                    &command,
+                                                    cmd_rx,
+                                                )
+                                                .await?
+                                                {
+                                                    kern_notes.push(kern_note(&command, &response));
+                                                }
+                                            }
                                         }
+                                        _ => {}
                                     }
                                 }
-                                AgentEvent::Message {
-                                    text,
-                                    structured_output: so,
-                                    ..
-                                } => {
-                                    if !text.is_empty() {
-                                        final_text = text;
-                                    }
-                                    if so.is_some() {
-                                        structured_output = so;
-                                    }
-                                }
-                                AgentEvent::TurnCompleted {
-                                    final_text: ft,
-                                    structured_output: so,
-                                    ..
-                                } => {
-                                    if !ft.is_empty() {
-                                        final_text = ft;
-                                    }
-                                    if so.is_some() {
-                                        structured_output = so;
-                                    }
-                                    break;
-                                }
-                                AgentEvent::TurnFailed { message, .. } => {
-                                    let outside =
-                                        verify_against_baselines(&git_cli, &baselines).await;
+                                Err(err) => {
+                                    let outside = verify_against_baselines(&git_cli, &baselines).await;
                                     if !outside.is_empty() {
-                                        return Ok(InternalStepOutcome::Blocked {
+                                        return Ok(Some(InternalStepOutcome::Blocked {
                                             reason: format_outside_writes_reason(&outside),
-                                        });
+                                        }));
                                     }
-                                    let findings = vec![message];
+                                    let findings = vec![err.to_string()];
                                     let findings_json = serde_json::to_string(&findings)?;
                                     shared
                                         .store
@@ -949,19 +1298,160 @@ async fn execute_agent_step(
                                             RepoTurnUpdate::Failed { findings_json },
                                         )
                                         .await?;
-                                    return Ok(InternalStepOutcome::Failed { findings });
+                                    return Ok(Some(InternalStepOutcome::Failed { findings }));
                                 }
-                                _ => {}
                             }
                         }
-                        Err(err) => {
-                            let outside = verify_against_baselines(&git_cli, &baselines).await;
-                            if !outside.is_empty() {
-                                return Ok(InternalStepOutcome::Blocked {
-                                    reason: format_outside_writes_reason(&outside),
-                                });
+                    }
+                }
+
+                if let Some(value) =
+                    crate::plan_schema::extract_json_object(&final_text, structured_output.as_ref())
+                {
+                    if is_developer {
+                        let manuals = crate::delegated::parse_manual_checks(&value);
+                        crate::delegated::record_manual_checks(
+                            shared, feature_id, &step.id, cycle, &repo.id, &manuals,
+                        )
+                        .await?;
+                        let mut commands = crate::delegated::parse_structured_commands(&value);
+                        if !commands.is_empty() {
+                            for command in &mut commands {
+                                // A repeated id in a later turn is a new run, not a replay.
+                                if follow_ups > 0 {
+                                    command.request_id =
+                                        format!("turn-{follow_ups}/{}", command.request_id);
+                                }
+                                match crate::delegated::handle_kern_command(
+                                    shared,
+                                    feature_id,
+                                    &step.id,
+                                    cycle,
+                                    &repo.id,
+                                    &working_dir,
+                                    &env_files,
+                                    command,
+                                    cmd_rx,
+                                )
+                                .await?
+                                {
+                                    crate::delegated::FollowUp::Continue(response) => {
+                                        kern_notes.push(kern_note(command, &response));
+                                    }
+                                    crate::delegated::FollowUp::HaltPaused => {
+                                        let _ = provider.interrupt_turn(&session).await;
+                                        return finish_paused_repo_turn(
+                                            shared, feature_id, &step.id, cycle, &repo.id, write,
+                                            &git_cli, &baselines,
+                                        )
+                                        .await.map(Some);
+                                    }
+                                    crate::delegated::FollowUp::HaltCancelled => {
+                                        if qa_session.is_none() {
+                                            let _ = provider.close(session.clone()).await;
+                                        }
+                                        return Ok(Some(InternalStepOutcome::Cancelled));
+                                    }
+                                }
                             }
-                            let findings = vec![err.to_string()];
+                        }
+                        let scope = format!("{}:{cycle}:{}:{follow_ups}", step.id, repo.id);
+                        for question in crate::delegated::parse_questions(&value) {
+                            match crate::delegated::ask_question(
+                                shared, feature_id, &step.id, &scope, &question, cmd_rx,
+                            )
+                            .await?
+                            {
+                                crate::delegated::QuestionAnswer::Answered(answer) => {
+                                    answered_question = true;
+                                    kern_notes.push(format!(
+                                        "Pregunta: {}\nRespuesta del usuario: {answer}",
+                                        question.question
+                                    ));
+                                }
+                                crate::delegated::QuestionAnswer::Paused => {
+                                    let _ = provider.interrupt_turn(&session).await;
+                                    return finish_paused_repo_turn(
+                                        shared, feature_id, &step.id, cycle, &repo.id, write,
+                                        &git_cli, &baselines,
+                                    )
+                                    .await.map(Some);
+                                }
+                                crate::delegated::QuestionAnswer::Cancelled => {
+                                    let _ = provider.close(session.clone()).await;
+                                    return Ok(Some(InternalStepOutcome::Cancelled));
+                                }
+                            }
+                        }
+                    } else if !crate::delegated::parse_structured_commands(&value).is_empty() {
+                        final_text.push_str(
+                        "\n[Kern rechazó comandos delegados: solo un Developer con permiso de escritura puede ejecutarlos.]",
+                    );
+                    }
+                }
+                // A plan step is only done with a readable plan for this repository.
+                if agent_def.deliverable == Deliverable::Plan {
+                    let parsed = crate::plan_schema::extract_json_object(
+                        &final_text,
+                        structured_output.as_ref(),
+                    )
+                    .ok_or_else(|| "la respuesta no trae un plan en JSON".to_owned())
+                    .and_then(|value| crate::plan_schema::validate_plan_output(&value))
+                    .and_then(|plan| {
+                        match crate::plan_schema::repo_plan(&plan, &repo.name, &repo.id) {
+                            Some(_) => Ok(plan),
+                            None => Err(format!(
+                                "el plan no tiene una entrada para el repositorio '{}'",
+                                repo.name
+                            )),
+                        }
+                    })
+                    .and_then(|mut plan| {
+                        let names: Vec<&str> = ws
+                            .repositories
+                            .iter()
+                            .flat_map(|item| [item.name.as_str(), item.id.as_str()])
+                            .collect();
+                        crate::plan_schema::resolve_local_setup(
+                            &mut plan,
+                            &repo.name,
+                            &names,
+                            &later_step_ids(workflow, step_index),
+                        )?;
+                        Ok(plan)
+                    });
+                    match parsed {
+                        Ok(mut plan) => {
+                            // The Architect runs once per repository in the same step.
+                            if let Some(previous) =
+                                shared.store.latest_feature_plan(feature_id).await?
+                                && previous.step_id == step.id
+                                && previous.cycle == cycle
+                                && let Some(previous) =
+                                    crate::evidence::plan_from_json(&previous.plan_json)
+                            {
+                                plan = crate::plan_schema::merge_repo_turn(
+                                    previous, plan, &repo.name, &repo.id,
+                                );
+                            }
+                            shared
+                                .store
+                                .save_feature_plan(&store::FeaturePlanRecord {
+                                    feature_id: feature_id.to_owned(),
+                                    step_id: step.id.clone(),
+                                    cycle,
+                                    plan_json: serde_json::to_string(&plan)?,
+                                    created_at: String::new(),
+                                })
+                                .await?;
+                        }
+                        // One correction in the same session before giving up.
+                        Err(err) if follow_ups == 0 => kern_notes.push(format!(
+                            "El plan no es válido: {err}. Devolvé solo el JSON del plan, con una entrada para `{}`.",
+                            repo.name
+                        )),
+                        Err(err) => {
+                            let findings = vec![format!("{}|plan|{err}", repo.id)];
                             let findings_json = serde_json::to_string(&findings)?;
                             shared
                                 .store
@@ -973,10 +1463,131 @@ async fn execute_agent_step(
                                     RepoTurnUpdate::Failed { findings_json },
                                 )
                                 .await?;
-                            return Ok(InternalStepOutcome::Failed { findings });
+                            return Ok(Some(InternalStepOutcome::Failed { findings }));
                         }
                     }
                 }
+                if final_text.is_empty() && structured_output.is_none() {
+                    final_text = previous_text;
+                    structured_output = previous_output;
+                }
+                if kern_notes.is_empty() {
+                    break;
+                }
+                let notes = kern_notes.join("\n\n");
+                // The limit stops an agent that loops alone. An answer always reaches it.
+                if follow_ups >= MAX_KERN_FOLLOW_UPS && !answered_question {
+                    final_text.push('\n');
+                    final_text.push_str(&notes);
+                    break;
+                }
+                follow_ups += 1;
+                next_prompt = format!(
+                    "# Resultado de Kern\n{notes}\n\nSeguí con el plan teniendo en cuenta estos resultados. Si ya terminaste, cerrá con el resumen final."
+                );
+            }
+
+            Ok(None)
+        }.await;
+
+        let qa_close = if let Some(session) = qa_session {
+            provider.close(session).await
+        } else {
+            Ok(())
+        };
+        let ran_qa_turn = qa_guard.is_some();
+        if let Some(guard) = qa_guard {
+            guard.restore().map_err(|err| {
+                EngineError::InvalidState(format!("no se pudo restaurar el worktree de QA: {err}"))
+            })?;
+        }
+        if let Some(outcome) = turn_outcome? {
+            return Ok(outcome);
+        }
+        qa_close?;
+        if ran_qa_turn {
+            let qa_req = crate::qa_session::QaRunRequest {
+                feature_id: feature_id.to_owned(),
+                workspace_id: feature.workspace_id.clone(),
+                step_id: step.id.clone(),
+                cycle,
+                repo_id: repo.id.clone(),
+                repo_name: repo.name.clone(),
+                worktree: working_dir.clone(),
+                tests_dir: qa_tests_dir.clone(),
+                data_dir: shared.data_dir.clone(),
+                start_command: repo.commands.start.clone(),
+                port: repo.port,
+                env_files: repo.env_files.clone(),
+                repo_checkout_path: PathBuf::from(&repo.path),
+            };
+            let mut asked_hosts: Vec<String> = Vec::new();
+            let (results, qa_findings) = loop {
+                match shared.qa_runner.run(qa_req.clone()).await {
+                    crate::qa_session::QaRunOutcome::NeedsServicePermission { host } => {
+                        if asked_hosts.contains(&host) {
+                            return Ok(InternalStepOutcome::Blocked {
+                                reason: "El permiso para levantar las apps no se aplicó."
+                                    .to_owned(),
+                            });
+                        }
+                        asked_hosts.push(host.clone());
+                        match ask_service_permission(shared, feature_id, &step.id, &host, cmd_rx)
+                            .await?
+                        {
+                            ServicePermission::Approved => continue,
+                            ServicePermission::Denied => {
+                                return Ok(InternalStepOutcome::Blocked {
+                                    reason: "El usuario no autorizó levantar las apps.".to_owned(),
+                                });
+                            }
+                            ServicePermission::Paused => return Ok(InternalStepOutcome::Paused),
+                            ServicePermission::Cancelled => {
+                                return Ok(InternalStepOutcome::Cancelled);
+                            }
+                        }
+                    }
+                    crate::qa_session::QaRunOutcome::Blocked { reason } => {
+                        return Ok(InternalStepOutcome::Blocked { reason });
+                    }
+                    crate::qa_session::QaRunOutcome::Completed { criteria, findings } => {
+                        break (criteria, findings);
+                    }
+                }
+            };
+            for result in results.into_iter().filter(|item| item.passed) {
+                shared
+                    .store
+                    .upsert_criterion_evidence(&store::CriterionEvidenceRecord {
+                        id: store::new_row_id(),
+                        feature_id: feature_id.to_owned(),
+                        criterion_id: result.id,
+                        repo_id: Some(repo.id.clone()),
+                        step_id: step.id.clone(),
+                        cycle,
+                        status: "PASSED".to_owned(),
+                        steps_text: None,
+                        expected_text: None,
+                        reason: Some("test de QA".to_owned()),
+                        created_at: String::new(),
+                    })
+                    .await?;
+            }
+            if !qa_findings.is_empty() {
+                let findings_json = serde_json::to_string(&qa_findings)?;
+                shared
+                    .store
+                    .update_repo_turn(
+                        feature_id,
+                        &step.id,
+                        cycle,
+                        &repo.id,
+                        RepoTurnUpdate::Failed { findings_json },
+                    )
+                    .await?;
+                return Ok(InternalStepOutcome::Failed {
+                    findings: qa_findings,
+                });
             }
         }
 
@@ -1008,10 +1619,27 @@ async fn execute_agent_step(
                 manifest_fingerprint: wt_rec.manifest_fingerprint.clone(),
                 installed: true,
             };
-            if wt_manager
-                .reinstall_if_manifests_changed(&mut wt_info, repo.commands.install.as_deref())
-                .await?
-            {
+            if let Some(fingerprint) = wt_manager.changed_manifest_fingerprint(&wt_info).await? {
+                if let Some(command) = repo
+                    .commands
+                    .install
+                    .as_deref()
+                    .filter(|command| !command.trim().is_empty())
+                {
+                    if let Err(log) = crate::setup_flow::supervised_install(
+                        &wt_info.path,
+                        command,
+                        &shared.redactor,
+                    )
+                    .await
+                    {
+                        return Ok(InternalStepOutcome::Blocked {
+                            reason: shared.redactor.redact(&log),
+                        });
+                    }
+                    wt_info.installed = true;
+                }
+                wt_info.manifest_fingerprint = fingerprint;
                 shared
                     .store
                     .upsert_feature_worktree(UpsertFeatureWorktree {
@@ -1055,6 +1683,20 @@ async fn execute_agent_step(
         repo_outputs.push(repo_output);
     }
 
+    // When QA is the last verification, a criterion it left without evidence goes
+    // through this step's `on_failure` instead of blocking at the delivery.
+    if agent_def.deliverable == Deliverable::Tests
+        && !has_later_verification_before_delivery(
+            workflow,
+            usize::try_from(step_index).unwrap_or_default(),
+        )
+    {
+        let gaps = evidence_gaps(shared, feature_id, workflow).await?;
+        if !gaps.is_empty() {
+            return Ok(InternalStepOutcome::Failed { findings: gaps });
+        }
+    }
+
     let step_output = json!({ "repos": repo_outputs });
     let output_json_str = serde_json::to_string(&step_output)?;
 
@@ -1089,6 +1731,7 @@ async fn execute_agent_step(
 async fn execute_approval_step(
     shared: &EngineShared,
     feature_id: &str,
+    workflow: &Workflow,
     step: &Step,
     approval: ApprovalKind,
     custom_title: Option<&str>,
@@ -1099,11 +1742,29 @@ async fn execute_approval_step(
     // Reuse the approval for this step and cycle, including one that was already resolved
     // before the step checkpoint was written.
     let logical_key = format!("approval:{}:{cycle}", step.id);
-    let waited = if let Some(existing) = shared
+    let existing_by_key = shared
         .store
         .find_task_by_logical_key(feature_id, &logical_key)
-        .await?
+        .await?;
+    if approval == ApprovalKind::Delivery
+        && !existing_by_key
+            .as_ref()
+            .is_some_and(|task| task.status == HumanTaskStatus::Resolved)
     {
+        let gaps = evidence_gaps(shared, feature_id, workflow).await?;
+        if !gaps.is_empty() {
+            if step.on_failure.is_some() {
+                return Ok(InternalStepOutcome::Failed { findings: gaps });
+            }
+            return Ok(InternalStepOutcome::Blocked {
+                reason: format!(
+                    "No se puede avanzar a la entrega porque falta evidencia obligatoria: {}",
+                    gaps.join("; ")
+                ),
+            });
+        }
+    }
+    let waited = if let Some(existing) = existing_by_key {
         match existing.status {
             HumanTaskStatus::Resolved => ApprovalWait::Ready(Box::new(existing)),
             HumanTaskStatus::Pending => {
@@ -1302,17 +1963,25 @@ async fn build_approval_task(
                 expected_response: "Aprobar o rechazar entrega; podés editar commitMessage, prTitle y prBody en data.repos.".to_owned(),
             })
         }
-        ApprovalKind::Plan => Ok(NewHumanTask {
-            feature_id: feature_id.to_owned(),
-            step: step.id.clone(),
-            kind: HumanTaskKind::Approval,
-            title: custom_title.unwrap_or("Aprobar plan técnico").to_owned(),
-            instructions_md: custom_instructions
-                .unwrap_or("Revisá el plan técnico generado antes de iniciar el desarrollo.")
-                .to_owned(),
-            options,
-            expected_response: "Seleccioná approve o reject.".to_owned(),
-        }),
+        ApprovalKind::Plan => {
+            let plan_body = shared
+                .store
+                .latest_feature_plan(feature_id)
+                .await?
+                .map(|record| record.plan_json)
+                .unwrap_or_else(|| "Sin plan estructurado.".to_owned());
+            let intro = custom_instructions
+                .unwrap_or("Revisá el plan técnico generado antes de iniciar el desarrollo.");
+            Ok(NewHumanTask {
+                feature_id: feature_id.to_owned(),
+                step: step.id.clone(),
+                kind: HumanTaskKind::Approval,
+                title: custom_title.unwrap_or("Aprobar plan técnico").to_owned(),
+                instructions_md: format!("{intro}\n\n```json\n{plan_body}\n```"),
+                options,
+                expected_response: "Seleccioná approve o reject.".to_owned(),
+            })
+        }
         ApprovalKind::Brief => Ok(NewHumanTask {
             feature_id: feature_id.to_owned(),
             step: step.id.clone(),
@@ -1382,9 +2051,12 @@ async fn save_approved_delivery_texts(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_kern_step(
     shared: &EngineShared,
     feature_id: &str,
+    workflow: &Workflow,
+    step_index: usize,
     step: &Step,
     kern: KernStepKind,
     cycle: u32,
@@ -1394,6 +2066,10 @@ async fn execute_kern_step(
         KernStepKind::Commit => execute_commit_step(shared, feature_id, step, cycle).await,
         KernStepKind::PullRequest => execute_pr_step(shared, feature_id, step, cycle).await,
         KernStepKind::ManualVerification => {
+            let pending = crate::evidence::pending_manual_checks(&shared.store, feature_id).await?;
+            if pending.is_empty() {
+                return Ok(InternalStepOutcome::Passed { output: None });
+            }
             let manual_key = format!("manual:{}:{cycle}", step.id);
             let task_id =
                 if let Some(existing) = shared.store.find_pending_task(feature_id, &step.id).await?
@@ -1415,9 +2091,7 @@ async fn execute_kern_step(
                                 step: step.id.clone(),
                                 kind: HumanTaskKind::ManualVerification,
                                 title: "Verificación manual requerida".to_owned(),
-                                instructions_md:
-                                    "Verificá la feature manualmente y confirmá el resultado."
-                                        .to_owned(),
+                                instructions_md: crate::evidence::format_manual_checklist(&pending),
                                 options: vec![
                                     HumanTaskOption {
                                         id: "approve".to_owned(),
@@ -1492,10 +2166,48 @@ async fn execute_kern_step(
                 repos,
             };
 
-            match shared.kern_runner.run(ctx, kern).await {
-                StepResult::Passed { output } => Ok(InternalStepOutcome::Passed { output }),
-                StepResult::Failed { findings } => Ok(InternalStepOutcome::Failed { findings }),
-                StepResult::Blocked { reason } => Ok(InternalStepOutcome::Blocked { reason }),
+            let mut asked_hosts: Vec<String> = Vec::new();
+            loop {
+                match shared.kern_runner.run(ctx.clone(), kern).await {
+                    StepResult::NeedsServicePermission { host } => {
+                        if asked_hosts.contains(&host) {
+                            return Ok(InternalStepOutcome::Blocked {
+                                reason: "El permiso para levantar las apps no se aplicó."
+                                    .to_owned(),
+                            });
+                        }
+                        asked_hosts.push(host.clone());
+                        match ask_service_permission(shared, feature_id, &step.id, &host, cmd_rx)
+                            .await?
+                        {
+                            ServicePermission::Approved => continue,
+                            ServicePermission::Denied => {
+                                return Ok(InternalStepOutcome::Blocked {
+                                    reason: "El usuario no autorizó levantar las apps.".to_owned(),
+                                });
+                            }
+                            ServicePermission::Paused => return Ok(InternalStepOutcome::Paused),
+                            ServicePermission::Cancelled => {
+                                return Ok(InternalStepOutcome::Cancelled);
+                            }
+                        }
+                    }
+                    StepResult::Passed { output } => {
+                        if !has_later_verification_before_delivery(workflow, step_index) {
+                            let findings = evidence_gaps(shared, feature_id, workflow).await?;
+                            if !findings.is_empty() {
+                                return Ok(InternalStepOutcome::Failed { findings });
+                            }
+                        }
+                        return Ok(InternalStepOutcome::Passed { output });
+                    }
+                    StepResult::Failed { findings } => {
+                        return Ok(InternalStepOutcome::Failed { findings });
+                    }
+                    StepResult::Blocked { reason } => {
+                        return Ok(InternalStepOutcome::Blocked { reason });
+                    }
+                }
             }
         }
     }
@@ -1820,13 +2532,13 @@ async fn finish_paused_repo_turn(
     Ok(InternalStepOutcome::Paused)
 }
 
-enum TaskWaitOutcome {
+pub(crate) enum TaskWaitOutcome {
     Resolved(Box<store::HumanTaskRecord>),
     Paused,
     Cancelled,
 }
 
-async fn wait_for_task_resolution(
+pub(crate) async fn wait_for_task_resolution(
     shared: &EngineShared,
     task_id: &str,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
@@ -1888,7 +2600,7 @@ fn select_agent_repos(
 }
 
 fn build_agent_instructions(agent: &AgentDef) -> String {
-    let base = builtin_prompt(&agent.id);
+    let base = builtin_prompt_for(&agent.id, agent.deliverable);
     let mut out = format!(
         "{base}\n\n# Role: {} ({})\n\n## Responsibility\n{}\n",
         agent.name, agent.id, agent.responsibility
@@ -1902,6 +2614,7 @@ fn build_agent_instructions(agent: &AgentDef) -> String {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_agent_turn_prompt(
     feature: &store::Feature,
     agent: &AgentDef,
@@ -1910,6 +2623,7 @@ fn build_agent_turn_prompt(
     previous_steps: &[store::FeatureStepRecord],
     findings: &[String],
     cycle: u32,
+    plan_for_prompt: Option<&str>,
 ) -> String {
     let mut out = format!(
         "# Feature {} — {}\n\n{}\n\n# Repository\n- Name: {}\n- Stack: {}\n\n# Approved Brief\n```json\n{}\n```\n",
@@ -1944,6 +2658,19 @@ fn build_agent_turn_prompt(
             out.push_str(&format!("- {f}\n"));
         }
     }
+    // The Architect can only promise commands that Kern really runs.
+    if !findings.is_empty() || agent.deliverable == Deliverable::Plan {
+        out.push_str("\n# Checks de este repositorio\n");
+        push_repo_commands(&mut out, repo);
+    }
+
+    if agent.deliverable == crate::workflow_model::Deliverable::Code
+        && let Some(plan_text) = plan_for_prompt
+    {
+        out.push_str("\n# Plan de este repositorio\n");
+        out.push_str(plan_text);
+        out.push('\n');
+    }
 
     out.push_str(&format!(
         "\nDeliverable expected: `{}`.",
@@ -1952,11 +2679,353 @@ fn build_agent_turn_prompt(
     out
 }
 
+fn later_step_ids(workflow: &Workflow, step_index: i64) -> Vec<&str> {
+    workflow
+        .steps
+        .iter()
+        .skip(usize::try_from(step_index).unwrap_or_default() + 1)
+        .map(|step| step.id.as_str())
+        .collect()
+}
+
+fn push_repo_commands(out: &mut String, repo: &Repository) {
+    for (name, command) in [
+        ("install", repo.commands.install.as_deref()),
+        ("lint", repo.commands.lint.as_deref()),
+        ("typecheck", repo.commands.typecheck.as_deref()),
+        ("test", repo.commands.test.as_deref()),
+        ("build", repo.commands.build.as_deref()),
+        ("start", repo.commands.start.as_deref()),
+        ("e2e", repo.commands.e2e.as_deref()),
+    ] {
+        if let Some(command) = command {
+            out.push_str(&format!("- {name}: `{command}`\n"));
+        }
+    }
+}
+
+fn tool_command_text(input: &Value) -> Option<String> {
+    if let Some(text) = input.as_str() {
+        return Some(text.to_owned());
+    }
+    for key in ["command", "cmd", "input"] {
+        if let Some(text) = input.get(key).and_then(Value::as_str) {
+            return Some(text.to_owned());
+        }
+    }
+    None
+}
+
+/// What Kern answers to one delegated command, as text for the Developer.
+fn kern_note(command: &crate::delegated::KernCommand, response: &AgentRequestResponse) -> String {
+    let exit = response
+        .payload
+        .as_ref()
+        .and_then(|payload| payload.get("exitCode"))
+        .and_then(Value::as_i64)
+        .map(|code| format!(" (código de salida {code})"))
+        .unwrap_or_default();
+    format!(
+        "`{}`{exit}:\n{}",
+        command.command,
+        response.text.as_deref().unwrap_or_default()
+    )
+}
+
+/// Findings this repository has to fix. A finding is scoped to one repository only
+/// when its first `|` field names a known one; free text can contain pipes too.
+fn filter_findings_for_repo(
+    findings: &[String],
+    repo: &Repository,
+    known: &[Repository],
+) -> Vec<String> {
+    findings
+        .iter()
+        .filter(|finding| {
+            let mut parts = finding.splitn(3, '|');
+            let (Some(target), Some(_), Some(_)) = (parts.next(), parts.next(), parts.next())
+            else {
+                return true;
+            };
+            let target = target.trim();
+            target == repo.id
+                || target == repo.name
+                || !known
+                    .iter()
+                    .any(|item| target == item.id || target == item.name)
+        })
+        .cloned()
+        .collect()
+}
+
+fn has_later_verification_before_delivery(workflow: &Workflow, step_index: usize) -> bool {
+    for step in workflow.steps.iter().skip(step_index + 1) {
+        match &step.kind {
+            StepKind::Approval {
+                approval: ApprovalKind::Delivery,
+                ..
+            } => return false,
+            StepKind::Kern {
+                kern:
+                    KernStepKind::Checks | KernStepKind::FunctionalTests | KernStepKind::BrowserTests,
+            } => return true,
+            StepKind::Agent { agent_id }
+                if workflow
+                    .find_agent(agent_id)
+                    .is_some_and(|agent| agent.deliverable == Deliverable::Tests) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+enum ServicePermission {
+    Approved,
+    Denied,
+    Paused,
+    Cancelled,
+}
+
+async fn ask_service_permission(
+    shared: &EngineShared,
+    feature_id: &str,
+    step_id: &str,
+    host: &str,
+    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+) -> Result<ServicePermission, EngineError> {
+    let logical_key = format!("service:{host}");
+    let task_id = if let Some(existing) = shared
+        .store
+        .find_task_by_logical_key(feature_id, &logical_key)
+        .await?
+    {
+        existing.id
+    } else {
+        let created = shared
+            .store
+            .create_human_task_with_key(
+                NewHumanTask {
+                    feature_id: feature_id.to_owned(),
+                    step: step_id.to_owned(),
+                    kind: HumanTaskKind::Permission,
+                    title: "Levantar las apps de la feature".to_owned(),
+                    instructions_md: format!("Host de la base: {host}"),
+                    options: vec![
+                        HumanTaskOption {
+                            id: "approve_once".to_owned(),
+                            label: "Levantar".to_owned(),
+                            description: None,
+                        },
+                        HumanTaskOption {
+                            id: "deny".to_owned(),
+                            label: "No levantar".to_owned(),
+                            description: None,
+                        },
+                    ],
+                    expected_response: "Autorizá o rechazá el primer arranque de las apps."
+                        .to_owned(),
+                },
+                Some(&logical_key),
+                Some(&shared.redactor),
+            )
+            .await?;
+        shared
+            .events
+            .publish(FeatureNotification::TaskCreated(task_record_to_protocol(
+                created.task.clone(),
+            )));
+        created.task.id
+    };
+    let task = shared.store.get_human_task(&task_id).await?;
+    let response = if task.status == HumanTaskStatus::Resolved {
+        task.response.unwrap_or_default()
+    } else {
+        match wait_for_task_resolution(shared, &task_id, cmd_rx).await? {
+            TaskWaitOutcome::Resolved(task) => task.response.unwrap_or_default(),
+            TaskWaitOutcome::Paused => return Ok(ServicePermission::Paused),
+            TaskWaitOutcome::Cancelled => return Ok(ServicePermission::Cancelled),
+        }
+    };
+    let approved = crate::delegated::is_approval(response.selected_option.as_deref());
+    let mut hosts: Vec<String> = shared
+        .store
+        .get_service_permission(feature_id)
+        .await?
+        .and_then(|record| record.host)
+        .map(|hosts| {
+            hosts
+                .split(crate::verification::HOST_SEPARATOR)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !hosts.iter().any(|item| item == host) {
+        hosts.push(host.to_owned());
+    }
+    shared
+        .store
+        .save_service_permission(&store::ServicePermissionRecord {
+            feature_id: feature_id.to_owned(),
+            status: if approved { "approved" } else { "denied" }.to_owned(),
+            host: Some(hosts.join(crate::verification::HOST_SEPARATOR)),
+            decided_at: String::new(),
+        })
+        .await?;
+    Ok(if approved {
+        ServicePermission::Approved
+    } else {
+        ServicePermission::Denied
+    })
+}
+
+async fn evidence_gaps(
+    shared: &EngineShared,
+    feature_id: &str,
+    workflow: &Workflow,
+) -> Result<Vec<String>, EngineError> {
+    let Some(brief_rec) = shared.store.get_feature_brief(feature_id, None).await? else {
+        return Ok(Vec::new());
+    };
+    // An unreadable brief must stop the feature, not open the gate.
+    let brief: protocol::Brief = serde_json::from_str(&brief_rec.brief_json)?;
+    let feature = shared.store.get_feature(feature_id).await?;
+    let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+    let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
+    let active_repos: Vec<(String, String)> = worktrees
+        .into_iter()
+        .filter(|wt| wt.state == WorktreeState::Active)
+        .filter_map(|wt| {
+            ws.repositories
+                .iter()
+                .find(|repo| repo.id == wt.repo_id)
+                .map(|repo| (repo.id.clone(), repo.name.clone()))
+        })
+        .collect();
+    let repos = if active_repos.is_empty() {
+        ws.repositories
+            .iter()
+            .map(|repo| (repo.id.clone(), repo.name.clone()))
+            .collect()
+    } else {
+        active_repos
+    };
+    let plan = shared
+        .store
+        .latest_feature_plan(feature_id)
+        .await?
+        .and_then(|record| crate::evidence::plan_from_json(&record.plan_json));
+    let cycles = shared.store.get_step_cycles(feature_id).await?;
+    let mut active_cycle_by_step = std::collections::BTreeMap::new();
+    for (idx, step) in workflow.steps.iter().enumerate() {
+        active_cycle_by_step.insert(
+            step.id.clone(),
+            crate::step_planner::required_cycle_for_step(workflow, &cycles, idx),
+        );
+    }
+    let all_results = shared
+        .store
+        .list_feature_verification_results(feature_id)
+        .await?;
+    let current_results: Vec<store::VerificationResultRecord> = all_results
+        .into_iter()
+        .filter(|row| active_cycle_by_step.get(&row.step_id) == Some(&row.cycle))
+        .collect();
+    let all_evidence = shared.store.list_criterion_evidence(feature_id).await?;
+    let current_evidence: Vec<store::CriterionEvidenceRecord> = all_evidence
+        .into_iter()
+        .filter(|row| active_cycle_by_step.get(&row.step_id) == Some(&row.cycle))
+        .collect();
+    Ok(crate::evidence::missing_evidence_findings(
+        &brief,
+        plan.as_ref(),
+        &repos,
+        &current_evidence,
+        &current_results,
+    ))
+}
+
+async fn repo_plan_text(
+    shared: &EngineShared,
+    feature_id: &str,
+    repo: &Repository,
+) -> Result<Option<String>, EngineError> {
+    let Some(record) = shared.store.latest_feature_plan(feature_id).await? else {
+        return Ok(None);
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&record.plan_json) else {
+        return Ok(None);
+    };
+    let Ok(plan) = crate::plan_schema::validate_plan_output(&value) else {
+        return Ok(None);
+    };
+    let Some(entry) = crate::plan_schema::repo_plan(&plan, &repo.name, &repo.id) else {
+        return Ok(None);
+    };
+    Ok(Some(serde_json::to_string_pretty(entry)?))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn verification_failure_decision(
+    shared: &EngineShared,
+    feature_id: &str,
+    step: &Step,
+    step_id: &str,
+    step_index: usize,
+    workflow: &Workflow,
+    latest_cycles: &std::collections::BTreeMap<String, u32>,
+    findings: &[String],
+    findings_json: &str,
+) -> Result<(PlannerDecision, Option<store::StepBudgetRecord>), EngineError> {
+    let max_cycles = step
+        .on_failure
+        .as_ref()
+        .map(|rule| rule.max_cycles)
+        .unwrap_or(1);
+    let previous = shared.store.get_step_budget(feature_id, step_id).await?;
+    let state = previous
+        .as_ref()
+        .map(|row| BudgetState {
+            same_count: row.same_count,
+            distinct_count: row.distinct_count,
+            last_fingerprint: row.last_fingerprint.clone(),
+        })
+        .unwrap_or_default();
+    let fingerprint = failure_fingerprint(findings);
+    let (next, verdict) = judge_budget(&state, &fingerprint, max_cycles);
+    let decision = match verdict {
+        BudgetVerdict::Block => PlannerDecision::Block {
+            step_id: step_id.to_owned(),
+            reason: format!(
+                "El paso '{step_id}' repitió el mismo fallo y agotó el tope de {max_cycles} ciclos."
+            ),
+        },
+        BudgetVerdict::Repair => plan_failure_jump(workflow, step_index, latest_cycles),
+    };
+    let blocked = matches!(decision, PlannerDecision::Block { .. });
+    let budget = store::StepBudgetRecord {
+        feature_id: feature_id.to_owned(),
+        step_id: step_id.to_owned(),
+        same_count: next.same_count,
+        distinct_count: next.distinct_count,
+        last_fingerprint: next.last_fingerprint,
+        last_failures_json: findings_json.to_owned(),
+        blocked,
+        repair_step_id: step.on_failure.as_ref().map(|rule| rule.go_to.clone()),
+        cause: blocked.then(|| "cycle_cap".to_owned()),
+    };
+    Ok((decision, Some(budget)))
+}
+
+/// The store lists steps by position, so the most recent failure is the one that
+/// finished last, not the last in the list.
 fn collect_latest_findings(steps: &[store::FeatureStepRecord]) -> Vec<String> {
     steps
         .iter()
-        .rev()
-        .find(|s| s.status == StepStatus::Failed && s.findings_json.is_some())
+        .filter(|s| s.status == StepStatus::Failed && s.findings_json.is_some())
+        .max_by(|a, b| (&a.finished_at, a.cycle).cmp(&(&b.finished_at, b.cycle)))
         .and_then(|s| s.findings_json.as_deref())
         .and_then(|j| serde_json::from_str::<Vec<String>>(j).ok())
         .unwrap_or_default()
@@ -1977,6 +3046,7 @@ pub(crate) async fn emit_feature_event(
         FeatureEventKind::BriefVersion => "brief_version",
         FeatureEventKind::Delivery => "delivery",
         FeatureEventKind::Worktree => "worktree",
+        FeatureEventKind::Setup => "setup",
     };
     let rec = shared
         .store
@@ -1991,4 +3061,75 @@ pub(crate) async fn emit_feature_event(
             payload: safe_payload,
         }));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed(
+        index: i64,
+        step: &str,
+        cycle: u32,
+        finished: &str,
+        finding: &str,
+    ) -> store::FeatureStepRecord {
+        store::FeatureStepRecord {
+            id: format!("{step}-{cycle}"),
+            feature_id: "f".to_owned(),
+            step_index: index,
+            step_id: step.to_owned(),
+            cycle,
+            status: StepStatus::Failed,
+            output_json: None,
+            findings_json: Some(json!([finding]).to_string()),
+            started_at: None,
+            finished_at: Some(finished.to_owned()),
+        }
+    }
+
+    #[test]
+    fn latest_findings_follow_time_and_not_step_position() {
+        let steps = [
+            failed(3, "checks", 2, "2026-01-01T00:02:00.000Z", "api|lint|new"),
+            failed(
+                4,
+                "functional_tests",
+                1,
+                "2026-01-01T00:01:00.000Z",
+                "api|e2e|old",
+            ),
+        ];
+        assert_eq!(collect_latest_findings(&steps), vec!["api|lint|new"]);
+    }
+
+    #[test]
+    fn findings_are_scoped_only_by_a_known_repository() {
+        let repo = |id: &str, name: &str| Repository {
+            id: id.to_owned(),
+            workspace_id: "w".to_owned(),
+            name: name.to_owned(),
+            path: "/tmp/repo".to_owned(),
+            stack: store::RepoStack::Rust,
+            package_manager: None,
+            commands: store::RepoCommands::default(),
+            port: None,
+            env_files: Vec::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let known = [repo("r-api", "api"), repo("r-web", "web")];
+        let findings = [
+            "r-web|lint|broke".to_owned(),
+            "el reviewer pide `a | b | c`".to_owned(),
+        ];
+        assert_eq!(
+            filter_findings_for_repo(&findings, &known[0], &known),
+            findings[1..].to_vec()
+        );
+        assert_eq!(
+            filter_findings_for_repo(&findings, &known[1], &known).len(),
+            2
+        );
+    }
 }

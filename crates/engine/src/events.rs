@@ -75,9 +75,19 @@ pub struct KernStepContext {
 /// Outcome returned by [`KernStepRunner::run`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum StepResult {
-    Passed { output: Option<Value> },
-    Failed { findings: Vec<String> },
-    Blocked { reason: String },
+    Passed {
+        output: Option<Value>,
+    },
+    Failed {
+        findings: Vec<String>,
+    },
+    Blocked {
+        reason: String,
+    },
+    /// The run would start services and still needs a one-time permission.
+    NeedsServicePermission {
+        host: String,
+    },
 }
 
 /// Pluggable runner for verification steps (`checks`, `functional_tests`, `browser_tests`).

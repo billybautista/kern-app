@@ -229,6 +229,7 @@ pub struct BrowserSpec {
     pub tests_dir: PathBuf,
     pub playwright_bin: PathBuf,
     pub playwright_package: Option<PathBuf>,
+    pub sandbox_profile: Option<String>,
     pub env: BTreeMap<String, String>,
     pub base_service: String,
     pub api_service: Option<String>,

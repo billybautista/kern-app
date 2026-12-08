@@ -497,10 +497,12 @@ version = "0.1.0"
 dependencies = [
  "agents",
  "git",
+ "hex",
  "kern-core",
  "protocol",
  "serde",
  "serde_json",
+ "sha2",
  "store",
  "tempfile",
  "thiserror 2.0.21",
@@ -508,6 +510,8 @@ dependencies = [
  "tokio",
  "tracing",
  "ulid",
+ "url",
+ "verify",
 ]
 
 [[package]]
