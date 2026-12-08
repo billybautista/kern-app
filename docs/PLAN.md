@@ -552,7 +552,7 @@ Objetivo: `kernd` puede abrir sesiones con Cursor, Claude Code y Codex, ver lo q
 >
 > **Codex (sesión viva).** Adapter sobre `codex app-server` con `StdioJsonRpc`: inicializar, crear o retomar thread, iniciar turno, steer, interrumpir, responder aprobaciones de comandos y de cambios de archivos, deltas de mensajes, eventos de herramientas y uso de tokens. Sandbox `workspace-write` con raíz en el worktree para roles de escritura y solo lectura para el resto; `shell_environment_policy` según `EnvPolicy`. Salida estructurada con el schema del turno.
 >
-> **Estado de providers.** Pedidos `providers.list` (instalado, versión, logueado, capabilities y modelos de cada provider) y `providers.refresh`, con cache con vencimiento y aviso `providers.changed`. Los chequeos son pasivos: nunca abren sesiones que arranquen MCP, hooks o logins. Fixtures grabadas para los dos adapters.
+> **Estado de providers.** Pedidos `providers.list` (instalado, versión, logueado, capabilities y modelos de cada provider) y `providers.refresh`, con cache con vencimiento y aviso `providers.changed`. Los chequeos son pasivos: nunca abren sesiones que arranquen MCP, hooks o logins. Los modelos y los esfuerzos que acepta cada uno se le preguntan a cada CLI, también sin abrir una conversación. Fixtures grabadas para los dos adapters.
 
 **Criterios de aceptación:**
 - AC-1 Claude con fixtures: turno, steer, permiso aprobado y negado, interrupción, resume, salida estructurada, límite de uso (tests).

@@ -31,7 +31,7 @@ for arg in "$@"; do
     continue
   fi
   case "$arg" in
-    --settings|--mcp-config|--resume|--json-schema|--model|--input-format|--output-format|--permission-prompt-tool|--setting-sources|--append-system-prompt|--tools|--disallowedTools|--add-dir)
+    --settings|--mcp-config|--resume|--json-schema|--model|--effort|--input-format|--output-format|--permission-prompt-tool|--setting-sources|--append-system-prompt|--tools|--disallowedTools|--add-dir)
       PREV="$arg"
       ;;
   esac
@@ -73,6 +73,9 @@ log_stdin() {
 while IFS= read -r line; do
   log_stdin "$line"
   case "$line" in
+    *'"subtype":"initialize"'*)
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"kern-models","response":{"models":[{"value":"default","resolvedModel":"claude-fixture-1"},{"value":"fixture","resolvedModel":"claude-fixture-1","displayName":"Fixture 1","supportedEffortLevels":["low","high"]}]}}}\n'
+      ;;
     *'"type":"user"'*|*'"type": "user"'*)
       TURN_COUNT=$((TURN_COUNT + 1))
       case "$line" in

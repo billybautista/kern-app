@@ -93,6 +93,7 @@ pub(crate) async fn run_setter_turn(
         instructions: PROMPT_SETTER_MD.to_owned(),
         output_schema: Some(brief_json_schema()),
         model: setter_model,
+        effort: None,
         timeout: agents::DEFAULT_TURN_TIMEOUT,
         redactor: shared.redactor.clone(),
     };

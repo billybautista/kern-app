@@ -155,6 +155,7 @@ pub struct ChatRecord {
     pub repo_id: Option<String>,
     pub provider: String,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub permission: ChatPermission,
     pub title: String,
     pub working_dir: String,
@@ -173,6 +174,7 @@ pub struct NewChat {
     pub repo_id: Option<String>,
     pub provider: String,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub permission: ChatPermission,
     pub title: String,
     pub working_dir: String,
@@ -214,6 +216,7 @@ struct ChatRow {
     repo_id: Option<String>,
     provider: String,
     model: Option<String>,
+    effort: Option<String>,
     permission: String,
     title: String,
     working_dir: String,
@@ -235,6 +238,7 @@ impl TryFrom<ChatRow> for ChatRecord {
             repo_id: row.repo_id,
             provider: row.provider,
             model: row.model,
+            effort: row.effort,
             permission: ChatPermission::from_str(&row.permission)?,
             title: row.title,
             working_dir: row.working_dir,
@@ -317,16 +321,17 @@ impl Store {
         let mut tx = self.begin_write().await?;
         sqlx::query(
             "INSERT INTO chats (
-                id, workspace_id, repo_id, provider, model, permission, title,
+                id, workspace_id, repo_id, provider, model, effort, permission, title,
                 working_dir, worktree_branch, session_id, status,
                 created_at, updated_at, archived_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'idle', ?, ?, NULL)",
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'idle', ?, ?, NULL)",
         )
         .bind(&id)
         .bind(&input.workspace_id)
         .bind(&input.repo_id)
         .bind(&input.provider)
         .bind(&input.model)
+        .bind(&input.effort)
         .bind(input.permission.as_str())
         .bind(&input.title)
         .bind(&input.working_dir)
@@ -350,7 +355,7 @@ impl Store {
 
     pub async fn get_chat(&self, chat_id: &str) -> Result<ChatRecord, StoreError> {
         let row = sqlx::query_as::<_, ChatRow>(
-            "SELECT id, workspace_id, repo_id, provider, model, permission, title,
+            "SELECT id, workspace_id, repo_id, provider, model, effort, permission, title,
                     working_dir, worktree_branch, session_id, status,
                     created_at, updated_at, archived_at
              FROM chats
@@ -369,10 +374,10 @@ impl Store {
         workspace_id: Option<&str>,
         include_archived: bool,
     ) -> Result<Vec<ChatRecord>, StoreError> {
-        let rows = match (workspace_id, include_archived) {
-            (Some(ws), true) => {
-                sqlx::query_as::<_, ChatRow>(
-                    "SELECT id, workspace_id, repo_id, provider, model, permission, title,
+        let rows =
+            match (workspace_id, include_archived) {
+                (Some(ws), true) => sqlx::query_as::<_, ChatRow>(
+                    "SELECT id, workspace_id, repo_id, provider, model, effort, permission, title,
                             working_dir, worktree_branch, session_id, status,
                             created_at, updated_at, archived_at
                      FROM chats
@@ -381,11 +386,9 @@ impl Store {
                 )
                 .bind(ws)
                 .fetch_all(self.pool())
-                .await?
-            }
-            (Some(ws), false) => {
-                sqlx::query_as::<_, ChatRow>(
-                    "SELECT id, workspace_id, repo_id, provider, model, permission, title,
+                .await?,
+                (Some(ws), false) => sqlx::query_as::<_, ChatRow>(
+                    "SELECT id, workspace_id, repo_id, provider, model, effort, permission, title,
                             working_dir, worktree_branch, session_id, status,
                             created_at, updated_at, archived_at
                      FROM chats
@@ -394,22 +397,18 @@ impl Store {
                 )
                 .bind(ws)
                 .fetch_all(self.pool())
-                .await?
-            }
-            (None, true) => {
-                sqlx::query_as::<_, ChatRow>(
-                    "SELECT id, workspace_id, repo_id, provider, model, permission, title,
+                .await?,
+                (None, true) => sqlx::query_as::<_, ChatRow>(
+                    "SELECT id, workspace_id, repo_id, provider, model, effort, permission, title,
                             working_dir, worktree_branch, session_id, status,
                             created_at, updated_at, archived_at
                      FROM chats
                      ORDER BY updated_at DESC, id DESC",
                 )
                 .fetch_all(self.pool())
-                .await?
-            }
-            (None, false) => {
-                sqlx::query_as::<_, ChatRow>(
-                    "SELECT id, workspace_id, repo_id, provider, model, permission, title,
+                .await?,
+                (None, false) => sqlx::query_as::<_, ChatRow>(
+                    "SELECT id, workspace_id, repo_id, provider, model, effort, permission, title,
                             working_dir, worktree_branch, session_id, status,
                             created_at, updated_at, archived_at
                      FROM chats
@@ -417,9 +416,8 @@ impl Store {
                      ORDER BY updated_at DESC, id DESC",
                 )
                 .fetch_all(self.pool())
-                .await?
-            }
-        };
+                .await?,
+            };
 
         rows.into_iter().map(ChatRecord::try_from).collect()
     }

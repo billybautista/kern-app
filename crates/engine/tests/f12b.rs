@@ -690,11 +690,13 @@ async fn suggest_picks_template_developers_and_rejects_a_bad_draft() {
                 id: "fake-default".to_owned(),
                 name: "Fake Default".to_owned(),
                 is_default: true,
+                efforts: Vec::new(),
             },
             ProviderModel {
                 id: "preferred-model".to_owned(),
                 name: "Preferred".to_owned(),
                 is_default: false,
+                efforts: Vec::new(),
             },
         ]);
     let offline = FakeProvider::from_jsonl_turns(Vec::<String>::new())

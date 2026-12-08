@@ -439,6 +439,7 @@ export function useChatSession(
               repoId: payload.repoId,
               provider: payload.provider,
               model: payload.model,
+              effort: payload.effort,
               permission,
               title: titleFromText(payload.text),
             });

@@ -60,6 +60,10 @@ while IFS= read -r line; do
     *'"method":"initialized"'*)
       # Client notification; no response.
       ;;
+    *'"method":"model/list"'*)
+      REQ_ID=$(extract_id "$line")
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"data":[{"id":"gpt-fixture","model":"gpt-fixture","displayName":"GPT Fixture","isDefault":true,"hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"low","description":""},{"reasoningEffort":"high","description":""}]}]}}\n' "$REQ_ID"
+      ;;
     *'"method":"thread/start"'*)
       REQ_ID=$(extract_id "$line")
       THREAD_ID="thr-001"

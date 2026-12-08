@@ -265,19 +265,19 @@ export async function startWsDouble(token: string): Promise<WsDoubleHandle> {
       // silently display Codex for a claude agent in the template.
       providers = [
         makeProvider("codex", "Codex", true, [
-          { id: "gpt-fast", name: "GPT Fast", isDefault: true },
+          { id: "gpt-fast", name: "GPT Fast", isDefault: true, efforts: [] },
         ]),
         makeProvider("claude", "Claude", false, [
-          { id: "sonnet", name: "Sonnet", isDefault: true },
+          { id: "sonnet", name: "Sonnet", isDefault: true, efforts: [] },
         ]),
       ];
     } else {
       providers = [
         makeProvider("claude", "Claude", true, [
-          { id: "sonnet", name: "Sonnet", isDefault: true },
+          { id: "sonnet", name: "Sonnet", isDefault: true, efforts: [] },
         ]),
         makeProvider("codex", "Codex", true, [
-          { id: "gpt-fast", name: "GPT Fast", isDefault: true },
+          { id: "gpt-fast", name: "GPT Fast", isDefault: true, efforts: [] },
         ]),
       ];
     }

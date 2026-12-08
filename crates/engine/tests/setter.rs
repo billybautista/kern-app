@@ -681,6 +681,7 @@ async fn a_task_created_from_a_thread_gives_its_conversation_to_the_setter() {
             repo_id: None,
             provider: "fake".to_owned(),
             model: None,
+            effort: None,
             permission: store::ChatPermission::ReadOnly,
             title: "Charla".to_owned(),
             working_dir: dir.path().to_string_lossy().into_owned(),

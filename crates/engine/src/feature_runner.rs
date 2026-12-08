@@ -1317,6 +1317,7 @@ pub(crate) async fn execute_agent_step(
                 instructions: instructions.clone(),
                 output_schema: output_schema.clone(),
                 model: unit_model.model.clone(),
+                effort: None,
                 timeout: agents::DEFAULT_TURN_TIMEOUT,
                 redactor: shared.redactor.clone(),
             };

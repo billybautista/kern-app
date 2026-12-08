@@ -109,6 +109,7 @@ export type ChatCreateParams = {
 	repoId?: string | null,
 	provider: string,
 	model?: string | null,
+	effort?: string | null,
 	permission: ChatPermission,
 	title?: string | null,
 };
@@ -199,6 +200,7 @@ export type ChatSummary = {
 	repoId?: string | null,
 	provider: string,
 	model?: string | null,
+	effort?: string | null,
 	permission: ChatPermission,
 	status: ChatStatus,
 	title: string,
@@ -783,11 +785,13 @@ export type ProviderInfo = {
 	checkedAt: string,
 };
 
-/**  Static model descriptor advertised by a provider. */
+/**  Model descriptor advertised by a provider. */
 export type ProviderModelInfo = {
 	id: string,
 	name: string,
 	isDefault: boolean,
+	/**  Effort levels the model takes, from less to more. Empty when unknown. */
+	efforts: string[],
 };
 
 /**  Closed diagnostic note for a provider status check (no free-form CLI text). */
@@ -1195,6 +1199,7 @@ export type ThreadCreateParams = {
 	repoId?: string | null,
 	provider: string,
 	model?: string | null,
+	effort?: string | null,
 	permission: ChatPermission,
 	title?: string | null,
 };

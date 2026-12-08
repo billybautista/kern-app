@@ -1,5 +1,6 @@
 import { Check, ChevronDown } from "lucide-react";
 import { Select as RadixSelect } from "radix-ui";
+import type { ReactNode } from "react";
 import { joinClasses } from "../class-names";
 
 export interface SelectOption {
@@ -18,6 +19,9 @@ export interface SelectProps {
   "aria-label"?: string | undefined;
   id?: string | undefined;
   className?: string | undefined;
+  title?: string | undefined;
+  /** Decorative, before the value. */
+  icon?: ReactNode;
 }
 
 export function Select({
@@ -30,6 +34,8 @@ export function Select({
   "aria-label": ariaLabel,
   id,
   className,
+  title,
+  icon,
 }: SelectProps) {
   return (
     <RadixSelect.Root
@@ -41,11 +47,17 @@ export function Select({
       <RadixSelect.Trigger
         {...(id !== undefined ? { id } : {})}
         {...(ariaLabel !== undefined ? { "aria-label": ariaLabel } : {})}
+        {...(title !== undefined ? { title } : {})}
         className={joinClasses(
           "kern-focus-ring inline-flex h-8 items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] border border-[var(--kern-color-border-strong)] bg-transparent px-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text)] transition-colors cursor-pointer hover:bg-[var(--kern-color-surface)] disabled:cursor-not-allowed disabled:opacity-50",
           className,
         )}
       >
+        {icon !== undefined ? (
+          <span aria-hidden className="shrink-0">
+            {icon}
+          </span>
+        ) : null}
         <span className="min-w-0 truncate">
           <RadixSelect.Value
             {...(placeholder !== undefined ? { placeholder } : {})}

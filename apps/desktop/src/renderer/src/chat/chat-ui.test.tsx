@@ -54,8 +54,13 @@ function provider() {
     id: "codex",
     name: "Codex",
     models: [
-      { id: "gpt-default", name: "GPT Default", isDefault: true },
-      { id: "gpt-fast", name: "GPT Fast", isDefault: false },
+      { id: "gpt-default", name: "GPT Default", isDefault: true, efforts: [] },
+      {
+        id: "gpt-fast",
+        name: "GPT Fast",
+        isDefault: false,
+        efforts: ["low", "high"],
+      },
     ],
   });
 }
@@ -124,7 +129,13 @@ describe("composer and chat session", () => {
   it("creates one chat with the chosen configuration and sends the text once @AC-3", async () => {
     const { fake } = renderChat();
     const textarea = await openNewChat();
-    await choose("Modelo", "GPT Fast");
+    const picker = screen.getByTestId("composer-model");
+    expect(picker.textContent).toContain("GPT Default");
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole("button", { name: "GPT Fast" }));
+    fireEvent.click(screen.getByRole("button", { name: "Alto" }));
+    expect(picker.textContent).toContain("GPT FastAlto");
+    fireEvent.click(picker);
     await choose("Repositorio", "sample-repo");
     await choose("Permisos", "Escribir en worktree");
     fireEvent.change(textarea, { target: { value: "Primer mensaje" } });
@@ -139,6 +150,7 @@ describe("composer and chat session", () => {
       repoId: "repo-1",
       provider: "codex",
       model: "gpt-fast",
+      effort: "high",
       permission: "write_worktree",
     });
     expect(requests(fake, "chat.send")[0]?.params).toMatchObject({
@@ -170,7 +182,7 @@ describe("composer and chat session", () => {
     expect(config.textContent).toContain("GPT Fast");
     expect(config.textContent).toContain("sample-repo");
     expect(config.textContent).toContain("Escribir en worktree");
-    expect(screen.queryByRole("combobox", { name: "Proveedor" })).toBeNull();
+    expect(screen.queryByTestId("composer-model")).toBeNull();
     expect(
       fake.requests.some((request) => request.method === "chat.create"),
     ).toBe(false);

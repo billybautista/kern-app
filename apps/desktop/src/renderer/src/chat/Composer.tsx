@@ -1,10 +1,20 @@
-import { Paperclip } from "lucide-react";
+import {
+  ArrowUp,
+  Eye,
+  Folder,
+  FolderPen,
+  GitBranch,
+  type LucideIcon,
+  Paperclip,
+  X,
+} from "lucide-react";
 import type { ChatPermission, ProviderInfo } from "protocol-ts";
 import {
   type ClipboardEvent,
   type DragEvent,
   memo,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   useEffect,
   useId,
   useRef,
@@ -14,6 +24,8 @@ import { Button, Select, Textarea } from "ui";
 import { useCommands } from "../commands/command-registry";
 import type { I18nKey } from "../i18n";
 import { useI18n } from "../i18n";
+import { modelChoiceStore } from "../state/model-choice-store";
+import { usePersistedStore } from "../state/persisted-store";
 import {
   attachmentFromFile,
   composeChatText,
@@ -29,12 +41,20 @@ import type {
   TaskCreateOutcome,
   UncertainTaskMatch,
 } from "./create-task";
+import { ModelPicker } from "./ModelPicker";
+import { currentChoice, effortLabel } from "./model-choice";
+import { ProviderIcon } from "./ProviderIcon";
 import { titleFromText } from "./thread-title";
 
-const INLINE_SELECT =
-  "h-7 max-w-48 border-transparent! text-[var(--kern-color-text-muted)]!";
+/** Selects of the line below the box. */
+export const CONTEXT_SELECT =
+  "h-7! min-w-0 max-w-48 gap-[var(--kern-space-1)]! border-transparent! text-[length:var(--kern-font-size-xs)]! text-[var(--kern-color-text-muted)]!";
+const PERMISSION_ICONS: Record<ChatPermission, LucideIcon> = {
+  read_only: Eye,
+  write_worktree: GitBranch,
+  write_checkout: FolderPen,
+};
 const NO_REPO = "__none__";
-const DEFAULT_MODEL = "__default__";
 
 export interface ComposerRepository {
   id: string;
@@ -44,6 +64,7 @@ export interface ComposerRepository {
 export interface LockedChatConfig {
   provider: string;
   model: string | null;
+  effort: string | null;
   repoId: string | null;
   permission: ChatPermission;
 }
@@ -52,6 +73,7 @@ export interface ComposerSubmit {
   text: string;
   provider: string | null;
   model: string | null;
+  effort: string | null;
   repoId: string | null;
   permission: ChatPermission;
 }
@@ -78,6 +100,8 @@ export interface ComposerProps {
   taskReady: boolean;
   /** Names the task when it comes from the conversation alone. */
   conversationTitle: string | null;
+  /** Goes first in the line below the box of a new thread. */
+  projectPicker?: ReactNode;
 }
 
 interface MenuTrigger {
@@ -103,6 +127,11 @@ function isManualRelativePath(query: string): boolean {
     return false;
   }
   return !query.includes("\\");
+}
+
+/** The menu scrolls, so the arrow keys can reach an option out of sight. */
+function keepInView(option: HTMLButtonElement | null): void {
+  option?.scrollIntoView?.({ block: "nearest" });
 }
 
 function isImeEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>): boolean {
@@ -138,6 +167,7 @@ export const Composer = memo(function Composer({
   onOpenFeature,
   taskReady,
   conversationTitle,
+  projectPicker,
 }: ComposerProps) {
   const { t } = useI18n();
   const commands = useCommands();
@@ -173,8 +203,6 @@ export const Composer = memo(function Composer({
       setUncertainPendingTitle(null);
     });
   }, [onResolveUncertainTask, uncertainPendingTitle]);
-  const [providerId, setProviderId] = useState<string | null>(null);
-  const [modelId, setModelId] = useState(DEFAULT_MODEL);
   const [repoId, setRepoId] = useState(NO_REPO);
   const [permission, setPermission] = useState<ChatPermission>("read_only");
   const [menuIndex, setMenuIndex] = useState(0);
@@ -182,24 +210,16 @@ export const Composer = memo(function Composer({
   const [dragging, setDragging] = useState(false);
   const pasteCount = useRef(0);
 
-  useEffect(() => {
-    if (providerId !== null) {
-      return;
-    }
-    const first = providers.find((provider) => provider.installed);
-    if (first !== undefined) {
-      setProviderId(first.id);
-    }
-  }, [providerId, providers]);
-
   const [indexedDraft, setIndexedDraft] = useState(draft);
   if (indexedDraft !== draft) {
     setIndexedDraft(draft);
     setMenuIndex(0);
   }
 
-  const selectedProvider =
-    providers.find((provider) => provider.id === providerId) ?? null;
+  const modelChoice = currentChoice(
+    usePersistedStore(modelChoiceStore),
+    providers,
+  );
   const repoSelected = repoId !== NO_REPO;
   const permissionOptions = repoSelected
     ? [
@@ -214,14 +234,6 @@ export const Composer = memo(function Composer({
         },
       ]
     : [{ value: "read_only", label: t("composer.permission.readOnly") }];
-
-  const modelOptions = [
-    { value: DEFAULT_MODEL, label: t("composer.model.default") },
-    ...(selectedProvider?.models ?? []).map((model) => ({
-      value: model.id,
-      label: model.name,
-    })),
-  ];
 
   const trigger = dismissedFor === draft ? null : triggerOf(draft);
   const slashCommands =
@@ -247,7 +259,7 @@ export const Composer = memo(function Composer({
     !sending &&
     !blocking &&
     outgoing.length > 0 &&
-    (lockedConfig !== null || providerId !== null);
+    (lockedConfig !== null || modelChoice !== null);
   const canCreateTask =
     !disabled &&
     taskReady &&
@@ -288,15 +300,12 @@ export const Composer = memo(function Composer({
       return;
     }
     const repo = repoId === NO_REPO ? null : repoId;
+    const agent = lockedConfig ?? modelChoice;
     const accepted = await onSubmit({
       text: outgoing,
-      provider: lockedConfig?.provider ?? providerId,
-      model:
-        lockedConfig !== null
-          ? lockedConfig.model
-          : modelId === DEFAULT_MODEL
-            ? null
-            : modelId,
+      provider: agent?.provider ?? null,
+      model: agent?.model ?? null,
+      effort: agent?.effort ?? null,
       repoId: lockedConfig !== null ? lockedConfig.repoId : repo,
       permission:
         lockedConfig !== null
@@ -466,6 +475,13 @@ export const Composer = memo(function Composer({
       : (repositories.find((repo) => repo.id === lockedConfig.repoId)?.name ??
         t("composer.repo.none"));
 
+  const PermissionIcon = PERMISSION_ICONS[permission];
+  const sendLabel = sending
+    ? t("composer.chat.sending")
+    : running
+      ? t("composer.chat.steer")
+      : t("composer.chat.send");
+
   return (
     // The composer surface is the drop target for files the user drags in.
     // biome-ignore lint/a11y/noStaticElementInteractions: drop target for user-provided files
@@ -488,39 +504,52 @@ export const Composer = memo(function Composer({
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] pt-[var(--kern-space-3)] transition-colors focus-within:border-[var(--kern-color-text-muted)]">
-        <div className="flex flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-3)]">
-          {lockedConfig !== null ? (
-            <div className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
-              <p
-                data-testid="composer-existing-config"
-                className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+      <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg-sunken)] pt-[var(--kern-space-3)] shadow-[var(--kern-shadow-sm)] transition-colors focus-within:border-[var(--kern-color-text-muted)]">
+        {attachments.length > 0 ? (
+          <ul
+            aria-label={t("composer.attach.listAria")}
+            className="flex flex-wrap gap-[var(--kern-space-2)] px-[var(--kern-space-4)]"
+          >
+            {attachments.map((attachment) => (
+              <li
+                key={attachment.id}
+                data-testid="composer-attachment"
+                className={`flex h-7 max-w-full items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-md)] border pl-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] ${
+                  attachment.binaryBlocked
+                    ? "border-[var(--kern-color-danger)]"
+                    : "border-[var(--kern-color-border-strong)]"
+                }`}
               >
-                <span className="sr-only">
-                  {t("composer.existingConfig.label")}
-                  {": "}
+                <span className="min-w-0 truncate">{attachment.name}</span>
+                <span className="shrink-0 text-[var(--kern-color-text-muted)]">
+                  {attachment.binaryBlocked
+                    ? t("composer.attach.binaryBlocked")
+                    : t("composer.attach.includedAsText")}
                 </span>
-                {lockedProvider?.name ?? lockedConfig.provider}
-                {" · "}
-                {lockedConfig.model === null
-                  ? t("composer.model.default")
-                  : (lockedProvider?.models.find(
-                      (model) => model.id === lockedConfig.model,
-                    )?.name ?? lockedConfig.model)}
-                {" · "}
-                {lockedRepoName}
-                {" · "}
-                {t(permissionLabelKey(lockedConfig.permission))}
-              </p>
-              <Button size="sm" variant="ghost" onClick={onStartNewChat}>
-                {t("composer.existingConfig.startNew")}
-              </Button>
-            </div>
-          ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6! w-6 px-0!"
+                  aria-label={t("composer.attach.removeAria", {
+                    name: attachment.name,
+                  })}
+                  onClick={() =>
+                    setAttachments((current) =>
+                      current.filter((item) => item.id !== attachment.id),
+                    )
+                  }
+                >
+                  <X aria-hidden size={14} strokeWidth={1.75} />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
 
+        <div className="px-[var(--kern-space-4)]">
           <Textarea
             data-testid="composer-chat-textarea"
-            className="resize-none border-0! bg-transparent! p-0! outline-none!"
+            className="max-h-72 min-h-12! resize-none border-0! bg-transparent! p-0! text-[length:var(--kern-font-size-md)]! outline-none! [field-sizing:content]"
             aria-label={t("composer.chat.inputAria")}
             value={draft}
             disabled={disabled}
@@ -536,18 +565,13 @@ export const Composer = memo(function Composer({
             onKeyDown={onKeyDown}
             onPaste={onPaste}
           />
-          {!repoSelected && lockedConfig === null ? (
-            <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-              {t("composer.permission.readOnlyHint")}
-            </p>
-          ) : null}
         </div>
 
         {trigger?.kind === "slash" ? (
           <div
             role="listbox"
             aria-label={t("composer.slashMenu.aria")}
-            className="mx-[var(--kern-space-2)] flex flex-col gap-[var(--kern-space-1)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-1)]"
+            className="mx-[var(--kern-space-2)] flex max-h-56 flex-col gap-[var(--kern-space-1)] overflow-y-auto border-t border-[var(--kern-color-border)] pt-[var(--kern-space-1)]"
           >
             {slashCommands.length === 0 ? (
               <p className="px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
@@ -560,7 +584,8 @@ export const Composer = memo(function Composer({
                   type="button"
                   role="option"
                   aria-selected={index === menuIndex}
-                  className={`kern-focus-ring rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-left text-[length:var(--kern-font-size-sm)] ${
+                  ref={index === menuIndex ? keepInView : undefined}
+                  className={`kern-focus-ring shrink-0 rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-left text-[length:var(--kern-font-size-sm)] ${
                     index === menuIndex ? "bg-[var(--kern-color-surface)]" : ""
                   }`}
                   onMouseEnter={() => setMenuIndex(index)}
@@ -577,7 +602,7 @@ export const Composer = memo(function Composer({
           <div
             role="listbox"
             aria-label={t("composer.mentionMenu.aria")}
-            className="mx-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-2)]"
+            className="mx-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-2)]"
           >
             <p className="text-[length:var(--kern-font-size-sm)]">
               {t("composer.mentionMenu.unavailable")}
@@ -601,47 +626,10 @@ export const Composer = memo(function Composer({
           </div>
         ) : null}
 
-        {attachments.length > 0 ? (
-          <ul
-            aria-label={t("composer.attach.listAria")}
-            className="mx-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-1)]"
-          >
-            {attachments.map((attachment) => (
-              <li
-                key={attachment.id}
-                data-testid="composer-attachment"
-                className="flex items-center justify-between gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] py-[var(--kern-space-1)]"
-              >
-                <span className="min-w-0 truncate text-[length:var(--kern-font-size-sm)]">
-                  {attachment.name}
-                  {" · "}
-                  {attachment.binaryBlocked
-                    ? t("composer.attach.binaryBlocked")
-                    : t("composer.attach.includedAsText")}
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t("composer.attach.removeAria", {
-                    name: attachment.name,
-                  })}
-                  onClick={() =>
-                    setAttachments((current) =>
-                      current.filter((item) => item.id !== attachment.id),
-                    )
-                  }
-                >
-                  ×
-                </Button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-
         {blocking ? (
           <p
             role="alert"
-            className="px-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
+            className="px-[var(--kern-space-4)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
           >
             {t("composer.attach.binaryBlockingAlert", {
               names: attachments
@@ -653,7 +641,7 @@ export const Composer = memo(function Composer({
         ) : null}
 
         <div className="flex items-end justify-between gap-[var(--kern-space-2)] px-[var(--kern-space-2)] pb-[var(--kern-space-2)]">
-          <div className="flex min-w-0 flex-wrap items-center gap-[var(--kern-space-1)]">
+          <div className="flex h-8 shrink-0 items-center">
             <input
               id={fileInputId}
               ref={fileInputRef}
@@ -673,7 +661,7 @@ export const Composer = memo(function Composer({
             <Button
               size="sm"
               variant="ghost"
-              className="w-7 px-0!"
+              className="w-7 rounded-[var(--kern-radius-full)]! px-0!"
               aria-label={t("composer.attach.button")}
               title={t("composer.attach.button")}
               disabled={disabled}
@@ -681,84 +669,20 @@ export const Composer = memo(function Composer({
             >
               <Paperclip aria-hidden size={16} strokeWidth={1.75} />
             </Button>
-            {lockedConfig === null ? (
-              <>
-                <Select
-                  className={INLINE_SELECT}
-                  aria-label={t("composer.provider.label")}
-                  value={providerId ?? "__none_provider__"}
-                  options={[
-                    ...(providerId === null
-                      ? [
-                          {
-                            value: "__none_provider__",
-                            label: t("composer.provider.empty"),
-                            disabled: true,
-                          },
-                        ]
-                      : []),
-                    ...providers.map((provider) => ({
-                      value: provider.id,
-                      label: provider.name,
-                      disabled: !provider.installed,
-                    })),
-                  ]}
-                  onValueChange={(value) => {
-                    if (value === "__none_provider__") {
-                      return;
-                    }
-                    setProviderId(value);
-                    setModelId(DEFAULT_MODEL);
-                  }}
-                />
-                <Select
-                  className={INLINE_SELECT}
-                  aria-label={t("composer.model.label")}
-                  value={modelId}
-                  options={modelOptions}
-                  onValueChange={setModelId}
-                />
-                <Select
-                  className={INLINE_SELECT}
-                  aria-label={t("composer.repo.label")}
-                  value={repoId}
-                  options={[
-                    { value: NO_REPO, label: t("composer.repo.none") },
-                    ...repositories.map((repo) => ({
-                      value: repo.id,
-                      label: repo.name,
-                    })),
-                  ]}
-                  onValueChange={(value) => {
-                    setRepoId(value);
-                    if (value === NO_REPO) {
-                      setPermission("read_only");
-                    }
-                  }}
-                />
-                <Select
-                  className={INLINE_SELECT}
-                  aria-label={t("composer.permission.label")}
-                  value={permission}
-                  options={permissionOptions}
-                  onValueChange={(value) => {
-                    if (
-                      value === "read_only" ||
-                      value === "write_worktree" ||
-                      value === "write_checkout"
-                    ) {
-                      setPermission(value);
-                    }
-                  }}
-                />
-              </>
-            ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-[var(--kern-space-2)]">
+          <div className="flex min-w-0 items-center justify-end gap-[var(--kern-space-1)]">
+            {lockedConfig === null ? (
+              <ModelPicker
+                providers={providers}
+                value={modelChoice}
+                onChange={modelChoiceStore.set}
+              />
+            ) : null}
             <Button
               size="sm"
               variant="secondary"
               data-testid="composer-create-task"
+              className="mx-[var(--kern-space-1)]"
               title={t("composer.task.hint")}
               disabled={!canCreateTask}
               onClick={() => void submitTask()}
@@ -768,19 +692,100 @@ export const Composer = memo(function Composer({
                 : t("composer.task.submit")}
             </Button>
             <Button
-              size="sm"
               variant="primary"
+              className="w-8 rounded-[var(--kern-radius-full)]! px-0!"
+              aria-label={sendLabel}
+              title={sendLabel}
               disabled={!canSend}
               onClick={() => void submitChat()}
             >
-              {sending
-                ? t("composer.chat.sending")
-                : running
-                  ? t("composer.chat.steer")
-                  : t("composer.chat.send")}
+              <ArrowUp aria-hidden size={16} strokeWidth={2} />
             </Button>
           </div>
         </div>
+      </div>
+
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-[var(--kern-space-1)] px-[var(--kern-space-2)] pt-[var(--kern-space-1)]">
+        {lockedConfig === null ? (
+          <>
+            <div className="flex min-w-0 flex-wrap items-center">
+              {projectPicker}
+              <Select
+                className={CONTEXT_SELECT}
+                icon={<Folder size={14} strokeWidth={1.75} />}
+                aria-label={t("composer.repo.label")}
+                value={repoId}
+                options={[
+                  { value: NO_REPO, label: t("composer.repo.none") },
+                  ...repositories.map((repo) => ({
+                    value: repo.id,
+                    label: repo.name,
+                  })),
+                ]}
+                onValueChange={(value) => {
+                  setRepoId(value);
+                  if (value === NO_REPO) {
+                    setPermission("read_only");
+                  }
+                }}
+              />
+            </div>
+            <Select
+              className={CONTEXT_SELECT}
+              icon={<PermissionIcon size={14} strokeWidth={1.75} />}
+              title={
+                repoSelected ? undefined : t("composer.permission.readOnlyHint")
+              }
+              aria-label={t("composer.permission.label")}
+              value={permission}
+              options={permissionOptions}
+              onValueChange={(value) => {
+                if (
+                  value === "read_only" ||
+                  value === "write_worktree" ||
+                  value === "write_checkout"
+                ) {
+                  setPermission(value);
+                }
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <p
+              data-testid="composer-existing-config"
+              className="flex min-w-0 flex-wrap items-center gap-x-[var(--kern-space-1)] px-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+            >
+              <span className="sr-only">
+                {t("composer.existingConfig.label")}
+                {": "}
+              </span>
+              <ProviderIcon provider={lockedConfig.provider} size={14} />
+              {lockedProvider?.name ?? lockedConfig.provider}
+              {" · "}
+              {lockedConfig.model === null
+                ? t("composer.model.default")
+                : (lockedProvider?.models.find(
+                    (model) => model.id === lockedConfig.model,
+                  )?.name ?? lockedConfig.model)}
+              {lockedConfig.effort === null
+                ? null
+                : ` · ${effortLabel(lockedConfig.effort, t)}`}
+              {" · "}
+              {lockedRepoName}
+              {" · "}
+              {t(permissionLabelKey(lockedConfig.permission))}
+            </p>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-[length:var(--kern-font-size-xs)]!"
+              onClick={onStartNewChat}
+            >
+              {t("composer.existingConfig.startNew")}
+            </Button>
+          </>
+        )}
       </div>
       {taskError !== null ? (
         <p

@@ -139,6 +139,15 @@ impl ChatService {
             )));
         }
 
+        // It ends up as an argument of the CLI, so only a plain word gets through.
+        if let Some(effort) = &params.effort
+            && (effort.is_empty()
+                || effort.len() > 16
+                || !effort.bytes().all(|byte| byte.is_ascii_lowercase()))
+        {
+            return Err(RpcError::invalid_params("invalid effort"));
+        }
+
         let chat_id = Ulid::generate().to_string();
 
         let (workspace_id, repo_id, working_dir, worktree_branch) = match params.repo_id {
@@ -222,6 +231,7 @@ impl ChatService {
                     repo_id,
                     provider: params.provider,
                     model: params.model,
+                    effort: params.effort,
                     permission: permission_to_store(params.permission),
                     title: safe_title,
                     working_dir: working_dir.to_string_lossy().into_owned(),
@@ -675,6 +685,7 @@ fn build_session_request(
         instructions: "You are a helpful engineering assistant inside Kern Chat.".to_owned(),
         output_schema: None,
         model: chat.model.clone(),
+        effort: chat.effort.clone(),
         timeout: agents::DEFAULT_TURN_TIMEOUT,
         redactor: shared.secrets.redactor(),
     })
@@ -1245,6 +1256,7 @@ fn chat_summary_from_store(record: ChatRecord, secrets: &SecretRegistry) -> Chat
         repo_id: record.repo_id,
         provider: record.provider,
         model: record.model,
+        effort: record.effort,
         permission: permission_from_store(record.permission),
         status: status_from_store(record.status),
         title: secrets.redact(&record.title),

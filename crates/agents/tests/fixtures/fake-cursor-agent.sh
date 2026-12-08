@@ -13,6 +13,11 @@ if [ "${1:-}" = "status" ]; then
   exit 0
 fi
 
+if [ "${1:-}" = "models" ]; then
+  printf 'Available models:\n  * cursor-fixture (default)\n'
+  exit 0
+fi
+
 # Capture invocation metadata when FAKE_CURSOR_LOG_DIR is provided by isolation tests.
 if [ -n "${FAKE_CURSOR_LOG_DIR:-}" ]; then
   mkdir -p "$FAKE_CURSOR_LOG_DIR"
@@ -45,7 +50,7 @@ for arg in "$@"; do
     --resume)
       PREV="--resume"
       ;;
-    --output-format|--mode|--sandbox|--model)
+    --output-format|--mode|--sandbox|--model|--reasoning-effort)
       PREV="$arg"
       ;;
     -p)

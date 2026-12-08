@@ -173,6 +173,7 @@ async fn chats_pagination_and_queued_messages_work_cleanly() {
             repo_id: Some(repo_id),
             provider: "fake".to_owned(),
             model: None,
+            effort: Some("high".to_owned()),
             permission: ChatPermission::ReadOnly,
             title: "Test Chat".to_owned(),
             working_dir: "/tmp/api".to_owned(),
@@ -180,6 +181,7 @@ async fn chats_pagination_and_queued_messages_work_cleanly() {
         })
         .await
         .unwrap();
+    assert_eq!(chat.effort.as_deref(), Some("high"));
 
     for i in 1..=7 {
         store

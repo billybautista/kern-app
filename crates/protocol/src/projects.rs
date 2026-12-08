@@ -142,6 +142,8 @@ pub struct ThreadCreateParams {
     pub provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub permission: ChatPermission,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,

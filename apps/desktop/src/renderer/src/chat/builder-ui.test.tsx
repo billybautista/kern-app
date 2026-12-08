@@ -184,7 +184,9 @@ function renderChat(names: readonly string[] = ["sample-repo"]) {
       makeProvider({
         id: "codex",
         name: "Codex",
-        models: [{ id: "gpt-fast", name: "GPT Fast", isDefault: true }],
+        models: [
+          { id: "gpt-fast", name: "GPT Fast", isDefault: true, efforts: [] },
+        ],
       }),
     ],
     workspaces: [workspace(names)],
@@ -207,12 +209,16 @@ function renderFeature(
       makeProvider({
         id: "claude",
         name: "Claude",
-        models: [{ id: "sonnet", name: "Sonnet", isDefault: true }],
+        models: [
+          { id: "sonnet", name: "Sonnet", isDefault: true, efforts: [] },
+        ],
       }),
       makeProvider({
         id: "codex",
         name: "Codex",
-        models: [{ id: "gpt-fast", name: "GPT Fast", isDefault: true }],
+        models: [
+          { id: "gpt-fast", name: "GPT Fast", isDefault: true, efforts: [] },
+        ],
       }),
     ],
     workspaces: [workspace(names)],
@@ -928,13 +934,17 @@ describe("workflow editor", () => {
           id: "codex",
           name: "Codex",
           installed: true,
-          models: [{ id: "gpt-fast", name: "GPT Fast", isDefault: true }],
+          models: [
+            { id: "gpt-fast", name: "GPT Fast", isDefault: true, efforts: [] },
+          ],
         }),
         makeProvider({
           id: "claude",
           name: "Claude",
           installed: false,
-          models: [{ id: "sonnet", name: "Sonnet", isDefault: true }],
+          models: [
+            { id: "sonnet", name: "Sonnet", isDefault: true, efforts: [] },
+          ],
         }),
       ],
       workspaces: [workspace(["sample-repo"])],
