@@ -5,6 +5,7 @@ use sqlx::FromRow;
 use crate::db::{Store, new_ulid, now_rfc3339};
 use crate::error::StoreError;
 use crate::models::{Feature, FeatureEvent, IntervalKind, NewFeature, TimeInterval};
+use crate::threads::{TaskTarget, attach_task_tx, task_workspace_tx};
 
 #[derive(Debug, FromRow)]
 pub(crate) struct FeatureRow {
@@ -139,6 +140,13 @@ impl Store {
         .bind(&now)
         .execute(&mut *tx)
         .await?;
+        attach_task_tx(
+            &mut tx,
+            TaskTarget::Workspace(&input.workspace_id),
+            &id,
+            &now,
+        )
+        .await?;
 
         tx.commit().await?;
 
@@ -234,11 +242,30 @@ impl Store {
         rows.into_iter().map(TimeInterval::try_from).collect()
     }
 
-    /// Creates a new feature in `running` status along with its initial open `active`
-    /// time interval and creation event inside a single transaction.
+    /// Creates a running feature in a new thread of the General project.
     pub async fn create_running_feature_at(
         &self,
         workspace_id: &str,
+        title: &str,
+        description: &str,
+        initial_step: &str,
+        now_ms: i64,
+    ) -> Result<(Feature, TimeInterval), StoreError> {
+        self.create_running_feature_in(
+            TaskTarget::Workspace(workspace_id),
+            title,
+            description,
+            initial_step,
+            now_ms,
+        )
+        .await
+    }
+
+    /// Creates a new feature in `running` status along with its thread, its initial open
+    /// `active` time interval and creation event inside a single transaction.
+    pub async fn create_running_feature_in(
+        &self,
+        target: TaskTarget<'_>,
         title: &str,
         description: &str,
         initial_step: &str,
@@ -259,6 +286,7 @@ impl Store {
             .map_err(|err| StoreError::InvalidData(err.to_string()))?;
 
         let mut tx = self.begin_write().await?;
+        let workspace_id = task_workspace_tx(&mut tx, target).await?;
 
         let seq: Option<i64> = sqlx::query_scalar(
             "UPDATE workspaces
@@ -267,7 +295,7 @@ impl Store {
              RETURNING next_feature_seq - 1",
         )
         .bind(&now)
-        .bind(workspace_id)
+        .bind(&workspace_id)
         .fetch_optional(&mut *tx)
         .await?;
 
@@ -287,7 +315,7 @@ impl Store {
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&feature_id)
-        .bind(workspace_id)
+        .bind(&workspace_id)
         .bind(&readable_id)
         .bind(title)
         .bind(description)
@@ -297,6 +325,7 @@ impl Store {
         .bind(&now)
         .execute(&mut *tx)
         .await?;
+        attach_task_tx(&mut tx, target, &feature_id, &now).await?;
 
         let event_id = new_ulid();
         let payload = serde_json::json!({
@@ -333,7 +362,7 @@ impl Store {
 
         let feature = Feature {
             id: feature_id.clone(),
-            workspace_id: workspace_id.to_owned(),
+            workspace_id,
             readable_id,
             title: title.to_owned(),
             description: description.to_owned(),

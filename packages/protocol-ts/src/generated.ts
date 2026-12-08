@@ -34,6 +34,24 @@ export type AgentUsageInfo = {
 
 export type AttachmentKindInfo = "image" | "link" | "file";
 
+export type BoardCard = {
+	threadId: string,
+	feature: FeatureSummary,
+	column: BoardColumnInfo,
+	/**  What the task waits for. Absent while it moves on its own. */
+	waitingFor?: BoardWaitInfo | null,
+	/**  Name of the workflow step in course: who is working. */
+	stepLabel?: string | null,
+	/**  Repositories with a worktree for the task. Empty until it starts. */
+	repoIds: string[],
+	subtasksDone: number,
+	subtasksTotal: number,
+};
+
+export type BoardColumnInfo = "todo" | "in_progress" | "review" | "done";
+
+export type BoardWaitInfo = "user" | "agent_slot" | "heavy_slot" | "usage_limit" | "paused" | "blocked" | "interrupted" | "failed";
+
 export type Brief = {
 	affectedRepos: BriefAffectedRepo[],
 	summary: string,
@@ -677,6 +695,53 @@ export type PackageManager = "pnpm" | "npm" | "yarn" | "bun" | "cargo" | "uv" | 
 /**  Result of `ping`: the literal `"pong"`. */
 export type Pong = "pong";
 
+/**  Cancelled tasks are not on the board. */
+export type ProjectBoardResult = {
+	cards: BoardCard[],
+};
+
+export type ProjectCreateParams = {
+	workspaceId: string,
+	name: string,
+	goal?: string | null,
+};
+
+export type ProjectDeleteResult = {
+	/**  Threads that went to General. */
+	movedThreads: number,
+};
+
+export type ProjectIdParams = {
+	projectId: string,
+};
+
+export type ProjectInfo = {
+	id: string,
+	workspaceId: string,
+	name: string,
+	goal?: string | null,
+	/**  The project for loose work. Every workspace has one and it cannot be deleted. */
+	isGeneral: boolean,
+	createdAt: string,
+	updatedAt: string,
+};
+
+export type ProjectListParams = {
+	workspaceId: string,
+};
+
+/**  General comes first. */
+export type ProjectListResult = {
+	projects: ProjectInfo[],
+};
+
+/**  Only the given fields change. An empty `goal` clears it. */
+export type ProjectUpdateParams = {
+	projectId: string,
+	name?: string | null,
+	goal?: string | null,
+};
+
 /**  Returned in the `data` of the version-mismatch error. */
 export type ProtocolVersionMismatchData = {
 	supportedVersion: number,
@@ -1124,6 +1189,56 @@ export type TestUserVariable = {
 	value: string,
 };
 
+/**  Opens a conversation in a project. Its messages go through `chat.*`. */
+export type ThreadCreateParams = {
+	projectId: string,
+	repoId?: string | null,
+	provider: string,
+	model?: string | null,
+	permission: ChatPermission,
+	title?: string | null,
+};
+
+/**
+ *  Exactly one of `threadId` and `projectId`. With a thread, its conversation goes to
+ *  the task; a thread takes only one. With a project, the task gets a new thread.
+ */
+export type ThreadCreateTaskParams = {
+	threadId?: string | null,
+	projectId?: string | null,
+	title: string,
+	description: string,
+	attachments?: FeatureAttachmentInput[] | null,
+};
+
+/**  One conversation (`chatId`), one task (`feature`), or both. */
+export type ThreadInfo = {
+	id: string,
+	projectId: string,
+	workspaceId: string,
+	title: string,
+	chatId?: string | null,
+	feature?: FeatureSummary | null,
+	archived: boolean,
+	createdAt: string,
+	updatedAt: string,
+};
+
+export type ThreadListParams = {
+	projectId: string,
+	includeArchived?: boolean | null,
+};
+
+/**  The most recently used first. */
+export type ThreadListResult = {
+	threads: ThreadInfo[],
+};
+
+export type ThreadMoveParams = {
+	threadId: string,
+	projectId: string,
+};
+
 /**
  *  A subscription topic: `system`, `feature:<id>`, or `chat:<id>` with a non-empty id.
  *  On the wire (and in TypeScript) it is a plain string.
@@ -1361,6 +1476,15 @@ export const METHODS = {
 	"feature.planned_tasks": "feature.planned_tasks",
 	"settings.queue_limits.get": "settings.queue_limits.get",
 	"settings.queue_limits.set": "settings.queue_limits.set",
+	"project.create": "project.create",
+	"project.list": "project.list",
+	"project.update": "project.update",
+	"project.delete": "project.delete",
+	"project.board": "project.board",
+	"thread.create": "thread.create",
+	"thread.list": "thread.list",
+	"thread.move": "thread.move",
+	"thread.create_task": "thread.create_task",
 } as const;
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 
@@ -1433,6 +1557,15 @@ export type MethodMap = {
 	"feature.planned_tasks": { params: FeatureIdParams; result: FeaturePlannedTasksResult };
 	"settings.queue_limits.get": { params: EmptyParams; result: QueueLimitsResult };
 	"settings.queue_limits.set": { params: QueueLimitsSetParams; result: QueueLimitsResult };
+	"project.create": { params: ProjectCreateParams; result: ProjectInfo };
+	"project.list": { params: ProjectListParams; result: ProjectListResult };
+	"project.update": { params: ProjectUpdateParams; result: ProjectInfo };
+	"project.delete": { params: ProjectIdParams; result: ProjectDeleteResult };
+	"project.board": { params: ProjectIdParams; result: ProjectBoardResult };
+	"thread.create": { params: ThreadCreateParams; result: ThreadInfo };
+	"thread.list": { params: ThreadListParams; result: ThreadListResult };
+	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
+	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadInfo };
 };
 
 export const NOTIFICATIONS = {

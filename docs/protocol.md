@@ -170,8 +170,26 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `feature.set_task_model` | `{featureId, repoId, taskId, provider?, model?}` | `{task: FeatureTaskInfo, appliesToNextAttempt, message}` |
 | `settings.queue_limits.get` | ausentes, `null` o `{}` | `{current, recommended, customized, max}` (cada uno `{agents, heavy}` salvo `customized`) |
 | `settings.queue_limits.set` | `{agents?, heavy?, reset?}` | igual que `settings.queue_limits.get` |
+| `project.create` | `{workspaceId, name, goal?}` | `ProjectInfo` |
+| `project.list` | `{workspaceId}` | `{projects: ProjectInfo[]}` ("General" primero) |
+| `project.update` | `{projectId, name?, goal?}` (`goal` vacío lo borra) | `ProjectInfo` |
+| `project.delete` | `{projectId}` | `{movedThreads}` |
+| `project.board` | `{projectId}` | `{cards: BoardCard[]}` |
+| `thread.create` | `{projectId, repoId?, provider, model?, permission, title?}` | `ThreadInfo` |
+| `thread.list` | `{projectId, includeArchived?}` | `{threads: ThreadInfo[]}` (el usado más recientemente primero) |
+| `thread.move` | `{threadId, projectId}` | `ThreadInfo` |
+| `thread.create_task` | `{threadId?, projectId?, title, description, attachments?}` (exactamente uno de los dos ids) | `ThreadInfo` |
 
 Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
+
+### Proyectos, threads y tablero (F-18a)
+
+En la API una task sigue siendo una `feature`.
+
+- **Proyectos.** Cada workspace tiene un proyecto "General" (`isGeneral`), que no se borra. Borrar otro pasa sus threads a "General"; con tasks en curso responde `InvalidState`.
+- **Threads.** Un thread tiene una conversación (`chatId`), una task (`feature`) o las dos. Los mensajes siguen yendo por `chat.*` y la task por `feature.*`. `chat.create` y `feature.create` crean su thread en "General"; un chat sin workspace no tiene thread. Mover un thread a un proyecto de otro workspace es un error, y mover uno con la task empezada es `InvalidState`.
+- **`thread.create_task`.** Con `threadId`, la task queda en ese thread y el Setter recibe la conversación hasta ese momento, redactada y con los mensajes más nuevos si es muy larga. Un thread con task responde `InvalidState`. Con `projectId`, crea un thread nuevo.
+- **`project.board`.** Cada `BoardCard` trae `column` (`todo`, `in_progress`, `review`, `done`) y `waitingFor?` (`user`, `agent_slot`, `heavy_slot`, `usage_limit`, `paused`, `blocked`, `interrupted`, `failed`), que salen de lo que `kernd` registró. Una task está en `todo` hasta que la toma un agente después del brief, en `review` después del último paso que escribe código y en `done` al completarse. Las canceladas no aparecen. No hay avisos nuevos: el tablero se vuelve a pedir con `feature.updated` y `system.activity_changed`.
 
 ### Modelo según la task, límites de uso y cola (F-12e)
 

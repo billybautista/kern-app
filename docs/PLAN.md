@@ -1116,7 +1116,7 @@ La división automática de un proyecto llega en F-16b, sobre esta base. Hasta e
 >
 > **Threads.** Un thread pertenece a un proyecto, tiene sus mensajes y como máximo una task. Un chat existente pasa a ser un thread sin task, y una feature existente, un thread con su task. Crear una task desde un thread le pasa la conversación como contexto. Pedir otra task crea otro thread en el mismo proyecto. Un thread se puede mover de proyecto si su task no empezó.
 >
-> **Estado del tablero.** Función pura que convierte el estado de una task en su columna (`todo`, `in_progress`, `review`, `done`) y en el motivo de espera, si lo hay. Pedidos: `project.create`, `project.list`, `project.update`, `project.board`, `thread.create`, `thread.list`, `thread.move`, `thread.create_task`.
+> **Estado del tablero.** Función pura que convierte el estado de una task en su columna (`todo`, `in_progress`, `review`, `done`) y en el motivo de espera, si lo hay. Pedidos: `project.create`, `project.list`, `project.update`, `project.delete` (sus threads pasan a "General"; no se puede con tasks en curso), `project.board`, `thread.create`, `thread.list`, `thread.move`, `thread.create_task`.
 
 **Criterios de aceptación:**
 - AC-1 La migración sobre una base con chats y features deja todo en "General", con sus mensajes y su estado (tests).
