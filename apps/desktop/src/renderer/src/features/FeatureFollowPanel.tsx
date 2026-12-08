@@ -23,6 +23,7 @@ import {
   stepProgress,
   taskCount,
 } from "./follow-model";
+import { PendingDecisions } from "./PendingDecisions";
 import { TaskCard } from "./TaskCard";
 import { TaskModelControl } from "./TaskModelControl";
 import { formatLimitReset, providerName, taskRetryNote } from "./task-models";
@@ -355,6 +356,15 @@ function MoreActionsMenu({ actions }: { actions: FeatureActions }) {
   );
 }
 
+/** "web #12" for the usual URLs, and the URL itself for the rest. */
+function prLabel(url: string, repoName: string | undefined): string {
+  const number = /\/pull\/(\d+)/.exec(url)?.[1];
+  if (number === undefined) {
+    return repoName ?? url;
+  }
+  return `${repoName ?? "PR"} #${number}`;
+}
+
 export interface FeatureFollowPanelProps {
   feature: FeatureDetail;
   syncedAt: number;
@@ -408,9 +418,15 @@ export function FeatureFollowPanel({
     />
   );
   const activeStep = feature.steps.find((step) => step.status === "running");
+  const subtasks = taskCount(feature.tasks ?? []);
   const activity =
     feature.status === "running" ? (
-      <ChatActivity live={live} respondingId={null} onRespond={() => {}} />
+      <ChatActivity
+        live={live}
+        compact
+        respondingId={null}
+        onRespond={() => {}}
+      />
     ) : null;
 
   return (
@@ -420,9 +436,11 @@ export function FeatureFollowPanel({
       className="flex flex-col gap-[var(--kern-space-5)]"
     >
       <div className="flex flex-wrap items-center gap-[var(--kern-space-4)]">
-        <Badge tone={featureStatusTone(feature.status)}>
-          {t(featureStatusKey(feature.status))}
-        </Badge>
+        {feature.status === "waiting_for_user" && waiting.length > 0 ? null : (
+          <Badge tone={featureStatusTone(feature.status)}>
+            {t(featureStatusKey(feature.status))}
+          </Badge>
+        )}
         {limit !== null ? (
           <Badge tone="info" data-testid="feature-limit-badge">
             {t("feature.limit.badge")}
@@ -479,6 +497,20 @@ export function FeatureFollowPanel({
           </p>
           <ExecutionClock feature={feature} syncedAt={syncedAt} />
         </div>
+        {activeStep !== undefined ? (
+          <p data-testid="feature-current-step" className="font-medium">
+            {activeStep.label}
+            {subtasks.total > 0 ? (
+              <span className="font-normal text-[var(--kern-color-text-muted)]">
+                {" · "}
+                {t("feature.tasks.count", {
+                  done: subtasks.done,
+                  total: subtasks.total,
+                })}
+              </span>
+            ) : null}
+          </p>
+        ) : null}
         <div
           role="progressbar"
           aria-valuemin={0}
@@ -519,88 +551,88 @@ export function FeatureFollowPanel({
         </p>
       ) : null}
 
-      {waiting.length > 0 ? (
-        <div className="flex flex-col gap-[var(--kern-space-3)]">
-          <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
-            {t("feature.waiting.heading")}
-          </h3>
-          {waiting.map((task) => (
-            <TaskCard
-              key={task.id}
-              task={task}
-              actions={actions}
-              deliveryRevision={feature.deliveryRevision ?? null}
-            />
-          ))}
-        </div>
-      ) : null}
+      <PendingDecisions tasks={waiting}>
+        {(task) => (
+          <TaskCard
+            key={task.id}
+            task={task}
+            actions={actions}
+            deliveryRevision={feature.deliveryRevision ?? null}
+          />
+        )}
+      </PendingDecisions>
 
-      <div className="flex flex-col gap-[var(--kern-space-2)]">
-        <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
+      {activity}
+
+      <details
+        data-testid="feature-steps"
+        className="border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
+      >
+        <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-md)] font-medium">
           {t("feature.timeline.heading")}
-        </h3>
-        <ol data-testid="feature-timeline" className="flex flex-col">
-          {feature.steps.map((step, index) => {
-            const last = index === feature.steps.length - 1;
-            const stepTasks =
-              step.cycle === latestCycle(feature.steps, step.id)
-                ? tasksOf(step.id)
-                : [];
-            return (
-              <li
-                key={`${step.id}:${step.cycle}`}
-                data-testid="timeline-step"
-                data-step-id={step.id}
-                data-status={step.status}
-                data-cycle={step.cycle}
-                aria-current={step.status === "running" ? "step" : undefined}
-                className="flex gap-[var(--kern-space-3)]"
-              >
-                <div className="flex flex-col items-center">
-                  <StepMarker status={step.status} />
-                  {last ? null : (
-                    <span
-                      aria-hidden
-                      className="w-px flex-1 bg-[var(--kern-color-border-strong)]"
-                    />
-                  )}
-                </div>
-                <div
-                  className={`flex min-w-0 flex-1 flex-col gap-[var(--kern-space-3)] ${
-                    last ? "" : "pb-[var(--kern-space-4)]"
-                  }`}
+        </summary>
+        <div className="mt-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-2)]">
+          <ol data-testid="feature-timeline" className="flex flex-col">
+            {feature.steps.map((step, index) => {
+              const last = index === feature.steps.length - 1;
+              const stepTasks =
+                step.cycle === latestCycle(feature.steps, step.id)
+                  ? tasksOf(step.id)
+                  : [];
+              return (
+                <li
+                  key={`${step.id}:${step.cycle}`}
+                  data-testid="timeline-step"
+                  data-step-id={step.id}
+                  data-status={step.status}
+                  data-cycle={step.cycle}
+                  aria-current={step.status === "running" ? "step" : undefined}
+                  className="flex gap-[var(--kern-space-3)]"
                 >
-                  <div className="flex min-h-5 items-center gap-[var(--kern-space-2)]">
-                    <span
-                      className={
-                        step.status === "running"
-                          ? "font-medium"
-                          : step.status === "done"
-                            ? undefined
-                            : "text-[var(--kern-color-text-muted)]"
-                      }
-                    >
-                      {step.label}
-                    </span>
-                    {step.cycle > 1 ? (
-                      <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-                        {t("feature.timeline.cycle", { cycle: step.cycle })}
-                      </span>
-                    ) : null}
-                    <span className="ml-auto text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-                      {t(STEP_STATUS_KEYS[step.status])}
-                    </span>
+                  <div className="flex flex-col items-center">
+                    <StepMarker status={step.status} />
+                    {last ? null : (
+                      <span
+                        aria-hidden
+                        className="w-px flex-1 bg-[var(--kern-color-border-strong)]"
+                      />
+                    )}
                   </div>
-                  {stepTasks.length > 0 ? tasksSection(stepTasks) : null}
-                  {step === activeStep ? activity : null}
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-        {looseTasks.length > 0 ? tasksSection(looseTasks) : null}
-        {activeStep === undefined ? activity : null}
-      </div>
+                  <div
+                    className={`flex min-w-0 flex-1 flex-col gap-[var(--kern-space-3)] ${
+                      last ? "" : "pb-[var(--kern-space-4)]"
+                    }`}
+                  >
+                    <div className="flex min-h-5 items-center gap-[var(--kern-space-2)]">
+                      <span
+                        className={
+                          step.status === "running"
+                            ? "font-medium"
+                            : step.status === "done"
+                              ? undefined
+                              : "text-[var(--kern-color-text-muted)]"
+                        }
+                      >
+                        {step.label}
+                      </span>
+                      {step.cycle > 1 ? (
+                        <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+                          {t("feature.timeline.cycle", { cycle: step.cycle })}
+                        </span>
+                      ) : null}
+                      <span className="ml-auto text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+                        {t(STEP_STATUS_KEYS[step.status])}
+                      </span>
+                    </div>
+                    {stepTasks.length > 0 ? tasksSection(stepTasks) : null}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+          {looseTasks.length > 0 ? tasksSection(looseTasks) : null}
+        </div>
+      </details>
 
       {links.length > 0 ? (
         <div className="flex flex-col gap-[var(--kern-space-2)]">
@@ -619,7 +651,7 @@ export function FeatureFollowPanel({
                   rel="noreferrer"
                   className="kern-focus-ring text-[var(--kern-color-accent-text)] underline"
                 >
-                  {delivery.prUrl}
+                  {prLabel(delivery.prUrl ?? "", repoNames[delivery.repoId])}
                 </a>
               </li>
             ))}

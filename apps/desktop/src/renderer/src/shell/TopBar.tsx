@@ -1,4 +1,5 @@
 import { Search, SquareTerminal } from "lucide-react";
+import { Fragment } from "react";
 import { Toggle } from "ui";
 import { formatShortcutForDisplay } from "../commands/shortcut-parser";
 import { type I18nKey, useI18n } from "../i18n";
@@ -9,29 +10,32 @@ export type ShellView =
   | "workspace-home"
   | "workspace-settings"
   | "workspace-create"
-  | "chat"
-  | "inbox"
-  | "feature";
+  | "thread"
+  | "project"
+  | "inbox";
 
 const VIEW_LABEL_KEYS: Record<ShellView, I18nKey> = {
   welcome: "shell.view.welcome",
   "workspace-home": "shell.view.workspaceHome",
   "workspace-settings": "shell.view.workspaceSettings",
   "workspace-create": "shell.view.workspaceCreate",
-  chat: "shell.view.chat",
+  thread: "shell.view.thread",
+  project: "shell.view.project",
   inbox: "shell.view.inbox",
-  feature: "shell.view.feature",
 };
 
 export interface TopBarProps {
   activeWorkspaceName: string | null;
   view: ShellView;
+  /** Project and thread on screen, when they have a name. */
+  trail: readonly string[];
   onOpenPalette: () => void;
 }
 
 export function TopBar({
   activeWorkspaceName,
   view,
+  trail,
   onOpenPalette,
 }: TopBarProps) {
   const { t } = useI18n();
@@ -41,6 +45,10 @@ export function TopBar({
     activeWorkspaceName !== null &&
     view !== "welcome" &&
     view !== "workspace-create";
+  const crumbs = [
+    ...(showWorkspaceInBreadcrumb ? [activeWorkspaceName] : []),
+    ...(trail.length > 0 ? trail : [t(VIEW_LABEL_KEYS[view])]),
+  ];
 
   return (
     <header className="app-drag-region flex h-11 shrink-0 items-center border-b border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)]">
@@ -54,19 +62,28 @@ export function TopBar({
           aria-label={t("shell.breadcrumbAria")}
           className="app-no-drag flex min-w-0 items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
         >
-          {showWorkspaceInBreadcrumb ? (
-            <>
-              <span className="truncate text-[var(--kern-color-text-muted)]">
-                {activeWorkspaceName}
+          {crumbs.map((crumb, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: names can repeat, and the place in the path is the identity
+            <Fragment key={index}>
+              {index > 0 ? (
+                <span
+                  aria-hidden
+                  className="text-[var(--kern-color-text-muted)]"
+                >
+                  /
+                </span>
+              ) : null}
+              <span
+                className={`truncate ${
+                  index === crumbs.length - 1
+                    ? "text-[var(--kern-color-text)]"
+                    : "text-[var(--kern-color-text-muted)]"
+                }`}
+              >
+                {crumb}
               </span>
-              <span aria-hidden className="text-[var(--kern-color-text-muted)]">
-                /
-              </span>
-            </>
-          ) : null}
-          <span className="truncate text-[var(--kern-color-text)]">
-            {t(VIEW_LABEL_KEYS[view])}
-          </span>
+            </Fragment>
+          ))}
         </nav>
 
         <div className="app-no-drag flex shrink-0 items-center gap-[var(--kern-space-2)]">

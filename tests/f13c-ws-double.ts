@@ -364,6 +364,34 @@ export async function startWsDouble(token: string): Promise<WsDoubleHandle> {
           },
         };
       }
+      case "project.list":
+        return {
+          projects: [
+            {
+              id: "project-general",
+              workspaceId: workspace.id,
+              name: "General",
+              goal: null,
+              isGeneral: true,
+              createdAt: NOW,
+              updatedAt: NOW,
+            },
+          ],
+        };
+      case "thread.list":
+        return {
+          threads: [...features.values()].map(({ detail }) => ({
+            id: `thread-${detail.id}`,
+            projectId: "project-general",
+            workspaceId: workspace.id,
+            title: detail.title,
+            chatId: null,
+            feature: featureSummary(detail),
+            archived: false,
+            createdAt: detail.createdAt,
+            updatedAt: detail.updatedAt,
+          })),
+        };
       case "feature.list":
         return {
           features: [...features.values()].map((item) =>

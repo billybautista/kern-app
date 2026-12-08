@@ -39,4 +39,10 @@ export async function openFeature(page: Page): Promise<void> {
   await expect(page.getByTestId("feature-follow")).toBeVisible({
     timeout: 15_000,
   });
+  await openSteps(page);
+}
+
+/** The steps and subtasks of a task start closed. */
+export async function openSteps(page: Page): Promise<void> {
+  await page.getByTestId("feature-steps").locator("> summary").click();
 }

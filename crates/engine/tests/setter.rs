@@ -661,3 +661,75 @@ async fn setter_approve_and_adjustment_cannot_both_win() {
     let versions = engine.list_brief_versions(&created.id).await.unwrap();
     assert!(versions.len() <= 2);
 }
+
+#[tokio::test]
+async fn a_task_created_from_a_thread_gives_its_conversation_to_the_setter() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let ws = store
+        .create_workspace(NewWorkspace {
+            name: "Thread WS".to_owned(),
+            root_path: Some(dir.path().to_string_lossy().into_owned()),
+            repositories: vec![],
+        })
+        .await
+        .unwrap();
+    let chat = store
+        .create_chat(store::NewChat {
+            id: None,
+            workspace_id: Some(ws.workspace.id.clone()),
+            repo_id: None,
+            provider: "fake".to_owned(),
+            model: None,
+            permission: store::ChatPermission::ReadOnly,
+            title: "Charla".to_owned(),
+            working_dir: dir.path().to_string_lossy().into_owned(),
+            worktree_branch: None,
+        })
+        .await
+        .unwrap();
+    store
+        .append_chat_message(
+            &chat.id,
+            store::ChatMessageRole::User,
+            "the status must include the queue, key hunter2-secret",
+            store::ChatMessageState::Sent,
+            None,
+        )
+        .await
+        .unwrap();
+    let thread = store.thread_of_chat(&chat.id).await.unwrap();
+
+    let turn = turn_jsonl_with_structured(valid_brief("Status", json!([])));
+    let spy = SpyProvider::new(FakeProvider::from_jsonl_turns([turn]).with_id("fake"));
+    let mut cfg = EngineConfig::new(
+        store.clone(),
+        ProviderRegistry::new(vec![Arc::new(spy.clone())]),
+        GitConfig::new(dir.path().join("wt")),
+    );
+    cfg.setter_provider = Some("fake".to_owned());
+    cfg.redactor = kern_core::RedactorBuilder::new()
+        .add_secret("hunter2-secret")
+        .build();
+    let engine = EngineHandle::new(cfg);
+    engine
+        .create_feature_in(
+            store::TaskTarget::Thread(&thread.id),
+            FeatureCreateParams {
+                workspace_id: ws.workspace.id.clone(),
+                title: "Status".to_owned(),
+                description: "Add it".to_owned(),
+                attachments: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    wait_for(Duration::from_secs(5), || async {
+        !spy.turn_inputs().is_empty()
+    })
+    .await;
+    let prompt = format!("{:?}", spy.turn_inputs()[0]);
+    assert!(prompt.contains("the status must include the queue"));
+    assert!(!prompt.contains("hunter2-secret"));
+}

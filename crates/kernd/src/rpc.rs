@@ -29,7 +29,9 @@ use crate::feature_rpc::{BusEngineEvents, map_engine_error};
 use crate::secrets::{SecretRegistry, redact_rpc_error, redact_task_item};
 use crate::terminal::TerminalService;
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
-use crate::{chat_rpc, diagnostics_rpc, feature_rpc, settings_rpc, terminal_rpc, workflow_rpc};
+use crate::{
+    chat_rpc, diagnostics_rpc, feature_rpc, project_rpc, settings_rpc, terminal_rpc, workflow_rpc,
+};
 
 /// Used when serializing a response fails, so the client still gets valid JSON.
 const SERIALIZE_FALLBACK: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"failed to serialize response"}}"#;
@@ -916,6 +918,17 @@ impl Connection {
                     checked_at: snapshot.checked_at,
                     expires_at: snapshot.expires_at,
                 })?
+            }
+            methods::PROJECT_CREATE => project_rpc::handle_create(params, ctx).await?,
+            methods::PROJECT_LIST => project_rpc::handle_list(params, ctx).await?,
+            methods::PROJECT_UPDATE => project_rpc::handle_update(params, ctx).await?,
+            methods::PROJECT_DELETE => project_rpc::handle_delete(params, ctx).await?,
+            methods::PROJECT_BOARD => project_rpc::handle_board(params, ctx).await?,
+            methods::THREAD_CREATE => project_rpc::handle_thread_create(params, ctx).await?,
+            methods::THREAD_LIST => project_rpc::handle_thread_list(params, ctx).await?,
+            methods::THREAD_MOVE => project_rpc::handle_thread_move(params, ctx).await?,
+            methods::THREAD_CREATE_TASK => {
+                project_rpc::handle_thread_create_task(params, ctx).await?
             }
             methods::CHAT_CREATE => chat_rpc::handle_create(params, ctx).await?,
             methods::CHAT_SEND => chat_rpc::handle_send(params, ctx).await?,

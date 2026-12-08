@@ -1,8 +1,9 @@
 import { type ReactNode, useState } from "react";
+import { Badge } from "ui";
 import { useI18n } from "../i18n";
 import { useProviders, useWorkspace } from "../kernd-data";
 import { FeatureFollowPanel } from "./FeatureFollowPanel";
-import { featureStatusKey } from "./feature-status";
+import { featureStatusKey, featureStatusTone } from "./feature-status";
 import { SetterReview } from "./SetterReview";
 import { useFeatureActions } from "./use-feature-actions";
 import { useFeatureSession } from "./use-feature-session";
@@ -39,7 +40,14 @@ function CollapsibleBrief({
   );
 }
 
-export function FeatureFocusView({ featureId }: { featureId: string }) {
+export function FeatureFocusView({
+  featureId,
+  conversation = null,
+}: {
+  featureId: string;
+  /** The conversation the task came from. */
+  conversation?: ReactNode;
+}) {
   const { t } = useI18n();
   const session = useFeatureSession(featureId);
   const actions = useFeatureActions({
@@ -93,32 +101,32 @@ export function FeatureFocusView({ featureId }: { featureId: string }) {
       data-feature-status={feature.status}
       className="mx-auto flex w-full max-w-4xl flex-col gap-[var(--kern-space-6)] px-[var(--kern-space-6)] py-[var(--kern-space-7)]"
     >
+      <header className="flex items-start justify-between gap-[var(--kern-space-4)]">
+        <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
+          {feature.title}
+        </h2>
+        {started ? null : (
+          <Badge tone={featureStatusTone(feature.status)}>
+            {t(featureStatusKey(feature.status))}
+          </Badge>
+        )}
+      </header>
+      {conversation}
       {started ? (
-        <>
-          <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
-            <span className="text-[var(--kern-color-text-muted)]">
-              {feature.readableId}
-            </span>{" "}
-            {feature.title}
-          </h2>
-          <FeatureFollowPanel
-            feature={feature}
-            syncedAt={session.syncedAt}
-            live={session.live}
-            tasks={session.tasks}
-            actions={actions}
-            providers={providers.data ?? []}
-            repoNames={Object.fromEntries(
-              repositories.map((repo) => [repo.id, repo.name]),
-            )}
-          />
-        </>
+        <FeatureFollowPanel
+          feature={feature}
+          syncedAt={session.syncedAt}
+          live={session.live}
+          tasks={session.tasks}
+          actions={actions}
+          providers={providers.data ?? []}
+          repoNames={Object.fromEntries(
+            repositories.map((repo) => [repo.id, repo.name]),
+          )}
+        />
       ) : null}
       <CollapsibleBrief key={feature.id} initiallyOpen={!started}>
         <SetterReview
-          featureTitle={feature.title}
-          readableId={feature.readableId}
-          statusLabel={t(featureStatusKey(feature.status))}
           approved={approved}
           workspaceRepoNames={repositories.map((repo) => repo.name)}
           versions={session.versions}

@@ -175,7 +175,7 @@ describe("terminal tabs @AC-3", () => {
     fireEvent.click(worktreeButton);
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toBe(
-        "No se encontró el worktree de la feature o el repositorio.",
+        "No se encontró el worktree de la task o el repositorio.",
       );
     });
 

@@ -20,6 +20,11 @@ use crate::features::{
     FeatureSuggestWorkflowResult, FeatureUpdateWorkflowDraftParams,
     FeatureUpdateWorkflowDraftResult,
 };
+use crate::projects::{
+    ProjectBoardResult, ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo,
+    ProjectListParams, ProjectListResult, ProjectUpdateParams, ThreadCreateParams,
+    ThreadCreateTaskParams, ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
+};
 use crate::providers::{ProvidersListResult, ProvidersRefreshResult};
 use crate::tasks::{
     HumanTaskItem, InboxListParams, InboxListResult, TaskGetParams, TaskRespondParams,
@@ -105,9 +110,18 @@ pub const SETTINGS_QUEUE_LIMITS_GET: &str = "settings.queue_limits.get";
 pub const SETTINGS_QUEUE_LIMITS_SET: &str = "settings.queue_limits.set";
 pub const DIAGNOSTICS_GET: &str = "diagnostics.get";
 pub const DIAGNOSTICS_EXPORT: &str = "diagnostics.export";
+pub const PROJECT_CREATE: &str = "project.create";
+pub const PROJECT_LIST: &str = "project.list";
+pub const PROJECT_UPDATE: &str = "project.update";
+pub const PROJECT_DELETE: &str = "project.delete";
+pub const PROJECT_BOARD: &str = "project.board";
+pub const THREAD_CREATE: &str = "thread.create";
+pub const THREAD_LIST: &str = "thread.list";
+pub const THREAD_MOVE: &str = "thread.move";
+pub const THREAD_CREATE_TASK: &str = "thread.create_task";
 
 /// Every request method name.
-pub const ALL: [&str; 68] = [
+pub const ALL: [&str; 77] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -176,6 +190,15 @@ pub const ALL: [&str; 68] = [
     FEATURE_PLANNED_TASKS,
     SETTINGS_QUEUE_LIMITS_GET,
     SETTINGS_QUEUE_LIMITS_SET,
+    PROJECT_CREATE,
+    PROJECT_LIST,
+    PROJECT_UPDATE,
+    PROJECT_DELETE,
+    PROJECT_BOARD,
+    THREAD_CREATE,
+    THREAD_LIST,
+    THREAD_MOVE,
+    THREAD_CREATE_TASK,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -253,6 +276,15 @@ pub struct SettingsQueueLimitsGet;
 pub struct SettingsQueueLimitsSet;
 pub struct DiagnosticsGet;
 pub struct DiagnosticsExport;
+pub struct ProjectCreate;
+pub struct ProjectList;
+pub struct ProjectUpdate;
+pub struct ProjectDelete;
+pub struct ProjectBoard;
+pub struct ThreadCreate;
+pub struct ThreadList;
+pub struct ThreadMove;
+pub struct ThreadCreateTask;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -660,6 +692,60 @@ impl Method for DiagnosticsExport {
     const NAME: &'static str = DIAGNOSTICS_EXPORT;
     type Params = DiagnosticsParams;
     type Result = DiagnosticsExportResult;
+}
+
+impl Method for ProjectCreate {
+    const NAME: &'static str = PROJECT_CREATE;
+    type Params = ProjectCreateParams;
+    type Result = ProjectInfo;
+}
+
+impl Method for ProjectList {
+    const NAME: &'static str = PROJECT_LIST;
+    type Params = ProjectListParams;
+    type Result = ProjectListResult;
+}
+
+impl Method for ProjectUpdate {
+    const NAME: &'static str = PROJECT_UPDATE;
+    type Params = ProjectUpdateParams;
+    type Result = ProjectInfo;
+}
+
+impl Method for ProjectDelete {
+    const NAME: &'static str = PROJECT_DELETE;
+    type Params = ProjectIdParams;
+    type Result = ProjectDeleteResult;
+}
+
+impl Method for ProjectBoard {
+    const NAME: &'static str = PROJECT_BOARD;
+    type Params = ProjectIdParams;
+    type Result = ProjectBoardResult;
+}
+
+impl Method for ThreadCreate {
+    const NAME: &'static str = THREAD_CREATE;
+    type Params = ThreadCreateParams;
+    type Result = ThreadInfo;
+}
+
+impl Method for ThreadList {
+    const NAME: &'static str = THREAD_LIST;
+    type Params = ThreadListParams;
+    type Result = ThreadListResult;
+}
+
+impl Method for ThreadMove {
+    const NAME: &'static str = THREAD_MOVE;
+    type Params = ThreadMoveParams;
+    type Result = ThreadInfo;
+}
+
+impl Method for ThreadCreateTask {
+    const NAME: &'static str = THREAD_CREATE_TASK;
+    type Params = ThreadCreateTaskParams;
+    type Result = ThreadInfo;
 }
 
 /// Optional identification of the client.

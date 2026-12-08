@@ -6,7 +6,10 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
+  type BoardCard,
   type BriefVersion,
+  type ChatMessage,
+  type ChatSummary,
   ErrorCode,
   type FeatureDetail,
   type FeatureStatus,
@@ -15,8 +18,10 @@ import {
   type HumanTaskItem,
   type LimitWaitInfo,
   PROTOCOL_VERSION,
+  type ProjectInfo,
   type ProviderInfo,
   type QueueLimitsResult,
+  type ThreadInfo,
   type WorkSlotInfo,
   type WorkspaceDetail,
 } from "protocol-ts";
@@ -76,7 +81,23 @@ const BRIEF_VERSION: BriefVersion = {
   },
 };
 
+const GENERAL: ProjectInfo = {
+  id: "project-general",
+  workspaceId: WORKSPACE.id,
+  name: "General",
+  goal: null,
+  isGeneral: true,
+  createdAt: NOW,
+  updatedAt: NOW,
+};
+
 const STEP_IDS = ["setter", "plan", "dev", "review"] as const;
+const STEP_LABELS: Record<string, string> = {
+  setter: "Setter",
+  plan: "Planner",
+  dev: "Developer",
+  review: "Reviewer",
+};
 
 function defaultQueueLimits(): QueueLimitsResult {
   return {
@@ -153,6 +174,11 @@ export async function startFollowDouble(
     Pick<FeatureTaskInfo, "provider" | "model">
   >();
   let queueLimits: QueueLimitsResult = defaultQueueLimits();
+  // F-18b: projects and the threads the app creates.
+  let projects: ProjectInfo[] = [GENERAL];
+  let created: ThreadInfo[] = [];
+  const chats = new Map<string, ChatSummary>();
+  const messages = new Map<string, ChatMessage[]>();
   const sockets = new Set<WebSocket>();
 
   function reset(): void {
@@ -176,6 +202,10 @@ export async function startFollowDouble(
     plannedTasks = [];
     sizeModels.clear();
     queueLimits = defaultQueueLimits();
+    projects = [GENERAL];
+    created = [];
+    chats.clear();
+    messages.clear();
   }
 
   function remember(list: FeatureTaskInfo[]): FeatureTaskInfo[] {
@@ -224,7 +254,7 @@ export async function startFollowDouble(
       steps: STEP_IDS.map((id) => ({
         id,
         kind: "agent" as const,
-        label: id,
+        label: STEP_LABELS[id] ?? id,
         status: stepStatus[id] ?? "pending",
         cycle: 1,
       })),
@@ -255,6 +285,77 @@ export async function startFollowDouble(
       currentStep,
       createdAt,
       updatedAt,
+    };
+  }
+
+  function threads(): ThreadInfo[] {
+    return [
+      {
+        id: "thread-1",
+        projectId: GENERAL.id,
+        workspaceId: WORKSPACE.id,
+        title: "Buscador",
+        chatId: null,
+        feature: summary(),
+        archived: false,
+        createdAt: NOW,
+        updatedAt,
+      },
+      ...created,
+    ];
+  }
+
+  function boardCard(thread: ThreadInfo, feature: FeatureSummary): BoardCard {
+    const base = {
+      threadId: thread.id,
+      feature,
+      repoIds: [] as string[],
+      subtasksDone: 0,
+      subtasksTotal: 0,
+    };
+    if (feature.id !== FEATURE_ID) {
+      return { ...base, column: "todo", stepLabel: "Setter" };
+    }
+    const wait =
+      status === "waiting_for_user"
+        ? "user"
+        : status === "paused"
+          ? "paused"
+          : waitingFor === "agent"
+            ? "agent_slot"
+            : null;
+    return {
+      ...base,
+      column:
+        status === "completed" || status === "cancelled"
+          ? "done"
+          : currentStep === "review"
+            ? "review"
+            : "in_progress",
+      waitingFor: wait,
+      stepLabel: STEP_LABELS[currentStep] ?? null,
+      repoIds: ["repo-1"],
+      subtasksDone: (featureTasks ?? []).filter(
+        (task) => task.status === "done",
+      ).length,
+      subtasksTotal: featureTasks?.length ?? 0,
+    };
+  }
+
+  /** A task the app created: its brief is not ready yet. */
+  function createdDetail(id: string): FeatureDetail {
+    const feature = created.find((item) => item.feature?.id === id)?.feature;
+    if (feature == null) {
+      throw { code: ErrorCode.NotFound, message: "missing feature" };
+    }
+    return {
+      ...detail(),
+      ...feature,
+      steps: [],
+      workflow: null,
+      tasks: [],
+      briefVersion: null,
+      briefApprovedVersion: null,
     };
   }
 
@@ -418,7 +519,106 @@ export async function startFollowDouble(
       case "workspace.get":
         return WORKSPACE;
       case "chat.list":
-        return { chats: [] };
+        return { chats: [...chats.values()] };
+      case "project.list":
+        return { projects };
+      case "project.create": {
+        const project: ProjectInfo = {
+          ...GENERAL,
+          id: `project-${projects.length}`,
+          name: String(params.name),
+          goal: typeof params.goal === "string" ? params.goal : null,
+          isGeneral: false,
+        };
+        projects = [...projects, project];
+        return project;
+      }
+      case "project.board":
+        return {
+          cards: threads()
+            .filter((thread) => thread.projectId === params.projectId)
+            .flatMap((thread) =>
+              thread.feature == null ? [] : [boardCard(thread, thread.feature)],
+            ),
+        };
+      case "thread.list":
+        return {
+          threads: threads().filter(
+            (thread) => thread.projectId === params.projectId,
+          ),
+        };
+      case "thread.create": {
+        const number = created.length + 2;
+        const chat: ChatSummary = {
+          id: `chat-${number}`,
+          workspaceId: WORKSPACE.id,
+          repoId: null,
+          provider: String(params.provider),
+          model: null,
+          permission: "read_only",
+          status: "idle",
+          title: String(params.title),
+          workingDir: "/tmp/demo",
+          createdAt: NOW,
+          updatedAt: NOW,
+        };
+        chats.set(chat.id, chat);
+        messages.set(chat.id, []);
+        const thread: ThreadInfo = {
+          id: `thread-${number}`,
+          projectId: String(params.projectId),
+          workspaceId: WORKSPACE.id,
+          title: chat.title,
+          chatId: chat.id,
+          feature: null,
+          archived: false,
+          createdAt: NOW,
+          updatedAt: NOW,
+        };
+        created = [...created, thread];
+        return thread;
+      }
+      case "chat.get":
+        return {
+          chat: chats.get(String(params.chatId)),
+          messages: messages.get(String(params.chatId)) ?? [],
+          nextBeforeSeq: null,
+        };
+      case "chat.send": {
+        const id = String(params.chatId);
+        const list = messages.get(id) ?? [];
+        const message: ChatMessage = {
+          id: `${id}-m${list.length + 1}`,
+          seq: list.length + 1,
+          role: "user",
+          text: String(params.text),
+          state: "final",
+          createdAt: NOW,
+        };
+        messages.set(id, [...list, message]);
+        return { messageId: message.id };
+      }
+      case "thread.create_task": {
+        const source = created.find((thread) => thread.id === params.threadId);
+        if (source === undefined) {
+          throw { code: ErrorCode.NotFound, message: "missing thread" };
+        }
+        const thread: ThreadInfo = {
+          ...source,
+          title: String(params.title),
+          feature: {
+            ...summary(),
+            id: `feat-${source.id}`,
+            readableId: "F-2",
+            title: String(params.title),
+            status: "running",
+            currentStep: "setter",
+          },
+        };
+        created = created.map((item) => (item === source ? thread : item));
+        announceFeature();
+        return thread;
+      }
       case "terminal.list":
         return { sessions: [] };
       case "settings.get":
@@ -426,8 +626,13 @@ export async function startFollowDouble(
       case "feature.list":
         return { features: [summary()] };
       case "feature.get":
-        return detail();
+        return params.featureId === FEATURE_ID
+          ? detail()
+          : createdDetail(String(params.featureId));
       case "feature.brief_versions":
+        if (params.featureId !== FEATURE_ID) {
+          return { versions: [] };
+        }
         return { versions: [BRIEF_VERSION] };
       case "workflow.templates":
         return { templates: [] };
@@ -511,6 +716,13 @@ export async function startFollowDouble(
         updatedAt = new Date().toISOString();
         announceFeature();
       }
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/status") {
+      const body = (await readJsonBody(req)) as { status: FeatureStatus };
+      setStatus(body.status);
+      announceFeature();
       sendJson(res, 200, { ok: true });
       return;
     }

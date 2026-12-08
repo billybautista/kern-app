@@ -25,7 +25,7 @@ export function updateDialogSpec(
     return {
       type: "warning",
       title: "Hay trabajo en curso",
-      message: `Hay al menos una feature en ejecución. Reiniciar para instalar ${version} puede interrumpir ese trabajo.`,
+      message: `Hay al menos una task en ejecución. Reiniciar para instalar ${version} puede interrumpir ese trabajo.`,
       detail:
         "Si elegís más tarde, kernd sigue andando y la actualización queda pendiente. Salir de Kern no la instala.",
       confirmLabel: "Reiniciar de todos modos",
@@ -37,7 +37,7 @@ export function updateDialogSpec(
       type: "warning",
       title: "No se pudo confirmar el estado",
       message:
-        "Kern no pudo confirmar si hay features en ejecución, así que no va a reiniciar.",
+        "Kern no pudo confirmar si hay tasks en ejecución, así que no va a reiniciar.",
       detail: "La actualización sigue pendiente. Podés reintentar la consulta.",
       confirmLabel: "Reintentar",
       postponeLabel,

@@ -255,7 +255,7 @@ test("the usage limit notice appears with the provider and the reset, and goes a
   await expect(notice).toContainText(`a las ${time}`);
   await expect(notice).toContainText(" el ");
   await expect(notice).toContainText("Kern sigue solo");
-  await expect(notice).toContainText("cambiá el modelo de una task");
+  await expect(notice).toContainText("cambiá el modelo de una subtask");
   await expect(page.getByTestId("feature-limit-badge")).toBeVisible();
   // The limit explains the wait better than the queue: only one notice.
   await expect(page.getByTestId("feature-queue-notice")).toHaveCount(0);

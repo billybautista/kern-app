@@ -3,12 +3,14 @@
 //! Pure code only: no filesystem, network or process access. Everything here
 //! must be testable without side effects (see `AGENTS.md`).
 
+pub mod board;
 pub mod clock;
 pub mod env_policy;
 pub mod human_task;
 pub mod redactor;
 pub mod state_machine;
 
+pub use board::{BoardColumn, BoardPlacement, BoardStage, BoardWait, QueueWait, place_task};
 pub use clock::{
     Clock, ClockError, ClockInterval, FakeClock, FeatureDurations, IntervalKind,
     OrphanRecoveryPlan, compute_durations, format_rfc3339_ms, parse_rfc3339_ms,

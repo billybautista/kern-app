@@ -6,27 +6,34 @@ import {
 import type { FeatureSummary } from "protocol-ts";
 import type { I18nKey } from "../i18n";
 import { waitForConnected } from "../kernd-connection";
-import { mapKerndErrorToI18nKey } from "../kernd-data";
+import { mapKerndErrorToI18nKey, notifyChatsChanged } from "../kernd-data";
 import type { FeatureAttachmentDraft } from "./attachments";
 
-export interface BuilderCreateInput {
+export interface TaskCreateInput {
   title: string;
   description: string;
   attachments: readonly FeatureAttachmentDraft[];
 }
 
-export interface UncertainFeatureMatch {
+export interface UncertainTaskMatch {
   id: string;
   title: string;
   readableId: string;
 }
 
-export type BuilderCreateOutcome =
+/** Where the task goes. Without a thread or a project, to General. */
+export interface TaskPlace {
+  workspaceId: string;
+  threadId: string | null;
+  projectId: string | null;
+}
+
+export type TaskCreateOutcome =
   | { status: "created"; featureId: string }
   | { status: "failed"; messageKey: I18nKey }
   | {
       status: "uncertain";
-      matches: UncertainFeatureMatch[];
+      matches: UncertainTaskMatch[];
       pendingReconnect?: boolean;
     };
 
@@ -36,7 +43,7 @@ export function isUncertainTransportError(error: unknown): boolean {
   );
 }
 
-function toMatch(feature: FeatureSummary): UncertainFeatureMatch {
+function toMatch(feature: FeatureSummary): UncertainTaskMatch {
   return {
     id: feature.id,
     title: feature.title,
@@ -44,11 +51,11 @@ function toMatch(feature: FeatureSummary): UncertainFeatureMatch {
   };
 }
 
-export async function lookupUncertainFeatures(
+export async function lookupUncertainTasks(
   client: KerndClient,
   workspaceId: string,
   title: string,
-): Promise<UncertainFeatureMatch[] | null> {
+): Promise<UncertainTaskMatch[] | null> {
   if (client.getStatus() !== "connected") {
     return null;
   }
@@ -65,27 +72,49 @@ export async function lookupUncertainFeatures(
   }
 }
 
-/**
- * Creates one feature. A lost connection is not retried: `feature.create` has
- * no idempotency key, so the caller waits for reconnection, lists the
- * workspace, and lets the user open a feature that may already exist.
- */
-export async function createFeatureFromBuilder(
+async function requestTask(
   client: KerndClient,
-  workspaceId: string,
-  input: BuilderCreateInput,
-  options: { reconnectTimeoutMs?: number; signal?: AbortSignal } = {},
-): Promise<BuilderCreateOutcome> {
-  try {
+  place: TaskPlace,
+  input: TaskCreateInput,
+): Promise<string> {
+  const body = {
+    title: input.title,
+    description: input.description,
+    ...(input.attachments.length > 0
+      ? { attachments: [...input.attachments] }
+      : {}),
+  };
+  if (place.threadId === null && place.projectId === null) {
     const detail = await client.request("feature.create", {
-      workspaceId,
-      title: input.title,
-      description: input.description,
-      ...(input.attachments.length > 0
-        ? { attachments: [...input.attachments] }
-        : {}),
+      workspaceId: place.workspaceId,
+      ...body,
     });
-    return { status: "created", featureId: detail.id };
+    return detail.id;
+  }
+  const thread = await client.request("thread.create_task", {
+    ...(place.threadId !== null
+      ? { threadId: place.threadId }
+      : { projectId: place.projectId }),
+    ...body,
+  });
+  return thread.feature?.id ?? "";
+}
+
+/**
+ * Creates one task. A lost connection is not retried: the request has no
+ * idempotency key, so the caller waits for reconnection, lists the workspace,
+ * and lets the user open a task that may already exist.
+ */
+export async function createTask(
+  client: KerndClient,
+  place: TaskPlace,
+  input: TaskCreateInput,
+  options: { reconnectTimeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<TaskCreateOutcome> {
+  try {
+    const featureId = await requestTask(client, place, input);
+    notifyChatsChanged();
+    return { status: "created", featureId };
   } catch (error) {
     if (!isUncertainTransportError(error)) {
       return { status: "failed", messageKey: mapKerndErrorToI18nKey(error) };
@@ -99,9 +128,9 @@ export async function createFeatureFromBuilder(
     if (!connected) {
       return { status: "uncertain", matches: [], pendingReconnect: true };
     }
-    const matches = await lookupUncertainFeatures(
+    const matches = await lookupUncertainTasks(
       client,
-      workspaceId,
+      place.workspaceId,
       input.title,
     );
     if (matches === null) {

@@ -16,6 +16,7 @@ pub mod features;
 pub mod incoming;
 pub mod methods;
 pub mod notifications;
+pub mod projects;
 pub mod providers;
 pub mod settings;
 pub mod system;
@@ -69,18 +70,26 @@ pub use methods::{
     FeatureRejectCriterion, FeatureReopen, FeatureReportMethod, FeatureRequestChange,
     FeatureResume, FeatureSetTaskModel, FeatureStart, FeatureSuggestWorkflow,
     FeatureUpdateWorkflowDraft, Handshake, HandshakeParams, HandshakeResult, InboxList, Method,
-    Ping, Pong, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove,
-    SettingsGet, SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe,
-    SubscriptionParams, SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet,
-    TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
-    TerminalWrite, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
-    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
-    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
+    Ping, Pong, ProjectBoard, ProjectCreate, ProjectDelete, ProjectList, ProjectUpdate,
+    ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet,
+    SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SubscriptionParams,
+    SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet, TaskRespond,
+    TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite,
+    ThreadCreate, ThreadCreateTask, ThreadList, ThreadMove, Unsubscribe, WorkflowSaveTemplate,
+    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
+    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
+    WorkspaceUpdate,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
     NotificationSpec, ProvidersChanged, ServerNotification, SystemActivityChanged, SystemLog,
     SystemLogParams, TaskCreated, TaskResolved,
+};
+pub use projects::{
+    BoardCard, BoardColumnInfo, BoardWaitInfo, ProjectBoardResult, ProjectCreateParams,
+    ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult,
+    ProjectUpdateParams, ThreadCreateParams, ThreadCreateTaskParams, ThreadInfo, ThreadListParams,
+    ThreadListResult, ThreadMoveParams,
 };
 pub use providers::{
     ProviderAuthState, ProviderCapabilitiesInfo, ProviderInfo, ProviderModelInfo,

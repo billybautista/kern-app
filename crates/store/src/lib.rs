@@ -14,9 +14,11 @@ pub mod f14c;
 pub mod features;
 pub mod human_tasks;
 pub mod models;
+pub mod projects;
 pub mod repositories;
 pub mod review_state;
 pub mod role_settings;
+pub mod threads;
 pub mod transition;
 pub mod workspace_toml;
 pub mod workspaces;
@@ -55,7 +57,9 @@ pub use models::{
     RepoCommands, RepoStack, Repository, TimeInterval, UpdateRepository, UpdateWorkspace,
     Workspace, WorkspaceSummary, WorkspaceWithRepos, validate_env_file_name,
 };
+pub use projects::{GENERAL_PROJECT_NAME, Project, ProjectUpdate};
 pub use role_settings::{FeatureRoleAssignment, RoleSettingRecord};
+pub use threads::{TaskTarget, Thread};
 pub use transition::{
     DomainTransitionReceipt, OrphanRecoveryRecord, StateTransition, TransitionReceipt,
 };

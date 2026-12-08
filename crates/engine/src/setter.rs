@@ -144,7 +144,19 @@ pub(crate) async fn run_setter_turn(
         return Ok(());
     }
     let prompt = match &feedback {
-        None => build_initial_setter_prompt(&feature, &ws.repositories, &attachments),
+        None => {
+            let conversation = shared
+                .store
+                .task_conversation(feature_id)
+                .await?
+                .map(|text| shared.redactor.redact(&text));
+            build_initial_setter_prompt(
+                &feature,
+                &ws.repositories,
+                &attachments,
+                conversation.as_deref(),
+            )
+        }
         Some(text) => build_followup_setter_prompt(&feature, current_brief_json.as_deref(), text),
     };
 
@@ -670,6 +682,7 @@ fn build_initial_setter_prompt(
     feature: &Feature,
     repos: &[Repository],
     attachments: &[store::FeatureAttachmentRecord],
+    conversation: Option<&str>,
 ) -> String {
     let mut out = format!(
         "# Feature Request\n\n- ID: {}\n- Title: {}\n- Description:\n{}\n\n# Workspace Repositories\n",
@@ -691,6 +704,11 @@ fn build_initial_setter_prompt(
                 att.location
             ));
         }
+    }
+    if let Some(conversation) = conversation {
+        out.push_str(&format!(
+            "\n# Conversation Before the Request\n\nThe user talked about this with an agent before creating the request. Use it as context; the request above wins if they disagree.\n\n{conversation}\n"
+        ));
     }
     out.push_str("\nAnalyze the workspace in read-only mode and return the structured Brief JSON.");
     out

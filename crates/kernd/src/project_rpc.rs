@@ -1,0 +1,217 @@
+//! JSON-RPC handlers for `project.*` and `thread.*` methods.
+
+use engine::EngineError;
+use protocol::{
+    ChatCreateParams, FeatureCreateParams, ProjectCreateParams, ProjectDeleteResult,
+    ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult, ProjectUpdateParams,
+    RpcError, ThreadCreateParams, ThreadCreateTaskParams, ThreadInfo, ThreadListParams,
+    ThreadListResult, ThreadMoveParams,
+};
+use serde_json::Value;
+use store::{Project, ProjectUpdate, StoreError, TaskTarget, Thread};
+
+use crate::feature_rpc::map_engine_error;
+use crate::rpc::{RpcContext, map_store_error, parse_params, to_value};
+
+fn project_info(project: Project, ctx: &RpcContext) -> ProjectInfo {
+    ProjectInfo {
+        id: project.id,
+        workspace_id: project.workspace_id,
+        name: ctx.secrets.redact(&project.name),
+        goal: project.goal.map(|goal| ctx.secrets.redact(&goal)),
+        is_general: project.is_general,
+        created_at: project.created_at,
+        updated_at: project.updated_at,
+    }
+}
+
+async fn thread_info(thread: Thread, ctx: &RpcContext) -> Result<ThreadInfo, RpcError> {
+    let feature = match &thread.feature_id {
+        Some(id) => Some(
+            ctx.engine
+                .feature_summary(id)
+                .await
+                .map_err(|err| map_engine_error(err, &ctx.secrets))?,
+        ),
+        None => None,
+    };
+    Ok(ThreadInfo {
+        id: thread.id,
+        project_id: thread.project_id,
+        workspace_id: thread.workspace_id,
+        title: ctx.secrets.redact(&thread.title),
+        chat_id: thread.chat_id,
+        feature,
+        archived: thread.archived,
+        created_at: thread.created_at,
+        updated_at: thread.updated_at,
+    })
+}
+
+fn store_error(err: StoreError, ctx: &RpcContext) -> RpcError {
+    map_store_error(err, &ctx.secrets)
+}
+
+pub async fn handle_create(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
+    let params: ProjectCreateParams = parse_params(params)?;
+    let project = ctx
+        .store
+        .create_project(
+            &params.workspace_id,
+            &ctx.secrets.redact(&params.name),
+            params.goal.map(|goal| ctx.secrets.redact(&goal)).as_deref(),
+        )
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    to_value(&project_info(project, ctx))
+}
+
+pub async fn handle_list(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
+    let params: ProjectListParams = parse_params(params)?;
+    let projects = ctx
+        .store
+        .list_projects(&params.workspace_id)
+        .await
+        .map_err(|err| store_error(err, ctx))?
+        .into_iter()
+        .map(|project| project_info(project, ctx))
+        .collect();
+    to_value(&ProjectListResult { projects })
+}
+
+pub async fn handle_update(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
+    let params: ProjectUpdateParams = parse_params(params)?;
+    let update = ProjectUpdate {
+        name: params.name.map(|name| ctx.secrets.redact(&name)),
+        goal: params.goal.map(|goal| ctx.secrets.redact(&goal)),
+    };
+    let project = ctx
+        .store
+        .update_project(&params.project_id, update)
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    to_value(&project_info(project, ctx))
+}
+
+pub async fn handle_delete(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
+    let params: ProjectIdParams = parse_params(params)?;
+    let moved = ctx
+        .store
+        .delete_project(&params.project_id)
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    to_value(&ProjectDeleteResult {
+        moved_threads: u32::try_from(moved).unwrap_or(u32::MAX),
+    })
+}
+
+pub async fn handle_board(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
+    let params: ProjectIdParams = parse_params(params)?;
+    let board = ctx
+        .engine
+        .project_board(&params.project_id)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&board)
+}
+
+pub async fn handle_thread_create(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadCreateParams = parse_params(params)?;
+    let project = ctx
+        .store
+        .get_project(&params.project_id)
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    let chat = ctx
+        .chats
+        .create_in_project(
+            ChatCreateParams {
+                workspace_id: Some(project.workspace_id),
+                repo_id: params.repo_id,
+                provider: params.provider,
+                model: params.model,
+                permission: params.permission,
+                title: params.title,
+            },
+            Some(&project.id),
+        )
+        .await?;
+    let thread = ctx
+        .store
+        .thread_of_chat(&chat.id)
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    to_value(&thread_info(thread, ctx).await?)
+}
+
+pub async fn handle_thread_list(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadListParams = parse_params(params)?;
+    ctx.store
+        .get_project(&params.project_id)
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    let records = ctx
+        .store
+        .list_threads(&params.project_id, params.include_archived.unwrap_or(false))
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    let mut threads = Vec::with_capacity(records.len());
+    for thread in records {
+        threads.push(thread_info(thread, ctx).await?);
+    }
+    to_value(&ThreadListResult { threads })
+}
+
+pub async fn handle_thread_move(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadMoveParams = parse_params(params)?;
+    let thread = ctx
+        .store
+        .move_thread(&params.thread_id, &params.project_id)
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    to_value(&thread_info(thread, ctx).await?)
+}
+
+pub async fn handle_thread_create_task(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadCreateTaskParams = parse_params(params)?;
+    let (target, workspace_id) = match (&params.thread_id, &params.project_id) {
+        (Some(id), None) => {
+            let thread = ctx.store.get_thread(id).await;
+            (TaskTarget::Thread(id), thread.map(|t| t.workspace_id))
+        }
+        (None, Some(id)) => {
+            let project = ctx.store.get_project(id).await;
+            (TaskTarget::Project(id), project.map(|p| p.workspace_id))
+        }
+        _ => {
+            return Err(RpcError::invalid_params(
+                "hay que pasar `threadId` o `projectId`, no los dos",
+            ));
+        }
+    };
+    let create = FeatureCreateParams {
+        workspace_id: workspace_id.map_err(|err| store_error(err, ctx))?,
+        title: params.title,
+        description: params.description,
+        attachments: params.attachments,
+    };
+    let created = async {
+        let feature = ctx.engine.create_feature_in(target, create).await?;
+        Ok::<_, EngineError>(ctx.store.thread_of_feature(&feature.id).await?)
+    }
+    .await
+    .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&thread_info(created, ctx).await?)
+}

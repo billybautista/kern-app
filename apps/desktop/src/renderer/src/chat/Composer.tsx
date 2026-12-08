@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Button, Input, Select, Tabs, Textarea } from "ui";
+import { Button, Select, Textarea } from "ui";
 import { useCommands } from "../commands/command-registry";
 import type { I18nKey } from "../i18n";
 import { useI18n } from "../i18n";
@@ -21,13 +21,15 @@ import {
   filesFromList,
   hasBlockingAttachment,
   isOversizedTextPaste,
+  mentionedReferences,
   toFeatureAttachments,
-  utf8ByteLength,
 } from "./attachments";
 import type {
-  BuilderCreateOutcome,
-  UncertainFeatureMatch,
-} from "./create-feature";
+  TaskCreateInput,
+  TaskCreateOutcome,
+  UncertainTaskMatch,
+} from "./create-task";
+import { titleFromText } from "./thread-title";
 
 const INLINE_SELECT =
   "h-7 max-w-48 border-transparent! text-[var(--kern-color-text-muted)]!";
@@ -63,19 +65,19 @@ export interface ComposerProps {
   sending: boolean;
   onSubmit: (payload: ComposerSubmit) => Promise<boolean>;
   onStartNewChat: () => void;
-  onCreateFeature: (
-    input: {
-      title: string;
-      description: string;
-      attachments: ReturnType<typeof toFeatureAttachments>;
-    },
+  onCreateTask: (
+    input: TaskCreateInput,
     signal?: AbortSignal,
-  ) => Promise<BuilderCreateOutcome>;
-  onResolveUncertainFeature?: (
+  ) => Promise<TaskCreateOutcome>;
+  onResolveUncertainTask?: (
     title: string,
-    onResolved: (matches: UncertainFeatureMatch[]) => void,
+    onResolved: (matches: UncertainTaskMatch[]) => void,
   ) => () => void;
   onOpenFeature: (featureId: string) => void;
+  /** False until the open conversation knows its thread. */
+  taskReady: boolean;
+  /** Names the task when it comes from the conversation alone. */
+  conversationTitle: string | null;
 }
 
 interface MenuTrigger {
@@ -101,16 +103,6 @@ function isManualRelativePath(query: string): boolean {
     return false;
   }
   return !query.includes("\\");
-}
-
-function mentionReference(query: string): string | null {
-  if (isManualRelativePath(query)) {
-    return query;
-  }
-  if (/^https?:\/\/\S+$/i.test(query)) {
-    return query;
-  }
-  return null;
 }
 
 function isImeEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>): boolean {
@@ -141,26 +133,22 @@ export const Composer = memo(function Composer({
   sending,
   onSubmit,
   onStartNewChat,
-  onCreateFeature,
-  onResolveUncertainFeature,
+  onCreateTask,
+  onResolveUncertainTask,
   onOpenFeature,
+  taskReady,
+  conversationTitle,
 }: ComposerProps) {
   const { t } = useI18n();
   const commands = useCommands();
   const fileInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [mode, setMode] = useState<"chat" | "builder">("chat");
-  const [chatDraft, setChatDraft] = useState("");
-  const [builderTitle, setBuilderTitle] = useState("");
-  const [builderDescription, setBuilderDescription] = useState("");
-  const [chatAttachments, setChatAttachments] = useState<DraftAttachment[]>([]);
-  const [builderAttachments, setBuilderAttachments] = useState<
-    DraftAttachment[]
-  >([]);
+  const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [creating, setCreating] = useState(false);
-  const [builderError, setBuilderError] = useState<I18nKey | null>(null);
+  const [taskError, setTaskError] = useState<I18nKey | null>(null);
   const [uncertainMatches, setUncertainMatches] = useState<
-    Extract<BuilderCreateOutcome, { status: "uncertain" }>["matches"] | null
+    UncertainTaskMatch[] | null
   >(null);
   const [uncertainPendingTitle, setUncertainPendingTitle] = useState<
     string | null
@@ -176,15 +164,15 @@ export const Composer = memo(function Composer({
   useEffect(() => {
     if (
       uncertainPendingTitle === null ||
-      onResolveUncertainFeature === undefined
+      onResolveUncertainTask === undefined
     ) {
       return;
     }
-    return onResolveUncertainFeature(uncertainPendingTitle, (matches) => {
+    return onResolveUncertainTask(uncertainPendingTitle, (matches) => {
       setUncertainMatches(matches);
       setUncertainPendingTitle(null);
     });
-  }, [onResolveUncertainFeature, uncertainPendingTitle]);
+  }, [onResolveUncertainTask, uncertainPendingTitle]);
   const [providerId, setProviderId] = useState<string | null>(null);
   const [modelId, setModelId] = useState(DEFAULT_MODEL);
   const [repoId, setRepoId] = useState(NO_REPO);
@@ -204,11 +192,9 @@ export const Composer = memo(function Composer({
     }
   }, [providerId, providers]);
 
-  const activeText = mode === "chat" ? chatDraft : builderDescription;
-  const attachments = mode === "chat" ? chatAttachments : builderAttachments;
-  const [indexedDraft, setIndexedDraft] = useState(activeText);
-  if (indexedDraft !== activeText) {
-    setIndexedDraft(activeText);
+  const [indexedDraft, setIndexedDraft] = useState(draft);
+  if (indexedDraft !== draft) {
+    setIndexedDraft(draft);
     setMenuIndex(0);
   }
 
@@ -237,8 +223,7 @@ export const Composer = memo(function Composer({
     })),
   ];
 
-  const dismissKey = `${mode}:${activeText}`;
-  const trigger = dismissedFor === dismissKey ? null : triggerOf(activeText);
+  const trigger = dismissedFor === draft ? null : triggerOf(draft);
   const slashCommands =
     trigger?.kind === "slash"
       ? commands.filter((command) => {
@@ -256,23 +241,19 @@ export const Composer = memo(function Composer({
       : [];
 
   const blocking = hasBlockingAttachment(attachments);
-  const outgoing = composeChatText(chatDraft, attachments);
+  const outgoing = composeChatText(draft, attachments);
   const canSend =
     !disabled &&
     !sending &&
     !blocking &&
     outgoing.length > 0 &&
     (lockedConfig !== null || providerId !== null);
-
-  function updateAttachments(
-    recipe: (current: DraftAttachment[]) => DraftAttachment[],
-  ): void {
-    if (mode === "chat") {
-      setChatAttachments(recipe);
-      return;
-    }
-    setBuilderAttachments(recipe);
-  }
+  const canCreateTask =
+    !disabled &&
+    taskReady &&
+    !creating &&
+    !blocking &&
+    (draft.trim().length > 0 || conversationTitle !== null);
 
   async function addFiles(list: FileList | readonly File[]): Promise<void> {
     const files = filesFromList(list);
@@ -282,14 +263,14 @@ export const Composer = memo(function Composer({
       next.push(await attachmentFromFile(file, id));
     }
     if (next.length > 0) {
-      updateAttachments((current) => [...current, ...next]);
+      setAttachments((current) => [...current, ...next]);
     }
   }
 
   function addPastedText(text: string): void {
     pasteCount.current += 1;
     const index = pasteCount.current;
-    updateAttachments((current) => [
+    setAttachments((current) => [
       ...current,
       {
         id: crypto.randomUUID(),
@@ -303,7 +284,7 @@ export const Composer = memo(function Composer({
   }
 
   async function submitChat(): Promise<void> {
-    if (!canSend || mode !== "chat") {
+    if (!canSend) {
       return;
     }
     const repo = repoId === NO_REPO ? null : repoId;
@@ -325,40 +306,35 @@ export const Composer = memo(function Composer({
             : permission,
     });
     if (accepted) {
-      setChatDraft("");
-      setChatAttachments([]);
+      setDraft("");
+      setAttachments([]);
       setDismissedFor(null);
     }
   }
 
-  async function submitBuilder(): Promise<void> {
-    if (creatingRef.current || mode !== "builder") {
+  async function submitTask(): Promise<void> {
+    if (creatingRef.current || !canCreateTask) {
       return;
     }
-    const title = builderTitle.trim();
-    const description = builderDescription.trim();
-    if (title.length === 0 || description.length === 0) {
-      setBuilderError("composer.builder.missingFields");
-      setUncertainMatches(null);
-      return;
-    }
-    if (hasBlockingAttachment(builderAttachments)) {
-      return;
-    }
+    const description = draft.trim();
+    const title = titleFromText(description) || (conversationTitle ?? "");
     creatingRef.current = true;
     setCreating(true);
-    setBuilderError(null);
+    setTaskError(null);
     setUncertainMatches(null);
     setUncertainPendingTitle(null);
     createAbortRef.current?.abort();
     const controller = new AbortController();
     createAbortRef.current = controller;
     try {
-      const outcome = await onCreateFeature(
+      const outcome = await onCreateTask(
         {
           title,
           description,
-          attachments: toFeatureAttachments(builderAttachments),
+          attachments: [
+            ...toFeatureAttachments(attachments),
+            ...mentionedReferences(description),
+          ],
         },
         controller.signal,
       );
@@ -366,9 +342,8 @@ export const Composer = memo(function Composer({
         return;
       }
       if (outcome.status === "created") {
-        setBuilderTitle("");
-        setBuilderDescription("");
-        setBuilderAttachments([]);
+        setDraft("");
+        setAttachments([]);
         setDismissedFor(null);
         onOpenFeature(outcome.featureId);
         return;
@@ -378,7 +353,7 @@ export const Composer = memo(function Composer({
         setUncertainPendingTitle(outcome.pendingReconnect ? title : null);
         return;
       }
-      setBuilderError(outcome.messageKey);
+      setTaskError(outcome.messageKey);
     } finally {
       if (createAbortRef.current === controller) {
         createAbortRef.current = null;
@@ -394,54 +369,20 @@ export const Composer = memo(function Composer({
       return;
     }
     command.run();
-    if (mode === "chat") {
-      setChatDraft((current) => current.replace(/^\/\S*/, "").trimStart());
-    } else {
-      setBuilderDescription((current) =>
-        current.replace(/^\/\S*/, "").trimStart(),
-      );
-    }
+    setDraft((current) => current.replace(/^\/\S*/, "").trimStart());
     setDismissedFor(null);
   }
 
   function confirmMention(): void {
-    if (trigger?.kind !== "mention") {
-      return;
+    if (trigger?.kind === "mention" && isManualRelativePath(trigger.query)) {
+      setDismissedFor(draft);
     }
-    const reference =
-      mode === "builder"
-        ? mentionReference(trigger.query)
-        : isManualRelativePath(trigger.query)
-          ? trigger.query
-          : null;
-    if (reference === null) {
-      return;
-    }
-    if (mode === "builder") {
-      updateAttachments((current) => {
-        if (current.some((item) => item.reference === reference)) {
-          return current;
-        }
-        return [
-          ...current,
-          {
-            id: crypto.randomUUID(),
-            name: reference,
-            kind: "file",
-            byteSize: utf8ByteLength(reference),
-            binaryBlocked: false,
-            reference,
-          },
-        ];
-      });
-    }
-    setDismissedFor(dismissKey);
   }
 
-  function onChatKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>): void {
+  function onKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>): void {
     if (event.key === "Escape" && trigger !== null) {
       event.preventDefault();
-      setDismissedFor(dismissKey);
+      setDismissedFor(draft);
       return;
     }
     if (
@@ -482,8 +423,8 @@ export const Composer = memo(function Composer({
       confirmMention();
       return;
     }
-    if (mode === "builder") {
-      void submitBuilder();
+    if (event.metaKey || event.ctrlKey) {
+      void submitTask();
       return;
     }
     void submitChat();
@@ -516,6 +457,9 @@ export const Composer = memo(function Composer({
     }
   }
 
+  const lockedProvider = providers.find(
+    (provider) => provider.id === lockedConfig?.provider,
+  );
   const lockedRepoName =
     lockedConfig === null
       ? null
@@ -544,103 +488,60 @@ export const Composer = memo(function Composer({
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] transition-colors focus-within:border-[var(--kern-color-text-muted)]">
-        <Tabs.Root
-          className="px-[var(--kern-space-2)] pt-[var(--kern-space-2)]"
-          value={mode}
-          onValueChange={(value) => {
-            if (value === "chat" || value === "builder") {
-              setMode(value);
-            }
-          }}
-        >
-          <Tabs.List aria-label={t("composer.modeAria")}>
-            <Tabs.Trigger value="chat">{t("composer.mode.chat")}</Tabs.Trigger>
-            <Tabs.Trigger value="builder">
-              {t("composer.mode.builder")}
-            </Tabs.Trigger>
-          </Tabs.List>
-        </Tabs.Root>
-
-        {mode === "builder" ? (
-          <div className="flex flex-col gap-[var(--kern-space-3)] px-[var(--kern-space-3)]">
-            <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
-              <span>{t("composer.builder.titleLabel")}</span>
-              <Input
-                aria-label={t("composer.builder.titleLabel")}
-                value={builderTitle}
-                placeholder={t("composer.builder.titlePlaceholder")}
-                onChange={(event) => {
-                  setBuilderTitle(event.target.value);
-                  setBuilderError(null);
-                }}
-              />
-            </div>
-            <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
-              <span>{t("composer.builder.descriptionLabel")}</span>
-              <Textarea
-                data-testid="composer-builder-description"
-                aria-label={t("composer.builder.descriptionLabel")}
-                value={builderDescription}
-                placeholder={t("composer.builder.descriptionPlaceholder")}
-                onChange={(event) => {
-                  setBuilderDescription(event.target.value);
-                  setBuilderError(null);
-                }}
-                onKeyDown={onChatKeyDown}
-                onPaste={onPaste}
-              />
-            </div>
-            <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-              {t("composer.builder.pendingNotice")}
-            </p>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-3)]">
-            {lockedConfig !== null ? (
-              <div className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
-                <p
-                  data-testid="composer-existing-config"
-                  className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
-                >
+      <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] pt-[var(--kern-space-3)] transition-colors focus-within:border-[var(--kern-color-text-muted)]">
+        <div className="flex flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-3)]">
+          {lockedConfig !== null ? (
+            <div className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
+              <p
+                data-testid="composer-existing-config"
+                className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+              >
+                <span className="sr-only">
                   {t("composer.existingConfig.label")}
                   {": "}
-                  {lockedConfig.provider}
-                  {" · "}
-                  {lockedConfig.model ?? t("composer.model.default")}
-                  {" · "}
-                  {lockedRepoName}
-                  {" · "}
-                  {t(permissionLabelKey(lockedConfig.permission))}
-                </p>
-                <Button size="sm" variant="ghost" onClick={onStartNewChat}>
-                  {t("composer.existingConfig.startNew")}
-                </Button>
-              </div>
-            ) : null}
-
-            <Textarea
-              data-testid="composer-chat-textarea"
-              className="resize-none border-0! bg-transparent! p-0! outline-none!"
-              aria-label={t("composer.chat.inputAria")}
-              value={chatDraft}
-              disabled={disabled}
-              placeholder={
-                running
-                  ? t("composer.chat.steerPlaceholder")
-                  : t("composer.chat.placeholder")
-              }
-              onChange={(event) => setChatDraft(event.target.value)}
-              onKeyDown={onChatKeyDown}
-              onPaste={onPaste}
-            />
-            {!repoSelected && lockedConfig === null ? (
-              <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-                {t("composer.permission.readOnlyHint")}
+                </span>
+                {lockedProvider?.name ?? lockedConfig.provider}
+                {" · "}
+                {lockedConfig.model === null
+                  ? t("composer.model.default")
+                  : (lockedProvider?.models.find(
+                      (model) => model.id === lockedConfig.model,
+                    )?.name ?? lockedConfig.model)}
+                {" · "}
+                {lockedRepoName}
+                {" · "}
+                {t(permissionLabelKey(lockedConfig.permission))}
               </p>
-            ) : null}
-          </div>
-        )}
+              <Button size="sm" variant="ghost" onClick={onStartNewChat}>
+                {t("composer.existingConfig.startNew")}
+              </Button>
+            </div>
+          ) : null}
+
+          <Textarea
+            data-testid="composer-chat-textarea"
+            className="resize-none border-0! bg-transparent! p-0! outline-none!"
+            aria-label={t("composer.chat.inputAria")}
+            value={draft}
+            disabled={disabled}
+            placeholder={
+              running
+                ? t("composer.chat.steerPlaceholder")
+                : t("composer.chat.placeholder")
+            }
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setTaskError(null);
+            }}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+          />
+          {!repoSelected && lockedConfig === null ? (
+            <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+              {t("composer.permission.readOnlyHint")}
+            </p>
+          ) : null}
+        </div>
 
         {trigger?.kind === "slash" ? (
           <div
@@ -684,11 +585,7 @@ export const Composer = memo(function Composer({
             <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
               {t("composer.mentionMenu.example")}
             </p>
-            {(
-              mode === "builder"
-                ? mentionReference(trigger.query) !== null
-                : isManualRelativePath(trigger.query)
-            ) ? (
+            {isManualRelativePath(trigger.query) ? (
               <button
                 type="button"
                 role="option"
@@ -729,7 +626,7 @@ export const Composer = memo(function Composer({
                     name: attachment.name,
                   })}
                   onClick={() =>
-                    updateAttachments((current) =>
+                    setAttachments((current) =>
                       current.filter((item) => item.id !== attachment.id),
                     )
                   }
@@ -746,17 +643,12 @@ export const Composer = memo(function Composer({
             role="alert"
             className="px-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
           >
-            {t(
-              mode === "builder"
-                ? "composer.builder.binaryBlockingAlert"
-                : "composer.attach.binaryBlockingAlert",
-              {
-                names: attachments
-                  .filter((attachment) => attachment.binaryBlocked)
-                  .map((attachment) => attachment.name)
-                  .join(", "),
-              },
-            )}
+            {t("composer.attach.binaryBlockingAlert", {
+              names: attachments
+                .filter((attachment) => attachment.binaryBlocked)
+                .map((attachment) => attachment.name)
+                .join(", "),
+            })}
           </p>
         ) : null}
 
@@ -769,7 +661,7 @@ export const Composer = memo(function Composer({
               type="file"
               multiple
               className="sr-only"
-              disabled={mode === "chat" && disabled}
+              disabled={disabled}
               onChange={(event) => {
                 const files = event.target.files;
                 if (files !== null && files.length > 0) {
@@ -784,12 +676,12 @@ export const Composer = memo(function Composer({
               className="w-7 px-0!"
               aria-label={t("composer.attach.button")}
               title={t("composer.attach.button")}
-              disabled={mode === "chat" && disabled}
+              disabled={disabled}
               onClick={() => fileInputRef.current?.click()}
             >
               <Paperclip aria-hidden size={16} strokeWidth={1.75} />
             </Button>
-            {mode === "chat" && lockedConfig === null ? (
+            {lockedConfig === null ? (
               <>
                 <Select
                   className={INLINE_SELECT}
@@ -862,19 +754,19 @@ export const Composer = memo(function Composer({
               </>
             ) : null}
           </div>
-          {mode === "builder" ? (
+          <div className="flex shrink-0 items-center gap-[var(--kern-space-2)]">
             <Button
               size="sm"
-              variant="primary"
-              data-testid="composer-builder-submit"
-              disabled={creating || hasBlockingAttachment(builderAttachments)}
-              onClick={() => void submitBuilder()}
+              variant="secondary"
+              data-testid="composer-create-task"
+              title={t("composer.task.hint")}
+              disabled={!canCreateTask}
+              onClick={() => void submitTask()}
             >
               {creating
-                ? t("composer.builder.submitting")
-                : t("composer.builder.submitButton")}
+                ? t("composer.task.submitting")
+                : t("composer.task.submit")}
             </Button>
-          ) : (
             <Button
               size="sm"
               variant="primary"
@@ -887,33 +779,33 @@ export const Composer = memo(function Composer({
                   ? t("composer.chat.steer")
                   : t("composer.chat.send")}
             </Button>
-          )}
+          </div>
         </div>
       </div>
-      {mode === "builder" && builderError !== null ? (
+      {taskError !== null ? (
         <p
           role="alert"
-          data-testid="composer-builder-error"
+          data-testid="composer-task-error"
           className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
         >
-          {t(builderError)}
+          {t(taskError)}
         </p>
       ) : null}
-      {mode === "builder" && uncertainMatches !== null ? (
+      {uncertainMatches !== null ? (
         <div
-          data-testid="composer-builder-uncertain"
+          data-testid="composer-task-uncertain"
           className="flex flex-col gap-[var(--kern-space-2)]"
         >
           <p className="text-[length:var(--kern-font-size-sm)]">
-            {t("composer.builder.uncertain")}
+            {t("composer.task.uncertain")}
           </p>
           {uncertainPendingTitle !== null ? (
             <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-              {t("composer.builder.uncertainPending")}
+              {t("composer.task.uncertainPending")}
             </p>
           ) : uncertainMatches.length === 0 ? (
             <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-              {t("composer.builder.uncertainEmpty")}
+              {t("composer.task.uncertainEmpty")}
             </p>
           ) : (
             uncertainMatches.map((match) => (
@@ -923,10 +815,7 @@ export const Composer = memo(function Composer({
                 variant="secondary"
                 onClick={() => onOpenFeature(match.id)}
               >
-                {t("composer.builder.uncertainMatch", {
-                  readableId: match.readableId,
-                  title: match.title,
-                })}
+                {t("composer.task.uncertainMatch", { title: match.title })}
               </Button>
             ))
           )}

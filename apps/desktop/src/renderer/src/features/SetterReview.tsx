@@ -14,9 +14,6 @@ import {
 import type { RepoMismatch } from "./use-feature-session";
 
 export interface SetterReviewProps {
-  featureTitle: string;
-  readableId: string;
-  statusLabel: string;
   approved: boolean;
   workspaceRepoNames: readonly string[];
   versions: readonly BriefVersion[];
@@ -55,9 +52,6 @@ function verificationKey(method: string): I18nKey {
 }
 
 export function SetterReview({
-  featureTitle,
-  readableId,
-  statusLabel,
   approved,
   workspaceRepoNames,
   versions,
@@ -168,17 +162,6 @@ export function SetterReview({
       className="flex flex-col gap-[var(--kern-space-4)]"
       data-testid="setter-review"
     >
-      <header className="flex flex-col gap-[var(--kern-space-1)]">
-        <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-          {readableId}
-          {" · "}
-          {statusLabel}
-        </p>
-        <h2 className="text-[length:var(--kern-font-size-xl)] font-medium">
-          {featureTitle}
-        </h2>
-      </header>
-
       {errorKey !== null ? (
         <p
           role="alert"
@@ -271,8 +254,6 @@ export function SetterReview({
               className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]"
             >
               <label htmlFor={`setter-question-${question.id}`}>
-                {question.id}
-                {": "}
                 {question.question}
               </label>
               <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
@@ -313,7 +294,7 @@ export function SetterReview({
         >
           {t("setter.approved")}
         </p>
-      ) : (
+      ) : latest === null ? null : (
         <section className="flex flex-col gap-[var(--kern-space-2)]">
           <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
             <label htmlFor="setter-adjust">{t("setter.adjust.label")}</label>
@@ -355,57 +336,59 @@ export function SetterReview({
       )}
 
       {versions.length > 0 ? (
-        <section className="flex flex-col gap-[var(--kern-space-2)]">
-          <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
+        <details data-testid="setter-history">
+          <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
             {t("setter.versions")}
-          </h3>
-          <ul className="flex list-none flex-wrap gap-[var(--kern-space-2)] p-0">
-            <li>
-              <Button
-                size="sm"
-                variant={viewVersion === null ? "primary" : "secondary"}
-                onClick={() => onViewVersion(null)}
-              >
-                {t("setter.versions.current")}
-              </Button>
-            </li>
-            {versions.map((version) => (
-              <li key={version.version}>
+          </summary>
+          <div className="mt-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-2)]">
+            <ul className="flex list-none flex-wrap gap-[var(--kern-space-2)] p-0">
+              <li>
                 <Button
                   size="sm"
-                  variant={
-                    viewVersion === version.version ? "primary" : "ghost"
-                  }
-                  data-testid={`setter-version-${version.version}`}
-                  onClick={() => onViewVersion(version.version)}
+                  variant={viewVersion === null ? "primary" : "secondary"}
+                  onClick={() => onViewVersion(null)}
                 >
-                  {t("setter.versions.open", { version: version.version })}
+                  {t("setter.versions.current")}
                 </Button>
               </li>
-            ))}
-          </ul>
-          <div
-            data-testid="setter-diff"
-            className="text-[length:var(--kern-font-size-sm)]"
-          >
-            <h4 className="font-medium">{t("setter.diff.title")}</h4>
-            {changes.length === 0 ? (
-              <p className="text-[var(--kern-color-text-muted)]">
-                {t("setter.diff.empty")}
-              </p>
-            ) : (
-              <ul className="flex flex-col gap-[var(--kern-space-1)]">
-                {changes.map((change) => (
-                  <li key={change.field}>
-                    <span className="font-medium">{change.field}</span>
-                    {": "}
-                    {change.detail}
-                  </li>
-                ))}
-              </ul>
-            )}
+              {versions.map((version) => (
+                <li key={version.version}>
+                  <Button
+                    size="sm"
+                    variant={
+                      viewVersion === version.version ? "primary" : "ghost"
+                    }
+                    data-testid={`setter-version-${version.version}`}
+                    onClick={() => onViewVersion(version.version)}
+                  >
+                    {t("setter.versions.open", { version: version.version })}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            <div
+              data-testid="setter-diff"
+              className="text-[length:var(--kern-font-size-sm)]"
+            >
+              <h4 className="font-medium">{t("setter.diff.title")}</h4>
+              {changes.length === 0 ? (
+                <p className="text-[var(--kern-color-text-muted)]">
+                  {t("setter.diff.empty")}
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-[var(--kern-space-1)]">
+                  {changes.map((change) => (
+                    <li key={change.field}>
+                      <span className="font-medium">{change.field}</span>
+                      {": "}
+                      {change.detail}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
-        </section>
+        </details>
       ) : null}
     </div>
   );
@@ -509,23 +492,25 @@ function BriefBody({
           ))}
         </ul>
       </section>
-      <section>
-        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-medium">
-          {t("setter.useCases.edge")}
-        </h3>
-        <ul className="flex flex-col gap-[var(--kern-space-2)]">
-          {edgeCases.map((useCase) => (
-            <li key={`${useCase.title}-${useCase.description}`}>
-              <p className="text-[length:var(--kern-font-size-sm)] font-medium">
-                {useCase.title}
-              </p>
-              <p className="text-[length:var(--kern-font-size-sm)]">
-                {useCase.description}
-              </p>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {edgeCases.length > 0 ? (
+        <section>
+          <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-medium">
+            {t("setter.useCases.edge")}
+          </h3>
+          <ul className="flex flex-col gap-[var(--kern-space-2)]">
+            {edgeCases.map((useCase) => (
+              <li key={`${useCase.title}-${useCase.description}`}>
+                <p className="text-[length:var(--kern-font-size-sm)] font-medium">
+                  {useCase.title}
+                </p>
+                <p className="text-[length:var(--kern-font-size-sm)]">
+                  {useCase.description}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <section>
         <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-medium">
           {t("setter.criteria")}
