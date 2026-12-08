@@ -1670,7 +1670,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-13d Tablero, inbox, documentos, evidencia, entrega y performance (ola 4) | 🟡 | #38 | | | Parte 1. Faltan steer, documentos, evidencia, reporte y performance |
 | F-14d Diff, archivos y navegador integrado (ola 4) | ⬜ | | | | |
 | F-12d Tasks y cola de trabajo (ola 4) | ✅ | #40 | | | |
-| F-12e Modelo según la task (ola 4) | ⬜ | | | | |
+| F-12e Modelo según la task (ola 4) | ✅ | #42 | | | |
 | F-12f Review que corrige, plantilla Rápido y limpieza (ola 4) | ⬜ | | | | |
 | F-18a Proyectos y threads (fase 4b) | ✅ | #45 | | | Modelo corregido en F-18g |
 | F-18b Threads y tablero en la app (fase 4b) | ✅ | #45 | | | Pantallas corregidas en F-18h |
@@ -1679,7 +1679,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-18e Review mientras se desarrolla (fase 4b) | ⬜ | | | | |
 | F-18f Varios developers con un líder (fase 4b) | ⬜ | | | | |
 | F-18g Repos en el proyecto y sesiones con varias tasks (fase 4b) | ✅ | #48 | | | |
-| F-18h Sesiones y su tablero en la app (fase 4b) | 🟡 | | | | |
+| F-18h Sesiones y su tablero en la app (fase 4b) | ✅ | #49 | | | |
 | F-16a Backlog y olas (fase 4b) | ⬜ | | | | |
 | F-16b Orquestador y aprobación de la división (fase 4b) | ⬜ | | | | |
 | F-16d Integración de la sesión (fase 4b) | ⬜ | | | | |
