@@ -44,7 +44,7 @@ async fn ac_3_the_same_plan_keeps_progress_and_a_new_plan_replaces_the_rows() {
     let (_dir, store, feature) = store_with_feature().await;
     let tasks = [task("t1"), task("t2")];
     store
-        .sync_feature_tasks(&feature, "api", "plan-a", &tasks)
+        .sync_feature_tasks(&feature, "api", "developer", "plan-a", &tasks)
         .await
         .unwrap();
     store
@@ -60,14 +60,14 @@ async fn ac_3_the_same_plan_keeps_progress_and_a_new_plan_replaces_the_rows() {
         .unwrap();
 
     let same = store
-        .sync_feature_tasks(&feature, "api", "plan-a", &tasks)
+        .sync_feature_tasks(&feature, "api", "developer", "plan-a", &tasks)
         .await
         .unwrap();
     assert_eq!(same[0].status, FeatureTaskStatus::Done);
     assert_eq!(same[0].summary.as_deref(), Some("listo"));
 
     let replaced = store
-        .sync_feature_tasks(&feature, "api", "plan-b", &tasks)
+        .sync_feature_tasks(&feature, "api", "developer", "plan-b", &tasks)
         .await
         .unwrap();
     assert!(
@@ -81,7 +81,7 @@ async fn ac_3_the_same_plan_keeps_progress_and_a_new_plan_replaces_the_rows() {
 async fn ac_3_a_done_task_never_changes_and_a_running_one_keeps_its_start() {
     let (_dir, store, feature) = store_with_feature().await;
     store
-        .sync_feature_tasks(&feature, "api", "p", &[task("t1"), task("t2")])
+        .sync_feature_tasks(&feature, "api", "developer", "p", &[task("t1"), task("t2")])
         .await
         .unwrap();
     store

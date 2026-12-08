@@ -11,8 +11,10 @@ import {
   type FeatureDetail,
   type FeatureStatus,
   type FeatureSummary,
+  type FeatureTaskInfo,
   type HumanTaskItem,
   PROTOCOL_VERSION,
+  type WorkSlotInfo,
   type WorkspaceDetail,
 } from "protocol-ts";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
@@ -105,6 +107,9 @@ export async function startFollowDouble(
   let baseExecutionMs = 0;
   let runningSince: number | null = null;
   let updatedAt = NOW;
+  // F-12d: optional, absent from the detail until a test sets them.
+  let featureTasks: FeatureTaskInfo[] | undefined;
+  let waitingFor: WorkSlotInfo | null | undefined;
   const sockets = new Set<WebSocket>();
 
   function reset(): void {
@@ -121,6 +126,8 @@ export async function startFollowDouble(
     baseExecutionMs = 10_000;
     runningSince = Date.now();
     updatedAt = NOW;
+    featureTasks = undefined;
+    waitingFor = undefined;
   }
   reset();
 
@@ -173,6 +180,8 @@ export async function startFollowDouble(
       briefVersion: 1,
       briefApprovedVersion: 1,
       deliveryRevision: 1,
+      ...(featureTasks === undefined ? {} : { tasks: featureTasks }),
+      ...(waitingFor === undefined ? {} : { waitingFor }),
     };
   }
 
@@ -390,6 +399,49 @@ export async function startFollowDouble(
       tasks = [...tasks, task];
       setStatus("waiting_for_user");
       broadcast("task.created", { task });
+      announceFeature();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/tasks") {
+      const body = (await readJsonBody(req)) as {
+        tasks?: Array<Partial<FeatureTaskInfo>>;
+      };
+      featureTasks = (body.tasks ?? []).map((item, index) => ({
+        id: item.id ?? `t${index + 1}`,
+        stepId: item.stepId ?? "dev",
+        repoId: item.repoId ?? "repo-1",
+        title: item.title ?? `Task ${index + 1}`,
+        size: item.size ?? "normal",
+        status: item.status ?? "pending",
+      }));
+      updatedAt = new Date().toISOString();
+      announceFeature();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/task-status") {
+      const body = (await readJsonBody(req)) as {
+        id?: string;
+        repoId?: string;
+        status?: FeatureTaskInfo["status"];
+      };
+      featureTasks = (featureTasks ?? []).map((item) =>
+        item.id === body.id && item.repoId === (body.repoId ?? item.repoId)
+          ? { ...item, status: body.status ?? item.status }
+          : item,
+      );
+      updatedAt = new Date().toISOString();
+      announceFeature();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/waiting") {
+      const body = (await readJsonBody(req)) as {
+        waitingFor?: WorkSlotInfo | null;
+      };
+      waitingFor = body.waitingFor ?? null;
+      updatedAt = new Date().toISOString();
       announceFeature();
       sendJson(res, 200, { ok: true });
       return;

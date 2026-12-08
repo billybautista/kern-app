@@ -157,6 +157,8 @@ pub enum TaskStatusInfo {
 #[serde(rename_all = "camelCase")]
 pub struct FeatureTaskInfo {
     pub id: String,
+    /// The workflow step that runs the task.
+    pub step_id: String,
     pub repo_id: String,
     pub title: String,
     pub size: TaskSizeInfo,

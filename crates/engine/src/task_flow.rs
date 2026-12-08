@@ -36,6 +36,7 @@ impl RepoTasks {
 pub(crate) async fn load_repo_tasks(
     shared: &EngineShared,
     feature_id: &str,
+    step_id: &str,
     repo: &Repository,
 ) -> Result<Option<RepoTasks>, EngineError> {
     let Some(record) = shared.store.latest_feature_plan(feature_id).await? else {
@@ -62,7 +63,7 @@ pub(crate) async fn load_repo_tasks(
     let key = crate::plan_tasks::plan_key(&record.step_id, record.cycle, entry);
     let rows = shared
         .store
-        .sync_feature_tasks(feature_id, &repo.id, &key, &new_rows)
+        .sync_feature_tasks(feature_id, &repo.id, step_id, &key, &new_rows)
         .await?;
     let mut without_tasks = entry.clone();
     without_tasks.tasks.clear();
@@ -103,6 +104,7 @@ pub(crate) async fn feature_task_infos(
         .into_iter()
         .map(|row| FeatureTaskInfo {
             id: row.task_id,
+            step_id: row.step_id,
             repo_id: row.repo_id,
             title: row.title,
             size: match row.size.as_str() {

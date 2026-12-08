@@ -1656,13 +1656,14 @@ fn feature_detail_carries_tasks_and_the_queue_wait_and_old_payloads_still_parse(
     assert!(!text.contains("tasks") && !text.contains("waitingFor"));
 
     base["tasks"] = json!([{
-        "id": "t1", "repoId": "r1", "title": "Base", "size": "delicate", "status": "running"
+        "stepId": "developer", "id": "t1", "repoId": "r1", "title": "Base", "size": "delicate", "status": "running"
     }]);
     base["waitingFor"] = json!("heavy");
     let detail: FeatureDetail = serde_json::from_value(base.clone()).unwrap();
     assert_eq!(
         detail.tasks,
         vec![FeatureTaskInfo {
+            step_id: "developer".to_owned(),
             id: "t1".into(),
             repo_id: "r1".into(),
             title: "Base".into(),

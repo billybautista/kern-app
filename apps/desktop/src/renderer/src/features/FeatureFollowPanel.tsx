@@ -2,6 +2,7 @@ import type {
   FeatureDetail,
   HumanTaskItem,
   StepExecutionStatus,
+  TaskStatusInfo,
 } from "protocol-ts";
 import { useEffect, useState } from "react";
 import { Badge, type BadgeTone, Button, Dialog, Textarea } from "ui";
@@ -13,9 +14,11 @@ import { featureStatusKey, featureStatusTone } from "./feature-status";
 import {
   featureActions,
   formatDuration,
+  groupTasksByRepo,
   liveExecutionMs,
   pendingTasks,
   stepProgress,
+  taskCount,
 } from "./follow-model";
 import { TaskCard } from "./TaskCard";
 import type { FeatureActions } from "./use-feature-actions";
@@ -35,6 +38,88 @@ const STEP_STATUS_TONES: Record<StepExecutionStatus, BadgeTone> = {
   failed: "danger",
   skipped: "neutral",
 };
+
+const TASK_STATUS_KEYS: Record<TaskStatusInfo, I18nKey> = {
+  pending: "feature.task.pending",
+  running: "feature.task.running",
+  done: "feature.task.done",
+  failed: "feature.task.failed",
+};
+
+const TASK_STATUS_TONES: Record<TaskStatusInfo, BadgeTone> = {
+  pending: "neutral",
+  running: "info",
+  done: "success",
+  failed: "danger",
+};
+
+function TasksSection({
+  tasks,
+  repoNames,
+}: {
+  tasks: NonNullable<FeatureDetail["tasks"]>;
+  repoNames: Readonly<Record<string, string>>;
+}) {
+  const { t } = useI18n();
+  const count = taskCount(tasks);
+  const groups = groupTasksByRepo(tasks);
+  const named = groups.length > 1 && groups.every((g) => repoNames[g.repoId]);
+  return (
+    <div className="flex flex-col gap-[var(--kern-space-2)]">
+      <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">
+        {t("feature.tasks.heading")}
+      </h3>
+      <p
+        data-testid="feature-tasks-count"
+        className="text-[length:var(--kern-font-size-sm)]"
+      >
+        {t("feature.tasks.count", { done: count.done, total: count.total })}
+      </p>
+      {groups.map((group) => (
+        <div
+          key={group.repoId}
+          className="flex flex-col gap-[var(--kern-space-1)]"
+        >
+          {named ? (
+            <h4 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+              {repoNames[group.repoId]}
+            </h4>
+          ) : null}
+          <ul
+            data-testid="feature-tasks"
+            className="flex flex-col gap-[var(--kern-space-1)]"
+          >
+            {group.tasks.map((task) => (
+              <li
+                key={`${task.repoId}:${task.id}`}
+                data-testid="feature-task"
+                data-task-id={task.id}
+                data-status={task.status}
+                className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
+              >
+                <Badge tone={TASK_STATUS_TONES[task.status]}>
+                  {t(TASK_STATUS_KEYS[task.status])}
+                </Badge>
+                <span
+                  className={
+                    task.status === "running" ? "font-semibold" : undefined
+                  }
+                >
+                  {task.title}
+                </span>
+                {task.size === "delicate" ? (
+                  <Badge tone="warning">
+                    {t("feature.tasks.size.delicate")}
+                  </Badge>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -148,6 +233,8 @@ export interface FeatureFollowPanelProps {
   live: LiveTurn;
   tasks: readonly HumanTaskItem[];
   actions: FeatureActions;
+  /** Repository names by id, when the workspace is already loaded. */
+  repoNames?: Readonly<Record<string, string>>;
 }
 
 export function FeatureFollowPanel({
@@ -156,11 +243,16 @@ export function FeatureFollowPanel({
   live,
   tasks,
   actions,
+  repoNames = {},
 }: FeatureFollowPanelProps) {
   const { t } = useI18n();
-  const progress = stepProgress(feature.steps);
+  const progress = stepProgress(feature.steps, feature.tasks ?? []);
   const allowed = featureActions(feature.status);
   const waiting = pendingTasks(tasks);
+  const queued =
+    feature.status === "running" && feature.waitingFor != null
+      ? feature.waitingFor
+      : null;
   const links = feature.deliveries.filter(
     (delivery) => delivery.prUrl != null && delivery.prUrl.length > 0,
   );
@@ -175,6 +267,11 @@ export function FeatureFollowPanel({
         <Badge tone={featureStatusTone(feature.status)}>
           {t(featureStatusKey(feature.status))}
         </Badge>
+        {queued !== null ? (
+          <Badge tone="info" data-testid="feature-queued">
+            {t("feature.queue.badge")}
+          </Badge>
+        ) : null}
         {waiting.length > 0 ? (
           <Badge tone="warning" data-testid="feature-waits-for-you">
             {t("feature.waitsForYou")}
@@ -233,6 +330,18 @@ export function FeatureFollowPanel({
         </div>
         <ExecutionClock feature={feature} syncedAt={syncedAt} />
       </div>
+
+      {queued !== null ? (
+        <p
+          data-testid="feature-queue-notice"
+          data-waiting-for={queued}
+          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
+        >
+          {t(
+            queued === "agent" ? "feature.queue.agent" : "feature.queue.heavy",
+          )}
+        </p>
+      ) : null}
 
       {actions.errorKey !== null && waiting.length === 0 ? (
         <p
@@ -296,6 +405,10 @@ export function FeatureFollowPanel({
           ))}
         </ol>
       </div>
+
+      {feature.tasks !== undefined && feature.tasks.length > 0 ? (
+        <TasksSection tasks={feature.tasks} repoNames={repoNames} />
+      ) : null}
 
       <div className="flex flex-col gap-[var(--kern-space-2)]">
         <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">

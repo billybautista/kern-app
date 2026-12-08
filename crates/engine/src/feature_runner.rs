@@ -850,7 +850,7 @@ pub(crate) async fn execute_agent_step(
             && execution_key.is_empty()
             && scope.delivery_revision == 0
         {
-            crate::task_flow::load_repo_tasks(shared, feature_id, &repo)
+            crate::task_flow::load_repo_tasks(shared, feature_id, &step.id, &repo)
                 .await?
                 .filter(crate::task_flow::RepoTasks::has_open_work)
         } else {

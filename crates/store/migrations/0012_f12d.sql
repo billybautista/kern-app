@@ -6,6 +6,7 @@ CREATE TABLE feature_tasks (
     feature_id TEXT NOT NULL REFERENCES features(id) ON DELETE CASCADE,
     repo_id TEXT NOT NULL,
     task_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
     position INTEGER NOT NULL CHECK (position >= 0),
     title TEXT NOT NULL,
     size TEXT NOT NULL CHECK (size IN ('small', 'normal', 'delicate')),

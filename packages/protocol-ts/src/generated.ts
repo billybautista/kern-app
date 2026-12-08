@@ -428,6 +428,8 @@ export type FeatureSummary = {
 /**  One task of a repository plan, in execution order. */
 export type FeatureTaskInfo = {
 	id: string,
+	/**  The workflow step that runs the task. */
+	stepId: string,
 	repoId: string,
 	title: string,
 	size: TaskSizeInfo,

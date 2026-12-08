@@ -49,6 +49,8 @@ pub struct FeatureTaskRecord {
     pub feature_id: String,
     pub repo_id: String,
     pub task_id: String,
+    /// The Developer step that runs the task.
+    pub step_id: String,
     pub position: u32,
     pub title: String,
     pub size: String,
@@ -71,6 +73,7 @@ struct TaskRow {
     feature_id: String,
     repo_id: String,
     task_id: String,
+    step_id: String,
     position: i64,
     title: String,
     size: String,
@@ -89,6 +92,7 @@ impl TryFrom<TaskRow> for FeatureTaskRecord {
             feature_id: row.feature_id,
             repo_id: row.repo_id,
             task_id: row.task_id,
+            step_id: row.step_id,
             position: u32::try_from(row.position).map_err(|_| {
                 StoreError::InvalidData(format!("invalid position {}", row.position))
             })?,
@@ -106,7 +110,7 @@ impl TryFrom<TaskRow> for FeatureTaskRecord {
 macro_rules! select_tasks {
     ($tail:literal) => {
         concat!(
-            "SELECT feature_id, repo_id, task_id, position, title, size, status, summary, \
+            "SELECT feature_id, repo_id, task_id, step_id, position, title, size, status, summary, \
              plan_key, started_at, finished_at FROM feature_tasks ",
             $tail
         )
@@ -121,6 +125,7 @@ impl Store {
         &self,
         feature_id: &str,
         repo_id: &str,
+        step_id: &str,
         plan_key: &str,
         tasks: &[NewFeatureTask],
     ) -> Result<Vec<FeatureTaskRecord>, StoreError> {
@@ -142,12 +147,13 @@ impl Store {
                 for (position, task) in tasks.iter().enumerate() {
                     sqlx::query(
                         "INSERT INTO feature_tasks (
-                            feature_id, repo_id, task_id, position, title, size, status, plan_key
-                         ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
+                            feature_id, repo_id, task_id, step_id, position, title, size, status, plan_key
+                         ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
                     )
                     .bind(feature_id)
                     .bind(repo_id)
                     .bind(&task.task_id)
+                    .bind(step_id)
                     .bind(i64::try_from(position).unwrap_or(i64::MAX))
                     .bind(&task.title)
                     .bind(&task.size)

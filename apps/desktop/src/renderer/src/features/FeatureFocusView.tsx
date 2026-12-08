@@ -99,6 +99,9 @@ export function FeatureFocusView({ featureId }: { featureId: string }) {
             live={session.live}
             tasks={session.tasks}
             actions={actions}
+            repoNames={Object.fromEntries(
+              repositories.map((repo) => [repo.id, repo.name]),
+            )}
           />
         </>
       ) : null}
