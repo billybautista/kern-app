@@ -1,9 +1,9 @@
 import type { HumanTaskItem } from "protocol-ts";
 import { useState } from "react";
-import { Button } from "ui";
+import { Badge, Button } from "ui";
 import { MarkdownMessage } from "../chat/MarkdownMessage";
 import { useI18n } from "../i18n";
-import { parsePlanView } from "./follow-model";
+import { type PlanRepoView, parsePlanView } from "./follow-model";
 import { AnswerField, optionNeedsReason } from "./task-fields";
 import type { FeatureActions } from "./use-feature-actions";
 
@@ -21,6 +21,55 @@ function ItemList({ title, items }: { title: string; items: string[] }) {
           <li key={item}>{item}</li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+function PlanTasks({ tasks }: { tasks: PlanRepoView["tasks"] }) {
+  const { t } = useI18n();
+  if (tasks.length === 0) {
+    return null;
+  }
+  return (
+    <div className="flex flex-col gap-[var(--kern-space-1)]">
+      <h5 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+        {t("task.plan.tasks")}
+      </h5>
+      <ol
+        data-testid="plan-tasks"
+        className="flex flex-col gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
+      >
+        {tasks.map((task) => (
+          <li
+            key={task.id}
+            data-testid="plan-task"
+            className="flex flex-col gap-[var(--kern-space-1)]"
+          >
+            <span className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
+              <span className="font-semibold">{task.title}</span>
+              {task.size !== "normal" ? (
+                <Badge tone={task.size === "delicate" ? "warning" : "neutral"}>
+                  {t(
+                    task.size === "delicate"
+                      ? "task.plan.taskSize.delicate"
+                      : "task.plan.taskSize.small",
+                  )}
+                </Badge>
+              ) : null}
+            </span>
+            {task.files.length > 0 ? (
+              <span className="text-[var(--kern-color-text-muted)]">
+                {t("task.plan.files")}: {task.files.join(", ")}
+              </span>
+            ) : null}
+            {task.criteria.length > 0 ? (
+              <span className="text-[var(--kern-color-text-muted)]">
+                {t("task.plan.criteria")}: {task.criteria.join(", ")}
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -56,6 +105,7 @@ export function PlanApprovalCard({
             >
               <h4 className="font-semibold">{repo.repo}</h4>
               <ItemList title={t("task.plan.steps")} items={repo.steps} />
+              <PlanTasks tasks={repo.tasks} />
               <ItemList title={t("task.plan.files")} items={repo.likelyFiles} />
               <ItemList title={t("task.plan.risks")} items={repo.risks} />
             </section>

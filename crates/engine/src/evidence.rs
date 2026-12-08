@@ -556,6 +556,7 @@ mod tests {
                     needs_real_env: false,
                 }],
                 services: Vec::new(),
+                tasks: Vec::new(),
             }],
             local_setup: Vec::new(),
             external_setup: Vec::new(),

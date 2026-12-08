@@ -302,6 +302,16 @@ export type FeatureDetail = {
 	briefApprovedVersion?: number | null,
 	/**  Active delivery revision. Absent until Kern prepares pull requests. */
 	deliveryRevision?: number | null,
+	/**
+	 *  Tasks of the repository plans, repository by repository in execution
+	 *  order. Absent when the plans have no tasks.
+	 */
+	tasks?: FeatureTaskInfo[],
+	/**
+	 *  Set while the feature waits in the work queue. `feature.updated` is
+	 *  published when it starts and stops waiting.
+	 */
+	waitingFor?: WorkSlotInfo | null,
 };
 
 export type FeatureDurationsInfo = {
@@ -413,6 +423,17 @@ export type FeatureSummary = {
 	currentStep?: string | null,
 	createdAt: string,
 	updatedAt: string,
+};
+
+/**  One task of a repository plan, in execution order. */
+export type FeatureTaskInfo = {
+	id: string,
+	/**  The workflow step that runs the task. */
+	stepId: string,
+	repoId: string,
+	title: string,
+	size: TaskSizeInfo,
+	status: TaskStatusInfo,
 };
 
 export type FeatureUpdateWorkflowDraftParams = {
@@ -871,6 +892,11 @@ export type TaskRespondResult = {
 	remainingPendingTasks: number,
 };
 
+export type TaskSizeInfo = "small" | "normal" | "delicate";
+
+/**  A finished task is work done, not work verified: Kern verifies afterwards. */
+export type TaskStatusInfo = "pending" | "running" | "done" | "failed";
+
 /**  One ordered, already-redacted output fragment in a terminal session. */
 export type TerminalChunk = {
 	seq: number,
@@ -978,6 +1004,9 @@ export type TestUserVariable = {
 export type Topic = string;
 
 export type VerificationMethod = "unit" | "integration" | "e2e" | "playwright" | "maestro" | "manual";
+
+/**  The kind of slot a queued feature waits for. */
+export type WorkSlotInfo = "agent" | "heavy";
 
 export type WorkflowAssignmentInfo = {
 	agentId: string,

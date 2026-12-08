@@ -32,6 +32,51 @@ pub struct RepoPlan {
     pub verification: Vec<VerificationPlan>,
     #[serde(default)]
     pub services: Vec<ServicePlan>,
+    /// Work units for the Developer. Empty means one turn for the whole repository.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<PlanTask>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskSize {
+    Small,
+    #[default]
+    Normal,
+    Delicate,
+}
+
+impl TaskSize {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Normal => "normal",
+            Self::Delicate => "delicate",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanTask {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub size: TaskSize,
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// What the Architect already found, so the Developer does not explore again.
+    #[serde(default)]
+    pub context: String,
+    /// Tasks of the same repository that must finish first.
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    /// Acceptance criteria (`AC-n`) this task proves.
+    #[serde(default)]
+    pub criteria: Vec<String>,
+    /// What to test while working on this task.
+    #[serde(default)]
+    pub tests: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +156,7 @@ pub fn validate_plan_output(value: &Value) -> Result<TechnicalPlan, String> {
                 return Err("cada verificación del plan necesita un criterionId".to_owned());
             }
         }
+        crate::plan_tasks::validate_repo_tasks(repo)?;
     }
     for setup in &plan.local_setup {
         if setup.action.trim().is_empty() || setup.consumer_step.trim().is_empty() {

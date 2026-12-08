@@ -134,6 +134,45 @@ pub struct FeatureDeliveryInfo {
     pub pr_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskSizeInfo {
+    Small,
+    Normal,
+    Delicate,
+}
+
+/// A finished task is work done, not work verified: Kern verifies afterwards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatusInfo {
+    Pending,
+    Running,
+    Done,
+    Failed,
+}
+
+/// One task of a repository plan, in execution order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureTaskInfo {
+    pub id: String,
+    /// The workflow step that runs the task.
+    pub step_id: String,
+    pub repo_id: String,
+    pub title: String,
+    pub size: TaskSizeInfo,
+    pub status: TaskStatusInfo,
+}
+
+/// The kind of slot a queued feature waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkSlotInfo {
+    Agent,
+    Heavy,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FeatureDurationsInfo {
@@ -172,6 +211,14 @@ pub struct FeatureDetail {
     /// Active delivery revision. Absent until Kern prepares pull requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_revision: Option<u32>,
+    /// Tasks of the repository plans, repository by repository in execution
+    /// order. Absent when the plans have no tasks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<FeatureTaskInfo>,
+    /// Set while the feature waits in the work queue. `feature.updated` is
+    /// published when it starts and stops waiting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_for: Option<WorkSlotInfo>,
 }
 
 // --- Setter Brief types ---

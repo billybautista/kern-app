@@ -20,7 +20,8 @@ use verify::{CancelToken, ShellRequest, run_shell};
 
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
-use crate::feature_runner::{RunnerCommand, TaskWaitOutcome, wait_for_task_resolution};
+use crate::feature_runner::{RunnerCommand, TaskWaitOutcome};
+use crate::work_queue::{AgentSlot, Halt, run_heavy, wait_for_user};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const IMPLEMENT: &str = "implement";
@@ -219,6 +220,7 @@ pub async fn ask_question(
     scope: &str,
     question: &DeveloperQuestion,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+    slot: Option<&AgentSlot>,
 ) -> Result<QuestionAnswer, EngineError> {
     let identity = serde_json::to_vec(&(scope, &question.id, &question.question))?;
     let logical_key = format!("question-v2:{}", hex::encode(Sha256::digest(identity)));
@@ -259,21 +261,19 @@ pub async fn ask_question(
             created.task.id
         }
     };
-    Ok(
-        match wait_for_task_resolution(shared, &task_id, cmd_rx).await? {
-            TaskWaitOutcome::Resolved(task) => {
-                let response = task.response.unwrap_or_default();
-                QuestionAnswer::Answered(
-                    response
-                        .text
-                        .or(response.selected_option)
-                        .unwrap_or_else(|| "(sin respuesta)".to_owned()),
-                )
-            }
-            TaskWaitOutcome::Paused => QuestionAnswer::Paused,
-            TaskWaitOutcome::Cancelled => QuestionAnswer::Cancelled,
-        },
-    )
+    Ok(match wait_for_user(shared, &task_id, cmd_rx, slot).await? {
+        TaskWaitOutcome::Resolved(task) => {
+            let response = task.response.unwrap_or_default();
+            QuestionAnswer::Answered(
+                response
+                    .text
+                    .or(response.selected_option)
+                    .unwrap_or_else(|| "(sin respuesta)".to_owned()),
+            )
+        }
+        TaskWaitOutcome::Paused => QuestionAnswer::Paused,
+        TaskWaitOutcome::Cancelled => QuestionAnswer::Cancelled,
+    })
 }
 
 pub fn parse_manual_checks(value: &Value) -> Vec<ManualCheck> {
@@ -317,6 +317,7 @@ pub async fn handle_kern_command(
     env_files: &[String],
     command: &KernCommand,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+    slot: Option<&AgentSlot>,
 ) -> Result<FollowUp, EngineError> {
     let mut durable = command.clone();
     if let Some(row) = shared
@@ -345,7 +346,7 @@ pub async fn handle_kern_command(
         durable.request_id = format!("delegated-v2:{}", hex::encode(Sha256::digest(identity)));
     }
     let outcome = run_durable_command(
-        shared, feature_id, step_id, cycle, repo_id, worktree, env_files, &durable, cmd_rx,
+        shared, feature_id, step_id, cycle, repo_id, worktree, env_files, &durable, cmd_rx, slot,
     )
     .await?;
     Ok(match outcome {
@@ -368,6 +369,7 @@ async fn run_durable_command(
     env_files: &[String],
     command: &KernCommand,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+    slot: Option<&AgentSlot>,
 ) -> Result<FollowUp, EngineError> {
     if let Some(existing) = shared
         .store
@@ -431,6 +433,7 @@ async fn run_durable_command(
         CommandIntent::AskPermission => {
             ask_and_maybe_run(
                 shared, feature_id, step_id, cycle, repo_id, worktree, env_files, command, cmd_rx,
+                slot,
             )
             .await
         }
@@ -441,9 +444,17 @@ async fn run_durable_command(
             "Kern solo ejecuta comandos de implementación con permiso puntual o reintentos por un bloqueo del sandbox.",
         ))),
         CommandIntent::RunWithoutEnv => {
-            mark_running(shared, feature_id, step_id, cycle, repo_id, command).await?;
-            let output =
-                execute_command(shared, worktree, env_files, command, BTreeMap::new()).await?;
+            // The heavy slot covers the command; being paused in line leaves it unstarted.
+            let ran = run_heavy(shared, feature_id, cmd_rx, async {
+                mark_running(shared, feature_id, step_id, cycle, repo_id, command).await?;
+                execute_command(shared, worktree, env_files, command, BTreeMap::new()).await
+            })
+            .await?;
+            let output = match ran {
+                Ok(output) => output?,
+                Err(Halt::Paused) => return Ok(FollowUp::HaltPaused),
+                Err(Halt::Cancelled) => return Ok(FollowUp::HaltCancelled),
+            };
             persist_command(
                 shared,
                 feature_id,
@@ -587,6 +598,7 @@ async fn ask_and_maybe_run(
     env_files: &[String],
     command: &KernCommand,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+    slot: Option<&AgentSlot>,
 ) -> Result<FollowUp, EngineError> {
     let values = load_named_env(env_files, &command.variables);
     let host = database_host(&values);
@@ -631,6 +643,7 @@ async fn ask_and_maybe_run(
             values,
             APPROVE_FEATURE,
             logical_key,
+            cmd_rx,
         )
         .await;
     }
@@ -675,7 +688,7 @@ async fn ask_and_maybe_run(
         can_grant,
     )
     .await?;
-    let response = match wait_for_task_resolution(shared, &task_id, cmd_rx).await? {
+    let response = match wait_for_user(shared, &task_id, cmd_rx, slot).await? {
         TaskWaitOutcome::Resolved(task) => task.response.unwrap_or_default(),
         TaskWaitOutcome::Paused => return Ok(FollowUp::HaltPaused),
         TaskWaitOutcome::Cancelled => return Ok(FollowUp::HaltCancelled),
@@ -720,6 +733,7 @@ async fn ask_and_maybe_run(
         values,
         choice,
         logical_key,
+        cmd_rx,
     )
     .await
 }
@@ -737,9 +751,18 @@ async fn run_approved(
     values: BTreeMap<String, String>,
     choice: &str,
     logical_key: String,
+    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<FollowUp, EngineError> {
-    mark_running(shared, feature_id, step_id, cycle, repo_id, command).await?;
-    let output = execute_command(shared, worktree, env_files, command, values).await?;
+    let ran = run_heavy(shared, feature_id, cmd_rx, async {
+        mark_running(shared, feature_id, step_id, cycle, repo_id, command).await?;
+        execute_command(shared, worktree, env_files, command, values).await
+    })
+    .await?;
+    let output = match ran {
+        Ok(output) => output?,
+        Err(Halt::Paused) => return Ok(FollowUp::HaltPaused),
+        Err(Halt::Cancelled) => return Ok(FollowUp::HaltCancelled),
+    };
     persist_command(
         shared,
         feature_id,

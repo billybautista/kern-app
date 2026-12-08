@@ -27,6 +27,7 @@ use crate::plan_schema::{LocalAction, LocalSetup, TechnicalPlan, validate_plan_o
 use crate::setter::{
     block_feature_with_keyed_technical_task, feature_to_summary, task_record_to_protocol,
 };
+use crate::work_queue::{Halt, acquire_heavy};
 use crate::workflow_model::Deliverable;
 
 const SETUP_TIMEOUT: Duration = Duration::from_secs(180);
@@ -72,7 +73,7 @@ pub(crate) async fn prepare_before_step(
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<SetupGate, EngineError> {
     if needs_dependencies {
-        match install_dependencies(shared, feature_id, step_id, None).await? {
+        match install_dependencies(shared, feature_id, step_id, None, cmd_rx).await? {
             SetupGate::Continue => {}
             other => return Ok(other),
         }
@@ -108,6 +109,7 @@ async fn install_dependencies(
     feature_id: &str,
     step_id: &str,
     only: Option<&str>,
+    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<SetupGate, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
     let workspace = shared.store.get_workspace(&feature.workspace_id).await?;
@@ -137,6 +139,12 @@ async fn install_dependencies(
         {
             continue;
         }
+        // Installing is heavy: wait for a slot before the run counts as started.
+        let heavy = match acquire_heavy(shared, feature_id, cmd_rx).await? {
+            Ok(permit) => permit,
+            Err(Halt::Paused) => return Ok(SetupGate::Paused),
+            Err(Halt::Cancelled) => return Ok(SetupGate::Stop),
+        };
         save_setup(shared, feature_id, &key, step_id, "running", None).await?;
         emit_feature_event(
             shared,
@@ -150,6 +158,7 @@ async fn install_dependencies(
         )
         .await?;
         let result = supervised_install(Path::new(&worktree.path), command, &shared.redactor).await;
+        drop(heavy);
         let (status, log) = match &result {
             Ok(log) => ("done", shared.redactor.redact(log)),
             Err(log) => ("failed", shared.redactor.redact(log)),
@@ -300,7 +309,14 @@ async fn run_local_setup(
     }
     let action = match LocalAction::parse(setup) {
         Ok(LocalAction::Dependencies) => {
-            return install_dependencies(shared, feature_id, step_id, setup.repo.as_deref()).await;
+            return install_dependencies(
+                shared,
+                feature_id,
+                step_id,
+                setup.repo.as_deref(),
+                cmd_rx,
+            )
+            .await;
         }
         action => action,
     };
@@ -348,6 +364,12 @@ async fn run_local_setup(
             other => return Ok(other),
         }
     }
+    // The command is heavy: wait for a slot before the run counts as started.
+    let mut heavy = match acquire_heavy(shared, feature_id, cmd_rx).await? {
+        Ok(permit) => Some(permit),
+        Err(Halt::Paused) => return Ok(SetupGate::Paused),
+        Err(Halt::Cancelled) => return Ok(SetupGate::Stop),
+    };
     save_setup(
         shared,
         feature_id,
@@ -397,6 +419,8 @@ async fn run_local_setup(
                 match run_confined_setup(shared, &cwd, command).await {
                     // The profile stopped it: it needs more than Kern may give alone.
                     Err(log) if blocked_by_scope(&log) => {
+                        // Waiting for the user must not hold the slot.
+                        drop(heavy.take());
                         save_setup(
                             shared,
                             feature_id,
@@ -421,6 +445,11 @@ async fn run_local_setup(
                             SetupGate::Continue => {}
                             other => return Ok(other),
                         }
+                        heavy = match acquire_heavy(shared, feature_id, cmd_rx).await? {
+                            Ok(permit) => Some(permit),
+                            Err(Halt::Paused) => return Ok(SetupGate::Paused),
+                            Err(Halt::Cancelled) => return Ok(SetupGate::Stop),
+                        };
                         save_setup(
                             shared,
                             feature_id,
@@ -437,6 +466,7 @@ async fn run_local_setup(
             }
         },
     };
+    drop(heavy);
     match result {
         Ok(log) => {
             let log = shared.redactor.redact(&log);

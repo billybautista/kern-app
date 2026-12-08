@@ -1,6 +1,7 @@
 import type {
   FeatureStatus,
   FeatureStepInfo,
+  FeatureTaskInfo,
   HumanTaskItem,
 } from "protocol-ts";
 
@@ -24,8 +25,15 @@ export interface StepProgress {
 /**
  * Counts each step id once, at its latest cycle, so a step that runs again
  * after a rewind does not make the bar go backwards.
+ *
+ * Finished tasks add a fraction of the step that runs them, only while it
+ * runs: a finished step is already a whole one. A repair runs the same step
+ * again with every task done, and there the tasks say nothing about progress.
  */
-export function stepProgress(steps: readonly FeatureStepInfo[]): StepProgress {
+export function stepProgress(
+  steps: readonly FeatureStepInfo[],
+  tasks: readonly FeatureTaskInfo[] = [],
+): StepProgress {
   const latest = new Map<string, FeatureStepInfo>();
   for (const step of steps) {
     const current = latest.get(step.id);
@@ -35,13 +43,55 @@ export function stepProgress(steps: readonly FeatureStepInfo[]): StepProgress {
   }
   const total = latest.size;
   let done = 0;
+  let fraction = 0;
   for (const step of latest.values()) {
     if (step.status === "done" || step.status === "skipped") {
       done += 1;
+    } else if (step.status === "running") {
+      const own = taskCount(tasks.filter((task) => task.stepId === step.id));
+      if (own.total > 0 && (step.cycle === 1 || own.done < own.total)) {
+        fraction += own.done / own.total;
+      }
     }
   }
-  const percent = total === 0 ? 0 : Math.floor((done * 100) / total);
+  if (total === 0) {
+    return { done, total, percent: 0 };
+  }
+  const percent = Math.min(100, Math.floor(((done + fraction) * 100) / total));
   return { done, total, percent };
+}
+
+export interface TaskCount {
+  done: number;
+  total: number;
+}
+
+export function taskCount(tasks: readonly FeatureTaskInfo[]): TaskCount {
+  return {
+    done: tasks.filter((task) => task.status === "done").length,
+    total: tasks.length,
+  };
+}
+
+export interface RepoTaskGroup {
+  repoId: string;
+  tasks: FeatureTaskInfo[];
+}
+
+/** Groups by repo keeping the engine's order; the first repo appears first. */
+export function groupTasksByRepo(
+  tasks: readonly FeatureTaskInfo[],
+): RepoTaskGroup[] {
+  const groups: RepoTaskGroup[] = [];
+  for (const task of tasks) {
+    const group = groups.find((item) => item.repoId === task.repoId);
+    if (group === undefined) {
+      groups.push({ repoId: task.repoId, tasks: [task] });
+    } else {
+      group.tasks.push(task);
+    }
+  }
+  return groups;
 }
 
 /** Execution time counts only while the feature runs; any other status freezes it. */
@@ -230,11 +280,40 @@ export function deliveryTextsComplete(
   );
 }
 
+export interface PlanTaskView {
+  id: string;
+  title: string;
+  size: "small" | "normal" | "delicate";
+  files: string[];
+  criteria: string[];
+}
+
 export interface PlanRepoView {
   repo: string;
   steps: string[];
   likelyFiles: string[];
   risks: string[];
+  tasks: PlanTaskView[];
+}
+
+/** Skips malformed tasks instead of rejecting the plan: the rest still reads. */
+function parsePlanTask(value: unknown): PlanTaskView | null {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    typeof value.title !== "string"
+  ) {
+    return null;
+  }
+  const size =
+    value.size === "small" || value.size === "delicate" ? value.size : "normal";
+  return {
+    id: value.id,
+    title: value.title,
+    size,
+    files: stringList(value.files),
+    criteria: stringList(value.criteria),
+  };
 }
 
 export interface PlanView {
@@ -266,6 +345,11 @@ export function parsePlanView(markdown: string): PlanView | null {
       steps: stringList(item.steps),
       likelyFiles: stringList(item.likelyFiles),
       risks: stringList(item.risks),
+      tasks: Array.isArray(item.tasks)
+        ? item.tasks
+            .map(parsePlanTask)
+            .filter((task): task is PlanTaskView => task !== null)
+        : [],
     });
   }
   if (repos.length === 0) {

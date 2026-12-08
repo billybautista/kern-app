@@ -61,6 +61,8 @@ pub struct EngineConfig {
     /// Program that adds Rust targets.
     pub rustup_program: String,
     pub qa_runner: Arc<dyn crate::qa_session::QaRunner>,
+    /// Agent and heavy slots. Defaults to what the RAM of the machine allows.
+    pub work_limits: crate::work_queue::WorkLimits,
 }
 
 impl EngineConfig {
@@ -81,6 +83,7 @@ impl EngineConfig {
             browser_install_command: crate::setup_flow::BROWSER_INSTALL_COMMAND.to_owned(),
             rustup_program: "rustup".to_owned(),
             qa_runner,
+            work_limits: crate::work_queue::WorkLimits::detect(),
         }
     }
 }
@@ -101,6 +104,9 @@ pub(crate) struct EngineShared {
     pub(crate) browser_install_command: String,
     pub(crate) rustup_program: String,
     pub(crate) qa_runner: Arc<dyn crate::qa_session::QaRunner>,
+    pub(crate) work_queue: crate::work_queue::WorkQueue,
+    /// Process limits for the tools of an agent session.
+    pub(crate) agent_parallelism: std::collections::BTreeMap<String, String>,
 }
 
 impl EngineShared {
@@ -305,6 +311,12 @@ impl EngineHandle {
                 browser_install_command: config.browser_install_command,
                 rustup_program: config.rustup_program,
                 qa_runner: config.qa_runner,
+                work_queue: crate::work_queue::WorkQueue::new(config.work_limits),
+                agent_parallelism: crate::work_queue::parallelism_env(
+                    std::thread::available_parallelism().map_or(1, usize::from),
+                    config.work_limits.agents,
+                    |name| std::env::var_os(name).is_some(),
+                ),
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -1015,6 +1027,15 @@ impl EngineHandle {
                 .current_delivery_revision(feature_id)
                 .await?
                 .map(|revision| revision.revision),
+            tasks: crate::task_flow::feature_task_infos(&self.shared, feature_id).await?,
+            waiting_for: self
+                .shared
+                .work_queue
+                .waiting_for(feature_id)
+                .map(|kind| match kind {
+                    crate::work_queue::WorkKind::Agent => protocol::WorkSlotInfo::Agent,
+                    crate::work_queue::WorkKind::Heavy => protocol::WorkSlotInfo::Heavy,
+                }),
         })
     }
 
