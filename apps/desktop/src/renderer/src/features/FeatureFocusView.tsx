@@ -1,35 +1,48 @@
-import type { FeatureStatus } from "protocol-ts";
-import type { I18nKey } from "../i18n";
+import { type ReactNode, useState } from "react";
 import { useI18n } from "../i18n";
 import { useProviders, useWorkspace } from "../kernd-data";
+import { FeatureFollowPanel } from "./FeatureFollowPanel";
+import { featureStatusKey } from "./feature-status";
 import { SetterReview } from "./SetterReview";
+import { useFeatureActions } from "./use-feature-actions";
 import { useFeatureSession } from "./use-feature-session";
-import { WorkflowEditor } from "./WorkflowEditor";
+import { WorkflowEditor, workflowExecutionStarted } from "./WorkflowEditor";
 
-function statusKey(status: FeatureStatus): I18nKey {
-  switch (status) {
-    case "running":
-      return "feature.status.running";
-    case "waiting_for_user":
-      return "feature.status.waiting";
-    case "paused":
-      return "feature.status.paused";
-    case "blocked":
-      return "feature.status.blocked";
-    case "interrupted":
-      return "feature.status.interrupted";
-    case "completed":
-      return "feature.status.completed";
-    case "failed":
-      return "feature.status.failed";
-    case "cancelled":
-      return "feature.status.cancelled";
-  }
+/** The brief stays one click away once the workflow runs, but out of the way. */
+function CollapsibleBrief({
+  initiallyOpen,
+  children,
+}: {
+  initiallyOpen: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(initiallyOpen);
+  return (
+    <details
+      data-testid="feature-brief-section"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="flex flex-col gap-[var(--kern-space-4)]"
+    >
+      <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-md)] font-semibold">
+        {t("feature.brief.summary")}
+      </summary>
+      <div className="mt-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-6)]">
+        {children}
+      </div>
+    </details>
+  );
 }
 
 export function FeatureFocusView({ featureId }: { featureId: string }) {
   const { t } = useI18n();
   const session = useFeatureSession(featureId);
+  const actions = useFeatureActions({
+    featureId,
+    onFeature: session.replaceFeature,
+    onTaskResult: session.applyTaskResult,
+  });
   const providers = useProviders();
   const workspace = useWorkspace(session.feature?.workspaceId ?? null);
 
@@ -61,6 +74,8 @@ export function FeatureFocusView({ featureId }: { featureId: string }) {
   const feature = session.feature;
   const latest = session.versions.at(-1) ?? null;
   const approved = feature.briefApprovedVersion != null;
+  // Before the brief is approved the Setter still owns the screen.
+  const started = approved && workflowExecutionStarted(feature);
   const repositories = (workspace.data?.repositories ?? []).map((repo) => ({
     id: repo.id,
     name: repo.name,
@@ -73,42 +88,58 @@ export function FeatureFocusView({ featureId }: { featureId: string }) {
       data-feature-status={feature.status}
       className="flex flex-col gap-[var(--kern-space-6)] p-[var(--kern-space-6)]"
     >
-      <SetterReview
-        featureTitle={feature.title}
-        readableId={feature.readableId}
-        statusLabel={t(statusKey(feature.status))}
-        approved={approved}
-        workspaceRepoNames={repositories.map((repo) => repo.name)}
-        versions={session.versions}
-        tasks={session.tasks}
-        streamText={session.streamText}
-        reviewPending={session.reviewPending}
-        pendingRepoNames={session.pendingRepoNames}
-        mismatch={session.mismatch}
-        viewVersion={session.viewVersion}
-        approving={session.approving}
-        answering={session.answering}
-        errorKey={session.errorKey}
-        onViewVersion={session.setViewVersion}
-        onAcknowledgeMismatch={session.acknowledgeMismatch}
-        onToggleRepo={session.sendRepoSelection}
-        onAdjust={session.sendAdjustment}
-        onAnswers={session.sendAnswers}
-        onApprove={session.approve}
-      />
-      {approved ? (
-        <WorkflowEditor
-          key={feature.id}
-          feature={feature}
-          briefRepos={
-            latest?.brief.affectedRepos.map((repo) => repo.repo) ?? []
-          }
-          repositories={repositories}
-          suggestedTemplate={latest?.brief.suggestedTemplate ?? null}
-          providers={providers.data ?? []}
-          onFeature={session.replaceFeature}
-        />
+      {started ? (
+        <>
+          <h2 className="text-[length:var(--kern-font-size-xl)] font-semibold">
+            {feature.readableId} · {feature.title}
+          </h2>
+          <FeatureFollowPanel
+            feature={feature}
+            syncedAt={session.syncedAt}
+            live={session.live}
+            tasks={session.tasks}
+            actions={actions}
+          />
+        </>
       ) : null}
+      <CollapsibleBrief key={feature.id} initiallyOpen={!started}>
+        <SetterReview
+          featureTitle={feature.title}
+          readableId={feature.readableId}
+          statusLabel={t(featureStatusKey(feature.status))}
+          approved={approved}
+          workspaceRepoNames={repositories.map((repo) => repo.name)}
+          versions={session.versions}
+          tasks={session.tasks}
+          streamText={session.streamText}
+          reviewPending={session.reviewPending}
+          pendingRepoNames={session.pendingRepoNames}
+          mismatch={session.mismatch}
+          viewVersion={session.viewVersion}
+          approving={session.approving}
+          answering={session.answering}
+          errorKey={session.errorKey}
+          onViewVersion={session.setViewVersion}
+          onAcknowledgeMismatch={session.acknowledgeMismatch}
+          onToggleRepo={session.sendRepoSelection}
+          onAdjust={session.sendAdjustment}
+          onAnswers={session.sendAnswers}
+          onApprove={session.approve}
+        />
+        {approved ? (
+          <WorkflowEditor
+            key={feature.id}
+            feature={feature}
+            briefRepos={
+              latest?.brief.affectedRepos.map((repo) => repo.repo) ?? []
+            }
+            repositories={repositories}
+            suggestedTemplate={latest?.brief.suggestedTemplate ?? null}
+            providers={providers.data ?? []}
+            onFeature={session.replaceFeature}
+          />
+        ) : null}
+      </CollapsibleBrief>
     </div>
   );
 }

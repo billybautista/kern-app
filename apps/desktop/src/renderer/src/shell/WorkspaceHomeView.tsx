@@ -1,17 +1,22 @@
-import type { WorkspaceSummary } from "protocol-ts";
+import type { HumanTaskItem, WorkspaceSummary } from "protocol-ts";
 import { Button } from "ui";
+import { FeatureListSection } from "../features/FeatureListSection";
 import { useI18n } from "../i18n";
 
 export interface WorkspaceHomeViewProps {
   workspace: WorkspaceSummary | null;
   onOpenSettings: () => void;
   onCreateWorkspace: () => void;
+  inboxTasks: readonly HumanTaskItem[];
+  onOpenFeature: (featureId: string) => void;
 }
 
 export function WorkspaceHomeView({
   workspace,
   onOpenSettings,
   onCreateWorkspace,
+  inboxTasks,
+  onOpenFeature,
 }: WorkspaceHomeViewProps) {
   const { t } = useI18n();
 
@@ -48,6 +53,11 @@ export function WorkspaceHomeView({
           {t("shell.workspaceHome.openSettings")}
         </Button>
       </div>
+      <FeatureListSection
+        workspaceId={workspace.id}
+        inboxTasks={inboxTasks}
+        onOpenFeature={onOpenFeature}
+      />
     </div>
   );
 }

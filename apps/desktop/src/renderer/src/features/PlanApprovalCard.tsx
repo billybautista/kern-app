@@ -1,0 +1,95 @@
+import type { HumanTaskItem } from "protocol-ts";
+import { useState } from "react";
+import { Button } from "ui";
+import { MarkdownMessage } from "../chat/MarkdownMessage";
+import { useI18n } from "../i18n";
+import { parsePlanView } from "./follow-model";
+import { AnswerField, optionNeedsReason } from "./task-fields";
+import type { FeatureActions } from "./use-feature-actions";
+
+function ItemList({ title, items }: { title: string; items: string[] }) {
+  if (items.length === 0) {
+    return null;
+  }
+  return (
+    <div className="flex flex-col gap-[var(--kern-space-1)]">
+      <h5 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+        {title}
+      </h5>
+      <ul className="list-disc pl-[var(--kern-space-5)] text-[length:var(--kern-font-size-sm)]">
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function PlanApprovalCard({
+  task,
+  actions,
+}: {
+  task: HumanTaskItem;
+  actions: FeatureActions;
+}) {
+  const { t } = useI18n();
+  const [text, setText] = useState("");
+  const plan = parsePlanView(task.instructionsMd);
+  const disabled = actions.busy !== null;
+  const trimmed = text.trim();
+
+  return (
+    <>
+      {plan === null ? (
+        <MarkdownMessage text={task.instructionsMd} />
+      ) : (
+        <div
+          data-testid="plan-view"
+          className="flex flex-col gap-[var(--kern-space-3)]"
+        >
+          {plan.intro.length > 0 ? <MarkdownMessage text={plan.intro} /> : null}
+          {plan.repos.map((repo) => (
+            <section
+              key={repo.repo}
+              data-testid="plan-repo"
+              className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
+            >
+              <h4 className="font-semibold">{repo.repo}</h4>
+              <ItemList title={t("task.plan.steps")} items={repo.steps} />
+              <ItemList title={t("task.plan.files")} items={repo.likelyFiles} />
+              <ItemList title={t("task.plan.risks")} items={repo.risks} />
+            </section>
+          ))}
+        </div>
+      )}
+      <AnswerField
+        id={`task-answer-${task.id}`}
+        value={text}
+        onChange={setText}
+        disabled={disabled}
+      />
+      <div className="flex flex-wrap gap-[var(--kern-space-2)]">
+        {task.options.map((option) => (
+          <Button
+            key={option.id}
+            size="sm"
+            variant={optionNeedsReason(option.id) ? "danger" : "primary"}
+            data-testid="task-option"
+            data-option-id={option.id}
+            disabled={
+              disabled || (optionNeedsReason(option.id) && trimmed.length === 0)
+            }
+            onClick={() =>
+              void actions.respond(task, {
+                selectedOption: option.id,
+                ...(trimmed.length > 0 ? { text: trimmed } : {}),
+              })
+            }
+          >
+            {option.label}
+          </Button>
+        ))}
+      </div>
+    </>
+  );
+}

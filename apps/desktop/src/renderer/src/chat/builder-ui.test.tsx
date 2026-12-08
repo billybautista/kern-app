@@ -321,6 +321,8 @@ describe("builder composer", () => {
   it("keeps the builder draft when creation fails or the connection drops @AC-5", async () => {
     const { fake } = renderChat();
     await openBuilder();
+    // The workspace home lists features on mount; only later calls matter here.
+    const listCallsBefore = requests(fake, "feature.list").length;
     fireEvent.click(screen.getByTestId("composer-builder-submit"));
     expect(requests(fake, "feature.create")).toHaveLength(0);
     expect(screen.getByTestId("composer-builder-error").textContent).toContain(
@@ -342,7 +344,7 @@ describe("builder composer", () => {
       ).toContain("no son válidos");
     });
     expect((title as HTMLInputElement).value).toBe("Buscador");
-    expect(requests(fake, "feature.list")).toHaveLength(0);
+    expect(requests(fake, "feature.list")).toHaveLength(listCallsBefore);
 
     fake.seedFeature(
       detail({ id: "feat-existing", readableId: "F-9", title: "Buscador" }),
@@ -1113,6 +1115,8 @@ describe("workflow editor", () => {
   it("waits for reconnect before feature.list on uncertain create and recovers existing matches @AC-5", async () => {
     const { fake } = renderChat();
     await openBuilder();
+    // The workspace home lists features on mount; only later calls matter here.
+    const listCallsBefore = requests(fake, "feature.list").length;
     fireEvent.change(
       screen.getByRole("textbox", { name: "Nombre de la feature" }),
       { target: { value: "Buscador" } },
@@ -1128,13 +1132,13 @@ describe("workflow editor", () => {
     });
     expect(fake.getStatus()).toBe("reconnecting");
     // Must NOT call feature.list while still disconnected.
-    expect(requests(fake, "feature.list")).toHaveLength(0);
+    expect(requests(fake, "feature.list")).toHaveLength(listCallsBefore);
 
     fake.setStatus("connected");
     const match = await screen.findByRole("button", {
       name: "Abrir F-1: Buscador",
     });
-    expect(requests(fake, "feature.list")).toHaveLength(1);
+    expect(requests(fake, "feature.list")).toHaveLength(listCallsBefore + 1);
     expect(requests(fake, "feature.create")).toHaveLength(1);
     fireEvent.click(match);
     expect(

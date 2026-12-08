@@ -5,8 +5,9 @@ import { registerCommand } from "./commands/command-registry";
 import { ShortcutsDialog } from "./commands/ShortcutsDialog";
 import { useGlobalShortcuts } from "./commands/use-global-shortcuts";
 import { FeatureFocusView } from "./features/FeatureFocusView";
+import { InboxView } from "./features/InboxView";
 import { useI18n } from "./i18n";
-import { useWorkspaces } from "./kernd-data";
+import { useInbox, useWorkspaces } from "./kernd-data";
 import { WelcomeView } from "./onboarding";
 import { RightPanel } from "./shell/RightPanel";
 import { Sidebar } from "./shell/Sidebar";
@@ -69,6 +70,7 @@ export function App() {
     workspaces[0] ??
     null;
   const effectiveWorkspaceId = activeWorkspace?.id ?? null;
+  const inbox = useInbox(effectiveWorkspaceId);
 
   useEffect(() => {
     if (workspacesLoading || workspaces.length === 0) {
@@ -276,6 +278,8 @@ export function App() {
             workspace={null}
             onOpenSettings={() => setExplicitView("workspace-settings")}
             onCreateWorkspace={() => setExplicitView("workspace-create")}
+            inboxTasks={inbox.tasks}
+            onOpenFeature={openFeature}
           />
         );
       case "workspace-home":
@@ -284,6 +288,8 @@ export function App() {
             workspace={activeWorkspace}
             onOpenSettings={() => setExplicitView("workspace-settings")}
             onCreateWorkspace={() => setExplicitView("workspace-create")}
+            inboxTasks={inbox.tasks}
+            onOpenFeature={openFeature}
           />
         );
       case "chat":
@@ -297,6 +303,16 @@ export function App() {
             workspace={null}
             onOpenSettings={() => setExplicitView("workspace-settings")}
             onCreateWorkspace={() => setExplicitView("workspace-create")}
+            inboxTasks={inbox.tasks}
+            onOpenFeature={openFeature}
+          />
+        );
+      case "inbox":
+        return (
+          <InboxView
+            inbox={inbox}
+            workspaceId={effectiveWorkspaceId}
+            onOpenFeature={openFeature}
           />
         );
       case "feature":
@@ -307,6 +323,8 @@ export function App() {
             workspace={activeWorkspace}
             onOpenSettings={() => setExplicitView("workspace-settings")}
             onCreateWorkspace={() => setExplicitView("workspace-create")}
+            inboxTasks={inbox.tasks}
+            onOpenFeature={openFeature}
           />
         );
     }
@@ -336,6 +354,8 @@ export function App() {
           }}
           onCreateWorkspace={() => setExplicitView("workspace-create")}
           onOpenSettings={() => setExplicitView("workspace-settings")}
+          inboxCount={inbox.tasks.length}
+          onOpenInbox={() => setExplicitView("inbox")}
           onOpenChat={(chatId) => {
             setActiveChatId(chatId);
             setExplicitView("chat");
