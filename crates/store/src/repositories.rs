@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::Path;
 use std::str::FromStr;
 
 use sqlx::{FromRow, Sqlite, Transaction};
@@ -303,8 +304,8 @@ impl Store {
     }
 
     /// The workspace as a task sees it: only with the repositories of its project, and
-    /// with those the task already works on even if the project dropped them. Without all
-    /// the repositories there is no `root_path` either, because it holds the others too.
+    /// with those the task already works on even if the project dropped them. There is no
+    /// `root_path` unless it holds exactly those repositories.
     pub async fn feature_workspace(
         &self,
         feature_id: &str,
@@ -328,7 +329,13 @@ impl Store {
         workspace
             .repositories
             .retain(|repo| visible.contains(&repo.id));
-        if workspace.repositories.len() < total {
+        let outside_root = workspace.workspace.root_path.as_ref().is_some_and(|root| {
+            workspace
+                .repositories
+                .iter()
+                .any(|repo| !Path::new(&repo.path).starts_with(root))
+        });
+        if workspace.repositories.len() < total || outside_root {
             workspace.workspace.root_path = None;
         }
         Ok(workspace)

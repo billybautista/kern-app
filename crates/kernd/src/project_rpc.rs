@@ -104,16 +104,6 @@ pub async fn handle_delete(params: Option<Value>, ctx: &RpcContext) -> Result<Va
     })
 }
 
-pub async fn handle_board(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
-    let params: ProjectIdParams = parse_params(params)?;
-    let board = ctx
-        .engine
-        .project_board(&params.project_id)
-        .await
-        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
-    to_value(&board)
-}
-
 pub async fn handle_thread_create(
     params: Option<Value>,
     ctx: &RpcContext,

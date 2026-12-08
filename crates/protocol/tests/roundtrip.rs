@@ -523,12 +523,11 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 78);
+    assert_eq!(methods::ALL.len(), 77);
     assert_eq!(methods::ProjectCreate::NAME, "project.create");
     assert_eq!(methods::ProjectList::NAME, "project.list");
     assert_eq!(methods::ProjectUpdate::NAME, "project.update");
     assert_eq!(methods::ProjectDelete::NAME, "project.delete");
-    assert_eq!(methods::ProjectBoard::NAME, "project.board");
     assert_eq!(methods::ThreadCreate::NAME, "thread.create");
     assert_eq!(methods::ThreadList::NAME, "thread.list");
     assert_eq!(methods::ThreadBoard::NAME, "thread.board");

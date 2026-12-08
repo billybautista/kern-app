@@ -70,6 +70,7 @@ export function App() {
   const [explicitView, setExplicitView] = useState<ShellView | null>(null);
   const [focusedFeatureId, setFocusedFeatureId] = useState<string | null>(null);
   const [focusedProjectId, setFocusedProjectId] = useState<string | null>(null);
+  /** Where the home starts a session: the last project the user was in. */
   const [newThreadProjectId, setNewThreadProjectId] = useState<string | null>(
     null,
   );
@@ -81,18 +82,25 @@ export function App() {
   }, []);
   const openThread = useCallback((thread: ThreadInfo) => {
     switchChat(thread.chatId ?? null);
-    setFocusedFeatureId(currentTask(thread)?.id ?? null);
+    // Without a conversation to show, the session opens on its task.
+    setFocusedFeatureId(
+      thread.chatId == null ? (currentTask(thread)?.id ?? null) : null,
+    );
+    setNewThreadProjectId(thread.projectId);
     setExplicitView("thread");
   }, []);
   const openProject = useCallback((projectId: string) => {
     setFocusedProjectId(projectId);
     setExplicitView("project");
   }, []);
-  /** The home is a new thread. `null` puts it in General. */
+  const showChat = useCallback(() => setFocusedFeatureId(null), []);
+  /** The home is a new session. `null` keeps the last project. */
   const openNewThread = useCallback((projectId: string | null) => {
     switchChat(null);
     setFocusedFeatureId(null);
-    setNewThreadProjectId(projectId);
+    if (projectId !== null) {
+      setNewThreadProjectId(projectId);
+    }
     setExplicitView("thread");
   }, []);
   const openWorkspace = useCallback(
@@ -118,13 +126,18 @@ export function App() {
     focusedFeatureId,
     activeChatId,
   );
+  // A single task is followed in its session; with more, the user picks one.
   const taskId =
     focusedFeatureId ??
-    (openedThread === null ? null : (currentTask(openedThread)?.id ?? null));
+    (openedThread?.features.length === 1
+      ? (openedThread.features[0]?.id ?? null)
+      : null);
   const focusedProject =
     work.projects.find((project) => project.id === focusedProjectId) ?? null;
   const newThreadProject =
-    work.projects.find((project) => project.id === newThreadProjectId) ?? null;
+    work.projects.find((project) => project.id === newThreadProjectId) ??
+    work.projects.find((project) => !project.isGeneral) ??
+    null;
 
   // A task opened by its id (a notification, the inbox) brings its conversation.
   const taskThread = focusedFeatureId !== null ? openedThread : null;
@@ -365,11 +378,10 @@ export function App() {
           <ProjectView
             key={focusedProject.id}
             project={focusedProject}
-            inbox={inbox}
-            onNewThread={() =>
-              openNewThread(focusedProject.isGeneral ? null : focusedProject.id)
-            }
-            onOpenFeature={openFeature}
+            threads={work.threads}
+            inboxTasks={inbox.tasks}
+            onNewThread={() => openNewThread(focusedProject.id)}
+            onOpenThread={openThread}
             onDeleted={() => openNewThread(null)}
           />
         ) : null;
@@ -384,17 +396,15 @@ export function App() {
             thread={openedThread}
             taskId={taskId}
             isNew={currentView === "workspace-home"}
-            newThreadProjectId={newThreadProject?.id ?? null}
+            newThreadProjectId={
+              newThreadProject === null || newThreadProject.isGeneral
+                ? null
+                : newThreadProject.id
+            }
             inboxTasks={inbox.tasks}
             onChooseProject={setNewThreadProjectId}
-            onNewThread={() => {
-              const project = work.projects.find(
-                (item) => item.id === openedThread?.projectId,
-              );
-              openNewThread(
-                project === undefined || project.isGeneral ? null : project.id,
-              );
-            }}
+            onNewThread={() => openNewThread(openedThread?.projectId ?? null)}
+            onShowChat={showChat}
             onOpenFeature={openFeature}
           />
         ) : (
@@ -432,9 +442,7 @@ export function App() {
           inboxTasks={inbox.tasks}
           onOpenInbox={() => setExplicitView("inbox")}
           onOpenProject={openProject}
-          onNewThread={(project) =>
-            openNewThread(project.isGeneral ? null : project.id)
-          }
+          onNewThread={(project) => openNewThread(project.id)}
           onOpenThread={openThread}
         />
 

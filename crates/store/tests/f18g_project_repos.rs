@@ -309,3 +309,41 @@ async fn a_project_refuses_repos_of_another_workspace() {
     ));
     assert_eq!(store.list_projects(&workspace).await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_repo_outside_the_folder_of_the_workspace_leaves_the_task_without_a_root() {
+    let Fixture {
+        store,
+        workspace,
+        _dir,
+        ..
+    } = fixture().await;
+    let project = store
+        .create_project(&workspace, "Todo", None, None)
+        .await
+        .unwrap();
+    let (task, _) = store
+        .create_running_feature_in(
+            TaskTarget::Project(&project.id),
+            "Task",
+            "d",
+            "setter",
+            1_700_000_000_000,
+        )
+        .await
+        .unwrap();
+    let seen = store.feature_workspace(&task.id).await.unwrap();
+    assert_eq!(seen.workspace.root_path.as_deref(), Some("/x"));
+
+    let outside = NewRepository {
+        path: "/elsewhere/docs".to_owned(),
+        ..repo("docs")
+    };
+    store
+        .add_repository_in(&workspace, Some(&project.id), outside)
+        .await
+        .unwrap();
+    let seen = store.feature_workspace(&task.id).await.unwrap();
+    assert_eq!(seen.repositories.len(), 3);
+    assert_eq!(seen.workspace.root_path, None);
+}

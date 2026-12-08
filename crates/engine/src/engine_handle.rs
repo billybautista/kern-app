@@ -1190,19 +1190,12 @@ impl EngineHandle {
         Ok(feature_to_summary(&feature))
     }
 
-    /// The tasks of a project, each in the column that matches what Kern recorded.
-    pub async fn project_board(
-        &self,
-        project_id: &str,
-    ) -> Result<protocol::BoardResult, EngineError> {
-        crate::project_board::project_board(&self.shared, project_id).await
-    }
-
+    /// The tasks of a thread, each in the column that matches what Kern recorded.
     pub async fn thread_board(
         &self,
         thread_id: &str,
     ) -> Result<protocol::BoardResult, EngineError> {
-        crate::project_board::thread_board(&self.shared, thread_id).await
+        crate::thread_board::thread_board(&self.shared, thread_id).await
     }
 
     pub async fn list_features(

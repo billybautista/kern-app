@@ -1,10 +1,10 @@
-//! The board of a thread or a project: reads what each task recorded and places it.
+//! The board of a thread: reads what each task recorded and places it.
 
 use std::str::FromStr;
 
 use kern_core::{BoardColumn, BoardStage, BoardWait, FeatureStatus, QueueWait, place_task};
 use protocol::{BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo};
-use store::{Feature, FeatureTaskStatus, StepStatus, Thread};
+use store::{Feature, FeatureTaskStatus, StepStatus};
 
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
@@ -13,18 +13,6 @@ use crate::step_planner::post_brief_start_index;
 use crate::work_queue::WorkKind;
 use crate::workflow_model::{Deliverable, StepKind, Workflow};
 
-pub(crate) async fn project_board(
-    shared: &EngineShared,
-    project_id: &str,
-) -> Result<BoardResult, EngineError> {
-    shared.store.get_project(project_id).await?;
-    let mut cards = Vec::new();
-    for thread in shared.store.list_threads(project_id, true).await? {
-        add_thread_cards(shared, &thread, &mut cards).await?;
-    }
-    Ok(BoardResult { cards })
-}
-
 /// The tasks of one thread, in the order they were created.
 pub(crate) async fn thread_board(
     shared: &EngineShared,
@@ -32,15 +20,6 @@ pub(crate) async fn thread_board(
 ) -> Result<BoardResult, EngineError> {
     let thread = shared.store.get_thread(thread_id).await?;
     let mut cards = Vec::new();
-    add_thread_cards(shared, &thread, &mut cards).await?;
-    Ok(BoardResult { cards })
-}
-
-async fn add_thread_cards(
-    shared: &EngineShared,
-    thread: &Thread,
-    cards: &mut Vec<BoardCard>,
-) -> Result<(), EngineError> {
     for feature_id in &thread.feature_ids {
         let feature = shared.store.get_feature(feature_id).await?;
         let status = FeatureStatus::from_str(&feature.status)
@@ -49,7 +28,7 @@ async fn add_thread_cards(
             cards.push(card(shared, thread.id.clone(), &feature, status).await?);
         }
     }
-    Ok(())
+    Ok(BoardResult { cards })
 }
 
 async fn card(

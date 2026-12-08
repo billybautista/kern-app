@@ -1,109 +1,29 @@
 import { Ellipsis } from "lucide-react";
-import type {
-  BoardCard,
-  BoardColumnInfo,
-  BoardWaitInfo,
-  ProjectInfo,
-} from "protocol-ts";
+import type { HumanTaskItem, ProjectInfo, ThreadInfo } from "protocol-ts";
 import { useState } from "react";
-import { Badge, type BadgeTone, Button, Dialog, Menu, Tabs } from "ui";
-import { DecisionCard, PendingDecisions } from "../features/PendingDecisions";
+import { Badge, Button, Dialog, Menu } from "ui";
+import {
+  featureStatusKey,
+  featureStatusTone,
+} from "../features/feature-status";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import {
   mapKerndErrorToI18nKey,
   notifyChatsChanged,
-  type UseInboxResult,
-  useBoard,
   useWorkspace,
 } from "../kernd-data";
+import {
+  currentTask,
+  taskIsFinished,
+  threadWaitsForUser,
+} from "../threads/thread-state";
 import { ProjectDialog } from "./ProjectDialog";
 
-const COLUMNS: ReadonlyArray<{ id: BoardColumnInfo; labelKey: I18nKey }> = [
-  { id: "todo", labelKey: "board.column.todo" },
-  { id: "in_progress", labelKey: "board.column.inProgress" },
-  { id: "review", labelKey: "board.column.review" },
-  { id: "done", labelKey: "board.column.done" },
-];
-
-const WAITS: Record<BoardWaitInfo, { labelKey: I18nKey; tone: BadgeTone }> = {
-  user: { labelKey: "board.wait.user", tone: "warning" },
-  agent_slot: { labelKey: "board.wait.agentSlot", tone: "info" },
-  heavy_slot: { labelKey: "board.wait.heavySlot", tone: "info" },
-  usage_limit: { labelKey: "board.wait.usageLimit", tone: "info" },
-  paused: { labelKey: "board.wait.paused", tone: "neutral" },
-  blocked: { labelKey: "board.wait.blocked", tone: "danger" },
-  interrupted: { labelKey: "board.wait.interrupted", tone: "warning" },
-  failed: { labelKey: "board.wait.failed", tone: "danger" },
-};
-
-function TaskSummary({
-  card,
-  repoNames,
-  onOpen,
-  asRow = false,
-}: {
-  card: BoardCard;
-  repoNames: ReadonlyMap<string, string>;
-  onOpen: () => void;
-  asRow?: boolean;
-}) {
-  const { t } = useI18n();
-  const wait = card.waitingFor != null ? WAITS[card.waitingFor] : null;
-  const details = [
-    ...card.repoIds.flatMap((id) => repoNames.get(id) ?? []),
-    ...(card.subtasksTotal > 0
-      ? [
-          t("feature.tasks.count", {
-            done: card.subtasksDone,
-            total: card.subtasksTotal,
-          }),
-        ]
-      : []),
-  ];
-  return (
-    <button
-      type="button"
-      data-testid="board-card"
-      data-feature-id={card.feature.id}
-      data-column={card.column}
-      draggable={false}
-      onClick={onOpen}
-      className={`kern-focus-ring flex w-full cursor-pointer text-left transition-colors ${
-        asRow
-          ? "items-center gap-[var(--kern-space-4)] px-[var(--kern-space-2)] py-[var(--kern-space-3)] hover:bg-[var(--kern-color-surface)]"
-          : "flex-col items-start gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)] p-[var(--kern-space-3)] hover:border-[var(--kern-color-border-strong)]"
-      }`}
-    >
-      <span
-        className={`flex min-w-0 flex-col gap-[var(--kern-space-1)] ${asRow ? "flex-1" : "w-full"}`}
-      >
-        <span className="break-words">{card.feature.title}</span>
-        {card.stepLabel != null && card.column !== "done" ? (
-          <span
-            data-testid="board-card-step"
-            className="text-[length:var(--kern-font-size-sm)]"
-          >
-            {card.stepLabel}
-          </span>
-        ) : null}
-        {details.length > 0 ? (
-          <span className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-            {details.join(" · ")}
-          </span>
-        ) : null}
-      </span>
-      {wait !== null ? (
-        <Badge tone={wait.tone} data-testid="board-card-wait">
-          {t(wait.labelKey)}
-        </Badge>
-      ) : null}
-      {card.feature.status === "cancelled" ? (
-        <Badge tone="neutral">{t("feature.status.cancelled")}</Badge>
-      ) : null}
-    </button>
-  );
-}
+const MUTED =
+  "text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]";
+const LIST =
+  "flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]";
 
 function DeleteProjectDialog({
   project,
@@ -181,51 +101,76 @@ function DeleteProjectDialog({
   );
 }
 
+function SessionRow({
+  thread,
+  waits,
+  onOpen,
+}: {
+  thread: ThreadInfo;
+  waits: boolean;
+  onOpen: () => void;
+}) {
+  const { t } = useI18n();
+  const task = currentTask(thread);
+  return (
+    <button
+      type="button"
+      data-testid="project-session"
+      onClick={onOpen}
+      className="kern-focus-ring flex w-full cursor-pointer items-center gap-[var(--kern-space-4)] px-[var(--kern-space-2)] py-[var(--kern-space-3)] text-left transition-colors hover:bg-[var(--kern-color-surface)]"
+    >
+      <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+      {thread.features.length > 1 ? (
+        <span className={`shrink-0 tabular-nums ${MUTED}`}>
+          {t("session.tasksDone", {
+            done: thread.features.filter(taskIsFinished).length,
+            total: thread.features.length,
+          })}
+        </span>
+      ) : null}
+      {waits ? (
+        <Badge tone="warning">{t("feature.waitsForYou")}</Badge>
+      ) : task !== null ? (
+        <Badge tone={featureStatusTone(task.status)}>
+          {t(featureStatusKey(task.status))}
+        </Badge>
+      ) : null}
+    </button>
+  );
+}
+
+/** A project: the repositories its sessions work on, and those sessions. */
 export function ProjectView({
   project,
-  inbox,
+  threads,
+  inboxTasks,
   onNewThread,
-  onOpenFeature,
+  onOpenThread,
   onDeleted,
 }: {
   project: ProjectInfo;
-  inbox: UseInboxResult;
+  threads: readonly ThreadInfo[];
+  inboxTasks: readonly HumanTaskItem[];
   onNewThread: () => void;
-  onOpenFeature: (featureId: string) => void;
+  onOpenThread: (thread: ThreadInfo) => void;
   onDeleted: () => void;
 }) {
   const { t } = useI18n();
-  const board = useBoard(project.id);
   const workspace = useWorkspace(project.workspaceId);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const repoNames = new Map(
-    (workspace.data?.repositories ?? []).map((repo) => [repo.id, repo.name]),
+  const repositories = (workspace.data?.repositories ?? []).filter((repo) =>
+    project.repoIds.includes(repo.id),
   );
-  const titles = new Map(
-    board.cards.map((card) => [card.feature.id, card.feature.title]),
-  );
-  const decisions = inbox.tasks.filter((task) => titles.has(task.featureId));
-  const columns = COLUMNS.map((column) => ({
-    ...column,
-    cards: board.cards.filter((card) => card.column === column.id),
-  }));
-  const summary = (card: BoardCard, asRow = false) => (
-    <li key={card.threadId}>
-      <TaskSummary
-        card={card}
-        repoNames={repoNames}
-        asRow={asRow}
-        onOpen={() => onOpenFeature(card.feature.id)}
-      />
-    </li>
+  const sessions = threads.filter(
+    (thread) => thread.projectId === project.id && !thread.archived,
   );
 
   return (
     <div
       data-testid="project-view"
       data-project-id={project.id}
-      className="flex min-h-full flex-col gap-[var(--kern-space-5)] px-[var(--kern-space-6)] py-[var(--kern-space-6)]"
+      className="mx-auto flex w-full max-w-4xl flex-col gap-[var(--kern-space-6)] px-[var(--kern-space-6)] py-[var(--kern-space-7)]"
     >
       <header className="flex items-start justify-between gap-[var(--kern-space-4)]">
         <div className="flex min-w-0 flex-col gap-[var(--kern-space-1)]">
@@ -276,98 +221,75 @@ export function ProjectView({
         </div>
       </header>
 
-      {board.error !== null || inbox.error !== null ? (
+      {workspace.error !== null ? (
         <p role="alert" className="text-[var(--kern-color-danger)]">
-          {t(board.error ?? inbox.error ?? "errors.generic")}
+          {t(workspace.error)}
         </p>
       ) : null}
 
-      <div className="max-w-3xl empty:hidden">
-        <PendingDecisions tasks={decisions}>
-          {(task) => (
-            <DecisionCard
-              key={task.id}
-              task={task}
-              featureLabel={titles.get(task.featureId)}
-              onOpenFeature={onOpenFeature}
-              onDone={inbox.reload}
-            />
-          )}
-        </PendingDecisions>
-      </div>
-
-      <Tabs.Root
-        defaultValue="board"
-        className="flex flex-1 flex-col gap-[var(--kern-space-4)]"
+      <section
+        aria-labelledby="project-repos"
+        className="flex flex-col gap-[var(--kern-space-2)]"
       >
-        <Tabs.List aria-label={t("board.viewAria")}>
-          <Tabs.Trigger value="board">{t("board.view.board")}</Tabs.Trigger>
-          <Tabs.Trigger value="list">{t("board.view.list")}</Tabs.Trigger>
-        </Tabs.List>
-        <Tabs.Content value="board" className="flex-1 overflow-x-auto">
-          <div className="grid min-w-[52rem] grid-cols-4 gap-[var(--kern-space-4)]">
-            {columns.map((column) => (
-              <section
-                key={column.id}
-                data-testid="board-column"
-                data-column={column.id}
-                aria-labelledby={`board-column-${column.id}`}
-                className="flex min-w-0 flex-col gap-[var(--kern-space-3)]"
+        <div className="flex items-center justify-between">
+          <h3
+            id="project-repos"
+            className="text-[length:var(--kern-font-size-md)] font-medium"
+          >
+            {t("project.repos")}
+          </h3>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="project-change-repos"
+            onClick={() => setEditing(true)}
+          >
+            {t("project.changeRepos")}
+          </Button>
+        </div>
+        {repositories.length > 0 ? (
+          <ul data-testid="project-repos" className={LIST}>
+            {repositories.map((repo) => (
+              <li
+                key={repo.id}
+                className="flex items-baseline gap-[var(--kern-space-4)] px-[var(--kern-space-2)] py-[var(--kern-space-2)]"
               >
-                <h3
-                  id={`board-column-${column.id}`}
-                  className="flex gap-[var(--kern-space-2)] border-b border-[var(--kern-color-border)] pb-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] font-medium"
-                >
-                  {t(column.labelKey)}
-                  <span className="tabular-nums text-[var(--kern-color-text-muted)]">
-                    {column.cards.length}
-                  </span>
-                </h3>
-                <ul className="flex flex-col gap-[var(--kern-space-2)]">
-                  {column.cards.map((card) => summary(card))}
-                </ul>
-              </section>
+                <span className="shrink-0">{repo.name}</span>
+                <span className={`min-w-0 truncate ${MUTED}`}>{repo.path}</span>
+              </li>
             ))}
-          </div>
-          {!board.loading &&
-          board.error === null &&
-          board.cards.length === 0 ? (
-            <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-              {t("board.empty")}
-            </p>
-          ) : null}
-        </Tabs.Content>
-        <Tabs.Content value="list">
-          <div className="flex max-w-3xl flex-col gap-[var(--kern-space-5)]">
-            {columns
-              .filter((column) => column.cards.length > 0)
-              .map((column) => (
-                <section
-                  key={column.id}
-                  aria-labelledby={`board-list-${column.id}`}
-                  className="flex flex-col gap-[var(--kern-space-2)]"
-                >
-                  <h3
-                    id={`board-list-${column.id}`}
-                    className="text-[length:var(--kern-font-size-sm)] font-medium"
-                  >
-                    {t(column.labelKey)}
-                  </h3>
-                  <ul className="flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]">
-                    {column.cards.map((card) => summary(card, true))}
-                  </ul>
-                </section>
-              ))}
-            {!board.loading &&
-            board.error === null &&
-            board.cards.length === 0 ? (
-              <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-                {t("board.empty")}
-              </p>
-            ) : null}
-          </div>
-        </Tabs.Content>
-      </Tabs.Root>
+          </ul>
+        ) : workspace.data !== null ? (
+          <p className={MUTED}>{t("project.withoutRepos")}</p>
+        ) : null}
+      </section>
+
+      <section
+        aria-labelledby="project-sessions"
+        className="flex flex-col gap-[var(--kern-space-2)]"
+      >
+        <h3
+          id="project-sessions"
+          className="text-[length:var(--kern-font-size-md)] font-medium"
+        >
+          {t("project.sessions")}
+        </h3>
+        {sessions.length > 0 ? (
+          <ul className={LIST}>
+            {sessions.map((thread) => (
+              <li key={thread.id}>
+                <SessionRow
+                  thread={thread}
+                  waits={threadWaitsForUser(thread, inboxTasks)}
+                  onOpen={() => onOpenThread(thread)}
+                />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className={MUTED}>{t("project.withoutSessions")}</p>
+        )}
+      </section>
 
       <ProjectDialog
         open={editing}

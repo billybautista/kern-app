@@ -1,9 +1,23 @@
+import { FolderPlus } from "lucide-react";
 import type { ProjectInfo } from "protocol-ts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button, Dialog, Input, Textarea } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
-import { mapKerndErrorToI18nKey, notifyChatsChanged } from "../kernd-data";
+import {
+  mapKerndErrorToI18nKey,
+  notifyChatsChanged,
+  notifyWorkspacesChanged,
+  useWorkspace,
+} from "../kernd-data";
+import { useFolderPicker } from "../workspaces/use-folder-picker";
+
+/** A repository of a folder the user just picked. `kernd` adds it on save. */
+interface NewRepo {
+  path: string;
+  name: string;
+  chosen: boolean;
+}
 
 function ProjectForm({
   workspaceId,
@@ -17,81 +31,235 @@ function ProjectForm({
   const { t } = useI18n();
   const [name, setName] = useState(project?.name ?? "");
   const [goal, setGoal] = useState(project?.goal ?? "");
+  const workspace = useWorkspace(workspaceId);
+  const repositories = workspace.data?.repositories ?? [];
+  const [chosenIds, setChosenIds] = useState<readonly string[] | null>(
+    project?.repoIds ?? null,
+  );
+  const [newRepos, setNewRepos] = useState<readonly NewRepo[]>([]);
+  const folderPicker = useFolderPicker();
+  const [detecting, setDetecting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<I18nKey | null>(null);
+  // If adding a folder fails, trying again must not create a second project.
+  const savedRef = useRef<ProjectInfo | null>(project);
+  const only = repositories.length === 1 ? repositories[0] : undefined;
+  const repoIds = chosenIds ?? (only !== undefined ? [only.id] : []);
+
+  async function addFolder(): Promise<void> {
+    setError(null);
+    const folder = await folderPicker.pickFolder();
+    if (folder === null) {
+      return;
+    }
+    setDetecting(true);
+    try {
+      const found = (
+        await getKerndClient().request("workspace.detect", { rootPath: folder })
+      ).repositories;
+      if (found.length === 0) {
+        setError("project.form.folderWithoutRepos");
+        return;
+      }
+      const known = repositories.filter((repo) =>
+        found.some((item) => item.path === repo.path),
+      );
+      setChosenIds([...new Set([...repoIds, ...known.map((repo) => repo.id)])]);
+      setNewRepos((current) => [
+        ...current,
+        ...found
+          .filter(
+            (item) =>
+              !known.some((repo) => repo.path === item.path) &&
+              !current.some((repo) => repo.path === item.path),
+          )
+          .map((item) => ({ path: item.path, name: item.name, chosen: true })),
+      ]);
+    } catch (err: unknown) {
+      setError(mapKerndErrorToI18nKey(err));
+    } finally {
+      setDetecting(false);
+    }
+  }
 
   async function save(): Promise<void> {
-    const values = { name: name.trim(), goal: goal.trim() };
-    if (values.name.length === 0 || saving) {
+    const values = {
+      name: name.trim(),
+      goal: goal.trim(),
+      repoIds: [...repoIds],
+    };
+    if (values.name.length === 0 || saving || workspace.data === null) {
       return;
     }
     setSaving(true);
     setError(null);
+    const added: string[] = [];
     try {
       const client = getKerndClient();
       const saved =
-        project === null
+        savedRef.current === null
           ? await client.request("project.create", { workspaceId, ...values })
           : await client.request("project.update", {
-              projectId: project.id,
+              projectId: savedRef.current.id,
               ...values,
             });
-      notifyChatsChanged();
-      onSaved(saved);
+      savedRef.current = saved;
+      for (const repo of newRepos.filter((item) => item.chosen)) {
+        const created = await client.request("repo.add", {
+          workspaceId,
+          projectId: saved.id,
+          path: repo.path,
+        });
+        added.push(created.id);
+        setNewRepos((current) =>
+          current.filter((item) => item.path !== repo.path),
+        );
+        setChosenIds([...values.repoIds, ...added]);
+      }
+      onSaved({ ...saved, repoIds: [...saved.repoIds, ...added] });
     } catch (err: unknown) {
       setError(mapKerndErrorToI18nKey(err));
     } finally {
+      if (added.length > 0) {
+        notifyWorkspacesChanged();
+      }
+      notifyChatsChanged();
       setSaving(false);
     }
   }
 
+  const options = [
+    ...repositories.map((repo) => ({
+      key: repo.id,
+      name: repo.name,
+      path: repo.path,
+      chosen: repoIds.includes(repo.id),
+      toggle: () =>
+        setChosenIds(
+          repoIds.includes(repo.id)
+            ? repoIds.filter((id) => id !== repo.id)
+            : [...repoIds, repo.id],
+        ),
+    })),
+    ...newRepos.map((repo) => ({
+      key: repo.path,
+      name: repo.name,
+      path: repo.path,
+      chosen: repo.chosen,
+      toggle: () =>
+        setNewRepos((current) =>
+          current.map((item) =>
+            item.path === repo.path ? { ...item, chosen: !item.chosen } : item,
+          ),
+        ),
+    })),
+  ];
+
   return (
-    <form
-      className="mt-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)]"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void save();
-      }}
-    >
-      <div className="flex flex-col gap-[var(--kern-space-1)]">
-        <label htmlFor="project-name">{t("project.form.name")}</label>
-        <Input
-          id="project-name"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </div>
-      <div className="flex flex-col gap-[var(--kern-space-1)]">
-        <label htmlFor="project-goal">{t("project.form.goal")}</label>
-        <Textarea
-          id="project-goal"
-          value={goal}
-          placeholder={t("project.form.goalPlaceholder")}
-          onChange={(event) => setGoal(event.target.value)}
-        />
-      </div>
-      {error !== null ? (
-        <p role="alert" className="text-[var(--kern-color-danger)]">
-          {t(error)}
-        </p>
-      ) : null}
-      <div className="flex justify-end gap-[var(--kern-space-2)]">
-        <Dialog.Close asChild>
-          <Button size="sm" variant="ghost">
-            {t("project.form.cancel")}
+    <>
+      <form
+        className="mt-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)]"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <div className="flex flex-col gap-[var(--kern-space-1)]">
+          <label htmlFor="project-name">{t("project.form.name")}</label>
+          <Input
+            id="project-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </div>
+        <div className="flex flex-col gap-[var(--kern-space-1)]">
+          <label htmlFor="project-goal">{t("project.form.goal")}</label>
+          <Textarea
+            id="project-goal"
+            value={goal}
+            placeholder={t("project.form.goalPlaceholder")}
+            onChange={(event) => setGoal(event.target.value)}
+          />
+        </div>
+        <fieldset className="flex min-w-0 flex-col gap-[var(--kern-space-1)]">
+          <legend className="mb-[var(--kern-space-1)]">
+            {t("project.form.repos")}
+          </legend>
+          {options.length > 0 ? (
+            <ul className="flex max-h-56 flex-col divide-y divide-[var(--kern-color-border)] overflow-y-auto rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)]">
+              {options.map((option) => (
+                <li key={option.key}>
+                  <label
+                    data-testid="project-repo"
+                    className="flex cursor-pointer items-center gap-[var(--kern-space-3)] px-[var(--kern-space-3)] py-[var(--kern-space-2)] hover:bg-[var(--kern-color-surface)]"
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={option.name}
+                      className="kern-focus-ring shrink-0 accent-[var(--kern-color-accent)]"
+                      checked={option.chosen}
+                      onChange={option.toggle}
+                    />
+                    <span className="shrink-0">{option.name}</span>
+                    <span
+                      title={option.path}
+                      className="min-w-0 flex-1 truncate text-right text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+                    >
+                      {option.path}
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          ) : workspace.data !== null ? (
+            <p className="text-[var(--kern-color-text-muted)]">
+              {t("project.form.noRepos")}
+            </p>
+          ) : null}
+          <div>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="-ml-[var(--kern-space-2)]"
+              data-testid="project-add-folder"
+              disabled={detecting || saving}
+              onClick={() => void addFolder()}
+            >
+              <FolderPlus aria-hidden size={14} strokeWidth={1.75} />
+              {detecting
+                ? t("workspace.create.detecting")
+                : t("project.form.addFolder")}
+            </Button>
+          </div>
+        </fieldset>
+        {error !== null || workspace.error !== null ? (
+          <p role="alert" className="text-[var(--kern-color-danger)]">
+            {t(error ?? workspace.error ?? "errors.generic")}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-[var(--kern-space-2)]">
+          <Dialog.Close asChild>
+            <Button size="sm" variant="ghost">
+              {t("project.form.cancel")}
+            </Button>
+          </Dialog.Close>
+          <Button
+            type="submit"
+            size="sm"
+            variant="primary"
+            data-testid="project-save"
+            disabled={
+              saving || workspace.data === null || name.trim().length === 0
+            }
+          >
+            {project === null
+              ? t("project.form.create")
+              : t("project.form.save")}
           </Button>
-        </Dialog.Close>
-        <Button
-          type="submit"
-          size="sm"
-          variant="primary"
-          data-testid="project-save"
-          disabled={saving || name.trim().length === 0}
-        >
-          {project === null ? t("project.form.create") : t("project.form.save")}
-        </Button>
-      </div>
-    </form>
+        </div>
+      </form>
+      {folderPicker.dialog}
+    </>
   );
 }
 

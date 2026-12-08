@@ -2,12 +2,12 @@ import {
   Archive,
   Check,
   ChevronsUpDown,
+  Folder,
   House,
   Inbox,
   type LucideIcon,
   Plus,
   Settings,
-  SquareKanban,
 } from "lucide-react";
 import type {
   HumanTaskItem,
@@ -337,7 +337,7 @@ function SidebarProject({
   project,
   threads,
   archived,
-  boardOpen,
+  projectOpen,
   openThreadId,
   inboxTasks,
   onOpenProject,
@@ -348,7 +348,7 @@ function SidebarProject({
   project: ProjectInfo;
   threads: readonly ThreadInfo[];
   archived: boolean;
-  boardOpen: boolean;
+  projectOpen: boolean;
   openThreadId: string | null;
   inboxTasks: readonly HumanTaskItem[];
   onOpenProject: () => void;
@@ -381,32 +381,22 @@ function SidebarProject({
       aria-label={project.name}
       className="flex flex-col"
     >
-      <div className="group relative">
+      <div>
         <button
           type="button"
           data-testid="sidebar-project-open"
-          aria-current={boardOpen ? "page" : undefined}
-          title={t("project.openBoard", { name: project.name })}
+          aria-current={projectOpen ? "page" : undefined}
+          title={t("project.open", { name: project.name })}
           onClick={onOpenProject}
-          className={`${itemClass(boardOpen)} pr-10! font-medium`}
+          className={`${itemClass(projectOpen)} font-medium`}
         >
-          <SquareKanban
+          <Folder
             aria-hidden
             size={16}
             strokeWidth={1.75}
             className="shrink-0"
           />
           <span className="truncate">{project.name}</span>
-        </button>
-        <button
-          type="button"
-          data-testid="sidebar-project-new-thread"
-          aria-label={t("project.newThreadIn", { name: project.name })}
-          title={t("shell.sidebar.newChat")}
-          onClick={onNewThread}
-          className={`${ICON_BUTTON} absolute right-[var(--kern-space-2)] top-1`}
-        >
-          <Plus aria-hidden size={14} strokeWidth={1.75} />
         </button>
       </div>
       {visible.length > 0 ? (
@@ -437,6 +427,18 @@ function SidebarProject({
               })}
         </button>
       ) : null}
+      {archived ? null : (
+        <button
+          type="button"
+          data-testid="sidebar-project-new-thread"
+          aria-label={t("project.newThreadIn", { name: project.name })}
+          onClick={onNewThread}
+          className={`${itemClass(false)} gap-[var(--kern-space-2)]! pl-[calc(var(--kern-space-6)-6px)]!`}
+        >
+          <Plus aria-hidden size={14} strokeWidth={1.75} className="shrink-0" />
+          {t("shell.sidebar.newChat")}
+        </button>
+      )}
     </section>
   );
 }
@@ -463,6 +465,16 @@ function SidebarProjects({
   const { t } = useI18n();
   const archived = useSidebarChatFilter() === "archived";
   const [creating, setCreating] = useState(false);
+  // General only holds what was started without a project.
+  const projects = work.projects.filter(
+    (project) =>
+      !project.isGeneral ||
+      project.id === openProjectId ||
+      work.threads.some(
+        (thread) =>
+          thread.projectId === project.id && thread.archived === archived,
+      ),
+  );
   const nothingArchived =
     archived && !work.loading && !work.threads.some((item) => item.archived);
 
@@ -489,16 +501,6 @@ function SidebarProjects({
         >
           <Archive aria-hidden size={14} strokeWidth={1.75} />
         </Toggle>
-        <button
-          type="button"
-          data-testid="sidebar-new-project"
-          aria-label={t("project.create.title")}
-          title={t("project.create.title")}
-          onClick={() => setCreating(true)}
-          className={ICON_BUTTON}
-        >
-          <Plus aria-hidden size={14} strokeWidth={1.75} />
-        </button>
       </div>
       {work.loading ? (
         <p className={NOTE}>{t("shell.sidebar.loadingChats")}</p>
@@ -514,13 +516,19 @@ function SidebarProjects({
       {nothingArchived ? (
         <p className={NOTE}>{t("shell.sidebar.noArchivedChats")}</p>
       ) : null}
-      {work.projects.map((project) => (
+      {!archived &&
+      !work.loading &&
+      work.error === null &&
+      work.projects.every((project) => project.isGeneral) ? (
+        <p className={NOTE}>{t("shell.sidebar.noProjects")}</p>
+      ) : null}
+      {projects.map((project) => (
         <SidebarProject
           key={project.id}
           project={project}
           threads={work.threads}
           archived={archived}
-          boardOpen={project.id === openProjectId}
+          projectOpen={project.id === openProjectId}
           openThreadId={openThreadId}
           inboxTasks={inboxTasks}
           onOpenProject={() => onOpenProject(project.id)}
@@ -529,6 +537,17 @@ function SidebarProjects({
           onArchiveThread={(thread) => void work.archiveThread(thread)}
         />
       ))}
+      {archived ? null : (
+        <button
+          type="button"
+          data-testid="sidebar-new-project"
+          onClick={() => setCreating(true)}
+          className={itemClass(false)}
+        >
+          <Plus aria-hidden size={16} strokeWidth={1.75} className="shrink-0" />
+          {t("project.create.title")}
+        </button>
+      )}
       <ProjectDialog
         open={creating}
         onOpenChange={setCreating}

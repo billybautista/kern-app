@@ -96,6 +96,9 @@ export interface ComposerProps {
     onResolved: (matches: UncertainTaskMatch[]) => void,
   ) => () => void;
   onOpenFeature: (featureId: string) => void;
+  onTaskCreated: (featureId: string) => void;
+  /** False in a session without a conversation: it only takes tasks. */
+  canChat: boolean;
   /** False until the open conversation knows its thread. */
   taskReady: boolean;
   /** Names the task when it comes from the conversation alone. */
@@ -165,6 +168,8 @@ export const Composer = memo(function Composer({
   onCreateTask,
   onResolveUncertainTask,
   onOpenFeature,
+  onTaskCreated,
+  canChat,
   taskReady,
   conversationTitle,
   projectPicker,
@@ -363,7 +368,7 @@ export const Composer = memo(function Composer({
         setDraft("");
         setAttachments([]);
         setDismissedFor(null);
-        onOpenFeature(outcome.featureId);
+        onTaskCreated(outcome.featureId);
         return;
       }
       if (outcome.status === "uncertain") {
@@ -441,7 +446,7 @@ export const Composer = memo(function Composer({
       confirmMention();
       return;
     }
-    if (event.metaKey || event.ctrlKey) {
+    if (event.metaKey || event.ctrlKey || !canChat) {
       void submitTask();
       return;
     }
@@ -563,9 +568,11 @@ export const Composer = memo(function Composer({
             value={draft}
             disabled={disabled}
             placeholder={
-              running
-                ? t("composer.chat.steerPlaceholder")
-                : t("composer.chat.placeholder")
+              !canChat
+                ? t("composer.task.placeholder")
+                : running
+                  ? t("composer.chat.steerPlaceholder")
+                  : t("composer.chat.placeholder")
             }
             onChange={(event) => {
               setDraft(event.target.value);
@@ -680,7 +687,7 @@ export const Composer = memo(function Composer({
             </Button>
           </div>
           <div className="flex min-w-0 items-center justify-end gap-[var(--kern-space-1)]">
-            {lockedConfig === null ? (
+            {lockedConfig === null && canChat ? (
               <ModelPicker
                 providers={providers}
                 value={modelChoice}
@@ -700,102 +707,108 @@ export const Composer = memo(function Composer({
                 ? t("composer.task.submitting")
                 : t("composer.task.submit")}
             </Button>
-            <Button
-              variant="primary"
-              className="w-8 rounded-[var(--kern-radius-full)]! px-0!"
-              aria-label={sendLabel}
-              title={sendLabel}
-              disabled={!canSend}
-              onClick={() => void submitChat()}
-            >
-              <ArrowUp aria-hidden size={16} strokeWidth={2} />
-            </Button>
+            {canChat ? (
+              <Button
+                variant="primary"
+                className="w-8 rounded-[var(--kern-radius-full)]! px-0!"
+                aria-label={sendLabel}
+                title={sendLabel}
+                disabled={!canSend}
+                onClick={() => void submitChat()}
+              >
+                <ArrowUp aria-hidden size={16} strokeWidth={2} />
+              </Button>
+            ) : null}
           </div>
         </div>
       </div>
 
-      <div className="flex min-h-7 flex-wrap items-center justify-between gap-[var(--kern-space-1)] px-[var(--kern-space-2)] pt-[var(--kern-space-1)]">
-        {lockedConfig === null ? (
-          <>
-            <div className="flex min-w-0 flex-wrap items-center">
-              {projectPicker}
+      {canChat ? (
+        <div className="flex min-h-7 flex-wrap items-center justify-between gap-[var(--kern-space-1)] px-[var(--kern-space-2)] pt-[var(--kern-space-1)]">
+          {lockedConfig === null ? (
+            <>
+              <div className="flex min-w-0 flex-wrap items-center">
+                {projectPicker}
+                <Select
+                  className={CONTEXT_SELECT}
+                  icon={<Folder size={14} strokeWidth={1.75} />}
+                  aria-label={t("composer.repo.label")}
+                  value={repoId}
+                  options={[
+                    { value: NO_REPO, label: t("composer.repo.none") },
+                    ...repositories.map((repo) => ({
+                      value: repo.id,
+                      label: repo.name,
+                    })),
+                  ]}
+                  onValueChange={(value) => {
+                    setRepoId(value);
+                    if (value === NO_REPO) {
+                      setPermission("read_only");
+                    }
+                  }}
+                />
+              </div>
               <Select
                 className={CONTEXT_SELECT}
-                icon={<Folder size={14} strokeWidth={1.75} />}
-                aria-label={t("composer.repo.label")}
-                value={repoId}
-                options={[
-                  { value: NO_REPO, label: t("composer.repo.none") },
-                  ...repositories.map((repo) => ({
-                    value: repo.id,
-                    label: repo.name,
-                  })),
-                ]}
+                icon={<PermissionIcon size={14} strokeWidth={1.75} />}
+                title={
+                  repoSelected
+                    ? undefined
+                    : t("composer.permission.readOnlyHint")
+                }
+                aria-label={t("composer.permission.label")}
+                value={permission}
+                options={permissionOptions}
                 onValueChange={(value) => {
-                  setRepoId(value);
-                  if (value === NO_REPO) {
-                    setPermission("read_only");
+                  if (
+                    value === "read_only" ||
+                    value === "write_worktree" ||
+                    value === "write_checkout"
+                  ) {
+                    setPermission(value);
                   }
                 }}
               />
-            </div>
-            <Select
-              className={CONTEXT_SELECT}
-              icon={<PermissionIcon size={14} strokeWidth={1.75} />}
-              title={
-                repoSelected ? undefined : t("composer.permission.readOnlyHint")
-              }
-              aria-label={t("composer.permission.label")}
-              value={permission}
-              options={permissionOptions}
-              onValueChange={(value) => {
-                if (
-                  value === "read_only" ||
-                  value === "write_worktree" ||
-                  value === "write_checkout"
-                ) {
-                  setPermission(value);
-                }
-              }}
-            />
-          </>
-        ) : (
-          <>
-            <p
-              data-testid="composer-existing-config"
-              className="flex min-w-0 flex-wrap items-center gap-x-[var(--kern-space-1)] px-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
-            >
-              <span className="sr-only">
-                {t("composer.existingConfig.label")}
-                {": "}
-              </span>
-              <ProviderIcon provider={lockedConfig.provider} size={14} />
-              {lockedProvider?.name ?? lockedConfig.provider}
-              {" · "}
-              {lockedConfig.model === null
-                ? t("composer.model.default")
-                : (lockedProvider?.models.find(
-                    (model) => model.id === lockedConfig.model,
-                  )?.name ?? lockedConfig.model)}
-              {lockedConfig.effort === null
-                ? null
-                : ` · ${effortLabel(lockedConfig.effort, t)}`}
-              {" · "}
-              {lockedRepoName}
-              {" · "}
-              {t(permissionLabelKey(lockedConfig.permission))}
-            </p>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-[length:var(--kern-font-size-xs)]!"
-              onClick={onStartNewChat}
-            >
-              {t("composer.existingConfig.startNew")}
-            </Button>
-          </>
-        )}
-      </div>
+            </>
+          ) : (
+            <>
+              <p
+                data-testid="composer-existing-config"
+                className="flex min-w-0 flex-wrap items-center gap-x-[var(--kern-space-1)] px-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+              >
+                <span className="sr-only">
+                  {t("composer.existingConfig.label")}
+                  {": "}
+                </span>
+                <ProviderIcon provider={lockedConfig.provider} size={14} />
+                {lockedProvider?.name ?? lockedConfig.provider}
+                {" · "}
+                {lockedConfig.model === null
+                  ? t("composer.model.default")
+                  : (lockedProvider?.models.find(
+                      (model) => model.id === lockedConfig.model,
+                    )?.name ?? lockedConfig.model)}
+                {lockedConfig.effort === null
+                  ? null
+                  : ` · ${effortLabel(lockedConfig.effort, t)}`}
+                {" · "}
+                {lockedRepoName}
+                {" · "}
+                {t(permissionLabelKey(lockedConfig.permission))}
+              </p>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-[length:var(--kern-font-size-xs)]!"
+                onClick={onStartNewChat}
+              >
+                {t("composer.existingConfig.startNew")}
+              </Button>
+            </>
+          )}
+        </div>
+      ) : null}
       {taskError !== null ? (
         <p
           role="alert"

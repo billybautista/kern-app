@@ -16,14 +16,14 @@ use protocol::methods::{
     FeatureList, FeaturePause, FeaturePlannedTasks, FeatureRejectCriterion, FeatureReopen,
     FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureSetTaskModel, FeatureStart,
     FeatureSuggestWorkflow, FeatureUpdateWorkflowDraft, Handshake, InboxList, Method, Ping,
-    ProjectBoard, ProjectCreate, ProjectDelete, ProjectList, ProjectUpdate,
-    ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet,
-    SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SystemActivity,
-    SystemInfo, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead,
-    TerminalResize, TerminalWrite, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadList,
-    ThreadMove, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
-    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
-    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
+    ProjectCreate, ProjectDelete, ProjectList, ProjectUpdate, ProtocolVersionMismatchData,
+    ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet, SettingsQueueLimitsGet,
+    SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SystemActivity, SystemInfo, TaskGet,
+    TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
+    TerminalWrite, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadList, ThreadMove,
+    Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate,
+    WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
+    WorkspaceTestUsersSet, WorkspaceUpdate,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -175,7 +175,6 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ProjectList);
     method!(ProjectUpdate);
     method!(ProjectDelete);
-    method!(ProjectBoard);
     method!(ThreadCreate);
     method!(ThreadList);
     method!(ThreadBoard);

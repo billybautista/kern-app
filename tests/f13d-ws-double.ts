@@ -21,6 +21,7 @@ import {
   type ProjectInfo,
   type ProviderInfo,
   type QueueLimitsResult,
+  type RepositoryConfig,
   type ThreadInfo,
   type WorkSlotInfo,
   type WorkspaceDetail,
@@ -176,6 +177,7 @@ export async function startFollowDouble(
   >();
   let queueLimits: QueueLimitsResult = defaultQueueLimits();
   // F-18b: projects and the threads the app creates.
+  let workspaces: WorkspaceDetail[] = [WORKSPACE];
   let projects: ProjectInfo[] = [GENERAL];
   let created: ThreadInfo[] = [];
   const chats = new Map<string, ChatSummary>();
@@ -203,6 +205,7 @@ export async function startFollowDouble(
     plannedTasks = [];
     sizeModels.clear();
     queueLimits = defaultQueueLimits();
+    workspaces = [WORKSPACE];
     projects = [GENERAL];
     created = [];
     chats.clear();
@@ -315,7 +318,19 @@ export async function startFollowDouble(
       subtasksTotal: 0,
     };
     if (feature.id !== FEATURE_ID) {
-      return { ...base, column: "todo", stepLabel: "Setter" };
+      return {
+        ...base,
+        column:
+          feature.status === "completed"
+            ? "done"
+            : feature.currentStep === "setter"
+              ? "todo"
+              : feature.currentStep === "review"
+                ? "review"
+                : "in_progress",
+        waitingFor: feature.status === "waiting_for_user" ? "user" : null,
+        stepLabel: STEP_LABELS[feature.currentStep ?? ""] ?? null,
+      };
     }
     const wait =
       status === "waiting_for_user"
@@ -343,13 +358,50 @@ export async function startFollowDouble(
     };
   }
 
-  /** A task the app created: its brief is not ready yet. */
+  function requireWorkspace(id: unknown): WorkspaceDetail {
+    const workspace = workspaces.find((item) => item.id === id);
+    if (workspace === undefined) {
+      throw { code: ErrorCode.NotFound, message: "missing workspace" };
+    }
+    return workspace;
+  }
+
+  function addRepo(workspaceId: string, path: string): RepositoryConfig {
+    const name = path.split("/").at(-1) ?? path;
+    return {
+      id: `repo-${workspaceId}-${name}`,
+      workspaceId,
+      name,
+      path,
+      stack: "node",
+      packageManager: "pnpm",
+      commands: {},
+      port: null,
+      envFiles: [],
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+  }
+
+  function setCreated(id: string, change: Partial<FeatureSummary>): void {
+    created = created.map((thread) => ({
+      ...thread,
+      features: thread.features.map((feature) =>
+        feature.id === id ? { ...feature, ...change } : feature,
+      ),
+    }));
+  }
+
+  /** A task the app created. Its brief is not ready until it leaves the Setter. */
   function createdDetail(id: string): FeatureDetail {
     const feature = created
       .flatMap((item) => item.features)
       .find((item) => item.id === id);
     if (feature == null) {
       throw { code: ErrorCode.NotFound, message: "missing feature" };
+    }
+    if (feature.currentStep !== "setter") {
+      return { ...detail(), ...feature };
     }
     return {
       ...detail(),
@@ -396,6 +448,9 @@ export async function startFollowDouble(
       resolvedAt: new Date().toISOString(),
     };
     tasks = tasks.map((item) => (item.id === id ? resolved : item));
+    if (task.featureId !== FEATURE_ID) {
+      setCreated(task.featureId, { status: "running" });
+    }
     if (
       !tasks.some((item) => item.status === "pending") &&
       status === "waiting_for_user"
@@ -508,27 +563,91 @@ export async function startFollowDouble(
         return queueLimits;
       case "workspace.list":
         return {
-          workspaces: [
-            {
-              id: WORKSPACE.id,
-              name: WORKSPACE.name,
-              rootPath: WORKSPACE.rootPath ?? null,
-              repositoryCount: 1,
-              createdAt: NOW,
-              updatedAt: NOW,
-            },
-          ],
+          workspaces: workspaces.map((item) => ({
+            id: item.id,
+            name: item.name,
+            rootPath: item.rootPath ?? null,
+            repositoryCount: item.repositories.length,
+            createdAt: NOW,
+            updatedAt: NOW,
+          })),
         };
       case "workspace.get":
-        return WORKSPACE;
+        return requireWorkspace(params.id);
+      case "workspace.detect": {
+        // A folder named after its repositories: `/tmp/api+web`.
+        const root = String(params.rootPath);
+        const names = (root.split("/").at(-1) ?? "").split("+");
+        return {
+          rootPath: root,
+          repositories: names.map((name) => {
+            const { path, stack, packageManager, commands, port, envFiles } =
+              addRepo("", names.length > 1 ? `${root}/${name}` : root);
+            return {
+              name,
+              path,
+              stack,
+              packageManager,
+              commands,
+              port,
+              envFiles,
+            };
+          }),
+        };
+      }
+      case "workspace.create": {
+        const id = `ws-${workspaces.length + 1}`;
+        const repositories = (
+          params.repositories as Array<{ path: string }>
+        ).map((repo) => addRepo(id, repo.path));
+        const workspace: WorkspaceDetail = {
+          ...WORKSPACE,
+          id,
+          name: String(params.name),
+          rootPath: String(params.rootPath),
+          repositories,
+        };
+        workspaces = [...workspaces, workspace];
+        projects = [
+          ...projects,
+          {
+            ...GENERAL,
+            id: `project-general-${id}`,
+            workspaceId: id,
+            repoIds: repositories.map((repo) => repo.id),
+          },
+        ];
+        return workspace;
+      }
+      case "repo.add": {
+        const workspace = requireWorkspace(params.workspaceId);
+        const repo = addRepo(workspace.id, String(params.path));
+        workspaces = workspaces.map((item) =>
+          item === workspace
+            ? { ...item, repositories: [...item.repositories, repo] }
+            : item,
+        );
+        projects = projects.map((project) =>
+          project.id === params.projectId
+            ? { ...project, repoIds: [...project.repoIds, repo.id] }
+            : project,
+        );
+        return repo;
+      }
       case "chat.list":
         return { chats: [...chats.values()] };
       case "project.list":
-        return { projects };
+        return {
+          projects: projects.filter(
+            (project) => project.workspaceId === params.workspaceId,
+          ),
+        };
       case "project.create": {
         const project: ProjectInfo = {
           ...GENERAL,
           id: `project-${projects.length}`,
+          workspaceId: String(params.workspaceId),
+          repoIds: params.repoIds as string[],
           name: String(params.name),
           goal: typeof params.goal === "string" ? params.goal : null,
           isGeneral: false,
@@ -536,10 +655,23 @@ export async function startFollowDouble(
         projects = [...projects, project];
         return project;
       }
-      case "project.board":
+      case "project.update": {
+        projects = projects.map((project) =>
+          project.id === params.projectId
+            ? {
+                ...project,
+                name: String(params.name),
+                goal: typeof params.goal === "string" ? params.goal : null,
+                repoIds: params.repoIds as string[],
+              }
+            : project,
+        );
+        return projects.find((project) => project.id === params.projectId);
+      }
+      case "thread.board":
         return {
           cards: threads()
-            .filter((thread) => thread.projectId === params.projectId)
+            .filter((thread) => thread.id === params.threadId)
             .flatMap((thread) =>
               thread.features.map((feature) => boardCard(thread, feature)),
             ),
@@ -552,10 +684,13 @@ export async function startFollowDouble(
         };
       case "thread.create": {
         const number = created.length + 2;
+        const workspaceId =
+          projects.find((project) => project.id === params.projectId)
+            ?.workspaceId ?? WORKSPACE.id;
         const chat: ChatSummary = {
           id: `chat-${number}`,
-          workspaceId: WORKSPACE.id,
-          repoId: null,
+          workspaceId,
+          repoId: typeof params.repoId === "string" ? params.repoId : null,
           provider: String(params.provider),
           model: null,
           permission: "read_only",
@@ -570,7 +705,7 @@ export async function startFollowDouble(
         const thread: ThreadInfo = {
           id: `thread-${number}`,
           projectId: String(params.projectId),
-          workspaceId: WORKSPACE.id,
+          workspaceId,
           title: chat.title,
           chatId: chat.id,
           features: [],
@@ -638,7 +773,10 @@ export async function startFollowDouble(
           ? detail()
           : createdDetail(String(params.featureId));
       case "feature.brief_versions":
-        if (params.featureId !== FEATURE_ID) {
+        if (
+          params.featureId !== FEATURE_ID &&
+          createdDetail(String(params.featureId)).briefVersion === null
+        ) {
           return { versions: [] };
         }
         return { versions: [BRIEF_VERSION] };
@@ -734,11 +872,20 @@ export async function startFollowDouble(
       sendJson(res, 200, { ok: true });
       return;
     }
+    if (req.method === "POST" && url.pathname === "/__control/created") {
+      const { id, ...change } = (await readJsonBody(
+        req,
+      )) as Partial<FeatureSummary> & { id: string };
+      setCreated(id, change);
+      announceFeature();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/__control/task") {
       const body = (await readJsonBody(req)) as Partial<HumanTaskItem>;
       const task: HumanTaskItem = {
         id: body.id ?? "task-1",
-        featureId: FEATURE_ID,
+        featureId: body.featureId ?? FEATURE_ID,
         step: body.step ?? "dev",
         kind: body.kind ?? "question",
         title: body.title ?? "Pregunta",
@@ -749,7 +896,11 @@ export async function startFollowDouble(
         createdAt: new Date().toISOString(),
       };
       tasks = [...tasks, task];
-      setStatus("waiting_for_user");
+      if (task.featureId === FEATURE_ID) {
+        setStatus("waiting_for_user");
+      } else {
+        setCreated(task.featureId, { status: "waiting_for_user" });
+      }
       broadcast("task.created", { task });
       announceFeature();
       sendJson(res, 200, { ok: true });

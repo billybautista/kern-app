@@ -115,7 +115,6 @@ pub const PROJECT_CREATE: &str = "project.create";
 pub const PROJECT_LIST: &str = "project.list";
 pub const PROJECT_UPDATE: &str = "project.update";
 pub const PROJECT_DELETE: &str = "project.delete";
-pub const PROJECT_BOARD: &str = "project.board";
 pub const THREAD_CREATE: &str = "thread.create";
 pub const THREAD_LIST: &str = "thread.list";
 pub const THREAD_BOARD: &str = "thread.board";
@@ -123,7 +122,7 @@ pub const THREAD_MOVE: &str = "thread.move";
 pub const THREAD_CREATE_TASK: &str = "thread.create_task";
 
 /// Every request method name.
-pub const ALL: [&str; 78] = [
+pub const ALL: [&str; 77] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -196,7 +195,6 @@ pub const ALL: [&str; 78] = [
     PROJECT_LIST,
     PROJECT_UPDATE,
     PROJECT_DELETE,
-    PROJECT_BOARD,
     THREAD_CREATE,
     THREAD_LIST,
     THREAD_BOARD,
@@ -283,7 +281,6 @@ pub struct ProjectCreate;
 pub struct ProjectList;
 pub struct ProjectUpdate;
 pub struct ProjectDelete;
-pub struct ProjectBoard;
 pub struct ThreadCreate;
 pub struct ThreadList;
 pub struct ThreadBoard;
@@ -720,12 +717,6 @@ impl Method for ProjectDelete {
     const NAME: &'static str = PROJECT_DELETE;
     type Params = ProjectIdParams;
     type Result = ProjectDeleteResult;
-}
-
-impl Method for ProjectBoard {
-    const NAME: &'static str = PROJECT_BOARD;
-    type Params = ProjectIdParams;
-    type Result = BoardResult;
 }
 
 impl Method for ThreadCreate {
