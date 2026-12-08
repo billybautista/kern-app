@@ -35,22 +35,18 @@ async function controlRequests(): Promise<
   return data.requests;
 }
 
-async function createBuilderFeature(
+async function createTask(
   page: Page,
   title: string,
   description: string,
 ): Promise<string> {
   await page.goto("/");
   await expect(page.getByText("Conectado")).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId("sidebar-new-chat").click();
-  await expect(page.getByTestId("composer-chat-textarea")).toBeVisible({
-    timeout: 15_000,
-  });
-
-  await page.getByRole("tab", { name: "Builder" }).click();
-  await page.getByRole("textbox", { name: "Nombre de la feature" }).fill(title);
-  await page.getByTestId("composer-builder-description").fill(description);
-  await page.getByTestId("composer-builder-submit").click();
+  await page.getByTestId("sidebar-home").click();
+  await page
+    .getByTestId("composer-chat-textarea")
+    .fill(`${title}\n${description}`);
+  await page.getByTestId("composer-create-task").click();
 
   const focus = page.getByTestId("feature-focus");
   await expect(focus).toBeVisible({ timeout: 15_000 });
@@ -69,24 +65,14 @@ async function stepIds(page: Page): Promise<string[]> {
     );
 }
 
-test("creates a feature from Builder, approves the Setter brief, saves a template and starts the workflow against real kernd @AC-1 @AC-3 @AC-4 @AC-9 @REAL-KERND", async ({
+test("creates a task from the composer, approves the Setter brief, saves a template and starts the workflow against real kernd @AC-1 @AC-3 @AC-4 @AC-9 @REAL-KERND", async ({
   page,
 }) => {
   await page.goto("/");
   await expect(page.getByText("Conectado")).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId("sidebar-new-chat").click();
-  const chat = page.getByTestId("composer-chat-textarea");
-  await expect(chat).toBeVisible({ timeout: 15_000 });
-  await chat.fill("Borrador de chat");
-
-  await page.getByRole("tab", { name: "Builder" }).click();
-  await page.getByRole("tab", { name: "Chat" }).click();
-  await expect(chat).toHaveValue("Borrador de chat");
-  await page.getByRole("tab", { name: "Builder" }).click();
-
-  await page
-    .getByRole("textbox", { name: "Nombre de la feature" })
-    .fill("Buscador UI");
+  await page.getByTestId("sidebar-home").click();
+  const description = page.getByTestId("composer-chat-textarea");
+  await expect(description).toBeVisible({ timeout: 15_000 });
 
   await page.getByTestId("composer-file-input").setInputFiles({
     name: "notas.txt",
@@ -94,11 +80,6 @@ test("creates a feature from Builder, approves the Setter brief, saves a templat
     buffer: Buffer.from("contexto adjunto"),
   });
   await expect(page.getByTestId("composer-attachment")).toHaveCount(1);
-
-  const description = page.getByTestId("composer-builder-description");
-  await description.fill("@src/lib.ts");
-  await description.press("Enter");
-  await expect(page.getByTestId("composer-attachment")).toHaveCount(2);
 
   await description.fill("/paleta");
   await expect(
@@ -109,8 +90,8 @@ test("creates a feature from Builder, approves the Setter brief, saves a templat
     page.getByRole("listbox", { name: "Comandos disponibles" }),
   ).toHaveCount(0);
 
-  await description.fill("Detalle suficiente para crear la feature");
-  await page.getByTestId("composer-builder-submit").click();
+  await description.fill("Buscador UI\nDetalle suficiente, ver @src/lib.ts");
+  await page.getByTestId("composer-create-task").click();
 
   const focus = page.getByTestId("feature-focus");
   await expect(focus).toBeVisible({ timeout: 15_000 });
@@ -187,7 +168,7 @@ test("reviews Setter brief, answers question, adjusts with diff, manages repo ch
   page,
 }) => {
   await controlPost("/__control/reset", { scenario: "setter" });
-  await createBuilderFeature(page, "Buscador Setter", "Detalle del brief");
+  await createTask(page, "Buscador Setter", "Detalle del brief");
 
   const brief = page.getByTestId("setter-brief");
   await expect(brief).toBeVisible({ timeout: 15_000 });
@@ -210,6 +191,7 @@ test("reviews Setter brief, answers question, adjusts with diff, manages repo ch
   await expect(brief).toHaveAttribute("data-brief-version", "2", {
     timeout: 15_000,
   });
+  await page.getByTestId("setter-history").locator("> summary").click();
   await expect(page.getByTestId("setter-diff")).toContainText(
     "El usuario revisa el brief antes de aprobar.",
   );
@@ -279,7 +261,7 @@ test("streams Setter deltas live, recovers brief on reconnect and keeps editor d
   page,
 }) => {
   await controlPost("/__control/reset", { scenario: "stream" });
-  const featureId = await createBuilderFeature(
+  const featureId = await createTask(
     page,
     "Buscador Stream",
     "Detalle del stream",
@@ -373,7 +355,7 @@ test("reorders workflow steps via drag-and-drop, handles unavailable provider, b
   page,
 }) => {
   await controlPost("/__control/reset", { scenario: "editor" });
-  await createBuilderFeature(page, "Buscador Editor", "Detalle del editor");
+  await createTask(page, "Buscador Editor", "Detalle del editor");
 
   await expect(page.getByTestId("workflow-steps")).toBeVisible({
     timeout: 15_000,

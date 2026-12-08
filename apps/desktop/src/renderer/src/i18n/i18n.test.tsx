@@ -1,6 +1,8 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { I18nProvider, translate, useI18n } from "./index";
+import { messagesEn } from "./messages-en";
+import { messagesEs } from "./messages-es";
 
 afterEach(cleanup);
 
@@ -38,5 +40,17 @@ describe("i18n", () => {
       screen.getByRole("heading", { name: "Bienvenido a Kern" }),
     ).toBeTruthy();
     expect(screen.getByText("kernd v1.2.3")).toBeTruthy();
+  });
+});
+
+describe("visible words", () => {
+  it.each([
+    ["es", messagesEs],
+    ["en", messagesEn],
+  ])("no text in %s says feature or Builder @AC-4", (_, messages) => {
+    const wrong = Object.entries(messages).filter(([, text]) =>
+      /feature|builder/i.test(text),
+    );
+    expect(wrong).toEqual([]);
   });
 });

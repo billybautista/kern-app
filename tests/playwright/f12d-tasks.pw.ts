@@ -21,7 +21,7 @@ test("tasks and the percentage advance live, and the queue notice appears and go
     ],
   });
   await expect(page.getByTestId("feature-tasks-count")).toHaveText(
-    "0 de 2 tasks",
+    "0 de 2 subtasks",
   );
   await expect(page.getByTestId("feature-task")).toHaveCount(2);
   await expect(
@@ -37,7 +37,7 @@ test("tasks and the percentage advance live, and the queue notice appears and go
 
   await controlPost("/__control/task-status", { id: "t1", status: "done" });
   await expect(page.getByTestId("feature-tasks-count")).toHaveText(
-    "1 de 2 tasks",
+    "1 de 2 subtasks",
   );
   await expect(page.getByTestId("feature-progress")).toContainText(
     "2 de 4 pasos · 62 %",
@@ -45,7 +45,7 @@ test("tasks and the percentage advance live, and the queue notice appears and go
 
   await controlPost("/__control/task-status", { id: "t2", status: "done" });
   await expect(page.getByTestId("feature-tasks-count")).toHaveText(
-    "2 de 2 tasks",
+    "2 de 2 subtasks",
   );
   await expect(page.getByTestId("feature-progress")).toContainText("75 %");
 

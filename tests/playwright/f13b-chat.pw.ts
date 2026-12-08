@@ -6,7 +6,7 @@ test("streams deltas, approves permission, steers active turn, and interrupts tu
   await page.goto("/");
 
   await expect(page.getByText("Conectado")).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId("sidebar-new-chat").click();
+  await page.getByTestId("sidebar-home").click();
 
   const composerInput = page.getByTestId("composer-chat-textarea");
   await expect(composerInput).toBeVisible({ timeout: 15_000 });
@@ -136,7 +136,7 @@ test("scrolls through 2,000 persisted messages with preserved scroll anchor, bou
   // Open the seeded 2,000-message chat from the sidebar.
   const sidebar = page.getByTestId("sidebar");
   const seededChatButton = sidebar
-    .getByTestId("sidebar-chat-button")
+    .getByTestId("sidebar-thread")
     .filter({ hasText: "Historial largo 2000" });
   await expect(seededChatButton).toBeVisible({ timeout: 15_000 });
   await seededChatButton.click();

@@ -1570,7 +1570,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-12e Modelo según la task (ola 4) | ⬜ | | | | |
 | F-12f Review que corrige, plantilla Rápido y limpieza (ola 4) | ⬜ | | | | |
 | F-18a Proyectos y threads (fase 4b) | 🟡 | | | | |
-| F-18b Threads y tablero en la app (fase 4b) | ⬜ | | | | |
+| F-18b Threads y tablero en la app (fase 4b) | 🟡 | | | | |
 | F-18c Workflow por proyecto y tamaños de task (fase 4b) | ⬜ | | | | |
 | F-18d Una sola instancia para probar (fase 4b) | ⬜ | | | | |
 | F-18e Review mientras se desarrolla (fase 4b) | ⬜ | | | | |

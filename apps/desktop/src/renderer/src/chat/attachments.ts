@@ -30,8 +30,6 @@ export interface DraftAttachment {
   byteSize: number;
   binaryBlocked: boolean;
   text?: string;
-  /** Relative path or admitted URL confirmed from an @ mention. */
-  reference?: string;
 }
 
 export interface FeatureAttachmentDraft {
@@ -148,9 +146,8 @@ function isAdmittedUrl(value: string): boolean {
 }
 
 /**
- * Maps a Builder draft to `feature.create` attachments.
- * Pasted or selected text travels in `location`. References travel as a
- * relative path (`file`) or an admitted URL (`link`). Binary files are omitted.
+ * Attachments of a new task. Pasted or selected text travels in `location`.
+ * Binary files are omitted.
  */
 export function toFeatureAttachments(
   attachments: readonly DraftAttachment[],
@@ -158,14 +155,6 @@ export function toFeatureAttachments(
   const mapped: FeatureAttachmentDraft[] = [];
   for (const attachment of attachments) {
     if (attachment.binaryBlocked) {
-      continue;
-    }
-    if (attachment.reference !== undefined) {
-      mapped.push({
-        kind: isAdmittedUrl(attachment.reference) ? "link" : "file",
-        name: attachment.name,
-        location: attachment.reference,
-      });
       continue;
     }
     if (attachment.text !== undefined) {
@@ -177,4 +166,26 @@ export function toFeatureAttachments(
     }
   }
   return mapped;
+}
+
+/** The `@path` and `@https://…` mentions of a text, once each. */
+export function mentionedReferences(text: string): FeatureAttachmentDraft[] {
+  const found = new Map<string, FeatureAttachmentDraft>();
+  for (const match of text.matchAll(/(?:^|\s)@(\S+)/g)) {
+    const reference = (match[1] ?? "").replace(/[.,;:)\]]+$/, "");
+    const link = isAdmittedUrl(reference);
+    // "@ana" is a person, not a file.
+    const path =
+      /[./]/.test(reference) &&
+      !/^[/~]/.test(reference) &&
+      !/:\/\/|\\/.test(reference);
+    if (link || path) {
+      found.set(reference, {
+        kind: link ? "link" : "file",
+        name: reference,
+        location: reference,
+      });
+    }
+  }
+  return [...found.values()];
 }

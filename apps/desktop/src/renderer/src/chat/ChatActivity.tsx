@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { Badge, Button } from "ui";
 import type { I18nKey } from "../i18n";
@@ -97,14 +98,36 @@ const FILE_KIND_KEYS: Record<FileEntry["kind"], I18nKey> = {
   renamed: "chat.files.renamed",
 };
 
+/** What the agent does now, or what it did, in one line. */
+function ActivitySummary({ live }: { live: LiveTurn }) {
+  const { t } = useI18n();
+  const running = live.tools.findLast((tool) => tool.status === "running");
+  const lastLine = live.draftText.trimEnd().split("\n").at(-1) ?? "";
+  const text =
+    running !== undefined
+      ? t("chat.activity.using", { tool: running.name })
+      : live.tools.length > 0 || live.files.length > 0
+        ? t("chat.activity.summary", {
+            tools: live.tools.length,
+            files: live.files.length,
+          })
+        : lastLine.length > 0
+          ? lastLine
+          : t("chat.metrics.heading");
+  return <span className="min-w-0 truncate">{text}</span>;
+}
+
 export interface ChatActivityProps {
   live: LiveTurn;
+  /** Puts what the agent writes in the closed detail too. */
+  compact?: boolean;
   respondingId: string | null;
   onRespond: (requestId: string, decision: "allow" | "deny") => void;
 }
 
 export function ChatActivity({
   live,
+  compact = false,
   respondingId,
   onRespond,
 }: ChatActivityProps) {
@@ -127,17 +150,25 @@ export function ChatActivity({
     return null;
   }
 
+  const draft =
+    live.draftText.length > 0 ? (
+      <p data-testid="chat-streaming-draft" className="whitespace-pre-wrap">
+        <span className="sr-only">{t("chat.streaming.label")}</span>
+        {live.draftText}
+      </p>
+    ) : null;
+  const hasDetail =
+    live.tools.length > 0 ||
+    live.files.length > 0 ||
+    showMetrics ||
+    (compact && live.draftText.length > 0);
+
   return (
     <section
       aria-label={t("chat.activity.heading")}
       className="flex flex-col gap-[var(--kern-space-3)] py-[var(--kern-space-2)]"
     >
-      {live.draftText.length > 0 ? (
-        <p data-testid="chat-streaming-draft" className="whitespace-pre-wrap">
-          <span className="sr-only">{t("chat.streaming.label")}</span>
-          {live.draftText}
-        </p>
-      ) : null}
+      {compact ? null : draft}
 
       {live.failedMessage !== null ? (
         <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]">
@@ -145,36 +176,56 @@ export function ChatActivity({
         </p>
       ) : null}
 
-      {live.tools.length > 0 ? (
-        <div className="flex flex-col gap-[var(--kern-space-2)]">
-          <h3 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
-            {t("chat.tools.heading")}
-          </h3>
-          {live.tools.map((tool) => (
-            <ToolBlock key={tool.callId} tool={tool} />
-          ))}
-        </div>
-      ) : null}
+      {hasDetail ? (
+        <details data-testid="activity-detail">
+          <summary className="kern-focus-ring flex cursor-pointer items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+            <ChevronRight
+              aria-hidden
+              size={14}
+              strokeWidth={1.75}
+              className="shrink-0 [details[open]_&]:rotate-90"
+            />
+            <ActivitySummary live={live} />
+          </summary>
+          <div className="mt-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-3)]">
+            {compact ? draft : null}
+            {live.tools.length > 0 ? (
+              <div className="flex flex-col gap-[var(--kern-space-2)]">
+                <h3 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
+                  {t("chat.tools.heading")}
+                </h3>
+                {live.tools.map((tool) => (
+                  <ToolBlock key={tool.callId} tool={tool} />
+                ))}
+              </div>
+            ) : null}
 
-      {live.files.length > 0 ? (
-        <div className="flex flex-col gap-[var(--kern-space-1)]">
-          <h3 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
-            {t("chat.files.heading")}
-          </h3>
-          <ul className="flex flex-col gap-[var(--kern-space-1)]">
-            {live.files.map((file) => (
-              <li
-                key={`${file.path}:${file.kind}`}
-                className="flex items-center justify-between gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
-              >
-                <span className="truncate font-[family-name:var(--kern-font-mono)]">
-                  {file.path}
-                </span>
-                <Badge tone="neutral">{t(FILE_KIND_KEYS[file.kind])}</Badge>
-              </li>
-            ))}
-          </ul>
-        </div>
+            {live.files.length > 0 ? (
+              <div className="flex flex-col gap-[var(--kern-space-1)]">
+                <h3 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
+                  {t("chat.files.heading")}
+                </h3>
+                <ul className="flex flex-col gap-[var(--kern-space-1)]">
+                  {live.files.map((file) => (
+                    <li
+                      key={`${file.path}:${file.kind}`}
+                      className="flex items-center justify-between gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
+                    >
+                      <span className="truncate font-[family-name:var(--kern-font-mono)]">
+                        {file.path}
+                      </span>
+                      <Badge tone="neutral">
+                        {t(FILE_KIND_KEYS[file.kind])}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {showMetrics ? <MetricsBlock metrics={live.metrics} /> : null}
+          </div>
+        </details>
       ) : null}
 
       {live.permissions.map((permission) => {
@@ -232,8 +283,6 @@ export function ChatActivity({
           </article>
         );
       })}
-
-      {showMetrics ? <MetricsBlock metrics={live.metrics} /> : null}
     </section>
   );
 }

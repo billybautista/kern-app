@@ -5,12 +5,17 @@ import {
   House,
   Inbox,
   type LucideIcon,
-  MessageSquarePlus,
   Plus,
   Settings,
+  SquareKanban,
 } from "lucide-react";
-import type { FeatureStatus, WorkspaceSummary } from "protocol-ts";
-import type { ReactNode } from "react";
+import type {
+  HumanTaskItem,
+  ProjectInfo,
+  ThreadInfo,
+  WorkspaceSummary,
+} from "protocol-ts";
+import { type ReactNode, useState } from "react";
 import { Menu, Toggle } from "ui";
 import { ConnectionStatus } from "../ConnectionStatus";
 import {
@@ -18,21 +23,22 @@ import {
   featureStatusTone,
 } from "../features/feature-status";
 import { useI18n } from "../i18n";
-import { useChats, useFeatures } from "../kernd-data";
+import type { UseThreadsResult } from "../kernd-data";
+import { ProjectDialog } from "../projects/ProjectDialog";
 import {
-  requestChatHistoryReset,
   setSidebarChatFilter,
-  useActiveChatId,
   useSidebarChatFilter,
 } from "../state/active-chat-store";
+import { threadIsFinished, threadWaitsForUser } from "../threads/thread-state";
 import type { ShellView } from "./TopBar";
 
-const MAX_SIDEBAR_FEATURES = 8;
+const MAX_PROJECT_THREADS = 8;
 
-const FINISHED: ReadonlySet<FeatureStatus> = new Set([
-  "completed",
-  "cancelled",
-]);
+const NOTE =
+  "px-[var(--kern-space-4)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]";
+
+const ICON_BUTTON =
+  "kern-focus-ring flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--kern-radius-sm)] text-[var(--kern-color-text-muted)] hover:text-[var(--kern-color-text)]";
 
 const STATUS_DOT_CLASSES = {
   neutral: "bg-[var(--kern-color-text-muted)]",
@@ -84,17 +90,20 @@ export interface SidebarProps {
   workspaces: readonly WorkspaceSummary[];
   activeWorkspaceId: string | null;
   view: ShellView;
-  focusedFeatureId: string | null;
+  work: UseThreadsResult;
+  openProjectId: string | null;
+  openThreadId: string | null;
   environmentLabel: string;
   onSelectWorkspace: (workspaceId: string) => void;
   onCreateWorkspace: () => void;
   onOpenHome: () => void;
   onOpenSettings: () => void;
-  onOpenChat: (chatId: string | null) => void;
   onOpenInbox: () => void;
-  onOpenFeature: (featureId: string) => void;
-  /** Tasks that wait for the user in the active workspace. */
-  inboxCount: number;
+  onOpenProject: (projectId: string) => void;
+  onNewThread: (project: ProjectInfo) => void;
+  onOpenThread: (thread: ThreadInfo) => void;
+  /** What waits for the user in the active workspace. */
+  inboxTasks: readonly HumanTaskItem[];
   "data-testid"?: string | undefined;
 }
 
@@ -102,19 +111,23 @@ export function Sidebar({
   workspaces,
   activeWorkspaceId,
   view,
-  focusedFeatureId,
+  work,
+  openProjectId,
+  openThreadId,
   environmentLabel,
   onSelectWorkspace,
   onCreateWorkspace,
   onOpenHome,
   onOpenSettings,
-  onOpenChat,
   onOpenInbox,
-  onOpenFeature,
-  inboxCount,
+  onOpenProject,
+  onNewThread,
+  onOpenThread,
+  inboxTasks,
   "data-testid": testId,
 }: SidebarProps) {
   const { t } = useI18n();
+  const inboxCount = inboxTasks.length;
   const activeWorkspace =
     workspaces.find((ws) => ws.id === activeWorkspaceId) ?? null;
 
@@ -186,17 +199,6 @@ export function Sidebar({
               {t("shell.view.workspaceHome")}
             </NavItem>
             <NavItem
-              icon={MessageSquarePlus}
-              active={false}
-              data-testid="sidebar-new-chat"
-              onClick={() => {
-                requestChatHistoryReset();
-                onOpenChat(null);
-              }}
-            >
-              {t("shell.sidebar.newChat")}
-            </NavItem>
-            <NavItem
               icon={Inbox}
               active={view === "inbox"}
               data-testid="sidebar-inbox"
@@ -220,15 +222,16 @@ export function Sidebar({
           </nav>
 
           <div className="flex min-h-0 flex-1 flex-col gap-[var(--kern-space-4)] overflow-y-auto pb-[var(--kern-space-3)]">
-            <SidebarFeatures
+            <SidebarProjects
+              key={activeWorkspaceId}
               workspaceId={activeWorkspaceId}
-              focusedFeatureId={view === "feature" ? focusedFeatureId : null}
-              onOpenFeature={onOpenFeature}
-            />
-            <SidebarChats
-              workspaceId={activeWorkspaceId}
-              chatOpen={view === "chat"}
-              onOpenChat={onOpenChat}
+              work={work}
+              inboxTasks={inboxTasks}
+              openProjectId={view === "project" ? openProjectId : null}
+              openThreadId={view === "thread" ? openThreadId : null}
+              onOpenProject={onOpenProject}
+              onNewThread={onNewThread}
+              onOpenThread={onOpenThread}
             />
           </div>
         </>
@@ -256,106 +259,221 @@ export function Sidebar({
   );
 }
 
-function SectionHeading({ id, children }: { id: string; children: ReactNode }) {
+function SidebarThread({
+  thread,
+  selected,
+  waits,
+  onOpen,
+  onArchive,
+}: {
+  thread: ThreadInfo;
+  selected: boolean;
+  waits: boolean;
+  onOpen: () => void;
+  onArchive: () => void;
+}) {
+  const { t } = useI18n();
+  const status = thread.feature?.status ?? null;
+  const canArchive = status === null && !thread.archived;
   return (
-    <h2
-      id={id}
-      className="font-[family-name:var(--kern-font-sans)] text-[length:var(--kern-font-size-xs)] font-medium tracking-normal text-[var(--kern-color-text-muted)]"
-    >
-      {children}
-    </h2>
+    <li className="group relative">
+      <button
+        type="button"
+        data-testid="sidebar-thread"
+        data-thread-id={thread.id}
+        data-waits={waits ? "true" : "false"}
+        aria-current={selected ? "page" : undefined}
+        title={
+          status === null
+            ? thread.title
+            : `${thread.title} · ${t(featureStatusKey(status))}`
+        }
+        onClick={onOpen}
+        className={`${itemClass(selected)} pl-[calc(var(--kern-space-6)-2px)]! ${
+          canArchive ? "group-focus-within:pr-10 group-hover:pr-10" : ""
+        }`}
+      >
+        <span
+          aria-hidden
+          className={`h-1.5 w-1.5 shrink-0 rounded-[var(--kern-radius-full)] ${
+            waits
+              ? STATUS_DOT_CLASSES.warning
+              : status === null
+                ? "border border-[var(--kern-color-border-strong)]"
+                : STATUS_DOT_CLASSES[featureStatusTone(status)]
+          }`}
+        />
+        <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+        {waits ? (
+          <span className="shrink-0 text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-warning)]">
+            {t("feature.waitsForYou")}
+          </span>
+        ) : status !== null ? (
+          <span className="sr-only">{t(featureStatusKey(status))}</span>
+        ) : null}
+      </button>
+      {canArchive ? (
+        <button
+          type="button"
+          aria-label={t("shell.sidebar.archiveChatAria", {
+            title: thread.title,
+          })}
+          title={t("shell.sidebar.archiveChat")}
+          onClick={onArchive}
+          className={`${ICON_BUTTON} absolute right-[var(--kern-space-2)] top-1 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100`}
+        >
+          <Archive aria-hidden size={14} strokeWidth={1.75} />
+        </button>
+      ) : null}
+    </li>
   );
 }
 
-function SidebarFeatures({
-  workspaceId,
-  focusedFeatureId,
-  onOpenFeature,
+function SidebarProject({
+  project,
+  threads,
+  archived,
+  boardOpen,
+  openThreadId,
+  inboxTasks,
+  onOpenProject,
+  onNewThread,
+  onOpenThread,
+  onArchiveThread,
 }: {
-  workspaceId: string;
-  focusedFeatureId: string | null;
-  onOpenFeature: (featureId: string) => void;
+  project: ProjectInfo;
+  threads: readonly ThreadInfo[];
+  archived: boolean;
+  boardOpen: boolean;
+  openThreadId: string | null;
+  inboxTasks: readonly HumanTaskItem[];
+  onOpenProject: () => void;
+  onNewThread: () => void;
+  onOpenThread: (thread: ThreadInfo) => void;
+  onArchiveThread: (thread: ThreadInfo) => void;
 }) {
   const { t } = useI18n();
-  const { features, loading } = useFeatures(workspaceId);
-  const open = features
-    .filter(
-      (feature) =>
-        !FINISHED.has(feature.status) || feature.id === focusedFeatureId,
-    )
-    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-    .slice(0, MAX_SIDEBAR_FEATURES);
+  const [expanded, setExpanded] = useState(false);
+  const own = threads.filter(
+    (thread) => thread.projectId === project.id && thread.archived === archived,
+  );
+  const waits = (thread: ThreadInfo): boolean =>
+    threadWaitsForUser(thread, inboxTasks);
+  const short = own
+    .filter((thread) => !threadIsFinished(thread))
+    // What waits for the user must not fall off the short list.
+    .sort((left, right) => Number(waits(right)) - Number(waits(left)))
+    .slice(0, MAX_PROJECT_THREADS);
+  const visible = expanded
+    ? own
+    : own.filter(
+        (thread) => short.includes(thread) || thread.id === openThreadId,
+      );
 
   return (
     <section
-      aria-labelledby="sidebar-features-heading"
-      className="flex flex-col gap-[var(--kern-space-1)]"
+      data-testid="sidebar-project"
+      data-project-id={project.id}
+      aria-label={project.name}
+      className="flex flex-col"
     >
-      <div className="flex h-7 items-center px-[var(--kern-space-4)]">
-        <SectionHeading id="sidebar-features-heading">
-          {t("shell.sidebar.features")}
-        </SectionHeading>
+      <div className="group relative">
+        <button
+          type="button"
+          data-testid="sidebar-project-open"
+          aria-current={boardOpen ? "page" : undefined}
+          title={t("project.openBoard", { name: project.name })}
+          onClick={onOpenProject}
+          className={`${itemClass(boardOpen)} pr-10! font-medium`}
+        >
+          <SquareKanban
+            aria-hidden
+            size={16}
+            strokeWidth={1.75}
+            className="shrink-0"
+          />
+          <span className="truncate">{project.name}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="sidebar-project-new-thread"
+          aria-label={t("project.newThreadIn", { name: project.name })}
+          title={t("shell.sidebar.newChat")}
+          onClick={onNewThread}
+          className={`${ICON_BUTTON} absolute right-[var(--kern-space-2)] top-1`}
+        >
+          <Plus aria-hidden size={14} strokeWidth={1.75} />
+        </button>
       </div>
-      {open.length === 0 && !loading ? (
-        <p className="px-[var(--kern-space-4)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-          {t("shell.sidebar.featuresEmpty")}
-        </p>
-      ) : (
+      {visible.length > 0 ? (
         <ul className="flex flex-col">
-          {open.map((feature) => (
-            <li key={feature.id}>
-              <button
-                type="button"
-                data-testid="sidebar-feature"
-                aria-current={
-                  feature.id === focusedFeatureId ? "page" : undefined
-                }
-                title={`${feature.title} · ${t(featureStatusKey(feature.status))}`}
-                onClick={() => onOpenFeature(feature.id)}
-                className={itemClass(feature.id === focusedFeatureId)}
-              >
-                <span
-                  aria-hidden
-                  className={`h-1.5 w-1.5 shrink-0 rounded-[var(--kern-radius-full)] ${STATUS_DOT_CLASSES[featureStatusTone(feature.status)]}`}
-                />
-                <span className="truncate">{feature.title}</span>
-                <span className="sr-only">
-                  {t(featureStatusKey(feature.status))}
-                </span>
-              </button>
-            </li>
+          {visible.map((thread) => (
+            <SidebarThread
+              key={thread.id}
+              thread={thread}
+              selected={thread.id === openThreadId}
+              waits={waits(thread)}
+              onOpen={() => onOpenThread(thread)}
+              onArchive={() => onArchiveThread(thread)}
+            />
           ))}
         </ul>
-      )}
+      ) : null}
+      {own.length > visible.length || expanded ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          className="kern-focus-ring h-7 cursor-pointer pl-[calc(var(--kern-space-6)+var(--kern-space-3)+6px)] text-left text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)] hover:text-[var(--kern-color-text)]"
+        >
+          {expanded
+            ? t("shell.sidebar.showLess")
+            : t("shell.sidebar.showMore", {
+                count: own.length - visible.length,
+              })}
+        </button>
+      ) : null}
     </section>
   );
 }
 
-function SidebarChats({
+function SidebarProjects({
   workspaceId,
-  chatOpen,
-  onOpenChat,
+  work,
+  inboxTasks,
+  openProjectId,
+  openThreadId,
+  onOpenProject,
+  onNewThread,
+  onOpenThread,
 }: {
   workspaceId: string;
-  chatOpen: boolean;
-  onOpenChat: (chatId: string | null) => void;
+  work: UseThreadsResult;
+  inboxTasks: readonly HumanTaskItem[];
+  openProjectId: string | null;
+  openThreadId: string | null;
+  onOpenProject: (projectId: string) => void;
+  onNewThread: (project: ProjectInfo) => void;
+  onOpenThread: (thread: ThreadInfo) => void;
 }) {
   const { t } = useI18n();
-  const chatFilter = useSidebarChatFilter();
-  const activeChatId = useActiveChatId();
-  const archived = chatFilter === "archived";
-  const chats = useChats(workspaceId, archived);
-  const visibleChats = archived ? chats.archivedChats : chats.activeChats;
+  const archived = useSidebarChatFilter() === "archived";
+  const [creating, setCreating] = useState(false);
+  const nothingArchived =
+    archived && !work.loading && !work.threads.some((item) => item.archived);
 
   return (
     <section
-      aria-labelledby="sidebar-chats-heading"
-      className="flex flex-col gap-[var(--kern-space-1)]"
+      aria-labelledby="sidebar-projects-heading"
+      className="flex flex-col gap-[var(--kern-space-2)]"
     >
-      <div className="flex h-7 items-center justify-between pl-[var(--kern-space-4)] pr-[var(--kern-space-2)]">
-        <SectionHeading id="sidebar-chats-heading">
-          {t("shell.sidebar.chats")}
-        </SectionHeading>
+      <div className="flex h-7 items-center pl-[var(--kern-space-4)] pr-[var(--kern-space-2)]">
+        <h2
+          id="sidebar-projects-heading"
+          className="flex-1 font-[family-name:var(--kern-font-sans)] text-[length:var(--kern-font-size-xs)] font-medium tracking-normal text-[var(--kern-color-text-muted)]"
+        >
+          {t("shell.sidebar.projects")}
+        </h2>
         <Toggle
           aria-label={t("shell.sidebar.archivedChats")}
           title={t("shell.sidebar.archivedChats")}
@@ -363,67 +481,57 @@ function SidebarChats({
           onPressedChange={(pressed) =>
             setSidebarChatFilter(pressed ? "archived" : "active")
           }
-          className="h-7 w-7 px-0!"
+          className="h-6 w-6 px-0!"
         >
           <Archive aria-hidden size={14} strokeWidth={1.75} />
         </Toggle>
+        <button
+          type="button"
+          data-testid="sidebar-new-project"
+          aria-label={t("project.create.title")}
+          title={t("project.create.title")}
+          onClick={() => setCreating(true)}
+          className={ICON_BUTTON}
+        >
+          <Plus aria-hidden size={14} strokeWidth={1.75} />
+        </button>
       </div>
-      {chats.loading ? (
-        <p className="px-[var(--kern-space-4)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-          {t("shell.sidebar.loadingChats")}
-        </p>
+      {work.loading ? (
+        <p className={NOTE}>{t("shell.sidebar.loadingChats")}</p>
       ) : null}
-      {chats.error !== null ? (
+      {work.error !== null ? (
         <p
           role="alert"
           className="px-[var(--kern-space-4)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
         >
-          {t(chats.error)}
+          {t(work.error)}
         </p>
       ) : null}
-      {!chats.loading && visibleChats.length === 0 ? (
-        <p className="px-[var(--kern-space-4)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-          {archived
-            ? t("shell.sidebar.noArchivedChats")
-            : t("shell.sidebar.noActiveChats")}
-        </p>
-      ) : (
-        <ul className="flex flex-col">
-          {visibleChats.map((chat) => {
-            const selected = chatOpen && chat.id === activeChatId;
-            return (
-              <li key={chat.id} className="group relative">
-                <button
-                  type="button"
-                  data-testid="sidebar-chat-button"
-                  aria-current={selected ? "page" : undefined}
-                  onClick={() => {
-                    requestChatHistoryReset();
-                    onOpenChat(chat.id);
-                  }}
-                  className={`${itemClass(selected)} group-focus-within:pr-10 group-hover:pr-10`}
-                >
-                  <span className="truncate">{chat.title}</span>
-                </button>
-                {chat.status !== "archived" ? (
-                  <button
-                    type="button"
-                    aria-label={t("shell.sidebar.archiveChatAria", {
-                      title: chat.title,
-                    })}
-                    title={t("shell.sidebar.archiveChat")}
-                    disabled={chats.archivingId === chat.id}
-                    onClick={() => void chats.archiveChat(chat.id)}
-                    className="kern-focus-ring absolute right-[var(--kern-space-2)] top-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--kern-radius-sm)] text-[var(--kern-color-text-muted)] opacity-0 hover:text-[var(--kern-color-text)] focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed"
-                  >
-                    <Archive aria-hidden size={14} strokeWidth={1.75} />
-                  </button>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      {nothingArchived ? (
+        <p className={NOTE}>{t("shell.sidebar.noArchivedChats")}</p>
+      ) : null}
+      {work.projects.map((project) => (
+        <SidebarProject
+          key={project.id}
+          project={project}
+          threads={work.threads}
+          archived={archived}
+          boardOpen={project.id === openProjectId}
+          openThreadId={openThreadId}
+          inboxTasks={inboxTasks}
+          onOpenProject={() => onOpenProject(project.id)}
+          onNewThread={() => onNewThread(project)}
+          onOpenThread={onOpenThread}
+          onArchiveThread={(thread) => void work.archiveThread(thread)}
+        />
+      ))}
+      <ProjectDialog
+        open={creating}
+        onOpenChange={setCreating}
+        workspaceId={workspaceId}
+        project={null}
+        onSaved={(project) => onOpenProject(project.id)}
+      />
     </section>
   );
 }

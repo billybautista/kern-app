@@ -97,10 +97,10 @@ function brief(overrides: Partial<Brief> = {}): Brief {
       },
       { repo: "web", reason: "Comparte el cliente", changes: ["client.ts"] },
     ],
-    summary: "El usuario crea una feature desde Builder.",
+    summary: "El usuario crea una task desde un thread.",
     useCases: [
       {
-        title: "Crear feature",
+        title: "Crear una task",
         description: "El usuario envía el composer.",
         edgeCase: false,
       },
@@ -191,14 +191,11 @@ function renderChat(names: readonly string[] = ["sample-repo"]) {
   });
 }
 
-async function openBuilder(): Promise<HTMLElement> {
-  fireEvent.click(await screen.findByTestId("sidebar-new-chat"));
-  const chat = await screen.findByTestId("composer-chat-textarea");
-  const chatTab = screen.getByRole("tab", { name: "Chat" });
-  chatTab.focus();
-  fireEvent.keyDown(chatTab, { key: "ArrowRight" });
-  await screen.findByRole("textbox", { name: "Nombre de la feature" });
-  return chat;
+async function openComposer(): Promise<HTMLTextAreaElement> {
+  fireEvent.click(await screen.findByTestId("sidebar-home"));
+  return (await screen.findByTestId(
+    "composer-chat-textarea",
+  )) as HTMLTextAreaElement;
 }
 
 function renderFeature(
@@ -226,41 +223,10 @@ function renderFeature(
   return fake;
 }
 
-describe("builder composer", () => {
-  it("creates one feature with text and path attachments and opens the Setter @AC-1", async () => {
+describe("task composer", () => {
+  it("creates one task with text and path attachments and opens the Setter @AC-1", async () => {
     const { fake } = renderChat();
-    fireEvent.click(await screen.findByTestId("sidebar-new-chat"));
-    const chat = (await screen.findByTestId(
-      "composer-chat-textarea",
-    )) as HTMLTextAreaElement;
-    fireEvent.change(chat, { target: { value: "Borrador de chat" } });
-    const chatTab = screen.getByRole("tab", { name: "Chat" });
-    chatTab.focus();
-    fireEvent.keyDown(chatTab, { key: "ArrowRight" });
-    await screen.findByRole("textbox", { name: "Nombre de la feature" });
-    screen.getByRole("tab", { name: "Builder" }).focus();
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Builder" }), {
-      key: "ArrowLeft",
-    });
-    expect(
-      (
-        (await screen.findByTestId(
-          "composer-chat-textarea",
-        )) as HTMLTextAreaElement
-      ).value,
-    ).toBe("Borrador de chat");
-    screen.getByRole("tab", { name: "Chat" }).focus();
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Chat" }), {
-      key: "ArrowRight",
-    });
-
-    const title = await screen.findByRole("textbox", {
-      name: "Nombre de la feature",
-    });
-    const description = screen.getByTestId(
-      "composer-builder-description",
-    ) as HTMLTextAreaElement;
-    fireEvent.change(title, { target: { value: "Buscador" } });
+    const description = await openComposer();
 
     const oversized = `${"á".repeat(PASTE_TEXT_LIMIT_BYTES / 2)}á`;
     const largeEvent = new Event("paste", { bubbles: true, cancelable: true });
@@ -270,10 +236,6 @@ describe("builder composer", () => {
     description.dispatchEvent(largeEvent);
     expect(largeEvent.defaultPrevented).toBe(true);
     expect(await screen.findByTestId("composer-attachment")).toBeTruthy();
-
-    fireEvent.change(description, { target: { value: "@src/lib.ts" } });
-    fireEvent.keyDown(description, { key: "Enter" });
-    expect(screen.getAllByTestId("composer-attachment")).toHaveLength(2);
 
     fireEvent.change(description, { target: { value: "/paleta" } });
     expect(
@@ -285,9 +247,9 @@ describe("builder composer", () => {
     ).toBeNull();
 
     fireEvent.change(description, {
-      target: { value: "Detalle de la feature" },
+      target: { value: "Buscador\nMirá @src/lib.ts con @ana" },
     });
-    fireEvent.click(screen.getByTestId("composer-builder-submit"));
+    fireEvent.keyDown(description, { key: "Enter", metaKey: true });
 
     await waitFor(() => {
       expect(requests(fake, "feature.create")).toHaveLength(1);
@@ -295,7 +257,7 @@ describe("builder composer", () => {
     expect(requests(fake, "feature.create")[0]?.params).toEqual({
       workspaceId: "ws-1",
       title: "Buscador",
-      description: "Detalle de la feature",
+      description: "Buscador\nMirá @src/lib.ts con @ana",
       attachments: [
         {
           kind: "file",
@@ -318,44 +280,35 @@ describe("builder composer", () => {
     expect(screen.getByRole("heading", { name: "Buscador" })).toBeTruthy();
   });
 
-  it("keeps the builder draft when creation fails or the connection drops @AC-5", async () => {
+  it("keeps the draft when creation fails or the connection drops @AC-5", async () => {
     const { fake } = renderChat();
-    await openBuilder();
-    // The workspace home lists features on mount; only later calls matter here.
+    const description = await openComposer();
     const listCallsBefore = requests(fake, "feature.list").length;
-    fireEvent.click(screen.getByTestId("composer-builder-submit"));
-    expect(requests(fake, "feature.create")).toHaveLength(0);
-    expect(screen.getByTestId("composer-builder-error").textContent).toContain(
-      "nombre",
-    );
-
-    const title = screen.getByRole("textbox", { name: "Nombre de la feature" });
-    const description = screen.getByTestId("composer-builder-description");
-    fireEvent.change(title, { target: { value: "Buscador" } });
-    fireEvent.change(description, { target: { value: "Detalle" } });
+    expectDisabled(screen.getByTestId("composer-create-task"), true);
+    fireEvent.change(description, { target: { value: "Buscador" } });
     fake.setMethodError(
       "feature.create",
       new RpcRequestError(ErrorCode.InvalidParams, "no"),
     );
-    fireEvent.click(screen.getByTestId("composer-builder-submit"));
+    fireEvent.click(screen.getByTestId("composer-create-task"));
     await waitFor(() => {
-      expect(
-        screen.getByTestId("composer-builder-error").textContent,
-      ).toContain("no son válidos");
+      expect(screen.getByTestId("composer-task-error").textContent).toContain(
+        "no son válidos",
+      );
     });
-    expect((title as HTMLInputElement).value).toBe("Buscador");
+    expect(description.value).toBe("Buscador");
     expect(requests(fake, "feature.list")).toHaveLength(listCallsBefore);
 
     fake.seedFeature(
       detail({ id: "feat-existing", readableId: "F-9", title: "Buscador" }),
     );
     fake.setMethodError("feature.create", new ConnectionLostError());
-    fireEvent.click(screen.getByTestId("composer-builder-submit"));
-    const match = await screen.findByRole("button", {
-      name: "Abrir F-9: Buscador",
-    });
+    fireEvent.click(screen.getByTestId("composer-create-task"));
+    const match = await within(
+      await screen.findByTestId("composer-task-uncertain"),
+    ).findByRole("button", { name: "Abrir Buscador" });
     expect(requests(fake, "feature.create")).toHaveLength(2);
-    expect(screen.getByTestId("composer-builder-uncertain")).toBeTruthy();
+    expect(screen.getByTestId("composer-task-uncertain")).toBeTruthy();
     fireEvent.click(match);
     expect(
       (await screen.findByTestId("feature-focus")).getAttribute(
@@ -367,19 +320,11 @@ describe("builder composer", () => {
 
   it("does not send a second create while the first is in flight @AC-5", async () => {
     const { fake } = renderChat();
-    await openBuilder();
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Nombre de la feature" }),
-      {
-        target: { value: "Buscador" },
-      },
-    );
-    fireEvent.change(screen.getByTestId("composer-builder-description"), {
-      target: { value: "Detalle" },
-    });
+    const draft = await openComposer();
+    fireEvent.change(draft, { target: { value: "Buscador" } });
     fake.holdMethod("feature.create");
-    fireEvent.click(screen.getByTestId("composer-builder-submit"));
-    fireEvent.click(screen.getByTestId("composer-builder-submit"));
+    fireEvent.click(screen.getByTestId("composer-create-task"));
+    fireEvent.click(screen.getByTestId("composer-create-task"));
     await waitFor(() => {
       expect(requests(fake, "feature.create")).toHaveLength(1);
     });
@@ -428,7 +373,7 @@ describe("setter review", () => {
     expect(screen.getByTestId("setter-brief").textContent).toContain(
       "Contiene el renderer",
     );
-    expect(screen.getByText("Crear feature")).toBeTruthy();
+    expect(screen.getByText("Crear una task")).toBeTruthy();
     expect(screen.getByText("Conexión caída")).toBeTruthy();
     expect(screen.getByText("AC-1")).toBeTruthy();
     expectDisabled(screen.getByTestId("setter-ready"), true);
@@ -1098,7 +1043,7 @@ describe("workflow editor", () => {
         "conexión",
       );
     });
-    expect(screen.queryByText("No se encontró la feature.")).toBeNull();
+    expect(screen.queryByText("No se encontró la task.")).toBeNull();
     expect(screen.getByTestId("workflow-editor")).toBeTruthy();
     expect(nameInput.value).toBe("Setter borrador");
 
@@ -1109,23 +1054,16 @@ describe("workflow editor", () => {
     );
     fake.setStatus("reconnecting");
     fake.setStatus("connected");
-    expect(await screen.findByText("No se encontró la feature.")).toBeTruthy();
+    expect(await screen.findByText("No se encontró la task.")).toBeTruthy();
   });
 
   it("waits for reconnect before feature.list on uncertain create and recovers existing matches @AC-5", async () => {
     const { fake } = renderChat();
-    await openBuilder();
-    // The workspace home lists features on mount; only later calls matter here.
+    const draft = await openComposer();
     const listCallsBefore = requests(fake, "feature.list").length;
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Nombre de la feature" }),
-      { target: { value: "Buscador" } },
-    );
-    fireEvent.change(screen.getByTestId("composer-builder-description"), {
-      target: { value: "Detalle" },
-    });
+    fireEvent.change(draft, { target: { value: "Buscador" } });
     fake.failNextWithConnectionLoss("feature.create", true);
-    fireEvent.click(screen.getByTestId("composer-builder-submit"));
+    fireEvent.click(screen.getByTestId("composer-create-task"));
 
     await waitFor(() => {
       expect(requests(fake, "feature.create")).toHaveLength(1);
@@ -1135,9 +1073,9 @@ describe("workflow editor", () => {
     expect(requests(fake, "feature.list")).toHaveLength(listCallsBefore);
 
     fake.setStatus("connected");
-    const match = await screen.findByRole("button", {
-      name: "Abrir F-1: Buscador",
-    });
+    const match = await within(
+      await screen.findByTestId("composer-task-uncertain"),
+    ).findByRole("button", { name: "Abrir Buscador" });
     expect(requests(fake, "feature.list")).toHaveLength(listCallsBefore + 1);
     expect(requests(fake, "feature.create")).toHaveLength(1);
     fireEvent.click(match);

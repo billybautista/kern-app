@@ -105,7 +105,7 @@ function renderChat(seed?: { chat: ChatSummary; messages: ChatMessage[] }[]) {
 }
 
 async function openNewChat(): Promise<HTMLElement> {
-  fireEvent.click(await screen.findByTestId("sidebar-new-chat"));
+  fireEvent.click(await screen.findByTestId("sidebar-home"));
   return screen.findByTestId("composer-chat-textarea");
 }
 
@@ -164,10 +164,10 @@ describe("composer and chat session", () => {
     ).toBeNull();
     fireEvent.keyDown(textarea, { key: "Escape" });
 
-    fireEvent.click(await screen.findByTestId("sidebar-chat-button"));
+    fireEvent.click(await screen.findByTestId("sidebar-thread"));
     const config = await screen.findByTestId("composer-existing-config");
-    expect(config.textContent).toContain("codex");
-    expect(config.textContent).toContain("gpt-fast");
+    expect(config.textContent).toContain("Codex");
+    expect(config.textContent).toContain("GPT Fast");
     expect(config.textContent).toContain("sample-repo");
     expect(config.textContent).toContain("Escribir en worktree");
     expect(screen.queryByRole("combobox", { name: "Proveedor" })).toBeNull();
@@ -176,34 +176,10 @@ describe("composer and chat session", () => {
     ).toBe(false);
   });
 
-  it("keeps separate drafts and sends only from Chat with Enter @AC-4", async () => {
+  it("sends with Enter only, and not while composing or with Shift @AC-4", async () => {
     const { fake } = renderChat();
     const textarea = await openNewChat();
-    fireEvent.change(textarea, { target: { value: "Borrador de chat" } });
-    const chatTab = screen.getByRole("tab", { name: "Chat" });
-    chatTab.focus();
-    fireEvent.keyDown(chatTab, { key: "ArrowRight" });
-    const title = await screen.findByRole("textbox", {
-      name: "Nombre de la feature",
-    });
-    const description = screen.getByRole("textbox", { name: "Descripción" });
-    fireEvent.change(title, { target: { value: "Buscador" } });
-    fireEvent.keyDown(description, { key: "Enter" });
-    expect(requests(fake, "chat.create")).toHaveLength(0);
-    expect(requests(fake, "feature.create")).toHaveLength(0);
-    expect(screen.getByTestId("composer-builder-error").textContent).toContain(
-      "nombre",
-    );
-    expect(screen.getByRole("button", { name: "Crear feature" })).toBeTruthy();
-    expect((title as HTMLInputElement).value).toBe("Buscador");
-
-    const builderTab = screen.getByRole("tab", { name: "Builder" });
-    builderTab.focus();
-    fireEvent.keyDown(builderTab, { key: "ArrowLeft" });
-    const restored = (await screen.findByTestId(
-      "composer-chat-textarea",
-    )) as HTMLTextAreaElement;
-    expect(restored.value).toBe("Borrador de chat");
+    fireEvent.change(textarea, { target: { value: "Borrador" } });
 
     const shift = new KeyboardEvent("keydown", {
       key: "Enter",
@@ -211,7 +187,7 @@ describe("composer and chat session", () => {
       bubbles: true,
       cancelable: true,
     });
-    restored.dispatchEvent(shift);
+    textarea.dispatchEvent(shift);
     expect(shift.defaultPrevented).toBe(false);
     expect(requests(fake, "chat.send")).toHaveLength(0);
 
@@ -221,10 +197,10 @@ describe("composer and chat session", () => {
       cancelable: true,
     });
     Object.defineProperty(composing, "keyCode", { value: 229 });
-    restored.dispatchEvent(composing);
+    textarea.dispatchEvent(composing);
     expect(requests(fake, "chat.send")).toHaveLength(0);
 
-    fireEvent.keyDown(restored, { key: "Enter" });
+    fireEvent.keyDown(textarea, { key: "Enter" });
     await waitFor(() => {
       expect(requests(fake, "chat.send")).toHaveLength(1);
     });
@@ -342,7 +318,7 @@ describe("composer and chat session", () => {
     );
     expect(await screen.findByText("Texto persistido")).toBeTruthy();
     fireEvent.click(
-      screen.getByRole("button", { name: "Archivar chat Conversación viva" }),
+      screen.getByRole("button", { name: "Archivar Conversación viva" }),
     );
     await waitFor(() => {
       expect(
@@ -351,7 +327,7 @@ describe("composer and chat session", () => {
     });
     expect(
       await screen.findByText(
-        "Este chat está archivado. Su historial es de solo lectura.",
+        "Este thread está archivado. Su historial es de solo lectura.",
       ),
     ).toBeTruthy();
     const archivedComposer = screen.getByTestId(
@@ -371,7 +347,7 @@ describe("composer and chat session", () => {
     expect(await screen.findByText("Texto persistido")).toBeTruthy();
     expect(
       screen.getByText(
-        "Este chat está archivado. Su historial es de solo lectura.",
+        "Este thread está archivado. Su historial es de solo lectura.",
       ),
     ).toBeTruthy();
   });
@@ -634,6 +610,12 @@ describe("composer and chat session", () => {
       event: { type: "usage", inputTokens: 0, costUsd: 0 },
     });
 
+    const detail = await screen.findByTestId("activity-detail");
+    expect(detail.hasAttribute("open")).toBe(false);
+    expect(
+      screen.getByText("Herramientas usadas: 1 · Archivos tocados: 1"),
+    ).toBeTruthy();
+    detail.setAttribute("open", "");
     const toolButton = await screen.findByRole("button", {
       name: /cargo test/,
     });
@@ -767,5 +749,42 @@ describe("composer and chat session", () => {
       expect(requests(second.fake, "chat.send")).toHaveLength(1);
     });
     expect(requests(second.fake, "chat.create")).toHaveLength(1);
+  });
+
+  it("creates the task of an open thread from its conversation", async () => {
+    const { fake } = renderChat([
+      {
+        chat: summary({ title: "Conversación previa" }),
+        messages: [message("m1", 1, "Lo que hablamos", "user")],
+      },
+    ]);
+    fireEvent.click(await screen.findByTestId("sidebar-thread"));
+    await screen.findByText("Lo que hablamos");
+    const create = screen.getByTestId("composer-create-task");
+    await waitFor(() => {
+      expect((create as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(create);
+    expect(await screen.findByTestId("feature-focus")).toBeTruthy();
+    expect(requests(fake, "thread.create_task")[0]?.params).toEqual({
+      threadId: "thread-chat-seed",
+      title: "Conversación previa",
+      description: "",
+    });
+    const toggle = await screen.findByTestId("thread-conversation");
+    expect(screen.queryByText("Lo que hablamos")).toBeNull();
+    fireEvent.click(toggle);
+    expect(await screen.findByText("Lo que hablamos")).toBeTruthy();
+  });
+
+  it("goes back to a new thread when the stored chat is gone", async () => {
+    window.localStorage.setItem(
+      "kern.activeChatId",
+      JSON.stringify("chat-borrado"),
+    );
+    renderChat();
+    expect(
+      await screen.findByRole("heading", { name: "¿Qué querés hacer?" }),
+    ).toBeTruthy();
   });
 });

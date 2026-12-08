@@ -21,11 +21,14 @@ import {
   type MethodName,
   type NotificationMap,
   type NotificationName,
+  type ProjectInfo,
   type ProviderInfo,
   type QueueLimitsResult,
   type QueueLimitsSetParams,
   type RepositoryConfig,
   type RoleSetting,
+  type ThreadCreateTaskParams,
+  type ThreadInfo,
   type Topic,
   type WorkflowTemplateInfo,
   type WorkflowValidateResult,
@@ -240,6 +243,97 @@ export function createFakeKerndClient(
       createdAt: detail.createdAt,
       updatedAt: detail.updatedAt,
     };
+  }
+
+  const now = "2026-01-01T00:00:00Z";
+  const chatOfFeature = new Map<string, string>();
+
+  function addFeature(body: {
+    workspaceId: string;
+    title: string;
+    description: string;
+    attachments?: FeatureDetail["attachments"];
+  }): FeatureDetail {
+    featureCounter += 1;
+    const detail: FeatureDetail = {
+      id: `feat-${featureCounter}`,
+      workspaceId: body.workspaceId,
+      readableId: `F-${featureCounter}`,
+      title: body.title,
+      status: "running",
+      currentStep: "setter",
+      createdAt: now,
+      updatedAt: now,
+      description: body.description,
+      attachments: body.attachments ?? [],
+      workflow: null,
+      steps: [],
+      worktrees: [],
+      deliveries: [],
+      durations: { executionMs: 0, elapsedMs: 0, totalMs: 0 },
+      briefVersion: null,
+      briefApprovedVersion: null,
+    };
+    features.set(detail.id, { detail, versions: [], tasks: [] });
+    return detail;
+  }
+
+  function generalProject(workspaceId: string): ProjectInfo {
+    return {
+      id: `general-${workspaceId}`,
+      workspaceId,
+      name: "General",
+      goal: null,
+      isGeneral: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  /** Every chat and every feature is a thread of General, as in `kernd`. */
+  function threadsOf(projectId: string): ThreadInfo[] {
+    const threads: ThreadInfo[] = [];
+    for (const { detail } of features.values()) {
+      const chatId = chatOfFeature.get(detail.id) ?? null;
+      threads.push({
+        id: `thread-${chatId ?? detail.id}`,
+        projectId: `general-${detail.workspaceId}`,
+        workspaceId: detail.workspaceId,
+        title: detail.title,
+        chatId,
+        feature: {
+          id: detail.id,
+          workspaceId: detail.workspaceId,
+          readableId: detail.readableId,
+          title: detail.title,
+          status: detail.status,
+          currentStep: detail.currentStep ?? null,
+          createdAt: detail.createdAt,
+          updatedAt: detail.updatedAt,
+        },
+        archived: false,
+        createdAt: detail.createdAt,
+        updatedAt: detail.updatedAt,
+      });
+    }
+    const taken = new Set(chatOfFeature.values());
+    for (const chat of chats.values()) {
+      if (chat.workspaceId == null || taken.has(chat.id)) {
+        continue;
+      }
+      threads.push({
+        id: `thread-${chat.id}`,
+        projectId: `general-${chat.workspaceId}`,
+        workspaceId: chat.workspaceId,
+        title: chat.title,
+        chatId: chat.id,
+        feature: null,
+        archived: chat.status === "archived",
+        createdAt: chat.createdAt,
+        updatedAt: chat.updatedAt,
+      });
+    }
+    return threads.filter((thread) => thread.projectId === projectId);
   }
 
   const client: FakeKerndClient = {
@@ -478,8 +572,6 @@ export function createFakeKerndClient(
         methodErrors.delete(method);
         throw injected;
       }
-
-      const now = "2026-01-01T00:00:00Z";
 
       const finish = <T>(result: T): T => {
         if (drop?.apply) {
@@ -1092,6 +1184,40 @@ export function createFakeKerndClient(
           }) as MethodMap[M]["result"];
         }
 
+        case "project.list": {
+          const { workspaceId } = params as { workspaceId: string };
+          return finish({
+            projects: [generalProject(workspaceId)],
+          }) as MethodMap[M]["result"];
+        }
+
+        case "thread.list": {
+          const { projectId } = params as { projectId: string };
+          return finish({
+            threads: clone(threadsOf(projectId)),
+          }) as MethodMap[M]["result"];
+        }
+
+        case "thread.create_task": {
+          const body = params as ThreadCreateTaskParams;
+          const chatId = (body.threadId ?? "").replace(/^thread-/, "");
+          const chat = chats.get(chatId);
+          if (chat?.workspaceId == null) {
+            throw new RpcRequestError(ErrorCode.NotFound, "Thread not found");
+          }
+          const detail = addFeature({
+            workspaceId: chat.workspaceId,
+            title: body.title,
+            description: body.description,
+            attachments: body.attachments ?? [],
+          });
+          chatOfFeature.set(detail.id, chat.id);
+          const thread = threadsOf(`general-${chat.workspaceId}`).find(
+            (item) => item.feature?.id === detail.id,
+          );
+          return finish(clone(thread)) as MethodMap[M]["result"];
+        }
+
         case "feature.create": {
           const body = params as {
             workspaceId: string;
@@ -1099,27 +1225,7 @@ export function createFakeKerndClient(
             description: string;
             attachments?: FeatureDetail["attachments"];
           };
-          featureCounter += 1;
-          const detail: FeatureDetail = {
-            id: `feat-${featureCounter}`,
-            workspaceId: body.workspaceId,
-            readableId: `F-${featureCounter}`,
-            title: body.title,
-            status: "running",
-            currentStep: "setter",
-            createdAt: now,
-            updatedAt: now,
-            description: body.description,
-            attachments: body.attachments ?? [],
-            workflow: null,
-            steps: [],
-            worktrees: [],
-            deliveries: [],
-            durations: { executionMs: 0, elapsedMs: 0, totalMs: 0 },
-            briefVersion: null,
-            briefApprovedVersion: null,
-          };
-          features.set(detail.id, { detail, versions: [], tasks: [] });
+          const detail = addFeature(body);
           return finish(clone(detail)) as MethodMap[M]["result"];
         }
 

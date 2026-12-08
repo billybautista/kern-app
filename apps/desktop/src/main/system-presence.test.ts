@@ -75,7 +75,7 @@ describe("system presence @AC-2 @AC-5", () => {
     });
     expect(double.notifications).toHaveLength(2);
     expect(double.notifications[0]?.title).toBe("Kern te necesita");
-    expect(double.notifications[1]?.title).toBe("Una feature terminó");
+    expect(double.notifications[1]?.title).toBe("Una task terminó");
   });
 
   it("keeps one close dialog and re-reads activity before applying it @AC-2", async () => {
@@ -164,6 +164,6 @@ describe("system presence @AC-2 @AC-5", () => {
       eventId: "other",
       feature: { id: "feat-run", workspaceId: "ws-1", title: "Listo" },
     });
-    expect(double.notifications[1]?.title).toBe("Una feature terminó");
+    expect(double.notifications[1]?.title).toBe("Una task terminó");
   });
 });

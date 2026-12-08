@@ -1,5 +1,14 @@
-import { ConnectionLostError, NotConnectedError } from "client";
-import type { ChatMessage, ChatPermission, ChatSummary } from "protocol-ts";
+import {
+  ConnectionLostError,
+  type KerndClient,
+  NotConnectedError,
+} from "client";
+import type {
+  ChatCreateParams,
+  ChatMessage,
+  ChatPermission,
+  ChatSummary,
+} from "protocol-ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { I18nKey } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
@@ -7,6 +16,7 @@ import {
   acquireChatSubscription,
   holdChatSubscription,
   mapKerndErrorToI18nKey,
+  notifyChatsChanged,
   releaseHeldChatSubscription,
 } from "../kernd-data";
 import {
@@ -25,6 +35,7 @@ import {
   reduceLiveTurn,
 } from "./live-turn";
 import { mergeMessages } from "./message-merge";
+import { titleFromText } from "./thread-title";
 
 const PAGE_LIMIT = 200;
 
@@ -41,15 +52,6 @@ function isUncertainTransportError(error: unknown): boolean {
   );
 }
 
-function titleFromText(text: string): string {
-  const line = text.split("\n").find((part) => part.trim().length > 0) ?? "";
-  const trimmed = line.trim();
-  if (trimmed.length <= 80) {
-    return trimmed.length > 0 ? trimmed : "Nuevo chat";
-  }
-  return trimmed.slice(0, 80);
-}
-
 function nextSeq(messages: readonly ChatMessage[]): number {
   let max = 0;
   for (const message of messages) {
@@ -58,6 +60,26 @@ function nextSeq(messages: readonly ChatMessage[]): number {
     }
   }
   return max + 1;
+}
+
+async function createChat(
+  client: KerndClient,
+  workspaceId: string,
+  projectId: string | null,
+  config: Omit<ChatCreateParams, "workspaceId">,
+): Promise<ChatSummary> {
+  if (projectId === null) {
+    return client.request("chat.create", { workspaceId, ...config });
+  }
+  const thread = await client.request("thread.create", {
+    projectId,
+    ...config,
+  });
+  const { chat } = await client.request("chat.get", {
+    chatId: thread.chatId ?? "",
+    limit: 1,
+  });
+  return chat;
 }
 
 export interface UseChatSessionResult {
@@ -81,8 +103,10 @@ export interface UseChatSessionResult {
   startNewChat: () => void;
 }
 
+/** A new conversation goes to `projectId`, or to General without one. */
 export function useChatSession(
   workspaceId: string | null,
+  projectId: string | null = null,
 ): UseChatSessionResult {
   const client = getKerndClient();
   const chatId = useActiveChatId();
@@ -191,7 +215,13 @@ export function useChatSession(
         return true;
       } catch (err: unknown) {
         if (generation === generationRef.current) {
-          setError(mapKerndErrorToI18nKey(err));
+          const key = mapKerndErrorToI18nKey(err);
+          if (mode === "initial" && key === "errors.notFound") {
+            // The stored id belongs to a chat that is gone.
+            setActiveChatId(null);
+          } else {
+            setError(key);
+          }
         }
         return false;
       } finally {
@@ -405,14 +435,14 @@ export function useChatSession(
           });
           knownIdsRef.current = new Set(listed.chats.map((item) => item.id));
           try {
-            const created = await client.request("chat.create", {
-              workspaceId,
+            const created = await createChat(client, workspaceId, projectId, {
               repoId: payload.repoId,
               provider: payload.provider,
               model: payload.model,
               permission,
               title: titleFromText(payload.text),
             });
+            notifyChatsChanged();
             uncertainCreateRef.current = false;
             id = created.id;
             pendingAdoptedId.current = created.id;
@@ -489,7 +519,14 @@ export function useChatSession(
         setSending(false);
       }
     },
-    [appendOptimistic, client, fetchPage, markTurnActive, workspaceId],
+    [
+      appendOptimistic,
+      client,
+      fetchPage,
+      markTurnActive,
+      projectId,
+      workspaceId,
+    ],
   );
 
   const respond = useCallback(

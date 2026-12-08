@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openSteps } from "./double-control.ts";
 
 function controlUrl(): string {
   const url = process.env.CONTROL_URL;
@@ -42,6 +43,7 @@ async function openFeatureFromList(page: Page): Promise<void> {
   await expect(page.getByTestId("feature-follow")).toBeVisible({
     timeout: 15_000,
   });
+  await openSteps(page);
 }
 
 async function clockSeconds(page: Page): Promise<number> {
@@ -89,7 +91,6 @@ test("lists the feature, advances the timeline live and unblocks the feature fro
 }) => {
   await openApp(page);
   const row = page.getByTestId("feature-row");
-  await expect(row).toContainText("F-1");
   await expect(row).toContainText("Buscador");
   await expect(row).toContainText("En ejecución");
   await openFeatureFromList(page);
@@ -190,7 +191,7 @@ test("cancelling asks for confirmation first @AC-2 @WS-DOUBLE", async ({
   await openFeatureFromList(page);
   await page.getByTestId("feature-more").click();
   await page.getByTestId("feature-cancel").click();
-  await page.getByRole("button", { name: "Seguir con la feature" }).click();
+  await page.getByRole("button", { name: "Seguir con la task" }).click();
   expect(await sentRequests("feature.cancel")).toHaveLength(0);
 
   await page.getByTestId("feature-more").click();

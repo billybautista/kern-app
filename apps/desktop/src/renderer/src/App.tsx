@@ -1,23 +1,25 @@
+import type { ThreadInfo } from "protocol-ts";
 import { useCallback, useEffect, useState } from "react";
-import { ChatView } from "./chat/ChatView";
+import { Button } from "ui";
 import { CommandPalette } from "./commands/CommandPalette";
 import { registerCommand } from "./commands/command-registry";
 import { ShortcutsDialog } from "./commands/ShortcutsDialog";
 import { useGlobalShortcuts } from "./commands/use-global-shortcuts";
-import { FeatureFocusView } from "./features/FeatureFocusView";
 import { InboxView } from "./features/InboxView";
 import { useI18n } from "./i18n";
-import { useInbox, useWorkspaces } from "./kernd-data";
+import { useInbox, useThreads, useWorkspaces } from "./kernd-data";
 import { WelcomeView } from "./onboarding";
+import { ProjectView } from "./projects/ProjectView";
 import { RightPanel } from "./shell/RightPanel";
 import { Sidebar } from "./shell/Sidebar";
 import { registerSurface } from "./shell/surface-registry";
 import { type ShellView, TopBar } from "./shell/TopBar";
-import { WorkspaceHomeView } from "./shell/WorkspaceHomeView";
 import {
+  activeChatStore,
   requestChatHistoryReset,
   setActiveChatId,
   setSidebarChatFilter,
+  useActiveChatId,
 } from "./state/active-chat-store";
 import {
   activeWorkspaceStore,
@@ -35,7 +37,17 @@ import {
   useThemeSync,
 } from "./state/theme-store";
 import { TerminalSurface } from "./terminal/TerminalSurface";
+import { ThreadView } from "./threads/ThreadView";
+import { findOpenThread } from "./threads/thread-state";
 import { CreateWorkspaceView, WorkspaceSettingsView } from "./workspaces";
+
+/** Opens another conversation, or none, without the messages of this one. */
+function switchChat(chatId: string | null): void {
+  if (activeChatStore.get() !== chatId) {
+    requestChatHistoryReset();
+    setActiveChatId(chatId);
+  }
+}
 
 export function App() {
   const { t, locale } = useI18n();
@@ -57,10 +69,39 @@ export function App() {
 
   const [explicitView, setExplicitView] = useState<ShellView | null>(null);
   const [focusedFeatureId, setFocusedFeatureId] = useState<string | null>(null);
+  const [focusedProjectId, setFocusedProjectId] = useState<string | null>(null);
+  const [newThreadProjectId, setNewThreadProjectId] = useState<string | null>(
+    null,
+  );
+  const activeChatId = useActiveChatId();
+
   const openFeature = useCallback((featureId: string) => {
     setFocusedFeatureId(featureId);
-    setExplicitView("feature");
+    setExplicitView("thread");
   }, []);
+  const openThread = useCallback((thread: ThreadInfo) => {
+    switchChat(thread.chatId ?? null);
+    setFocusedFeatureId(thread.feature?.id ?? null);
+    setExplicitView("thread");
+  }, []);
+  const openProject = useCallback((projectId: string) => {
+    setFocusedProjectId(projectId);
+    setExplicitView("project");
+  }, []);
+  /** The home is a new thread. `null` puts it in General. */
+  const openNewThread = useCallback((projectId: string | null) => {
+    switchChat(null);
+    setFocusedFeatureId(null);
+    setNewThreadProjectId(projectId);
+    setExplicitView("thread");
+  }, []);
+  const openWorkspace = useCallback(
+    (workspaceId: string) => {
+      setActiveWorkspaceId(workspaceId);
+      openNewThread(null);
+    },
+    [openNewThread],
+  );
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [capturingShortcut, setCapturingShortcut] = useState(false);
@@ -71,6 +112,25 @@ export function App() {
     null;
   const effectiveWorkspaceId = activeWorkspace?.id ?? null;
   const inbox = useInbox(effectiveWorkspaceId);
+  const work = useThreads(effectiveWorkspaceId);
+  const openedThread = findOpenThread(
+    work.threads,
+    focusedFeatureId,
+    activeChatId,
+  );
+  const taskId = focusedFeatureId ?? openedThread?.feature?.id ?? null;
+  const focusedProject =
+    work.projects.find((project) => project.id === focusedProjectId) ?? null;
+  const newThreadProject =
+    work.projects.find((project) => project.id === newThreadProjectId) ?? null;
+
+  // A task opened by its id (a notification, the inbox) brings its conversation.
+  const taskThread = focusedFeatureId !== null ? openedThread : null;
+  useEffect(() => {
+    if (taskThread !== null) {
+      switchChat(taskThread.chatId ?? null);
+    }
+  }, [taskThread]);
 
   useEffect(() => {
     if (workspacesLoading || workspaces.length === 0) {
@@ -92,11 +152,13 @@ export function App() {
     workspacesLoading,
   ]);
 
-  const defaultView: ShellView =
-    workspaces.length === 0 && !onboardingCompleted
-      ? "welcome"
-      : "workspace-home";
-  const currentView: ShellView = explicitView ?? defaultView;
+  const requestedView: ShellView =
+    explicitView ??
+    (workspaces.length === 0 && !onboardingCompleted ? "welcome" : "thread");
+  const currentView: ShellView =
+    requestedView === "thread" && activeChatId === null && taskId === null
+      ? "workspace-home"
+      : requestedView;
 
   useGlobalShortcuts(capturingShortcut);
 
@@ -111,8 +173,7 @@ export function App() {
     }
     const open = (target: { workspaceId: string; featureId: string }): void => {
       setActiveWorkspaceId(target.workspaceId);
-      setFocusedFeatureId(target.featureId);
-      setExplicitView("feature");
+      openFeature(target.featureId);
     };
     void system.consumeOpenFeature().then((target) => {
       if (target !== null) {
@@ -120,7 +181,7 @@ export function App() {
       }
     });
     return system.onOpenFeature(open);
-  }, []);
+  }, [openFeature]);
 
   useEffect(() => {
     return registerSurface({
@@ -129,11 +190,11 @@ export function App() {
       render: () => (
         <TerminalSurface
           workspaceId={effectiveWorkspaceId}
-          featureId={currentView === "feature" ? focusedFeatureId : null}
+          featureId={currentView === "thread" ? taskId : null}
         />
       ),
     });
-  }, [currentView, effectiveWorkspaceId, focusedFeatureId]);
+  }, [currentView, effectiveWorkspaceId, taskId]);
 
   useEffect(() => {
     const cleanups: Array<() => void> = [
@@ -205,21 +266,14 @@ export function App() {
         titleKey: "commands.chat.new",
         section: "commands.section.chat",
         when: () => effectiveWorkspaceId !== null,
-        run: () => {
-          requestChatHistoryReset();
-          setActiveChatId(null);
-          setExplicitView("chat");
-        },
+        run: () => openNewThread(null),
       }),
       registerCommand({
         id: "chat.archived",
         titleKey: "commands.chat.archived",
         section: "commands.section.chat",
         when: () => effectiveWorkspaceId !== null,
-        run: () => {
-          setSidebarChatFilter("archived");
-          setExplicitView("chat");
-        },
+        run: () => setSidebarChatFilter("archived"),
       }),
     ];
 
@@ -230,10 +284,7 @@ export function App() {
           titleKey: "commands.workspace.switch",
           titleVars: { name: ws.name },
           section: "commands.section.workspaces",
-          run: () => {
-            setActiveWorkspaceId(ws.id);
-            setExplicitView("workspace-home");
-          },
+          run: () => openWorkspace(ws.id),
         }),
       );
     }
@@ -243,7 +294,34 @@ export function App() {
         cleanup();
       }
     };
-  }, [effectiveWorkspaceId, workspaces]);
+  }, [effectiveWorkspaceId, openNewThread, openWorkspace, workspaces]);
+
+  const openProjectName = work.projects.find(
+    (project) => project.id === openedThread?.projectId,
+  )?.name;
+  const trail =
+    currentView === "project" && focusedProject !== null
+      ? [focusedProject.name]
+      : currentView === "thread" && openedThread !== null
+        ? [
+            ...(openProjectName !== undefined ? [openProjectName] : []),
+            openedThread.title,
+          ]
+        : [];
+
+  const noWorkspace = (
+    <div className="flex h-full flex-col items-center justify-center gap-[var(--kern-space-4)] p-[var(--kern-space-6)] text-center">
+      <p className="text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]">
+        {t("shell.workspaceHome.noWorkspace")}
+      </p>
+      <Button
+        variant="primary"
+        onClick={() => setExplicitView("workspace-create")}
+      >
+        {t("onboarding.actions.createWorkspace")}
+      </Button>
+    </div>
+  );
 
   function renderCenterView() {
     if (explicitView === null && workspacesLoading && workspaces.length === 0) {
@@ -257,19 +335,12 @@ export function App() {
             onCreateWorkspace={() => setExplicitView("workspace-create")}
             onSkip={() => {
               setOnboardingCompleted(true);
-              setExplicitView("workspace-home");
+              setExplicitView("thread");
             }}
           />
         );
       case "workspace-create":
-        return (
-          <CreateWorkspaceView
-            onCreated={(workspaceId) => {
-              setActiveWorkspaceId(workspaceId);
-              setExplicitView("workspace-home");
-            }}
-          />
-        );
+        return <CreateWorkspaceView onCreated={openWorkspace} />;
       case "workspace-settings":
         return effectiveWorkspaceId !== null ? (
           <WorkspaceSettingsView
@@ -277,38 +348,7 @@ export function App() {
             onOpenShortcuts={() => setShortcutsOpen(true)}
           />
         ) : (
-          <WorkspaceHomeView
-            workspace={null}
-            onOpenSettings={() => setExplicitView("workspace-settings")}
-            onCreateWorkspace={() => setExplicitView("workspace-create")}
-            inboxTasks={inbox.tasks}
-            onOpenFeature={openFeature}
-          />
-        );
-      case "workspace-home":
-        return (
-          <WorkspaceHomeView
-            workspace={activeWorkspace}
-            onOpenSettings={() => setExplicitView("workspace-settings")}
-            onCreateWorkspace={() => setExplicitView("workspace-create")}
-            inboxTasks={inbox.tasks}
-            onOpenFeature={openFeature}
-          />
-        );
-      case "chat":
-        return effectiveWorkspaceId !== null ? (
-          <ChatView
-            workspaceId={effectiveWorkspaceId}
-            onOpenFeature={openFeature}
-          />
-        ) : (
-          <WorkspaceHomeView
-            workspace={null}
-            onOpenSettings={() => setExplicitView("workspace-settings")}
-            onCreateWorkspace={() => setExplicitView("workspace-create")}
-            inboxTasks={inbox.tasks}
-            onOpenFeature={openFeature}
-          />
+          noWorkspace
         );
       case "inbox":
         return (
@@ -318,17 +358,46 @@ export function App() {
             onOpenFeature={openFeature}
           />
         );
-      case "feature":
-        return focusedFeatureId !== null ? (
-          <FeatureFocusView featureId={focusedFeatureId} />
-        ) : (
-          <WorkspaceHomeView
+      case "project":
+        return focusedProject !== null ? (
+          <ProjectView
+            key={focusedProject.id}
+            project={focusedProject}
+            inbox={inbox}
+            onNewThread={() =>
+              openNewThread(focusedProject.isGeneral ? null : focusedProject.id)
+            }
+            onOpenFeature={openFeature}
+            onDeleted={() => openNewThread(null)}
+          />
+        ) : null;
+      case "thread":
+      case "workspace-home":
+        return activeWorkspace !== null ? (
+          <ThreadView
+            key={activeWorkspace.id}
             workspace={activeWorkspace}
-            onOpenSettings={() => setExplicitView("workspace-settings")}
-            onCreateWorkspace={() => setExplicitView("workspace-create")}
+            projects={work.projects}
+            threads={work.threads}
+            thread={openedThread}
+            taskId={taskId}
+            isNew={currentView === "workspace-home"}
+            newThreadProjectId={newThreadProject?.id ?? null}
             inboxTasks={inbox.tasks}
+            onChooseProject={setNewThreadProjectId}
+            onNewThread={() => {
+              const project = work.projects.find(
+                (item) => item.id === openedThread?.projectId,
+              );
+              openNewThread(
+                project === undefined || project.isGeneral ? null : project.id,
+              );
+            }}
+            onOpenThread={openThread}
             onOpenFeature={openFeature}
           />
+        ) : (
+          noWorkspace
         );
     }
   }
@@ -341,6 +410,7 @@ export function App() {
       <TopBar
         activeWorkspaceName={activeWorkspace?.name ?? null}
         view={currentView}
+        trail={trail}
         onOpenPalette={() => setPaletteOpen(true)}
       />
 
@@ -350,28 +420,27 @@ export function App() {
           workspaces={workspaces}
           activeWorkspaceId={effectiveWorkspaceId}
           view={currentView}
-          focusedFeatureId={focusedFeatureId}
+          work={work}
+          openProjectId={focusedProjectId}
+          openThreadId={openedThread?.id ?? null}
           environmentLabel={environmentLabel}
-          onSelectWorkspace={(id) => {
-            setActiveWorkspaceId(id);
-            setExplicitView("workspace-home");
-          }}
+          onSelectWorkspace={openWorkspace}
           onCreateWorkspace={() => setExplicitView("workspace-create")}
-          onOpenHome={() => setExplicitView("workspace-home")}
+          onOpenHome={() => openNewThread(null)}
           onOpenSettings={() => setExplicitView("workspace-settings")}
-          onOpenFeature={openFeature}
-          inboxCount={inbox.tasks.length}
+          inboxTasks={inbox.tasks}
           onOpenInbox={() => setExplicitView("inbox")}
-          onOpenChat={(chatId) => {
-            setActiveChatId(chatId);
-            setExplicitView("chat");
-          }}
+          onOpenProject={openProject}
+          onNewThread={(project) =>
+            openNewThread(project.isGeneral ? null : project.id)
+          }
+          onOpenThread={openThread}
         />
 
         <main
           data-testid="center-panel"
           className={`min-h-0 min-w-0 flex-1 bg-[var(--kern-color-bg)] ${
-            currentView === "chat"
+            currentView === "thread" || currentView === "workspace-home"
               ? "flex flex-col overflow-hidden"
               : "overflow-y-auto"
           }`}

@@ -1,35 +1,6 @@
-import type { HumanTaskItem } from "protocol-ts";
 import { useI18n } from "../i18n";
 import { type UseInboxResult, useFeatures } from "../kernd-data";
-import { TaskCard } from "./TaskCard";
-import { useFeatureActions } from "./use-feature-actions";
-
-function InboxTask({
-  task,
-  featureLabel,
-  onOpenFeature,
-  onDone,
-}: {
-  task: HumanTaskItem;
-  featureLabel: string | undefined;
-  onOpenFeature: (featureId: string) => void;
-  onDone: () => void;
-}) {
-  const actions = useFeatureActions({
-    featureId: task.featureId,
-    onFeature: onDone,
-    onTaskResult: onDone,
-  });
-  return (
-    <TaskCard
-      task={task}
-      actions={actions}
-      deliveryRevision={null}
-      featureLabel={featureLabel}
-      onOpenFeature={() => onOpenFeature(task.featureId)}
-    />
-  );
-}
+import { DecisionCard } from "./PendingDecisions";
 
 export function InboxView({
   inbox,
@@ -43,10 +14,7 @@ export function InboxView({
   const { t } = useI18n();
   const { features } = useFeatures(workspaceId);
   const featureLabels = new Map(
-    features.map((feature) => [
-      feature.id,
-      `${feature.readableId} · ${feature.title}`,
-    ]),
+    features.map((feature) => [feature.id, feature.title]),
   );
   return (
     <div
@@ -72,7 +40,7 @@ export function InboxView({
         </p>
       ) : null}
       {inbox.tasks.map((task) => (
-        <InboxTask
+        <DecisionCard
           key={task.id}
           task={task}
           featureLabel={featureLabels.get(task.featureId)}
