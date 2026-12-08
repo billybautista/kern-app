@@ -18,7 +18,7 @@ use protocol::{
 };
 use serde_json::json;
 use store::{
-    AttachmentKind, NewFeatureAttachment, StepStatus, Store, UpsertFeatureStep,
+    AttachmentKind, NewFeatureAttachment, StepStatus, Store, TaskTarget, UpsertFeatureStep,
     UpsertFeatureWorktree, WorktreeState,
 };
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
@@ -348,12 +348,24 @@ impl EngineHandle {
         &self,
         params: FeatureCreateParams,
     ) -> Result<FeatureDetail, EngineError> {
+        let workspace_id = params.workspace_id.clone();
+        self.create_feature_in(TaskTarget::Workspace(&workspace_id), params)
+            .await
+    }
+
+    /// Same as [`Self::create_feature`], in the thread or project of `target`, which also
+    /// decides the workspace.
+    pub async fn create_feature_in(
+        &self,
+        target: TaskTarget<'_>,
+        params: FeatureCreateParams,
+    ) -> Result<FeatureDetail, EngineError> {
         let now_ms = now_epoch_ms();
         let (feature, _) = self
             .shared
             .store
-            .create_running_feature_at(
-                &params.workspace_id,
+            .create_running_feature_in(
+                target,
                 &params.title,
                 &params.description,
                 SETTER_STEP,
@@ -1151,6 +1163,19 @@ impl EngineHandle {
         Ok(protocol::FeaturePlannedTasksResult {
             tasks: crate::task_flow::planned_task_infos(&self.shared, feature_id).await?,
         })
+    }
+
+    pub async fn feature_summary(&self, feature_id: &str) -> Result<FeatureSummary, EngineError> {
+        let feature = self.shared.store.get_feature(feature_id).await?;
+        Ok(feature_to_summary(&feature))
+    }
+
+    /// The tasks of a project, each in the column that matches what Kern recorded.
+    pub async fn project_board(
+        &self,
+        project_id: &str,
+    ) -> Result<protocol::ProjectBoardResult, EngineError> {
+        crate::project_board::project_board(&self.shared, project_id).await
     }
 
     pub async fn list_features(

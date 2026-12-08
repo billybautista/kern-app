@@ -123,6 +123,15 @@ impl ChatService {
     }
 
     pub async fn create(&self, params: ChatCreateParams) -> Result<ChatSummary, RpcError> {
+        self.create_in_project(params, None).await
+    }
+
+    /// Creates a chat whose thread goes to `project_id`, or to General without one.
+    pub async fn create_in_project(
+        &self,
+        params: ChatCreateParams,
+        project_id: Option<&str>,
+    ) -> Result<ChatSummary, RpcError> {
         if self.shared.providers.get(&params.provider).is_none() {
             return Err(RpcError::not_found(format!(
                 "provider '{}' not found",
@@ -206,17 +215,20 @@ impl ChatService {
         let record = self
             .shared
             .store
-            .create_chat(NewChat {
-                id: Some(chat_id),
-                workspace_id,
-                repo_id,
-                provider: params.provider,
-                model: params.model,
-                permission: permission_to_store(params.permission),
-                title: safe_title,
-                working_dir: working_dir.to_string_lossy().into_owned(),
-                worktree_branch,
-            })
+            .create_chat_in_project(
+                NewChat {
+                    id: Some(chat_id),
+                    workspace_id,
+                    repo_id,
+                    provider: params.provider,
+                    model: params.model,
+                    permission: permission_to_store(params.permission),
+                    title: safe_title,
+                    working_dir: working_dir.to_string_lossy().into_owned(),
+                    worktree_branch,
+                },
+                project_id,
+            )
             .await
             .map_err(|e| map_store_err(e, &self.shared.secrets))?;
 

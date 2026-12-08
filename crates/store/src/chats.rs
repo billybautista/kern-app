@@ -8,6 +8,7 @@ use sqlx::FromRow;
 
 use crate::db::{Store, new_ulid, now_rfc3339};
 use crate::error::StoreError;
+use crate::threads::add_chat_thread_tx;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -300,9 +301,20 @@ impl From<ChatEventRow> for ChatEventRecord {
 }
 
 impl Store {
+    /// Creates a chat with its thread in the General project of the workspace.
     pub async fn create_chat(&self, input: NewChat) -> Result<ChatRecord, StoreError> {
+        self.create_chat_in_project(input, None).await
+    }
+
+    /// Creates a chat with its thread in `project_id`, or in General.
+    pub async fn create_chat_in_project(
+        &self,
+        input: NewChat,
+        project_id: Option<&str>,
+    ) -> Result<ChatRecord, StoreError> {
         let id = input.id.unwrap_or_else(new_ulid);
         let now = now_rfc3339();
+        let mut tx = self.begin_write().await?;
         sqlx::query(
             "INSERT INTO chats (
                 id, workspace_id, repo_id, provider, model, permission, title,
@@ -321,8 +333,17 @@ impl Store {
         .bind(&input.worktree_branch)
         .bind(&now)
         .bind(&now)
-        .execute(self.pool())
+        .execute(&mut *tx)
         .await?;
+        add_chat_thread_tx(
+            &mut tx,
+            &id,
+            input.workspace_id.as_deref(),
+            project_id,
+            &now,
+        )
+        .await?;
+        tx.commit().await?;
 
         self.get_chat(&id).await
     }

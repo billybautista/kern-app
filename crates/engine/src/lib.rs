@@ -12,6 +12,7 @@ pub mod evidence;
 pub mod feature_runner;
 pub mod plan_schema;
 pub(crate) mod plan_tasks;
+mod project_board;
 pub mod qa_session;
 mod queue_settings;
 mod review_evidence;
