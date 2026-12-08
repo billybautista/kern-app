@@ -1198,6 +1198,27 @@ impl EngineHandle {
         crate::thread_board::thread_board(&self.shared, thread_id).await
     }
 
+    pub async fn thread_backlog(
+        &self,
+        thread_id: &str,
+    ) -> Result<protocol::ThreadBacklogResult, EngineError> {
+        crate::thread_backlog::get(&self.shared, thread_id).await
+    }
+
+    pub async fn save_thread_backlog(
+        &self,
+        params: protocol::ThreadBacklogSaveParams,
+    ) -> Result<protocol::Backlog, EngineError> {
+        crate::thread_backlog::save(&self.shared, params).await
+    }
+
+    pub async fn thread_waves(
+        &self,
+        thread_id: &str,
+    ) -> Result<protocol::ThreadWavesResult, EngineError> {
+        crate::thread_backlog::waves(&self.shared, thread_id).await
+    }
+
     pub async fn list_features(
         &self,
         workspace_id: &str,

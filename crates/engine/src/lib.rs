@@ -28,6 +28,7 @@ pub(crate) mod task_flow;
 pub(crate) mod task_models;
 mod test_reruns;
 pub mod test_session;
+mod thread_backlog;
 mod thread_board;
 pub(crate) mod turn_recovery;
 pub(crate) mod usage_limits;

@@ -929,6 +929,11 @@ impl Connection {
             methods::THREAD_CREATE => project_rpc::handle_thread_create(params, ctx).await?,
             methods::THREAD_LIST => project_rpc::handle_thread_list(params, ctx).await?,
             methods::THREAD_BOARD => project_rpc::handle_thread_board(params, ctx).await?,
+            methods::THREAD_BACKLOG => project_rpc::handle_thread_backlog(params, ctx).await?,
+            methods::THREAD_BACKLOG_SAVE => {
+                project_rpc::handle_thread_backlog_save(params, ctx).await?
+            }
+            methods::THREAD_WAVES => project_rpc::handle_thread_waves(params, ctx).await?,
             methods::THREAD_MOVE => project_rpc::handle_thread_move(params, ctx).await?,
             methods::THREAD_CREATE_TASK => {
                 project_rpc::handle_thread_create_task(params, ctx).await?

@@ -3,13 +3,16 @@
 //! Pure code only: no filesystem, network or process access. Everything here
 //! must be testable without side effects (see `AGENTS.md`).
 
+pub mod backlog;
 pub mod board;
 pub mod clock;
 pub mod env_policy;
 pub mod human_task;
 pub mod redactor;
 pub mod state_machine;
+pub mod waves;
 
+pub use backlog::{BacklogEntry, BacklogError, WorkState, Zone, validate_backlog};
 pub use board::{BoardColumn, BoardPlacement, BoardStage, BoardWait, QueueWait, place_task};
 pub use clock::{
     Clock, ClockError, ClockInterval, FakeClock, FeatureDurations, IntervalKind,
@@ -31,6 +34,8 @@ pub use state_machine::{
 };
 
 /// Version of the Kern core crate.
+pub use waves::{WavePlan, plan_waves};
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]

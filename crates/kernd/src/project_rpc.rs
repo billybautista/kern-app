@@ -4,8 +4,9 @@ use engine::EngineError;
 use protocol::{
     ChatCreateParams, FeatureCreateParams, ProjectCreateParams, ProjectDeleteResult,
     ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult, ProjectUpdateParams,
-    RpcError, ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadIdParams,
-    ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
+    RpcError, ThreadBacklogSaveParams, ThreadCreateParams, ThreadCreateTaskParams,
+    ThreadCreateTaskResult, ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult,
+    ThreadMoveParams,
 };
 use serde_json::Value;
 use store::{Project, ProjectUpdate, StoreError, TaskTarget, Thread};
@@ -177,6 +178,45 @@ pub async fn handle_thread_board(
         .await
         .map_err(|err| map_engine_error(err, &ctx.secrets))?;
     to_value(&board)
+}
+
+pub async fn handle_thread_backlog(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadIdParams = parse_params(params)?;
+    let result = ctx
+        .engine
+        .thread_backlog(&params.thread_id)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&result)
+}
+
+pub async fn handle_thread_backlog_save(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadBacklogSaveParams = parse_params(params)?;
+    let backlog = ctx
+        .engine
+        .save_thread_backlog(params)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&backlog)
+}
+
+pub async fn handle_thread_waves(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadIdParams = parse_params(params)?;
+    let waves = ctx
+        .engine
+        .thread_waves(&params.thread_id)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&waves)
 }
 
 pub async fn handle_thread_move(

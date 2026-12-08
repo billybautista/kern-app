@@ -1,6 +1,7 @@
 //! SQLite persistence layer for Kern.
 
 pub mod activity;
+pub mod backlogs;
 pub mod chats;
 pub mod db;
 pub mod deliveries;
@@ -25,6 +26,7 @@ pub mod workspaces;
 pub mod worktrees;
 
 pub use activity::ActivityFeatureRecord;
+pub use backlogs::BacklogRecord;
 pub use chats::{
     ChatEventRecord, ChatMessagePage, ChatMessageRecord, ChatMessageRole, ChatMessageState,
     ChatPermission, ChatRecord, ChatStatus, NewChat,

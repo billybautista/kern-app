@@ -1,0 +1,76 @@
+//! The versions of the backlog of a session. Items are stored as JSON: the
+//! engine owns their shape and validates them before they get here.
+
+use sqlx::FromRow;
+
+use crate::db::{Store, now_rfc3339};
+use crate::error::StoreError;
+
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct BacklogRecord {
+    pub thread_id: String,
+    pub version: i64,
+    pub items_json: String,
+    pub approved_at: Option<String>,
+    pub created_at: String,
+}
+
+impl Store {
+    /// Saves a new version, after the ones the session already has.
+    pub async fn save_thread_backlog(
+        &self,
+        thread_id: &str,
+        items_json: &str,
+    ) -> Result<BacklogRecord, StoreError> {
+        let mut tx = self.begin_write().await?;
+        let version: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(version), 0) + 1 FROM thread_backlogs WHERE thread_id = ?",
+        )
+        .bind(thread_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let record = BacklogRecord {
+            thread_id: thread_id.to_owned(),
+            version,
+            items_json: items_json.to_owned(),
+            approved_at: None,
+            created_at: now_rfc3339(),
+        };
+        sqlx::query(
+            "INSERT INTO thread_backlogs (thread_id, version, items_json, created_at)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(&record.thread_id)
+        .bind(record.version)
+        .bind(&record.items_json)
+        .bind(&record.created_at)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(record)
+    }
+
+    pub async fn latest_thread_backlog(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<BacklogRecord>, StoreError> {
+        Ok(sqlx::query_as::<_, BacklogRecord>(
+            "SELECT thread_id, version, items_json, approved_at, created_at
+             FROM thread_backlogs WHERE thread_id = ? ORDER BY version DESC LIMIT 1",
+        )
+        .bind(thread_id)
+        .fetch_optional(self.pool())
+        .await?)
+    }
+
+    pub async fn thread_integration_branch(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        sqlx::query_scalar("SELECT integration_branch FROM threads WHERE id = ?")
+            .bind(thread_id)
+            .fetch_optional(self.pool())
+            .await?
+            .ok_or_else(|| StoreError::NotFound(format!("thread {thread_id}")))
+    }
+}

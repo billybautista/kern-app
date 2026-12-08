@@ -4,6 +4,7 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
+use crate::backlog::{Backlog, ThreadBacklogResult, ThreadBacklogSaveParams, ThreadWavesResult};
 use crate::chat::{
     ChatAckResult, ChatArchiveParams, ChatCreateParams, ChatGetParams, ChatGetResult,
     ChatInterruptParams, ChatListParams, ChatListResult, ChatRespondParams, ChatSendParams,
@@ -118,11 +119,14 @@ pub const PROJECT_DELETE: &str = "project.delete";
 pub const THREAD_CREATE: &str = "thread.create";
 pub const THREAD_LIST: &str = "thread.list";
 pub const THREAD_BOARD: &str = "thread.board";
+pub const THREAD_BACKLOG: &str = "thread.backlog";
+pub const THREAD_BACKLOG_SAVE: &str = "thread.backlog_save";
+pub const THREAD_WAVES: &str = "thread.waves";
 pub const THREAD_MOVE: &str = "thread.move";
 pub const THREAD_CREATE_TASK: &str = "thread.create_task";
 
 /// Every request method name.
-pub const ALL: [&str; 77] = [
+pub const ALL: [&str; 80] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -198,6 +202,9 @@ pub const ALL: [&str; 77] = [
     THREAD_CREATE,
     THREAD_LIST,
     THREAD_BOARD,
+    THREAD_BACKLOG,
+    THREAD_BACKLOG_SAVE,
+    THREAD_WAVES,
     THREAD_MOVE,
     THREAD_CREATE_TASK,
 ];
@@ -284,6 +291,9 @@ pub struct ProjectDelete;
 pub struct ThreadCreate;
 pub struct ThreadList;
 pub struct ThreadBoard;
+pub struct ThreadBacklog;
+pub struct ThreadBacklogSave;
+pub struct ThreadWaves;
 pub struct ThreadMove;
 pub struct ThreadCreateTask;
 
@@ -735,6 +745,24 @@ impl Method for ThreadBoard {
     const NAME: &'static str = THREAD_BOARD;
     type Params = ThreadIdParams;
     type Result = BoardResult;
+}
+
+impl Method for ThreadBacklog {
+    const NAME: &'static str = THREAD_BACKLOG;
+    type Params = ThreadIdParams;
+    type Result = ThreadBacklogResult;
+}
+
+impl Method for ThreadBacklogSave {
+    const NAME: &'static str = THREAD_BACKLOG_SAVE;
+    type Params = ThreadBacklogSaveParams;
+    type Result = Backlog;
+}
+
+impl Method for ThreadWaves {
+    const NAME: &'static str = THREAD_WAVES;
+    type Params = ThreadIdParams;
+    type Result = ThreadWavesResult;
 }
 
 impl Method for ThreadMove {
