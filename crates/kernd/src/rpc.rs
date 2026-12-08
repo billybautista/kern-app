@@ -29,7 +29,7 @@ use crate::feature_rpc::{BusEngineEvents, map_engine_error};
 use crate::secrets::{SecretRegistry, redact_rpc_error, redact_task_item};
 use crate::terminal::TerminalService;
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
-use crate::{chat_rpc, feature_rpc, settings_rpc, terminal_rpc, workflow_rpc};
+use crate::{chat_rpc, diagnostics_rpc, feature_rpc, settings_rpc, terminal_rpc, workflow_rpc};
 
 /// Used when serializing a response fails, so the client still gets valid JSON.
 const SERIALIZE_FALLBACK: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"failed to serialize response"}}"#;
@@ -54,6 +54,7 @@ pub struct RpcContext {
     pub engine: engine::EngineHandle,
     pub terminals: std::sync::Arc<TerminalService>,
     pub energy: std::sync::Arc<EnergySupervisor>,
+    pub clients: crate::idle::ClientCounter,
 }
 
 impl RpcContext {
@@ -121,6 +122,7 @@ impl RpcContext {
             engine,
             terminals,
             energy,
+            clients: crate::idle::ClientCounter::default(),
         }
     }
 
@@ -462,7 +464,7 @@ fn provider_note_from_agents(note: agents::ProviderStatusNote) -> ProviderStatus
     }
 }
 
-fn provider_info_from_entry(entry: agents::ProviderEntry) -> ProviderInfo {
+pub(crate) fn provider_info_from_entry(entry: agents::ProviderEntry) -> ProviderInfo {
     // Deliberately excludes `entry.status.binary_path` and never exposes account data.
     ProviderInfo {
         id: entry.id,
@@ -991,6 +993,8 @@ impl Connection {
             }
             methods::SETTINGS_GET => settings_rpc::handle_get(params, ctx).await?,
             methods::SETTINGS_UPDATE => settings_rpc::handle_update(params, ctx).await?,
+            methods::DIAGNOSTICS_GET => diagnostics_rpc::handle_get(params, ctx).await?,
+            methods::DIAGNOSTICS_EXPORT => diagnostics_rpc::handle_export(params, ctx).await?,
             other => return Err(RpcError::method_not_found(other)),
         };
         Ok(Dispatched::Ok(result))

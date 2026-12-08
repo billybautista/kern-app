@@ -9,10 +9,13 @@ pub mod chat_rpc;
 pub mod cli;
 pub mod config;
 pub mod debug_agent;
+pub mod diagnostics_rpc;
 pub mod energy;
 pub mod error;
 pub mod events;
 pub mod feature_rpc;
+pub mod idle;
+pub mod instance;
 pub mod logging;
 pub mod rpc;
 pub mod secrets;
@@ -165,6 +168,15 @@ pub async fn run_with_runtime(
         "kernd listening"
     );
     let signals = shutdown::ShutdownSignals::install()?;
+    let _endpoint = instance::EndpointGuard::publish(
+        &config.data_dir,
+        &protocol::EndpointFile {
+            port,
+            token: config.token.as_str().to_owned(),
+            pid: std::process::id(),
+            version: VERSION.to_owned(),
+        },
+    )?;
     announce_ready(port)?;
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -210,6 +222,16 @@ pub async fn run_with_runtime(
     }
 
     let rpc_for_shutdown = Arc::clone(&rpc);
+    let idle_timeout = config.idle_timeout;
+    let idle = {
+        let rpc = Arc::clone(&rpc);
+        async move {
+            match idle_timeout {
+                Some(timeout) => idle::wait_until_idle(rpc, timeout).await,
+                None => std::future::pending::<()>().await,
+            }
+        }
+    };
     let state = server::AppState {
         token: Arc::new(config.token),
         shutdown_rx,
@@ -224,6 +246,9 @@ pub async fn run_with_runtime(
 
     tokio::select! {
         () = signals.wait() => {}
+        () = idle => {
+            tracing::info!("no clients and no running work: exiting");
+        }
         served = &mut serving => {
             let _ = shutdown_tx.send(true);
             let _ = heartbeat_handle.await;

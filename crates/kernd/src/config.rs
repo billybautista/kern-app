@@ -1,5 +1,6 @@
 use std::fmt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::cli::Cli;
 
@@ -41,6 +42,8 @@ pub struct Config {
     pub token: AuthToken,
     pub worktrees_dir: PathBuf,
     pub gh_path: PathBuf,
+    /// Set by `--exit-when-idle`: how long `kernd` may sit unused before it exits.
+    pub idle_timeout: Option<Duration>,
 }
 
 impl Config {
@@ -94,6 +97,9 @@ pub fn resolve_config(cli: Cli, env_token: Option<String>) -> Result<Config, Con
         token: AuthToken(token),
         worktrees_dir,
         gh_path,
+        idle_timeout: cli
+            .exit_when_idle
+            .then(|| Duration::from_secs(cli.idle_timeout_secs)),
     })
 }
 
@@ -163,6 +169,26 @@ mod tests {
 
         let config = resolve_config(cli(&["--token", "t", "--data-dir", "/tmp/x"]), None).unwrap();
         assert_eq!(config.data_dir, PathBuf::from("/tmp/x"));
+    }
+
+    #[test]
+    fn idle_exit_is_off_by_default_and_ten_minutes_with_the_flag() {
+        let config = resolve_config(cli(&["--token", "t"]), None).unwrap();
+        assert_eq!(config.idle_timeout, None);
+        let config = resolve_config(cli(&["--token", "t", "--exit-when-idle"]), None).unwrap();
+        assert_eq!(config.idle_timeout, Some(Duration::from_secs(600)));
+        let config = resolve_config(
+            cli(&[
+                "--token",
+                "t",
+                "--exit-when-idle",
+                "--idle-timeout-secs",
+                "2",
+            ]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(config.idle_timeout, Some(Duration::from_secs(2)));
     }
 
     #[test]

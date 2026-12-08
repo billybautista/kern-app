@@ -37,6 +37,23 @@ export function ConnectionStatus() {
     () => client.getStatus(),
   );
   const [version, setVersion] = useState<string | null>(null);
+  const [incompatible, setIncompatible] = useState<{
+    runningVersion: string;
+    expectedVersion: string;
+  } | null>(null);
+
+  useEffect(() => {
+    return window.kern?.kernd.onStatus((event) => {
+      setIncompatible(
+        event.state === "incompatible"
+          ? {
+              runningVersion: event.runningVersion,
+              expectedVersion: event.expectedVersion,
+            }
+          : null,
+      );
+    });
+  }, []);
 
   useEffect(() => {
     if (status !== "connected") {
@@ -70,6 +87,11 @@ export function ConnectionStatus() {
         aria-hidden
       />
       <span>{t(statusKey(status))}</span>
+      {incompatible !== null ? (
+        <span role="alert" className="text-[var(--kern-color-danger)]">
+          {t("connection.incompatible", incompatible)}
+        </span>
+      ) : null}
       {status === "connected" && version !== null ? (
         <span className="font-[family-name:var(--kern-font-mono)]">
           {t("connection.kerndVersion", { version })}

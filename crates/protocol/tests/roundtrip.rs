@@ -523,7 +523,9 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 62);
+    assert_eq!(methods::ALL.len(), 64);
+    assert_eq!(methods::DiagnosticsGet::NAME, "diagnostics.get");
+    assert_eq!(methods::DiagnosticsExport::NAME, "diagnostics.export");
     assert_eq!(notifications::SYSTEM_LOG, "system.log");
     assert_eq!(notifications::TASK_CREATED, "task.created");
     assert_eq!(notifications::TASK_RESOLVED, "task.resolved");

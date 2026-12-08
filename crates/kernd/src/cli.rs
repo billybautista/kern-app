@@ -29,6 +29,14 @@ pub struct Cli {
     #[arg(long)]
     pub gh_path: Option<PathBuf>,
 
+    /// Exit after 10 minutes with no connected client and no feature running or queued.
+    #[arg(long)]
+    pub exit_when_idle: bool,
+
+    /// Idle time in seconds for `--exit-when-idle` (a test hook).
+    #[arg(long, hide = true, default_value_t = 600)]
+    pub idle_timeout_secs: u64,
+
     /// Optional one-shot utility subcommand (runs without starting the WebSocket daemon).
     #[command(subcommand)]
     pub command: Option<Command>,

@@ -15,7 +15,15 @@ function toStatusEvent(state: KerndSupervisorState): KerndStatusEvent {
     case "starting":
       return { state: "starting" };
     case "running":
-      return { state: "running", version: state.version };
+      return state.attached === true
+        ? { state: "running", version: state.version, attached: true }
+        : { state: "running", version: state.version };
+    case "incompatible":
+      return {
+        state: "incompatible",
+        runningVersion: state.runningVersion,
+        expectedVersion: state.expectedVersion,
+      };
     case "restarting":
       return { state: "restarting" };
     case "failed":

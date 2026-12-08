@@ -67,4 +67,28 @@ impl Store {
             })
             .collect())
     }
+
+    /// True while a feature or a chat turn is running. Features queued for a
+    /// work slot are `running` too; the ones waiting for the user or paused are not.
+    pub async fn has_running_work(&self) -> Result<bool, StoreError> {
+        let busy: i64 = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM features WHERE status = 'running')
+                 OR EXISTS(SELECT 1 FROM chats WHERE status = 'running')",
+        )
+        .fetch_one(self.pool())
+        .await?;
+        Ok(busy != 0)
+    }
+
+    /// Number of features per status, statuses without features omitted.
+    pub async fn count_features_by_status(&self) -> Result<Vec<(String, u32)>, StoreError> {
+        let rows: Vec<(String, i64)> =
+            sqlx::query_as("SELECT status, COUNT(*) FROM features GROUP BY status ORDER BY status")
+                .fetch_all(self.pool())
+                .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(status, count)| (status, u32::try_from(count).unwrap_or(u32::MAX)))
+            .collect())
+    }
 }

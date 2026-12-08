@@ -211,6 +211,54 @@ export type DetectedRepository = {
 	envFiles: string[],
 };
 
+/**  Result of `diagnostics.export`. */
+export type DiagnosticsExportResult = {
+	/**  Absolute path of the exported file, inside `<dataDir>/diagnostics`. */
+	path: string,
+	bytes: number,
+};
+
+export type DiagnosticsFeatureCount = {
+	status: FeatureStatus,
+	count: number,
+};
+
+/**
+ *  Params of `diagnostics.get` and `diagnostics.export`. They also accept
+ *  `null`.
+ */
+export type DiagnosticsParams = {
+	/**  Version of the calling app, echoed in the report: kernd cannot know it. */
+	appVersion?: string | null,
+};
+
+/**  Status of one provider as the last `providers.list` check left it. */
+export type DiagnosticsProvider = {
+	id: string,
+	name: string,
+	installed: boolean,
+	version?: string | null,
+	authenticated: ProviderAuthState,
+	statusNote?: ProviderStatusNoteInfo | null,
+};
+
+/**  Result of `diagnostics.get`. */
+export type DiagnosticsReport = {
+	appVersion?: string | null,
+	kerndVersion: string,
+	protocolVersion: number,
+	schemaVersion: number,
+	os: string,
+	arch: string,
+	dataDir: string,
+	logsDir: string,
+	worktreesDir: string,
+	providers: DiagnosticsProvider[],
+	/**  RFC 3339, UTC. Absent when no provider check has run yet. */
+	providersCheckedAt?: string | null,
+	featureCounts: DiagnosticsFeatureCount[],
+};
+
 /**
  *  Params of methods that take none. Accepts `null` and `{}` (the caller
  *  treats absent params as `null`) and rejects anything else.
@@ -1228,6 +1276,8 @@ export const METHODS = {
 	"workspace.test_users.set": "workspace.test_users.set",
 	"workspace.test_users.list": "workspace.test_users.list",
 	"workspace.test_users.remove": "workspace.test_users.remove",
+	"diagnostics.get": "diagnostics.get",
+	"diagnostics.export": "diagnostics.export",
 } as const;
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 
@@ -1294,6 +1344,8 @@ export type MethodMap = {
 	"workspace.test_users.set": { params: WorkspaceTestUsersSetParams; result: WorkspaceTestUserNamesResult };
 	"workspace.test_users.list": { params: WorkspaceTestUsersListParams; result: WorkspaceTestUserNamesResult };
 	"workspace.test_users.remove": { params: WorkspaceTestUsersRemoveParams; result: WorkspaceTestUserNamesResult };
+	"diagnostics.get": { params: DiagnosticsParams; result: DiagnosticsReport };
+	"diagnostics.export": { params: DiagnosticsParams; result: DiagnosticsExportResult };
 };
 
 export const NOTIFICATIONS = {

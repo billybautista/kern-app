@@ -890,6 +890,39 @@ export function createFakeKerndClient(
           return { roles: body.roles } as MethodMap[M]["result"];
         }
 
+        case "diagnostics.get": {
+          const body = params as { appVersion?: string };
+          return {
+            ...(body.appVersion !== undefined
+              ? { appVersion: body.appVersion }
+              : {}),
+            kerndVersion: serverVersion,
+            protocolVersion: 1,
+            schemaVersion: 13,
+            os: "macos",
+            arch: "aarch64",
+            dataDir: "/fake/data",
+            logsDir: "/fake/data/logs",
+            worktreesDir: "/fake/worktrees",
+            providers: providers.map((provider) => ({
+              id: provider.id,
+              name: provider.name,
+              installed: provider.installed,
+              authenticated: provider.authenticated,
+              ...(provider.version !== undefined
+                ? { version: provider.version }
+                : {}),
+            })),
+            featureCounts: [{ status: "running", count: 2 }],
+          } as MethodMap[M]["result"];
+        }
+
+        case "diagnostics.export":
+          return {
+            path: "/fake/data/diagnostics/kern-diagnostics-20260101-000000-000.txt",
+            bytes: 1024,
+          } as MethodMap[M]["result"];
+
         case "terminal.list":
           return { sessions: [] } as MethodMap[M]["result"];
 

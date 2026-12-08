@@ -16,6 +16,8 @@ files:
 extraResources:
   - from: ../../target/universal-apple-darwin/release/kernd
     to: kernd
+  - from: ../../target/universal-apple-darwin/release/kern
+    to: kern
 mac:
   target:
     - target: dmg
@@ -26,7 +28,7 @@ mac:
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  x64ArchFiles: Contents/Resources/kernd
+  x64ArchFiles: Contents/Resources/{kernd,kern}
   notarize: false
 dmg:
   artifactName: Kern-${version}-universal.${ext}

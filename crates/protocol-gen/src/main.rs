@@ -10,17 +10,18 @@ use std::path::PathBuf;
 use anyhow::{Context, bail};
 use protocol::methods::{
     BrowserInstall, ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond,
-    ChatSend, ChatSteer, FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove,
-    FeatureBriefMessage, FeatureBriefVersions, FeatureCancel, FeatureCompleteAsIs,
-    FeatureConfirmManual, FeatureCreate, FeatureFindings, FeatureGet, FeatureList, FeaturePause,
-    FeatureRejectCriterion, FeatureReopen, FeatureReportMethod, FeatureRequestChange,
-    FeatureResume, FeatureStart, FeatureSuggestWorkflow, FeatureUpdateWorkflowDraft, Handshake,
-    InboxList, Method, Ping, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd,
-    RepoRemove, SettingsGet, SettingsUpdate, Subscribe, SystemActivity, SystemInfo, TaskGet,
-    TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
-    TerminalWrite, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
-    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
-    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
+    ChatSend, ChatSteer, DiagnosticsExport, DiagnosticsGet, FeatureApplyWorkflow, FeatureBrief,
+    FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel,
+    FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate, FeatureFindings, FeatureGet,
+    FeatureList, FeaturePause, FeatureRejectCriterion, FeatureReopen, FeatureReportMethod,
+    FeatureRequestChange, FeatureResume, FeatureStart, FeatureSuggestWorkflow,
+    FeatureUpdateWorkflowDraft, Handshake, InboxList, Method, Ping, ProtocolVersionMismatchData,
+    ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet, SettingsUpdate, Subscribe,
+    SystemActivity, SystemInfo, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen,
+    TerminalRead, TerminalResize, TerminalWrite, Unsubscribe, WorkflowSaveTemplate,
+    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
+    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
+    WorkspaceUpdate,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -162,6 +163,8 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(WorkspaceTestUsersSet);
     method!(WorkspaceTestUsersList);
     method!(WorkspaceTestUsersRemove);
+    method!(DiagnosticsGet);
+    method!(DiagnosticsExport);
 
     let mut notifications = Vec::new();
     macro_rules! notification {

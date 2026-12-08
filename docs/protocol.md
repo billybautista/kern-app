@@ -10,6 +10,14 @@ La API entre Kern.app y `kernd` es **JSON-RPC 2.0 sobre WebSocket**. El contrato
 - `GET /health` no pide autenticación y devuelve `{"status":"ok","version":"<kernd>"}`.
 - Ante SIGTERM/SIGINT `kernd` cierra los sockets con el código 1001 (`shutting down`) y sale con código 0.
 
+## Un `kernd` por carpeta de datos
+
+`kernd` toma un lock exclusivo (`kernd.lock`) en su carpeta de datos antes de abrir la base o tocar cualquier otra cosa, y lo conserva mientras vive; el sistema lo suelta si el proceso muere. Ya escuchando, escribe `kernd-endpoint.json` (`{port, token, pid, version}`, modo 0600 desde su creación, de forma atómica) y lo borra al cerrar limpio. El token no se imprime ni se loguea.
+
+Si el lock está tomado, el segundo `kernd` imprime una sola línea `{"alreadyRunning":true,"version":"<la suya>","endpointFile":"<ruta>"}`, sale con el código **75** y no cambia nada. Los clientes (la app y `kern`) leen el archivo de endpoint y se conectan al que ya corre.
+
+`--exit-when-idle` hace que `kernd` termine tras 10 minutos sin clientes conectados ni features en ejecución o en cola (una feature que espera al usuario o está en pausa no cuenta). Un cliente conectado lo mantiene vivo.
+
 ## Handshake y versión
 
 `PROTOCOL_VERSION` es una constante entera en `crates/protocol` (hoy `1`) y también se exporta a TypeScript. Cliente y servidor tienen que coincidir **exactamente**; no hay negociación de rangos.
@@ -112,6 +120,8 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `handshake` | `{protocolVersion, client?: {name, version}}` | `{protocolVersion, serverVersion}` |
 | `ping` | ausentes, `null` o `{}` | `"pong"` |
 | `system.info` | ausentes, `null` o `{}` | `{version, protocolVersion, dataDir, logsDir}` |
+| `diagnostics.get` | ausentes, `null` o `{appVersion?}` | `{appVersion?, kerndVersion, protocolVersion, schemaVersion, os, arch, dataDir, logsDir, worktreesDir, providers, providersCheckedAt?, featureCounts}` (sin títulos, textos ni rutas de repos; no corre chequeos nuevos) |
+| `diagnostics.export` | ausentes, `null` o `{appVersion?}` | `{path, bytes}` (un `.txt` 0600 en `<dataDir>/diagnostics`, con el final de los logs, redactado) |
 | `subscribe` | `{topic}` | `{topics}` (los temas de la conexión, ordenados) |
 | `unsubscribe` | `{topic}` | `{topics}` |
 | `workspace.detect` | `{rootPath}` | `{rootPath, repositories: DetectedRepository[]}` (previsualiza sin persistir) |

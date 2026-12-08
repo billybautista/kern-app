@@ -9,6 +9,7 @@ use crate::chat::{
     ChatInterruptParams, ChatListParams, ChatListResult, ChatRespondParams, ChatSendParams,
     ChatSendResult, ChatSteerParams, ChatSteerResult, ChatSummary,
 };
+use crate::diagnostics::{DiagnosticsExportResult, DiagnosticsParams, DiagnosticsReport};
 use crate::features::{
     BriefVersion, BrowserInstallResult, FeatureApplyWorkflowParams, FeatureBriefApproveParams,
     FeatureBriefMessageParams, FeatureBriefMessageResult, FeatureBriefParams,
@@ -98,9 +99,11 @@ pub const TERMINAL_CLOSE: &str = "terminal.close";
 pub const SYSTEM_ACTIVITY: &str = "system.activity";
 pub const SETTINGS_GET: &str = "settings.get";
 pub const SETTINGS_UPDATE: &str = "settings.update";
+pub const DIAGNOSTICS_GET: &str = "diagnostics.get";
+pub const DIAGNOSTICS_EXPORT: &str = "diagnostics.export";
 
 /// Every request method name.
-pub const ALL: [&str; 62] = [
+pub const ALL: [&str; 64] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -163,6 +166,8 @@ pub const ALL: [&str; 62] = [
     WORKSPACE_TEST_USERS_SET,
     WORKSPACE_TEST_USERS_LIST,
     WORKSPACE_TEST_USERS_REMOVE,
+    DIAGNOSTICS_GET,
+    DIAGNOSTICS_EXPORT,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -234,6 +239,8 @@ pub struct BrowserInstall;
 pub struct WorkspaceTestUsersSet;
 pub struct WorkspaceTestUsersList;
 pub struct WorkspaceTestUsersRemove;
+pub struct DiagnosticsGet;
+pub struct DiagnosticsExport;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -605,6 +612,18 @@ impl Method for WorkspaceTestUsersRemove {
     const NAME: &'static str = WORKSPACE_TEST_USERS_REMOVE;
     type Params = WorkspaceTestUsersRemoveParams;
     type Result = WorkspaceTestUserNamesResult;
+}
+
+impl Method for DiagnosticsGet {
+    const NAME: &'static str = DIAGNOSTICS_GET;
+    type Params = DiagnosticsParams;
+    type Result = DiagnosticsReport;
+}
+
+impl Method for DiagnosticsExport {
+    const NAME: &'static str = DIAGNOSTICS_EXPORT;
+    type Params = DiagnosticsParams;
+    type Result = DiagnosticsExportResult;
 }
 
 /// Optional identification of the client.

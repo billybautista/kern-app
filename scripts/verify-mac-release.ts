@@ -46,15 +46,32 @@ function bundleVersion(appPath: string): string {
   return result.stdout.trim();
 }
 
-function assertUniversal(binaryPath: string): void {
+/** Executables the app ships in Contents/Resources, each universal and signed. */
+const BUNDLED_BINARIES = ["kernd", "kern"] as const;
+
+function assertUniversal(binaryPath: string, name: string): void {
   const result = run("lipo", ["-archs", binaryPath]);
   if (result.status !== 0) {
-    fail("lipo could not read the bundled kernd architectures");
+    fail(`lipo could not read the bundled ${name} architectures`);
   }
   if (!result.stdout.includes("x86_64") || !result.stdout.includes("arm64")) {
     fail(
-      `Bundled kernd is not universal (got: ${result.stdout.trim() || "no output"})`,
+      `Bundled ${name} is not universal (got: ${result.stdout.trim() || "no output"})`,
     );
+  }
+}
+
+function assertBundledBinaries(appPath: string): void {
+  for (const name of BUNDLED_BINARIES) {
+    const binaryPath = join(appPath, "Contents", "Resources", name);
+    if (!existsSync(binaryPath)) {
+      fail(`Packaged app is missing Contents/Resources/${name}`);
+    }
+    assertUniversal(binaryPath, name);
+    const verify = run("codesign", ["--verify", "--strict", binaryPath]);
+    if (verify.status !== 0) {
+      fail(`Bundled ${name} is not signed`);
+    }
   }
 }
 
@@ -146,7 +163,7 @@ function assertExtractedApp(
   if (bundleVersion(appPath) !== expectedVersion) {
     fail(`${label} version does not match the release`);
   }
-  assertUniversal(join(appPath, "Contents", "Resources", "kernd"));
+  assertBundledBinaries(appPath);
   assertSignature(appPath, mode);
   if (!existsSync(join(appPath, "Contents", "Resources", "app-update.yml"))) {
     fail(`${label} is missing app-update.yml`);
@@ -166,11 +183,7 @@ export function verifyMacReleaseBundles(input: {
       `Packaged app version does not match ${input.version}. The desktop version must be applied before electron-vite builds.`,
     );
   }
-  const kerndPath = join(input.appPath, "Contents", "Resources", "kernd");
-  if (!existsSync(kerndPath)) {
-    fail("Packaged app is missing Contents/Resources/kernd");
-  }
-  assertUniversal(kerndPath);
+  assertBundledBinaries(input.appPath);
   assertSignature(input.appPath, input.signing);
 
   const updateConfigPath = join(

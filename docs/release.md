@@ -18,7 +18,7 @@ pnpm dist:mac
 
 The script:
 
-1. Cross-compiles `kernd` for Apple Silicon and Intel, then merges them with `lipo` into `target/universal-apple-darwin/release/kernd`
+1. Cross-compiles `kernd` and the `kern` command line client for Apple Silicon and Intel, then merges each with `lipo` into `target/universal-apple-darwin/release/`
 2. Builds the Electron app with `electron-vite`
 3. Packages a universal `Kern.app` and a DMG with `electron-builder`
 
@@ -29,6 +29,7 @@ The script:
 | `apps/desktop/dist/Kern-<version>-universal.dmg` | Installer |
 | `apps/desktop/dist/mac-universal/Kern.app` | Universal application bundle |
 | `Kern.app/Contents/Resources/kernd` | Universal `kernd` binary bundled with the app |
+| `Kern.app/Contents/Resources/kern` | Universal `kern` command line client, next to `kernd`; settings offer a `/usr/local/bin/kern` symlink to it |
 
 Verify the bundled daemon:
 
@@ -36,7 +37,7 @@ Verify the bundled daemon:
 lipo -archs apps/desktop/dist/mac-universal/Kern.app/Contents/Resources/kernd
 ```
 
-Expected output includes `x86_64` and `arm64`.
+Expected output includes `x86_64` and `arm64`. The same goes for `Contents/Resources/kern`.
 
 ## Code signing modes
 
@@ -58,6 +59,7 @@ Verify ad-hoc output:
 codesign -dv apps/desktop/dist/mac-universal/Kern.app 2>&1 | grep Signature=adhoc
 codesign --verify --deep --strict apps/desktop/dist/mac-universal/Kern.app
 codesign --verify --deep --strict apps/desktop/dist/mac-universal/Kern.app/Contents/Resources/kernd
+codesign --verify --deep --strict apps/desktop/dist/mac-universal/Kern.app/Contents/Resources/kern
 ```
 
 Gatekeeper still treats ad-hoc builds as unidentified: use **right-click → Open** the first time you launch from `/Applications`.

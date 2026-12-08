@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
+  CliInstallStatus,
   KernApi,
   KerndEndpoint,
   KerndStatusEvent,
@@ -35,6 +36,19 @@ const kernApi: KernApi = {
   dialog: {
     pickFolder(): Promise<string | null> {
       return ipcRenderer.invoke("dialog:pick-folder");
+    },
+  },
+  diagnostics: {
+    reveal(path: string): Promise<boolean> {
+      return ipcRenderer.invoke("diagnostics:reveal", path);
+    },
+  },
+  cli: {
+    getStatus(): Promise<CliInstallStatus> {
+      return ipcRenderer.invoke("cli:status");
+    },
+    install(): Promise<CliInstallStatus> {
+      return ipcRenderer.invoke("cli:install");
     },
   },
   system: {
