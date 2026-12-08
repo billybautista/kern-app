@@ -34,25 +34,26 @@ export function WorkspaceHomeView({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-4)] p-[var(--kern-space-6)]">
-      <h2 className="text-[length:var(--kern-font-size-xl)] font-semibold text-[var(--kern-color-text)]">
-        {t("shell.workspaceHome.heading", { name: workspace.name })}
-      </h2>
-      <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-        {t("shell.workspaceHome.reposCount", {
-          count: workspace.repositoryCount,
-        })}
-      </p>
-      {workspace.rootPath !== undefined && workspace.rootPath !== null ? (
-        <p className="font-[family-name:var(--kern-font-mono)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-          {workspace.rootPath}
-        </p>
-      ) : null}
-      <div>
-        <Button variant="secondary" onClick={onOpenSettings}>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-7)] px-[var(--kern-space-6)] py-[var(--kern-space-7)]">
+      <header className="flex items-start justify-between gap-[var(--kern-space-4)]">
+        <div className="flex min-w-0 flex-col gap-[var(--kern-space-1)]">
+          <h2
+            data-testid="workspace-home-heading"
+            className="truncate text-[length:var(--kern-font-size-2xl)] font-medium text-[var(--kern-color-text)]"
+          >
+            {workspace.name}
+          </h2>
+          <p className="truncate text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+            {t("shell.workspaceHome.reposCount", {
+              count: workspace.repositoryCount,
+            })}
+            {workspace.rootPath != null ? ` · ${workspace.rootPath}` : null}
+          </p>
+        </div>
+        <Button size="sm" variant="secondary" onClick={onOpenSettings}>
           {t("shell.workspaceHome.openSettings")}
         </Button>
-      </div>
+      </header>
       <FeatureListSection
         workspaceId={workspace.id}
         inboxTasks={inboxTasks}

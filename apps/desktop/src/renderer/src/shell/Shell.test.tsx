@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../App";
+import { setRightPanelOpen } from "../state/layout-store";
 import {
   renderShellWithFakeKernd,
   renderWithProviders,
@@ -18,8 +19,18 @@ afterEach(() => {
   resetRendererTestState();
 });
 
+const WORKSPACE = {
+  id: "ws-1",
+  name: "Proyecto Norte",
+  rootPath: "/projects/norte",
+  repositories: [],
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
+};
+
 describe("Shell layout, theme, and right panel @AC-2", () => {
   it("persists right panel width across remounts and sanitizes invalid stored values @AC-2", async () => {
+    setRightPanelOpen(true);
     const { view } = renderShellWithFakeKernd();
 
     const separator = screen.getByRole("separator", {
@@ -67,11 +78,14 @@ describe("Shell layout, theme, and right panel @AC-2", () => {
   });
 
   it("changes theme without reload and persists preference across remounts @AC-2", async () => {
-    const { view } = renderShellWithFakeKernd();
+    const { view } = renderShellWithFakeKernd({ workspaces: [WORKSPACE] });
 
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
 
-    const themeSelect = screen.getByRole("combobox", { name: "Tema" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Ajustes del workspace" }),
+    );
+    const themeSelect = await screen.findByRole("combobox", { name: "Tema" });
     themeSelect.focus();
     fireEvent.keyDown(themeSelect, { key: "ArrowDown" });
 
@@ -102,16 +116,7 @@ describe("Shell layout, theme, and right panel @AC-2", () => {
 
   it("updates breadcrumb for active workspace and settings view", async () => {
     renderShellWithFakeKernd({
-      workspaces: [
-        {
-          id: "ws-1",
-          name: "Proyecto Norte",
-          rootPath: "/projects/norte",
-          repositories: [],
-          createdAt: "2026-01-01T00:00:00Z",
-          updatedAt: "2026-01-01T00:00:00Z",
-        },
-      ],
+      workspaces: [WORKSPACE],
     });
 
     const nav = screen.getByRole("navigation", {

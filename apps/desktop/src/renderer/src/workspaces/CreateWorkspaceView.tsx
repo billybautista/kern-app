@@ -125,9 +125,9 @@ export function CreateWorkspaceView({ onCreated }: CreateWorkspaceViewProps) {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-5)] p-[var(--kern-space-6)]">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-5)] px-[var(--kern-space-6)] py-[var(--kern-space-7)]">
       <header className="flex flex-col gap-[var(--kern-space-1)]">
-        <h2 className="text-[length:var(--kern-font-size-xl)] font-semibold text-[var(--kern-color-text)]">
+        <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium text-[var(--kern-color-text)]">
           {t("workspace.create.title")}
         </h2>
         <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">

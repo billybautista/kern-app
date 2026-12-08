@@ -62,7 +62,7 @@ export function ManualVerificationCard({
         data-testid="manual-reject"
         className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-3)]"
       >
-        <legend className="text-[length:var(--kern-font-size-sm)] font-semibold">
+        <legend className="text-[length:var(--kern-font-size-sm)] font-medium">
           {label("reject", t("task.manual.reject"))}
         </legend>
         {criteria.map((id) => (
@@ -114,7 +114,7 @@ export function ManualVerificationCard({
         data-testid="manual-change"
         className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-3)]"
       >
-        <legend className="text-[length:var(--kern-font-size-sm)] font-semibold">
+        <legend className="text-[length:var(--kern-font-size-sm)] font-medium">
           {label("change", t("task.manual.change"))}
         </legend>
         <ReasonField
@@ -145,7 +145,7 @@ export function ManualVerificationCard({
         data-testid="manual-waive"
         className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-3)]"
       >
-        <legend className="text-[length:var(--kern-font-size-sm)] font-semibold">
+        <legend className="text-[length:var(--kern-font-size-sm)] font-medium">
           {label("waive", t("task.manual.waive"))}
         </legend>
         <ReasonField

@@ -1,3 +1,4 @@
+import { Check, ChevronDown } from "lucide-react";
 import { Select as RadixSelect } from "radix-ui";
 import { joinClasses } from "../class-names";
 
@@ -41,18 +42,20 @@ export function Select({
         {...(id !== undefined ? { id } : {})}
         {...(ariaLabel !== undefined ? { "aria-label": ariaLabel } : {})}
         className={joinClasses(
-          "kern-focus-ring inline-flex h-9 items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-surface)] px-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text)] transition-colors cursor-pointer hover:border-[var(--kern-color-border-strong)] disabled:cursor-not-allowed disabled:opacity-50",
+          "kern-focus-ring inline-flex h-8 items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] border border-[var(--kern-color-border-strong)] bg-transparent px-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text)] transition-colors cursor-pointer hover:bg-[var(--kern-color-surface)] disabled:cursor-not-allowed disabled:opacity-50",
           className,
         )}
       >
-        <RadixSelect.Value
-          {...(placeholder !== undefined ? { placeholder } : {})}
-        />
+        <span className="min-w-0 truncate">
+          <RadixSelect.Value
+            {...(placeholder !== undefined ? { placeholder } : {})}
+          />
+        </span>
         <RadixSelect.Icon
           aria-hidden
-          className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+          className="shrink-0 text-[var(--kern-color-text-muted)]"
         >
-          ▾
+          <ChevronDown size={14} strokeWidth={1.75} />
         </RadixSelect.Icon>
       </RadixSelect.Trigger>
       <RadixSelect.Portal>
@@ -74,9 +77,9 @@ export function Select({
                 <RadixSelect.ItemText>{option.label}</RadixSelect.ItemText>
                 <RadixSelect.ItemIndicator
                   aria-hidden
-                  className="text-[var(--kern-color-accent)]"
+                  className="text-[var(--kern-color-accent-text)]"
                 >
-                  ✓
+                  <Check size={14} strokeWidth={1.75} />
                 </RadixSelect.ItemIndicator>
               </RadixSelect.Item>
             ))}

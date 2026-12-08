@@ -1,3 +1,4 @@
+import { Paperclip } from "lucide-react";
 import type { ChatPermission, ProviderInfo } from "protocol-ts";
 import {
   type ClipboardEvent,
@@ -28,6 +29,8 @@ import type {
   UncertainFeatureMatch,
 } from "./create-feature";
 
+const INLINE_SELECT =
+  "h-7 max-w-48 border-transparent! text-[var(--kern-color-text-muted)]!";
 const NO_REPO = "__none__";
 const DEFAULT_MODEL = "__default__";
 
@@ -523,7 +526,7 @@ export const Composer = memo(function Composer({
     // The composer surface is the drop target for files the user drags in.
     // biome-ignore lint/a11y/noStaticElementInteractions: drop target for user-provided files
     <div
-      className="relative flex flex-col gap-[var(--kern-space-3)] border-t border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]"
+      className="relative mx-auto w-full max-w-3xl px-[var(--kern-space-6)] pb-[var(--kern-space-5)] pt-[var(--kern-space-2)]"
       onDragEnter={(event) => {
         event.preventDefault();
         setDragging(true);
@@ -536,343 +539,356 @@ export const Composer = memo(function Composer({
       onDrop={onDrop}
     >
       {dragging ? (
-        <div className="pointer-events-none absolute inset-[var(--kern-space-2)] z-10 flex items-center justify-center rounded-[var(--kern-radius-md)] border border-dashed border-[var(--kern-color-accent)] bg-[var(--kern-color-bg)] text-[length:var(--kern-font-size-sm)]">
+        <div className="pointer-events-none absolute inset-[var(--kern-space-2)] z-10 flex items-center justify-center rounded-[var(--kern-radius-md)] border border-dashed border-[var(--kern-color-accent-text)] bg-[var(--kern-color-bg)] text-[length:var(--kern-font-size-sm)]">
           {t("composer.attach.dropOverlay")}
         </div>
       ) : null}
 
-      <Tabs.Root
-        value={mode}
-        onValueChange={(value) => {
-          if (value === "chat" || value === "builder") {
-            setMode(value);
-          }
-        }}
-      >
-        <Tabs.List aria-label={t("composer.modeAria")}>
-          <Tabs.Trigger value="chat">{t("composer.mode.chat")}</Tabs.Trigger>
-          <Tabs.Trigger value="builder">
-            {t("composer.mode.builder")}
-          </Tabs.Trigger>
-        </Tabs.List>
-      </Tabs.Root>
+      <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] transition-colors focus-within:border-[var(--kern-color-text-muted)]">
+        <Tabs.Root
+          className="px-[var(--kern-space-2)] pt-[var(--kern-space-2)]"
+          value={mode}
+          onValueChange={(value) => {
+            if (value === "chat" || value === "builder") {
+              setMode(value);
+            }
+          }}
+        >
+          <Tabs.List aria-label={t("composer.modeAria")}>
+            <Tabs.Trigger value="chat">{t("composer.mode.chat")}</Tabs.Trigger>
+            <Tabs.Trigger value="builder">
+              {t("composer.mode.builder")}
+            </Tabs.Trigger>
+          </Tabs.List>
+        </Tabs.Root>
 
-      {mode === "builder" ? (
-        <div className="flex flex-col gap-[var(--kern-space-3)]">
-          <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
-            <span>{t("composer.builder.titleLabel")}</span>
-            <Input
-              aria-label={t("composer.builder.titleLabel")}
-              value={builderTitle}
-              placeholder={t("composer.builder.titlePlaceholder")}
-              onChange={(event) => {
-                setBuilderTitle(event.target.value);
-                setBuilderError(null);
-              }}
-            />
+        {mode === "builder" ? (
+          <div className="flex flex-col gap-[var(--kern-space-3)] px-[var(--kern-space-3)]">
+            <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
+              <span>{t("composer.builder.titleLabel")}</span>
+              <Input
+                aria-label={t("composer.builder.titleLabel")}
+                value={builderTitle}
+                placeholder={t("composer.builder.titlePlaceholder")}
+                onChange={(event) => {
+                  setBuilderTitle(event.target.value);
+                  setBuilderError(null);
+                }}
+              />
+            </div>
+            <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
+              <span>{t("composer.builder.descriptionLabel")}</span>
+              <Textarea
+                data-testid="composer-builder-description"
+                aria-label={t("composer.builder.descriptionLabel")}
+                value={builderDescription}
+                placeholder={t("composer.builder.descriptionPlaceholder")}
+                onChange={(event) => {
+                  setBuilderDescription(event.target.value);
+                  setBuilderError(null);
+                }}
+                onKeyDown={onChatKeyDown}
+                onPaste={onPaste}
+              />
+            </div>
+            <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+              {t("composer.builder.pendingNotice")}
+            </p>
           </div>
-          <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
-            <span>{t("composer.builder.descriptionLabel")}</span>
+        ) : (
+          <div className="flex flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-3)]">
+            {lockedConfig !== null ? (
+              <div className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
+                <p
+                  data-testid="composer-existing-config"
+                  className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+                >
+                  {t("composer.existingConfig.label")}
+                  {": "}
+                  {lockedConfig.provider}
+                  {" · "}
+                  {lockedConfig.model ?? t("composer.model.default")}
+                  {" · "}
+                  {lockedRepoName}
+                  {" · "}
+                  {t(permissionLabelKey(lockedConfig.permission))}
+                </p>
+                <Button size="sm" variant="ghost" onClick={onStartNewChat}>
+                  {t("composer.existingConfig.startNew")}
+                </Button>
+              </div>
+            ) : null}
+
             <Textarea
-              data-testid="composer-builder-description"
-              aria-label={t("composer.builder.descriptionLabel")}
-              value={builderDescription}
-              placeholder={t("composer.builder.descriptionPlaceholder")}
-              onChange={(event) => {
-                setBuilderDescription(event.target.value);
-                setBuilderError(null);
-              }}
+              data-testid="composer-chat-textarea"
+              className="resize-none border-0! bg-transparent! p-0! outline-none!"
+              aria-label={t("composer.chat.inputAria")}
+              value={chatDraft}
+              disabled={disabled}
+              placeholder={
+                running
+                  ? t("composer.chat.steerPlaceholder")
+                  : t("composer.chat.placeholder")
+              }
+              onChange={(event) => setChatDraft(event.target.value)}
               onKeyDown={onChatKeyDown}
               onPaste={onPaste}
             />
-          </div>
-          <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-            {t("composer.builder.pendingNotice")}
-          </p>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-[var(--kern-space-3)]">
-          {lockedConfig !== null ? (
-            <div className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
-              <p
-                data-testid="composer-existing-config"
-                className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
-              >
-                {t("composer.existingConfig.label")}
-                {": "}
-                {lockedConfig.provider}
-                {" · "}
-                {lockedConfig.model ?? t("composer.model.default")}
-                {" · "}
-                {lockedRepoName}
-                {" · "}
-                {t(permissionLabelKey(lockedConfig.permission))}
+            {!repoSelected && lockedConfig === null ? (
+              <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+                {t("composer.permission.readOnlyHint")}
               </p>
-              <Button size="sm" variant="ghost" onClick={onStartNewChat}>
-                {t("composer.existingConfig.startNew")}
-              </Button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-[var(--kern-space-2)]">
-              <Select
-                aria-label={t("composer.provider.label")}
-                value={providerId ?? "__none_provider__"}
-                options={[
-                  ...(providerId === null
-                    ? [
-                        {
-                          value: "__none_provider__",
-                          label: t("composer.provider.empty"),
-                          disabled: true,
-                        },
-                      ]
-                    : []),
-                  ...providers.map((provider) => ({
-                    value: provider.id,
-                    label: provider.name,
-                    disabled: !provider.installed,
-                  })),
-                ]}
-                onValueChange={(value) => {
-                  if (value === "__none_provider__") {
-                    return;
-                  }
-                  setProviderId(value);
-                  setModelId(DEFAULT_MODEL);
-                }}
-              />
-              <Select
-                aria-label={t("composer.model.label")}
-                value={modelId}
-                options={modelOptions}
-                onValueChange={setModelId}
-              />
-              <Select
-                aria-label={t("composer.repo.label")}
-                value={repoId}
-                options={[
-                  { value: NO_REPO, label: t("composer.repo.none") },
-                  ...repositories.map((repo) => ({
-                    value: repo.id,
-                    label: repo.name,
-                  })),
-                ]}
-                onValueChange={(value) => {
-                  setRepoId(value);
-                  if (value === NO_REPO) {
-                    setPermission("read_only");
-                  }
-                }}
-              />
-              <Select
-                aria-label={t("composer.permission.label")}
-                value={permission}
-                options={permissionOptions}
-                onValueChange={(value) => {
-                  if (
-                    value === "read_only" ||
-                    value === "write_worktree" ||
-                    value === "write_checkout"
-                  ) {
-                    setPermission(value);
-                  }
-                }}
-              />
-            </div>
-          )}
+            ) : null}
+          </div>
+        )}
 
-          {!repoSelected && lockedConfig === null ? (
+        {trigger?.kind === "slash" ? (
+          <div
+            role="listbox"
+            aria-label={t("composer.slashMenu.aria")}
+            className="mx-[var(--kern-space-2)] flex flex-col gap-[var(--kern-space-1)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-1)]"
+          >
+            {slashCommands.length === 0 ? (
+              <p className="px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+                {t("composer.slashMenu.empty")}
+              </p>
+            ) : (
+              slashCommands.map((command, index) => (
+                <button
+                  key={command.id}
+                  type="button"
+                  role="option"
+                  aria-selected={index === menuIndex}
+                  className={`kern-focus-ring rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-left text-[length:var(--kern-font-size-sm)] ${
+                    index === menuIndex ? "bg-[var(--kern-color-surface)]" : ""
+                  }`}
+                  onMouseEnter={() => setMenuIndex(index)}
+                  onClick={() => runSlash(index)}
+                >
+                  {t(command.titleKey, command.titleVars)}
+                </button>
+              ))
+            )}
+          </div>
+        ) : null}
+
+        {trigger?.kind === "mention" ? (
+          <div
+            role="listbox"
+            aria-label={t("composer.mentionMenu.aria")}
+            className="mx-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-2)]"
+          >
+            <p className="text-[length:var(--kern-font-size-sm)]">
+              {t("composer.mentionMenu.unavailable")}
+            </p>
             <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-              {t("composer.permission.readOnlyHint")}
+              {t("composer.mentionMenu.example")}
             </p>
-          ) : null}
-
-          <Textarea
-            data-testid="composer-chat-textarea"
-            aria-label={t("composer.chat.inputAria")}
-            value={chatDraft}
-            disabled={disabled}
-            placeholder={
-              running
-                ? t("composer.chat.steerPlaceholder")
-                : t("composer.chat.placeholder")
-            }
-            onChange={(event) => setChatDraft(event.target.value)}
-            onKeyDown={onChatKeyDown}
-            onPaste={onPaste}
-          />
-        </div>
-      )}
-
-      {trigger?.kind === "slash" ? (
-        <div
-          role="listbox"
-          aria-label={t("composer.slashMenu.aria")}
-          className="flex flex-col gap-[var(--kern-space-1)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-1)]"
-        >
-          {slashCommands.length === 0 ? (
-            <p className="px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-              {t("composer.slashMenu.empty")}
-            </p>
-          ) : (
-            slashCommands.map((command, index) => (
+            {(
+              mode === "builder"
+                ? mentionReference(trigger.query) !== null
+                : isManualRelativePath(trigger.query)
+            ) ? (
               <button
-                key={command.id}
                 type="button"
                 role="option"
-                aria-selected={index === menuIndex}
-                className={`kern-focus-ring rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-left text-[length:var(--kern-font-size-sm)] ${
-                  index === menuIndex ? "bg-[var(--kern-color-surface)]" : ""
-                }`}
-                onMouseEnter={() => setMenuIndex(index)}
-                onClick={() => runSlash(index)}
+                aria-selected={menuIndex === 0}
+                className="kern-focus-ring rounded-[var(--kern-radius-sm)] bg-[var(--kern-color-surface)] px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-left text-[length:var(--kern-font-size-sm)]"
+                onClick={confirmMention}
               >
-                {t(command.titleKey, command.titleVars)}
-              </button>
-            ))
-          )}
-        </div>
-      ) : null}
-
-      {trigger?.kind === "mention" ? (
-        <div
-          role="listbox"
-          aria-label={t("composer.mentionMenu.aria")}
-          className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
-        >
-          <p className="text-[length:var(--kern-font-size-sm)]">
-            {t("composer.mentionMenu.unavailable")}
-          </p>
-          <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-            {t("composer.mentionMenu.example")}
-          </p>
-          {(
-            mode === "builder"
-              ? mentionReference(trigger.query) !== null
-              : isManualRelativePath(trigger.query)
-          ) ? (
-            <button
-              type="button"
-              role="option"
-              aria-selected={menuIndex === 0}
-              className="kern-focus-ring rounded-[var(--kern-radius-sm)] bg-[var(--kern-color-surface)] px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-left text-[length:var(--kern-font-size-sm)]"
-              onClick={confirmMention}
-            >
-              {t("composer.mentionMenu.insertPath", {
-                path: trigger.query,
-              })}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {attachments.length > 0 ? (
-        <ul
-          aria-label={t("composer.attach.listAria")}
-          className="flex flex-col gap-[var(--kern-space-1)]"
-        >
-          {attachments.map((attachment) => (
-            <li
-              key={attachment.id}
-              data-testid="composer-attachment"
-              className="flex items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] px-[var(--kern-space-2)] py-[var(--kern-space-1)]"
-            >
-              <span className="min-w-0 truncate text-[length:var(--kern-font-size-sm)]">
-                {attachment.name}
-                {" · "}
-                {attachment.binaryBlocked
-                  ? t("composer.attach.binaryBlocked")
-                  : t("composer.attach.includedAsText")}
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={t("composer.attach.removeAria", {
-                  name: attachment.name,
+                {t("composer.mentionMenu.insertPath", {
+                  path: trigger.query,
                 })}
-                onClick={() =>
-                  updateAttachments((current) =>
-                    current.filter((item) => item.id !== attachment.id),
-                  )
-                }
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {attachments.length > 0 ? (
+          <ul
+            aria-label={t("composer.attach.listAria")}
+            className="mx-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-1)]"
+          >
+            {attachments.map((attachment) => (
+              <li
+                key={attachment.id}
+                data-testid="composer-attachment"
+                className="flex items-center justify-between gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] py-[var(--kern-space-1)]"
               >
-                ×
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+                <span className="min-w-0 truncate text-[length:var(--kern-font-size-sm)]">
+                  {attachment.name}
+                  {" · "}
+                  {attachment.binaryBlocked
+                    ? t("composer.attach.binaryBlocked")
+                    : t("composer.attach.includedAsText")}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t("composer.attach.removeAria", {
+                    name: attachment.name,
+                  })}
+                  onClick={() =>
+                    updateAttachments((current) =>
+                      current.filter((item) => item.id !== attachment.id),
+                    )
+                  }
+                >
+                  ×
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
 
-      {blocking ? (
-        <p
-          role="alert"
-          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
-        >
-          {t(
-            mode === "builder"
-              ? "composer.builder.binaryBlockingAlert"
-              : "composer.attach.binaryBlockingAlert",
-            {
-              names: attachments
-                .filter((attachment) => attachment.binaryBlocked)
-                .map((attachment) => attachment.name)
-                .join(", "),
-            },
+        {blocking ? (
+          <p
+            role="alert"
+            className="px-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
+          >
+            {t(
+              mode === "builder"
+                ? "composer.builder.binaryBlockingAlert"
+                : "composer.attach.binaryBlockingAlert",
+              {
+                names: attachments
+                  .filter((attachment) => attachment.binaryBlocked)
+                  .map((attachment) => attachment.name)
+                  .join(", "),
+              },
+            )}
+          </p>
+        ) : null}
+
+        <div className="flex items-end justify-between gap-[var(--kern-space-2)] px-[var(--kern-space-2)] pb-[var(--kern-space-2)]">
+          <div className="flex min-w-0 flex-wrap items-center gap-[var(--kern-space-1)]">
+            <input
+              id={fileInputId}
+              ref={fileInputRef}
+              data-testid="composer-file-input"
+              type="file"
+              multiple
+              className="sr-only"
+              disabled={mode === "chat" && disabled}
+              onChange={(event) => {
+                const files = event.target.files;
+                if (files !== null && files.length > 0) {
+                  void addFiles(files);
+                }
+                event.target.value = "";
+              }}
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              className="w-7 px-0!"
+              aria-label={t("composer.attach.button")}
+              title={t("composer.attach.button")}
+              disabled={mode === "chat" && disabled}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Paperclip aria-hidden size={16} strokeWidth={1.75} />
+            </Button>
+            {mode === "chat" && lockedConfig === null ? (
+              <>
+                <Select
+                  className={INLINE_SELECT}
+                  aria-label={t("composer.provider.label")}
+                  value={providerId ?? "__none_provider__"}
+                  options={[
+                    ...(providerId === null
+                      ? [
+                          {
+                            value: "__none_provider__",
+                            label: t("composer.provider.empty"),
+                            disabled: true,
+                          },
+                        ]
+                      : []),
+                    ...providers.map((provider) => ({
+                      value: provider.id,
+                      label: provider.name,
+                      disabled: !provider.installed,
+                    })),
+                  ]}
+                  onValueChange={(value) => {
+                    if (value === "__none_provider__") {
+                      return;
+                    }
+                    setProviderId(value);
+                    setModelId(DEFAULT_MODEL);
+                  }}
+                />
+                <Select
+                  className={INLINE_SELECT}
+                  aria-label={t("composer.model.label")}
+                  value={modelId}
+                  options={modelOptions}
+                  onValueChange={setModelId}
+                />
+                <Select
+                  className={INLINE_SELECT}
+                  aria-label={t("composer.repo.label")}
+                  value={repoId}
+                  options={[
+                    { value: NO_REPO, label: t("composer.repo.none") },
+                    ...repositories.map((repo) => ({
+                      value: repo.id,
+                      label: repo.name,
+                    })),
+                  ]}
+                  onValueChange={(value) => {
+                    setRepoId(value);
+                    if (value === NO_REPO) {
+                      setPermission("read_only");
+                    }
+                  }}
+                />
+                <Select
+                  className={INLINE_SELECT}
+                  aria-label={t("composer.permission.label")}
+                  value={permission}
+                  options={permissionOptions}
+                  onValueChange={(value) => {
+                    if (
+                      value === "read_only" ||
+                      value === "write_worktree" ||
+                      value === "write_checkout"
+                    ) {
+                      setPermission(value);
+                    }
+                  }}
+                />
+              </>
+            ) : null}
+          </div>
+          {mode === "builder" ? (
+            <Button
+              size="sm"
+              variant="primary"
+              data-testid="composer-builder-submit"
+              disabled={creating || hasBlockingAttachment(builderAttachments)}
+              onClick={() => void submitBuilder()}
+            >
+              {creating
+                ? t("composer.builder.submitting")
+                : t("composer.builder.submitButton")}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!canSend}
+              onClick={() => void submitChat()}
+            >
+              {sending
+                ? t("composer.chat.sending")
+                : running
+                  ? t("composer.chat.steer")
+                  : t("composer.chat.send")}
+            </Button>
           )}
-        </p>
-      ) : null}
-
-      <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
-        <div>
-          <input
-            id={fileInputId}
-            ref={fileInputRef}
-            data-testid="composer-file-input"
-            type="file"
-            multiple
-            className="sr-only"
-            disabled={mode === "chat" && disabled}
-            onChange={(event) => {
-              const files = event.target.files;
-              if (files !== null && files.length > 0) {
-                void addFiles(files);
-              }
-              event.target.value = "";
-            }}
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={mode === "chat" && disabled}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {t("composer.attach.button")}
-          </Button>
         </div>
-        {mode === "builder" ? (
-          <Button
-            variant="primary"
-            data-testid="composer-builder-submit"
-            disabled={creating || hasBlockingAttachment(builderAttachments)}
-            onClick={() => void submitBuilder()}
-          >
-            {creating
-              ? t("composer.builder.submitting")
-              : t("composer.builder.submitButton")}
-          </Button>
-        ) : (
-          <Button
-            variant="primary"
-            disabled={!canSend}
-            onClick={() => void submitChat()}
-          >
-            {sending
-              ? t("composer.chat.sending")
-              : running
-                ? t("composer.chat.steer")
-                : t("composer.chat.send")}
-          </Button>
-        )}
       </div>
       {mode === "builder" && builderError !== null ? (
         <p

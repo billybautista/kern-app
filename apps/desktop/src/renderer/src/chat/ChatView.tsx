@@ -127,9 +127,9 @@ export function ChatView({ workspaceId, onOpenFeature }: ChatViewProps) {
       data-chat-id={session.chat?.id ?? ""}
       className="flex h-full min-h-0 flex-col"
     >
-      <header className="flex items-center justify-between gap-[var(--kern-space-3)] border-b border-[var(--kern-color-border)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]">
-        <div className="flex min-w-0 items-center gap-[var(--kern-space-2)]">
-          <h2 className="truncate text-[length:var(--kern-font-size-md)] font-semibold">
+      <header className="flex items-center justify-between gap-[var(--kern-space-3)] h-11 shrink-0 border-b border-[var(--kern-color-border)] pl-[var(--kern-space-6)] pr-[var(--kern-space-3)]">
+        <div className="flex min-w-0 items-center gap-[var(--kern-space-3)]">
+          <h2 className="truncate text-[length:var(--kern-font-size-md)] font-medium">
             {session.chat?.title ?? t("chat.header.untitled")}
           </h2>
           <Badge
@@ -152,14 +152,16 @@ export function ChatView({ workspaceId, onOpenFeature }: ChatViewProps) {
                 : t("chat.header.interrupt")}
             </Button>
           ) : null}
-          <Button
-            size="sm"
-            variant="secondary"
-            data-testid="chat-new-button"
-            onClick={session.startNewChat}
-          >
-            {t("chat.header.newChat")}
-          </Button>
+          {session.chat !== null ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="chat-new-button"
+              onClick={session.startNewChat}
+            >
+              {t("chat.header.newChat")}
+            </Button>
+          ) : null}
         </div>
       </header>
 
@@ -194,13 +196,15 @@ export function ChatView({ workspaceId, onOpenFeature }: ChatViewProps) {
         nextBeforeSeq={session.nextBeforeSeq}
         loadOlder={session.loadOlder}
       />
-      <ChatActivity
-        live={live}
-        respondingId={session.respondingId}
-        onRespond={(requestId, decision: "allow" | "deny") =>
-          void session.respond(requestId, decision)
-        }
-      />
+      <div className="mx-auto w-full max-w-3xl px-[var(--kern-space-6)]">
+        <ChatActivity
+          live={live}
+          respondingId={session.respondingId}
+          onRespond={(requestId, decision: "allow" | "deny") =>
+            void session.respond(requestId, decision)
+          }
+        />
+      </div>
       <Composer
         providers={providers.data ?? NO_PROVIDERS}
         repositories={repositories}

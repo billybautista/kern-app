@@ -99,7 +99,7 @@ export function ShortcutsDialog({
           </div>
         ) : null}
 
-        <div className="mt-[var(--kern-space-4)] flex max-h-[340px] flex-col gap-[var(--kern-space-2)] overflow-y-auto">
+        <div className="mt-[var(--kern-space-4)] flex max-h-[340px] flex-col overflow-y-auto">
           {commands.map((command) => {
             const effective = getEffectiveShortcut(command, overrides);
             const hasOverride = command.id in overrides;
@@ -110,7 +110,7 @@ export function ShortcutsDialog({
               <div
                 key={command.id}
                 data-command-id={command.id}
-                className="flex items-center justify-between gap-[var(--kern-space-3)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-surface)] px-[var(--kern-space-3)] py-[var(--kern-space-2)]"
+                className="flex items-center justify-between gap-[var(--kern-space-3)] border-b border-[var(--kern-color-border)] py-[var(--kern-space-2)] last:border-b-0"
               >
                 <div className="min-w-0">
                   <p className="truncate text-[length:var(--kern-font-size-sm)] font-medium text-[var(--kern-color-text)]">

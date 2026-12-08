@@ -8,15 +8,14 @@ export interface BadgeProps extends ComponentProps<"span"> {
 }
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
-  neutral:
-    "bg-[var(--kern-color-surface)] text-[var(--kern-color-text-muted)] border-[var(--kern-color-border)]",
+  neutral: "text-[var(--kern-color-text-muted)] before:hidden",
   success:
-    "bg-[color-mix(in_srgb,var(--kern-color-success)_14%,transparent)] text-[var(--kern-color-success)] border-[color-mix(in_srgb,var(--kern-color-success)_36%,transparent)]",
+    "text-[var(--kern-color-success)] before:bg-[var(--kern-color-success)]",
   warning:
-    "bg-[color-mix(in_srgb,var(--kern-color-warning)_14%,transparent)] text-[var(--kern-color-warning)] border-[color-mix(in_srgb,var(--kern-color-warning)_36%,transparent)]",
+    "text-[var(--kern-color-warning)] before:bg-[var(--kern-color-warning)]",
   danger:
-    "bg-[color-mix(in_srgb,var(--kern-color-danger)_14%,transparent)] text-[var(--kern-color-danger)] border-[color-mix(in_srgb,var(--kern-color-danger)_36%,transparent)]",
-  info: "bg-[color-mix(in_srgb,var(--kern-color-info)_14%,transparent)] text-[var(--kern-color-info)] border-[color-mix(in_srgb,var(--kern-color-info)_36%,transparent)]",
+    "text-[var(--kern-color-danger)] before:bg-[var(--kern-color-danger)]",
+  info: "text-[var(--kern-color-info)] before:bg-[var(--kern-color-info)]",
 };
 
 export function Badge({ tone = "neutral", className, ...rest }: BadgeProps) {
@@ -24,7 +23,7 @@ export function Badge({ tone = "neutral", className, ...rest }: BadgeProps) {
     <span
       data-tone={tone}
       className={joinClasses(
-        "inline-flex items-center rounded-[var(--kern-radius-full)] border px-[var(--kern-space-2)] py-[2px] text-[length:var(--kern-font-size-xs)] font-medium leading-tight",
+        "inline-flex shrink-0 items-center gap-[var(--kern-space-2)] whitespace-nowrap text-[length:var(--kern-font-size-xs)] leading-tight before:h-1.5 before:w-1.5 before:shrink-0 before:rounded-[var(--kern-radius-full)] before:content-['']",
         TONE_CLASSES[tone],
         className,
       )}

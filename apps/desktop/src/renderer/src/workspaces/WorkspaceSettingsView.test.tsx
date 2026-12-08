@@ -127,22 +127,27 @@ describe("WorkspaceSettingsView and workspace switching @AC-3", () => {
     });
 
     const sidebar = screen.getByTestId("sidebar");
-    const betaButton = await within(sidebar).findByRole("button", {
-      name: /Beta/,
+    const switcher = await within(sidebar).findByRole("button", {
+      name: "Cambiar de workspace: Alpha",
     });
-    fireEvent.click(betaButton);
+    fireEvent.keyDown(switcher, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Beta" }));
 
     const nav = screen.getByRole("navigation", { name: "Ruta de navegación" });
     await waitFor(() => {
       expect(nav.textContent).toContain("Beta");
-      expect(screen.getByText("Workspace activo: Beta")).toBeTruthy();
+      expect(screen.getByTestId("workspace-home-heading").textContent).toBe(
+        "Beta",
+      );
     });
 
     // Remount with both workspaces -> Beta remains active
     view.unmount();
     const secondMount = renderWithProviders(<App />);
     await waitFor(() => {
-      expect(screen.getByText("Workspace activo: Beta")).toBeTruthy();
+      expect(screen.getByTestId("workspace-home-heading").textContent).toBe(
+        "Beta",
+      );
     });
     secondMount.unmount();
 
@@ -154,7 +159,9 @@ describe("WorkspaceSettingsView and workspace switching @AC-3", () => {
     renderWithProviders(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText("Workspace activo: Alpha")).toBeTruthy();
+      expect(screen.getByTestId("workspace-home-heading").textContent).toBe(
+        "Alpha",
+      );
     });
   });
 });

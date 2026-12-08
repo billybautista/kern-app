@@ -11,18 +11,18 @@ export interface ButtonProps extends ComponentProps<"button"> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "bg-[var(--kern-color-accent)] text-[var(--kern-color-accent-fg)] border-transparent hover:bg-[var(--kern-color-accent-hover)] shadow-[var(--kern-shadow-sm)]",
+    "bg-[var(--kern-color-accent)] text-[var(--kern-color-accent-fg)] border-transparent hover:bg-[var(--kern-color-accent-hover)]",
   secondary:
-    "bg-[var(--kern-color-surface)] text-[var(--kern-color-text)] border-[var(--kern-color-border)] hover:border-[var(--kern-color-border-strong)] hover:bg-[var(--kern-color-bg-elevated)]",
+    "bg-transparent text-[var(--kern-color-text)] border-[var(--kern-color-border-strong)] hover:bg-[var(--kern-color-surface)]",
   ghost:
-    "bg-transparent text-[var(--kern-color-text)] border-transparent hover:bg-[var(--kern-color-surface)]",
+    "bg-transparent text-[var(--kern-color-text-muted)] border-transparent hover:bg-[var(--kern-color-surface)] hover:text-[var(--kern-color-text)]",
   danger:
-    "bg-[var(--kern-color-danger)] text-[var(--kern-color-text-inverse)] border-transparent hover:opacity-90 shadow-[var(--kern-shadow-sm)]",
+    "bg-transparent text-[var(--kern-color-danger)] border-[var(--kern-color-border-strong)] hover:border-[var(--kern-color-danger)]",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: "h-7 px-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] gap-[var(--kern-space-1)]",
-  md: "h-9 px-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)] gap-[var(--kern-space-2)]",
+  sm: "h-7 px-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] gap-[var(--kern-space-1)]",
+  md: "h-8 px-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)] gap-[var(--kern-space-2)]",
 };
 
 export function Button({
@@ -54,7 +54,7 @@ export function Button({
       disabled={disabled}
       onKeyDown={handleKeyDown}
       className={joinClasses(
-        "kern-focus-ring inline-flex shrink-0 items-center justify-center rounded-[var(--kern-radius-md)] border font-medium transition-colors select-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-50",
+        "kern-focus-ring inline-flex shrink-0 items-center justify-center rounded-[var(--kern-radius-sm)] border font-medium transition-colors select-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-50",
         VARIANT_CLASSES[variant],
         SIZE_CLASSES[size],
         className,

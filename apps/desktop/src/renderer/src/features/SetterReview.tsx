@@ -174,7 +174,7 @@ export function SetterReview({
           {" · "}
           {statusLabel}
         </p>
-        <h2 className="text-[length:var(--kern-font-size-xl)] font-semibold">
+        <h2 className="text-[length:var(--kern-font-size-xl)] font-medium">
           {featureTitle}
         </h2>
       </header>
@@ -193,7 +193,7 @@ export function SetterReview({
         data-testid="setter-stream"
         className="rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
       >
-        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] font-semibold">
+        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] font-medium">
           {t("setter.stream.label")}
         </h3>
         {streamText.length > 0 ? (
@@ -262,7 +262,7 @@ export function SetterReview({
           className="flex flex-col gap-[var(--kern-space-2)]"
           data-testid="setter-questions"
         >
-          <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">
+          <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
             {t("setter.questions")}
           </h3>
           {latest.brief.questions.map((question) => (
@@ -356,7 +356,7 @@ export function SetterReview({
 
       {versions.length > 0 ? (
         <section className="flex flex-col gap-[var(--kern-space-2)]">
-          <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">
+          <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
             {t("setter.versions")}
           </h3>
           <ul className="flex list-none flex-wrap gap-[var(--kern-space-2)] p-0">
@@ -388,7 +388,7 @@ export function SetterReview({
             data-testid="setter-diff"
             className="text-[length:var(--kern-font-size-sm)]"
           >
-            <h4 className="font-semibold">{t("setter.diff.title")}</h4>
+            <h4 className="font-medium">{t("setter.diff.title")}</h4>
             {changes.length === 0 ? (
               <p className="text-[var(--kern-color-text-muted)]">
                 {t("setter.diff.empty")}
@@ -440,13 +440,13 @@ function BriefBody({
       className="flex flex-col gap-[var(--kern-space-4)]"
     >
       <section>
-        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold">
+        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-medium">
           {t("setter.summary")}
         </h3>
         <MarkdownMessage text={brief.summary} />
       </section>
       <section>
-        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold">
+        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-medium">
           {t("setter.repos.title")}
           {pending ? ` · ${t("setter.repos.pending")}` : ""}
         </h3>
@@ -493,7 +493,7 @@ function BriefBody({
         ) : null}
       </section>
       <section>
-        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold">
+        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-medium">
           {t("setter.useCases")}
         </h3>
         <ul className="flex flex-col gap-[var(--kern-space-2)]">
@@ -510,7 +510,7 @@ function BriefBody({
         </ul>
       </section>
       <section>
-        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold">
+        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-medium">
           {t("setter.useCases.edge")}
         </h3>
         <ul className="flex flex-col gap-[var(--kern-space-2)]">
@@ -527,7 +527,7 @@ function BriefBody({
         </ul>
       </section>
       <section>
-        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold">
+        <h3 className="mb-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-medium">
           {t("setter.criteria")}
         </h3>
         <ul className="flex flex-col gap-[var(--kern-space-2)]">

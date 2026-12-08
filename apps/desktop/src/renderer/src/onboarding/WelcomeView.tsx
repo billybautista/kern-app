@@ -20,9 +20,9 @@ export function WelcomeView({ onCreateWorkspace, onSkip }: WelcomeViewProps) {
   } = useProviders();
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-6)] p-[var(--kern-space-6)]">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-6)] px-[var(--kern-space-6)] py-[var(--kern-space-7)]">
       <header className="flex flex-col gap-[var(--kern-space-2)]">
-        <h2 className="text-[length:var(--kern-font-size-2xl)] font-semibold tracking-tight text-[var(--kern-color-text)]">
+        <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium text-[var(--kern-color-text)]">
           {t("onboarding.title")}
         </h2>
         <p className="text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]">
@@ -32,12 +32,12 @@ export function WelcomeView({ onCreateWorkspace, onSkip }: WelcomeViewProps) {
 
       <section
         aria-labelledby="onboarding-providers-heading"
-        className="flex flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)] p-[var(--kern-space-4)]"
+        className="flex flex-col gap-[var(--kern-space-3)] "
       >
         <div className="flex items-center justify-between gap-[var(--kern-space-3)]">
           <h3
             id="onboarding-providers-heading"
-            className="text-[length:var(--kern-font-size-lg)] font-semibold text-[var(--kern-color-text)]"
+            className="text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)]"
           >
             {t("onboarding.providersHeading")}
           </h3>
@@ -79,14 +79,14 @@ export function WelcomeView({ onCreateWorkspace, onSkip }: WelcomeViewProps) {
         ) : null}
 
         {providers !== null && providers.length > 0 ? (
-          <ul className="flex flex-col gap-[var(--kern-space-2)]">
+          <ul className="flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]">
             {providers.map((provider) => {
               const info = describeProviderStatus(provider);
               return (
                 <li
                   key={provider.id}
                   data-testid={`provider-row-${provider.id}`}
-                  className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-surface)] p-[var(--kern-space-3)]"
+                  className="flex flex-col gap-[var(--kern-space-2)] py-[var(--kern-space-3)]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
                     <div className="flex items-center gap-[var(--kern-space-2)]">
@@ -123,18 +123,18 @@ export function WelcomeView({ onCreateWorkspace, onSkip }: WelcomeViewProps) {
 
       <section
         aria-labelledby="onboarding-tools-heading"
-        className="flex flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)] p-[var(--kern-space-4)]"
+        className="flex flex-col gap-[var(--kern-space-3)] "
       >
         <h3
           id="onboarding-tools-heading"
-          className="text-[length:var(--kern-font-size-lg)] font-semibold text-[var(--kern-color-text)]"
+          className="text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)]"
         >
           {t("onboarding.toolsHeading")}
         </h3>
-        <ul className="flex flex-col gap-[var(--kern-space-2)]">
-          <li className="flex flex-col gap-[var(--kern-space-1)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-surface)] p-[var(--kern-space-3)]">
+        <ul className="flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]">
+          <li className="flex flex-col gap-[var(--kern-space-1)] py-[var(--kern-space-3)]">
             <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
-              <span className="font-[family-name:var(--kern-font-mono)] text-[length:var(--kern-font-size-sm)] font-medium text-[var(--kern-color-text)]">
+              <span className="text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)]">
                 {t("onboarding.tools.git.name")}
               </span>
               <Badge tone="info">{t("onboarding.toolsUnverified")}</Badge>
@@ -143,9 +143,9 @@ export function WelcomeView({ onCreateWorkspace, onSkip }: WelcomeViewProps) {
               {t("onboarding.tools.git.guide")}
             </p>
           </li>
-          <li className="flex flex-col gap-[var(--kern-space-1)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-surface)] p-[var(--kern-space-3)]">
+          <li className="flex flex-col gap-[var(--kern-space-1)] py-[var(--kern-space-3)]">
             <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
-              <span className="font-[family-name:var(--kern-font-mono)] text-[length:var(--kern-font-size-sm)] font-medium text-[var(--kern-color-text)]">
+              <span className="text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)]">
                 {t("onboarding.tools.gh.name")}
               </span>
               <Badge tone="info">{t("onboarding.toolsUnverified")}</Badge>

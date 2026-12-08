@@ -25,7 +25,7 @@ function parseBoolean(raw: unknown): boolean | undefined {
 export const rightPanelOpenStore = createPersistedStore<boolean>(
   "kern.rightPanel.open",
   parseBoolean,
-  true,
+  false,
 );
 
 export const rightPanelWidthStore = createPersistedStore<number>(

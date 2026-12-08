@@ -69,7 +69,7 @@ export function DeliveryApprovalCard({
                 data-repo-id={repo.repoId}
                 className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
               >
-                <h4 className="font-semibold">{repo.repoName}</h4>
+                <h4 className="font-medium">{repo.repoName}</h4>
                 <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
                   <label htmlFor={`${id}-commit`}>
                     {t("task.delivery.commitMessage")}
@@ -113,7 +113,7 @@ export function DeliveryApprovalCard({
                   />
                 </div>
                 <div className="flex flex-col gap-[var(--kern-space-1)]">
-                  <h5 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+                  <h5 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
                     {t("task.delivery.changes", { count: repo.changes.length })}
                   </h5>
                   <ul

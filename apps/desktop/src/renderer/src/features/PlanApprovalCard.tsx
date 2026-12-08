@@ -17,7 +17,7 @@ function ItemList({ title, items }: { title: string; items: string[] }) {
   }
   return (
     <div className="flex flex-col gap-[var(--kern-space-1)]">
-      <h5 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+      <h5 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
         {title}
       </h5>
       <ul className="list-disc pl-[var(--kern-space-5)] text-[length:var(--kern-font-size-sm)]">
@@ -50,7 +50,7 @@ function PlanTasks({
   }
   return (
     <div className="flex flex-col gap-[var(--kern-space-1)]">
-      <h5 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+      <h5 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
         {t("task.plan.tasks")}
       </h5>
       <ol
@@ -66,7 +66,7 @@ function PlanTasks({
               className="flex flex-col gap-[var(--kern-space-1)]"
             >
               <span className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
-                <span className="font-semibold">{task.title}</span>
+                <span className="font-medium">{task.title}</span>
                 {task.size !== "normal" ? (
                   <Badge
                     tone={task.size === "delicate" ? "warning" : "neutral"}
@@ -140,7 +140,7 @@ export function PlanApprovalCard({
               data-testid="plan-repo"
               className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
             >
-              <h4 className="font-semibold">{repo.repo}</h4>
+              <h4 className="font-medium">{repo.repo}</h4>
               <ItemList title={t("task.plan.steps")} items={repo.steps} />
               <PlanTasks
                 repo={repo.repo}

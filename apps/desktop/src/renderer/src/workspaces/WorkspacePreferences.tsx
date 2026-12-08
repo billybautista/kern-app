@@ -1,7 +1,6 @@
 import type { ProviderInfo, RolePermission, RoleSetting } from "protocol-ts";
 import { useEffect, useState } from "react";
 import { Button, Select, useToast } from "ui";
-import { ShortcutsDialog } from "../commands/ShortcutsDialog";
 import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { type AppLocale, setLocale, useLocale } from "../state/locale-store";
@@ -30,14 +29,21 @@ interface Draft {
   permissions: RolePermission;
 }
 
-export function WorkspacePreferences({ workspaceId }: { workspaceId: string }) {
+export interface WorkspacePreferencesProps {
+  workspaceId: string;
+  onOpenShortcuts: () => void;
+}
+
+export function WorkspacePreferences({
+  workspaceId,
+  onOpenShortcuts,
+}: WorkspacePreferencesProps) {
   const { t } = useI18n();
   const toast = useToast();
   const theme = useThemePreference();
   const locale = useLocale();
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [error, setError] = useState(false);
 
   useEffect(() => {
@@ -114,129 +120,151 @@ export function WorkspacePreferences({ workspaceId }: { workspaceId: string }) {
   }
 
   return (
-    <section className="flex flex-col gap-[var(--kern-space-4)]">
-      <h3 className="text-[length:var(--kern-font-size-md)] font-semibold">
-        {t("settings.roles.title")}
-      </h3>
-      {error ? (
-        <p
-          role="alert"
-          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
-        >
-          {t("settings.roles.invalid")}
-        </p>
-      ) : null}
-      {ROLE_IDS.map((roleId) => {
-        const draft = drafts[roleId];
-        if (draft === undefined) {
-          return null;
-        }
-        const provider = providers.find((item) => item.id === draft.providerId);
-        return (
-          <div
-            key={roleId}
-            className="grid gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
+    <>
+      <section className="flex flex-col gap-[var(--kern-space-4)]">
+        <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
+          {t("settings.roles.title")}
+        </h3>
+        {error ? (
+          <p
+            role="alert"
+            className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
           >
-            <span className="text-[length:var(--kern-font-size-sm)] font-medium">
-              {roleId}
+            {t("settings.roles.invalid")}
+          </p>
+        ) : null}
+        <div className="flex flex-col border-t border-[var(--kern-color-border)]">
+          {ROLE_IDS.map((roleId) => {
+            const draft = drafts[roleId];
+            if (draft === undefined) {
+              return null;
+            }
+            const provider = providers.find(
+              (item) => item.id === draft.providerId,
+            );
+            return (
+              <div
+                key={roleId}
+                className="grid grid-cols-[1fr_repeat(3,minmax(0,10rem))] items-center gap-[var(--kern-space-2)] border-b border-[var(--kern-color-border)] py-[var(--kern-space-2)]"
+              >
+                <span className="truncate capitalize">{roleId}</span>
+                <Select
+                  aria-label={`${roleId} ${t("settings.roles.provider")}`}
+                  value={draft.providerId}
+                  options={providers.map((item) => ({
+                    value: item.id,
+                    label: item.name,
+                  }))}
+                  onValueChange={(providerId) => {
+                    setDrafts((current) => ({
+                      ...current,
+                      [roleId]: { ...draft, providerId, modelId: "" },
+                    }));
+                  }}
+                />
+                <Select
+                  aria-label={`${roleId} ${t("settings.roles.model")}`}
+                  value={draft.modelId}
+                  options={(provider?.models ?? []).map((model) => ({
+                    value: model.id,
+                    label: model.name,
+                  }))}
+                  onValueChange={(modelId) => {
+                    setDrafts((current) => ({
+                      ...current,
+                      [roleId]: { ...draft, modelId },
+                    }));
+                  }}
+                />
+                <Select
+                  aria-label={`${roleId} ${t("settings.roles.permission")}`}
+                  value={READ_ONLY.has(roleId) ? "read" : draft.permissions}
+                  disabled={READ_ONLY.has(roleId)}
+                  options={[
+                    { value: "read", label: t("settings.roles.read") },
+                    {
+                      value: "write",
+                      label: t("settings.roles.write"),
+                      disabled: READ_ONLY.has(roleId),
+                    },
+                  ]}
+                  onValueChange={(value) => {
+                    const permissions: RolePermission =
+                      value === "write" ? "write" : "read";
+                    setDrafts((current) => ({
+                      ...current,
+                      [roleId]: { ...draft, permissions },
+                    }));
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => void saveRoles()}
+          >
+            {t("settings.roles.save")}
+          </Button>
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-[var(--kern-space-4)]">
+        <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
+          {t("settings.preferences.title")}
+        </h3>
+        <div className="flex flex-wrap items-end gap-[var(--kern-space-4)]">
+          <div className="flex flex-col gap-[var(--kern-space-1)]">
+            <span
+              aria-hidden
+              className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]"
+            >
+              {t("theme.label")}
             </span>
             <Select
-              aria-label={`${roleId} ${t("settings.roles.provider")}`}
-              value={draft.providerId}
-              options={providers.map((item) => ({
-                value: item.id,
-                label: item.name,
-              }))}
-              onValueChange={(providerId) => {
-                setDrafts((current) => ({
-                  ...current,
-                  [roleId]: { ...draft, providerId, modelId: "" },
-                }));
-              }}
-            />
-            <Select
-              aria-label={`${roleId} ${t("settings.roles.model")}`}
-              value={draft.modelId}
-              options={(provider?.models ?? []).map((model) => ({
-                value: model.id,
-                label: model.name,
-              }))}
-              onValueChange={(modelId) => {
-                setDrafts((current) => ({
-                  ...current,
-                  [roleId]: { ...draft, modelId },
-                }));
-              }}
-            />
-            <Select
-              aria-label={`${roleId} ${t("settings.roles.permission")}`}
-              value={READ_ONLY.has(roleId) ? "read" : draft.permissions}
-              disabled={READ_ONLY.has(roleId)}
+              aria-label={t("theme.label")}
+              value={theme}
               options={[
-                { value: "read", label: t("settings.roles.read") },
-                {
-                  value: "write",
-                  label: t("settings.roles.write"),
-                  disabled: READ_ONLY.has(roleId),
-                },
+                { value: "dark", label: t("theme.dark") },
+                { value: "light", label: t("theme.light") },
+                { value: "system", label: t("theme.system") },
               ]}
               onValueChange={(value) => {
-                const permissions: RolePermission =
-                  value === "write" ? "write" : "read";
-                setDrafts((current) => ({
-                  ...current,
-                  [roleId]: { ...draft, permissions },
-                }));
+                const next: ThemePreference =
+                  value === "light" || value === "system" ? value : "dark";
+                setThemePreference(next);
               }}
             />
           </div>
-        );
-      })}
-      <div className="flex justify-end">
-        <Button
-          type="button"
-          variant="primary"
-          onClick={() => void saveRoles()}
-        >
-          {t("settings.roles.save")}
-        </Button>
-      </div>
-
-      <Select
-        aria-label={t("theme.label")}
-        value={theme}
-        options={[
-          { value: "dark", label: t("theme.dark") },
-          { value: "light", label: t("theme.light") },
-          { value: "system", label: t("theme.system") },
-        ]}
-        onValueChange={(value) => {
-          const next: ThemePreference =
-            value === "light" || value === "system" ? value : "dark";
-          setThemePreference(next);
-        }}
-      />
-      <Select
-        aria-label={t("settings.locale")}
-        value={locale}
-        options={[
-          { value: "es", label: t("settings.locale.es") },
-          { value: "en", label: t("settings.locale.en") },
-        ]}
-        onValueChange={(value) => {
-          const next: AppLocale = value === "en" ? "en" : "es";
-          setLocale(next);
-          window.kern?.system?.setLocale(next);
-        }}
-      />
-      <Button
-        type="button"
-        variant="secondary"
-        onClick={() => setShortcutsOpen(true)}
-      >
-        {t("settings.shortcuts.open")}
-      </Button>
-      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
-    </section>
+          <div className="flex flex-col gap-[var(--kern-space-1)]">
+            <span
+              aria-hidden
+              className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]"
+            >
+              {t("settings.locale")}
+            </span>
+            <Select
+              aria-label={t("settings.locale")}
+              value={locale}
+              options={[
+                { value: "es", label: t("settings.locale.es") },
+                { value: "en", label: t("settings.locale.en") },
+              ]}
+              onValueChange={(value) => {
+                const next: AppLocale = value === "en" ? "en" : "es";
+                setLocale(next);
+                window.kern?.system?.setLocale(next);
+              }}
+            />
+          </div>
+          <Button type="button" variant="secondary" onClick={onOpenShortcuts}>
+            {t("settings.shortcuts.open")}
+          </Button>
+        </div>
+      </section>
+    </>
   );
 }

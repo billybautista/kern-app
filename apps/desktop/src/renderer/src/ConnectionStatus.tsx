@@ -80,10 +80,10 @@ export function ConnectionStatus() {
   return (
     <div
       data-testid="connection-status"
-      className="app-no-drag flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+      className="app-no-drag flex flex-wrap items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
     >
       <span
-        className={`inline-block h-2 w-2 shrink-0 rounded-[var(--kern-radius-full)] ${statusDotClass(status)}`}
+        className={`inline-block h-1.5 w-1.5 shrink-0 rounded-[var(--kern-radius-full)] ${statusDotClass(status)}`}
         aria-hidden
       />
       <span>{t(statusKey(status))}</span>
@@ -93,9 +93,7 @@ export function ConnectionStatus() {
         </span>
       ) : null}
       {status === "connected" && version !== null ? (
-        <span className="font-[family-name:var(--kern-font-mono)]">
-          {t("connection.kerndVersion", { version })}
-        </span>
+        <span>{t("connection.kerndVersion", { version })}</span>
       ) : null}
     </div>
   );

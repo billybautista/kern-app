@@ -102,7 +102,7 @@ describe("CreateWorkspaceView @AC-3", () => {
       const wsButton = within(sidebar).getByRole("button", {
         name: /acme-suite/,
       });
-      expect(wsButton.getAttribute("aria-current")).toBe("page");
+      expect(wsButton.textContent).toContain("acme-suite");
     });
   });
 

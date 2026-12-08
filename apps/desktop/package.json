@@ -18,6 +18,7 @@
     "electron-updater": "6.8.11",
     "highlight.js": "^11.11.1",
     "js-yaml": "4.3.2",
+    "lucide-react": "catalog:",
     "protocol-ts": "workspace:*",
     "@xterm/addon-fit": "catalog:",
     "@xterm/addon-search": "catalog:",

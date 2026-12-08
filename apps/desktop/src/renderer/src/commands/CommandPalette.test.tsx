@@ -2,6 +2,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { KernApi } from "../../../shared/kern-api";
 import { App } from "../App";
+import { setRightPanelOpen } from "../state/layout-store";
 import {
   renderShellWithFakeKernd,
   renderWithProviders,
@@ -72,11 +73,28 @@ describe("CommandPalette and Shortcuts @AC-2", () => {
 
   it("rebinds a shortcut, persists across remounts, and rejects conflicting shortcuts @AC-2", async () => {
     setMacPlatform();
-    const { view } = renderShellWithFakeKernd();
+    setRightPanelOpen(true);
+    const { view } = renderShellWithFakeKernd({
+      workspaces: [
+        {
+          id: "ws-1",
+          name: "Proyecto Norte",
+          rootPath: "/projects/norte",
+          repositories: [],
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
 
     expect(screen.getByTestId("right-panel")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Atajos" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Ajustes del workspace" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Atajos de teclado" }),
+    );
     await screen.findByRole("dialog");
 
     // Attempt conflicting shortcut (Mod+K is used by palette.open)

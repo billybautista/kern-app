@@ -23,7 +23,7 @@ describe("workspace role settings @AC-7", () => {
     });
     setKerndClientForTests(fake);
     const first = renderWithProviders(
-      <WorkspacePreferences workspaceId="ws-1" />,
+      <WorkspacePreferences workspaceId="ws-1" onOpenShortcuts={() => {}} />,
     );
     await screen.findByRole("button", { name: "Guardar roles" });
     fireEvent.click(screen.getByRole("button", { name: "Guardar roles" }));
@@ -34,7 +34,9 @@ describe("workspace role settings @AC-7", () => {
     });
     first.unmount();
 
-    renderWithProviders(<WorkspacePreferences workspaceId="ws-1" />);
+    renderWithProviders(
+      <WorkspacePreferences workspaceId="ws-1" onOpenShortcuts={() => {}} />,
+    );
     await waitFor(() => {
       const get = fake.requests.filter(
         (request) => request.method === "settings.get",
@@ -54,7 +56,7 @@ describe("workspace role settings @AC-7", () => {
     setKerndClientForTests(fake);
     renderWithProviders(
       <I18nProvider>
-        <WorkspacePreferences workspaceId="ws-1" />
+        <WorkspacePreferences workspaceId="ws-1" onOpenShortcuts={() => {}} />
       </I18nProvider>,
     );
     const language = await screen.findByRole("combobox", { name: "Idioma" });
