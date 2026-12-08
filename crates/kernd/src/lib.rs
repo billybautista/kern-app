@@ -44,6 +44,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Interval between active-clock heartbeats persisted to SQLite.
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 
+/// Directory of the data dir where launched process groups are recorded.
+pub const PROCESS_LEDGER_DIR: &str = "process-groups";
+
 /// How long sockets get to close after a shutdown signal before we give up.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
@@ -122,6 +125,20 @@ pub async fn run_with_runtime(
 
     let store = store::Store::open(&config.db_path()).await?;
 
+    // Every process group the supervisor launches is recorded, so a later `kernd`
+    // can stop the ones this one leaves alive if it is killed.
+    let process_ledger = match agents::ProcessLedger::open(config.data_dir.join(PROCESS_LEDGER_DIR))
+    {
+        Ok(ledger) => {
+            ledger.clone().install_global();
+            Some(ledger)
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "process ledger unavailable; orphaned agents will not be stopped");
+            None
+        }
+    };
+
     // Load `.env` files from registered workspaces strictly into memory.
     let loaded_env_files = secrets.load_workspace_env_files(&store).await?;
     if loaded_env_files > 0 {
@@ -161,13 +178,14 @@ pub async fn run_with_runtime(
     let git_config = git::GitConfig::new(&config.worktrees_dir)
         .with_gh_bin(&config.gh_path)
         .with_redactor(secrets.redactor());
-    let rpc = Arc::new(rpc::RpcContext::new(
+    let rpc = Arc::new(rpc::RpcContext::with_process_ledger(
         rpc::ServerInfo { data_dir, logs_dir },
         store.clone(),
         events,
         secrets,
         agents::ProviderRegistry::default_providers(),
         git_config,
+        process_ledger,
     ));
 
     // Recover any chats left in `running` and resume non-terminal features from checkpoints.

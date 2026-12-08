@@ -110,8 +110,9 @@ pub enum RepoTurnDisposition {
     Reuse,
     /// The provider failure was committed. Do not send the turn again.
     Failed,
-    /// A write turn started but its result was never confirmed.
-    BlockUncertain,
+    /// A write turn was interrupted. It runs again in a new session that is told
+    /// the worktree may hold part of its work. `counted` is true for a crash.
+    Recover { counted: bool },
 }
 
 /// Decides recovery for one repo turn from its durable status and permission.
@@ -120,8 +121,8 @@ pub fn repo_turn_disposition(status: Option<RepoTurnStatus>, write: bool) -> Rep
         None | Some(RepoTurnStatus::Pending) => RepoTurnDisposition::Start,
         Some(RepoTurnStatus::Done) => RepoTurnDisposition::Reuse,
         Some(RepoTurnStatus::Failed) => RepoTurnDisposition::Failed,
-        Some(RepoTurnStatus::Uncertain) => RepoTurnDisposition::BlockUncertain,
-        Some(RepoTurnStatus::Running) if write => RepoTurnDisposition::BlockUncertain,
+        Some(RepoTurnStatus::Uncertain) => RepoTurnDisposition::Recover { counted: false },
+        Some(RepoTurnStatus::Running) if write => RepoTurnDisposition::Recover { counted: true },
         Some(RepoTurnStatus::Running) => RepoTurnDisposition::Start,
     }
 }
@@ -648,7 +649,7 @@ mod tests {
     }
 
     #[test]
-    fn repo_turn_disposition_reuses_done_retries_reads_and_blocks_uncertain_writes() {
+    fn repo_turn_disposition_reuses_done_retries_reads_and_recovers_interrupted_writes() {
         assert_eq!(
             repo_turn_disposition(None, true),
             RepoTurnDisposition::Start
@@ -663,11 +664,11 @@ mod tests {
         );
         assert_eq!(
             repo_turn_disposition(Some(RepoTurnStatus::Running), true),
-            RepoTurnDisposition::BlockUncertain
+            RepoTurnDisposition::Recover { counted: true }
         );
         assert_eq!(
             repo_turn_disposition(Some(RepoTurnStatus::Uncertain), false),
-            RepoTurnDisposition::BlockUncertain
+            RepoTurnDisposition::Recover { counted: false }
         );
         assert_eq!(
             repo_turn_disposition(Some(RepoTurnStatus::Done), true),

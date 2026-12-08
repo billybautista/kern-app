@@ -67,6 +67,20 @@ impl RpcContext {
         providers: agents::ProviderRegistry,
         git_config: git::GitConfig,
     ) -> Self {
+        Self::with_process_ledger(info, store, events, secrets, providers, git_config, None)
+    }
+
+    /// Like [`Self::new`], and the engine stops the process groups recorded in
+    /// `process_ledger` that a previous `kernd` left alive.
+    pub fn with_process_ledger(
+        info: ServerInfo,
+        store: store::Store,
+        events: EventBus,
+        secrets: SecretRegistry,
+        providers: agents::ProviderRegistry,
+        git_config: git::GitConfig,
+        process_ledger: Option<agents::ProcessLedger>,
+    ) -> Self {
         let chats = ChatService::new(
             store.clone(),
             events.clone(),
@@ -87,6 +101,7 @@ impl RpcContext {
         engine_cfg.redactor = secrets.redactor();
         engine_cfg.agent_turns = energy.clone();
         engine_cfg.data_dir = info.data_dir.clone();
+        engine_cfg.process_ledger = process_ledger;
         engine_cfg.kern_runner = engine::ProductionKernStepRunner::new(
             store.clone(),
             info.data_dir.clone(),

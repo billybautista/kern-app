@@ -63,6 +63,8 @@ pub struct EngineConfig {
     pub qa_runner: Arc<dyn crate::qa_session::QaRunner>,
     /// Agent and heavy slots. Defaults to what the RAM of the machine allows.
     pub work_limits: crate::work_queue::WorkLimits,
+    /// Process groups the previous `kernd` left alive are stopped from it at startup.
+    pub process_ledger: Option<agents::ProcessLedger>,
 }
 
 impl EngineConfig {
@@ -84,6 +86,7 @@ impl EngineConfig {
             rustup_program: "rustup".to_owned(),
             qa_runner,
             work_limits: crate::work_queue::WorkLimits::detect(),
+            process_ledger: None,
         }
     }
 }
@@ -107,6 +110,7 @@ pub(crate) struct EngineShared {
     pub(crate) work_queue: crate::work_queue::WorkQueue,
     /// Process limits for the tools of an agent session.
     pub(crate) agent_parallelism: std::collections::BTreeMap<String, String>,
+    pub(crate) process_ledger: Option<agents::ProcessLedger>,
 }
 
 impl EngineShared {
@@ -317,6 +321,7 @@ impl EngineHandle {
                     config.work_limits.agents,
                     |name| std::env::var_os(name).is_some(),
                 ),
+                process_ledger: config.process_ledger,
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -671,6 +676,26 @@ impl EngineHandle {
                     &receipt.feature,
                 )));
             if let Some(task) = receipt.cancelled_task {
+                self.shared
+                    .events
+                    .publish(FeatureNotification::TaskResolved {
+                        task: crate::setter::task_record_to_protocol(task),
+                        feature_status: protocol::FeatureStatus::Running,
+                        remaining_pending_tasks: 0,
+                    });
+            }
+            self.ensure_runner_spawned(feature_id);
+            self.send_cmd(feature_id, RunnerCommand::Resume);
+            return self.get_feature(feature_id).await;
+        }
+        if feature.status == "blocked" {
+            let receipt = crate::turn_recovery::resume_blocked(&self.shared, feature_id).await?;
+            self.shared
+                .events
+                .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                    &receipt.feature,
+                )));
+            for task in receipt.cancelled_tasks {
                 self.shared
                     .events
                     .publish(FeatureNotification::TaskResolved {
@@ -1164,6 +1189,7 @@ impl EngineHandle {
     /// Resumes all non-terminal features (`running`, `waiting_for_user`, `interrupted`)
     /// from their persisted checkpoints after a daemon restart.
     pub async fn resume_all_on_startup(&self) -> Result<Vec<String>, EngineError> {
+        self.stop_orphan_agents().await;
         let features = self.shared.store.list_non_terminal_features().await?;
         let mut resumed_ids = Vec::new();
 
@@ -1234,6 +1260,21 @@ impl EngineHandle {
         }
 
         Ok(resumed_ids)
+    }
+
+    /// Two agents must never write one worktree: whatever the previous `kernd`
+    /// left running is stopped before anything runs again.
+    async fn stop_orphan_agents(&self) {
+        let Some(ledger) = self.shared.process_ledger.clone() else {
+            return;
+        };
+        match tokio::task::spawn_blocking(move || ledger.reap_orphans()).await {
+            Ok(report) if !report.entries.is_empty() => {
+                tracing::info!(?report, "checked process groups left by the previous kernd");
+            }
+            Ok(_) => {}
+            Err(err) => tracing::warn!(error = %err, "could not stop orphaned process groups"),
+        }
     }
 
     fn ensure_runner_spawned(&self, feature_id: &str) {

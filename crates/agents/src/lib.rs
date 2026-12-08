@@ -9,6 +9,7 @@ pub mod error;
 pub mod events;
 pub mod fake;
 pub mod filesystem_sandbox;
+pub mod process_ledger;
 pub mod provider_status_check;
 pub mod registry;
 pub mod schema;
@@ -36,6 +37,7 @@ pub use events::{
     redact_agent_event,
 };
 pub use fake::{FakeProvider, RecordingSource};
+pub use process_ledger::{LedgerEntry, ProcessIdentity, ProcessLedger, ReapOutcome, ReapReport};
 pub use provider_status_check::{
     DEFAULT_STATUS_CHECK_TIMEOUT, classify_login_output, classify_provider_error,
     extract_iso_timestamp, normalize_version, resolve_binary_path, run_passive_status,

@@ -848,10 +848,9 @@ async fn pause_in_the_second_task(resume: bool) {
     assert!(prompts[2].contains("interrumpió"));
     assert!(prompts[2].contains("git status") && prompts[2].contains("git diff"));
     let sessions = env.dev.sessions("developer");
-    assert_eq!(
-        sessions.iter().filter(|session| session.resumed).count(),
-        usize::from(resume),
-        "the interrupted task resumes its session only when the provider can"
+    assert!(
+        sessions.iter().all(|session| !session.resumed),
+        "an interrupted task runs in a new session even when the provider can resume (resume: {resume})"
     );
     assert_eq!(sessions.len(), 4, "t1, t2, t2 again and t3");
     assert!(
@@ -862,12 +861,13 @@ async fn pause_in_the_second_task(resume: bool) {
 }
 
 #[tokio::test]
-async fn ac_3_pausing_in_the_second_task_resumes_that_task_and_does_not_repeat_the_first() {
+async fn ac_3_pausing_in_the_second_task_runs_that_task_again_and_does_not_repeat_the_first() {
     pause_in_the_second_task(true).await;
 }
 
 #[tokio::test]
-async fn ac_3_pausing_in_the_second_task_opens_a_new_session_when_the_provider_cannot_resume() {
+async fn ac_3_pausing_in_the_second_task_opens_a_new_session_also_when_the_provider_cannot_resume()
+{
     pause_in_the_second_task(false).await;
 }
 
@@ -919,7 +919,7 @@ async fn ac_3_restarting_between_two_tasks_continues_with_the_next_one() {
 }
 
 #[tokio::test]
-async fn ac_3_a_crash_in_the_middle_of_a_task_still_blocks_as_an_uncertain_write() {
+async fn ac_3_a_crash_in_the_middle_of_a_task_continues_with_that_task_and_a_notice() {
     let crashed = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&crashed);
     let mut options = Options::new(2, 1);
@@ -938,12 +938,39 @@ async fn ac_3_a_crash_in_the_middle_of_a_task_still_blocks_as_an_uncertain_write
     let restarted = EngineHandle::new(cfg);
     drop(env.engine);
     restarted.resume_all_on_startup().await.unwrap();
-    until_status_of(&restarted, &env.hub, &id, FeatureStatus::Blocked).await;
+    until_status_of(&restarted, &env.hub, &id, FeatureStatus::Completed).await;
+
+    let prompts = env.dev.prompts("developer");
+    let order: Vec<String> = prompts.iter().map(|prompt| task_of(prompt)).collect();
     assert_eq!(
-        env.dev.prompts("developer").len(),
-        1,
-        "the task that was running is never sent again"
+        order,
+        ["t1", "t1", "t2", "t3"],
+        "t1 runs again, then the rest"
     );
+    assert!(!prompts[0].contains("interrumpió"));
+    assert!(prompts[1].contains("interrumpió"));
+    assert!(prompts[1].contains("git status") && prompts[1].contains("git diff"));
+    assert!(
+        prompts[1].contains("contexto de t1"),
+        "the usual prompt of the task"
+    );
+    assert!(
+        !prompts[2].contains("interrumpió"),
+        "only the interrupted task gets the notice"
+    );
+    assert!(
+        env.dev
+            .sessions("developer")
+            .iter()
+            .all(|session| !session.resumed),
+        "a new session, never the one that died"
+    );
+    let turns = env
+        .store
+        .list_repo_turns(&id, "developer", 1)
+        .await
+        .unwrap();
+    assert_eq!(turns[0].recoveries, 0);
 }
 
 async fn until_status_of(engine: &EngineHandle, hub: &Hub, id: &str, status: FeatureStatus) {
