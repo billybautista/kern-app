@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use protocol::WorkflowIssue;
 
 use crate::workflow_model::{
-    AgentDef, AgentPermission, ApprovalKind, Deliverable, KernStepKind, OnFailure, Step, StepKind,
-    Workflow, WorkflowRepos, issue,
+    AgentDef, AgentPermission, ApprovalKind, Deliverable, FindingSeverity, KernStepKind, OnFailure,
+    Step, StepKind, Workflow, WorkflowRepos, issue,
 };
 use crate::yaml_parser::{MarkedYaml, Span, YamlScalar, YamlValue, parse_yaml};
 
@@ -524,6 +524,7 @@ fn parse_steps(
         let mut title: Option<String> = None;
         let mut instructions: Option<String> = None;
         let mut on_failure: Option<OnFailure> = None;
+        let mut blocking_severities: Option<Vec<FindingSeverity>> = None;
         let mut kind_count = 0u32;
 
         for (k_node, v_node) in entries {
@@ -607,6 +608,9 @@ fn parse_steps(
                 "on_failure" => {
                     on_failure = parse_on_failure(v_node, &field, spans, errors);
                 }
+                "blocking_severities" => {
+                    blocking_severities = parse_blocking_severities(v_node, &field, errors);
+                }
                 unknown => {
                     errors.push(issue(
                         "unknown_field",
@@ -677,6 +681,7 @@ fn parse_steps(
         out.push(Step {
             id: step_id,
             kind,
+            blocking_severities,
             on_failure,
         });
         explicit_ids.push(is_explicit);
@@ -707,6 +712,7 @@ fn parse_on_failure(
 
     let mut go_to: Option<String> = None;
     let mut max_cycles: Option<i64> = None;
+    let mut escalate_to: Option<String> = None;
 
     for (k_node, v_node) in entries {
         let Some(key) = k_node.as_str() else {
@@ -724,6 +730,7 @@ fn parse_on_failure(
 
         match key {
             "go_to" => go_to = expect_string(v_node, &field, errors),
+            "escalate_to" => escalate_to = expect_string(v_node, &field, errors),
             "max_cycles" => match v_node.as_i64() {
                 Some(n) => max_cycles = Some(n),
                 None => errors.push(issue(
@@ -785,5 +792,53 @@ fn parse_on_failure(
     Some(OnFailure {
         go_to,
         max_cycles: u32::try_from(raw_max).unwrap_or(1),
+        escalate_to,
     })
+}
+
+fn parse_blocking_severities(
+    node: &MarkedYaml,
+    field: &str,
+    errors: &mut Vec<WorkflowIssue>,
+) -> Option<Vec<FindingSeverity>> {
+    let Some(items) = node.as_sequence() else {
+        errors.push(issue(
+            "invalid_type",
+            field,
+            node.span.line,
+            node.span.column,
+            format!(
+                "el campo '{field}' debe ser una lista de severidades, se recibió {}",
+                node.type_label()
+            ),
+        ));
+        return None;
+    };
+    let mut out = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let item_field = format!("{field}[{idx}]");
+        let Some(raw) = item.as_str() else {
+            errors.push(issue(
+                "invalid_type",
+                item_field,
+                item.span.line,
+                item.span.column,
+                "cada severidad bloqueante debe ser texto",
+            ));
+            continue;
+        };
+        match FindingSeverity::parse_yaml(raw) {
+            Some(severity) => out.push(severity),
+            None => errors.push(issue(
+                "invalid_value",
+                item_field,
+                item.span.line,
+                item.span.column,
+                format!(
+                    "severidad inválida '{raw}': valores permitidos CRITICAL, HIGH, MEDIUM, LOW"
+                ),
+            )),
+        }
+    }
+    Some(out)
 }

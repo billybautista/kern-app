@@ -77,6 +77,15 @@ pub fn render_workflow_yaml(workflow: &Workflow) -> String {
             out.push_str("    on_failure:\n");
             out.push_str(&format!("      go_to: {}\n", scalar(&on_failure.go_to)));
             out.push_str(&format!("      max_cycles: {}\n", on_failure.max_cycles));
+            if let Some(agent) = &on_failure.escalate_to {
+                out.push_str(&format!("      escalate_to: {}\n", scalar(agent)));
+            }
+        }
+        if let Some(severities) = &step.blocking_severities {
+            out.push_str("    blocking_severities:\n");
+            for severity in severities {
+                out.push_str(&format!("      - {}\n", severity.as_str()));
+            }
         }
     }
     out
@@ -112,5 +121,32 @@ fn scalar(value: &str) -> String {
         }
         quoted.push('"');
         quoted
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::workflow_model::FindingSeverity;
+
+    #[test]
+    fn every_step_field_survives_the_round_trip() {
+        let template = crate::builtin_templates::find_builtin_template("completo").unwrap();
+        let mut workflow = crate::parse_and_validate_workflow(&template.yaml, None).unwrap();
+        let review = workflow
+            .steps
+            .iter()
+            .position(|step| workflow.is_review_step(step))
+            .unwrap();
+        let rescue = workflow.agents[0].id.clone();
+        let mut rule = workflow.failure_rule(&workflow.steps[review]).unwrap();
+        rule.escalate_to = Some(rescue);
+        workflow.steps[review].on_failure = Some(rule);
+        workflow.steps[review].blocking_severities = Some(vec![FindingSeverity::Critical]);
+
+        let parsed =
+            crate::workflow_parse::parse_workflow_yaml(&render_workflow_yaml(&workflow)).unwrap();
+        assert_eq!(parsed.workflow.steps, workflow.steps);
     }
 }

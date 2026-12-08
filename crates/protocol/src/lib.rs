@@ -36,23 +36,28 @@ pub use envelope::{
 };
 pub use error::{ErrorCode, RpcError};
 pub use features::{
-    AttachmentKindInfo, Brief, BriefAcceptanceCriterion, BriefAffectedRepo, BriefQuestion,
-    BriefUseCase, BriefVersion, BrowserInstallResult, FeatureApplyWorkflowParams,
+    AgentUsageInfo, AttachmentKindInfo, Brief, BriefAcceptanceCriterion, BriefAffectedRepo,
+    BriefQuestion, BriefUseCase, BriefVersion, BrowserInstallResult, FeatureApplyWorkflowParams,
     FeatureAttachmentInput, FeatureBriefApproveParams, FeatureBriefMessageParams,
     FeatureBriefMessageResult, FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams,
     FeatureCreateParams, FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo,
-    FeatureEventKind, FeatureEventParams, FeatureIdParams, FeatureListParams, FeatureListResult,
-    FeatureStepInfo, FeatureSuggestWorkflowResult, FeatureSummary,
+    FeatureEventKind, FeatureEventParams, FeatureFindingsParams, FeatureFindingsResult,
+    FeatureIdParams, FeatureListParams, FeatureListResult, FeatureReasonParams,
+    FeatureRejectCriterionParams, FeatureReport, FeatureReportParams, FeatureRequestChangeParams,
+    FeatureRevisionParams, FeatureStepInfo, FeatureSuggestWorkflowResult, FeatureSummary,
     FeatureUpdateWorkflowDraftParams, FeatureUpdateWorkflowDraftResult, FeatureUpdatedParams,
-    FeatureWorktreeInfo, StepExecutionStatus, VerificationMethod, WorkflowAssignmentInfo,
-    WorktreeStateInfo,
+    FeatureWorktreeInfo, FindingInfo, FindingObservationInfo, FindingResponseInfo,
+    RepairAttemptInfo, ReportCriterion, ReportPullRequest, StepExecutionStatus, StepTimeInfo,
+    VerificationMethod, WorkflowAssignmentInfo, WorktreeStateInfo,
 };
 pub use incoming::{Incoming, classify};
 pub use methods::{
     BrowserInstall, ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond,
     ChatSend, ChatSteer, ClientInfo, EmptyParams, FeatureApplyWorkflow, FeatureBrief,
-    FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel, FeatureCreate,
-    FeatureGet, FeatureList, FeaturePause, FeatureResume, FeatureStart, FeatureSuggestWorkflow,
+    FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel,
+    FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate, FeatureFindings, FeatureGet,
+    FeatureList, FeaturePause, FeatureRejectCriterion, FeatureReopen, FeatureReportMethod,
+    FeatureRequestChange, FeatureResume, FeatureStart, FeatureSuggestWorkflow,
     FeatureUpdateWorkflowDraft, Handshake, HandshakeParams, HandshakeResult, InboxList, Method,
     Ping, Pong, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove,
     SettingsGet, SettingsUpdate, Subscribe, SubscriptionParams, SubscriptionResult, SystemActivity,

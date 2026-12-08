@@ -274,6 +274,7 @@ fn validation_context(known_repos: &BTreeSet<String>) -> WorkflowValidationConte
             Some(known_repos.clone())
         },
         known_providers: None,
+        resolved_repos: None,
     }
 }
 

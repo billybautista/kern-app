@@ -176,6 +176,61 @@ impl WorktreeManager {
             .await
     }
 
+    /// Opens an isolated revision branch from the current remote base of a merged PR.
+    pub async fn ensure_reopen_worktree(
+        &self,
+        spec: WorktreeSpec,
+        revision: u32,
+        base_branch: &str,
+    ) -> Result<WorktreeInfo, GitError> {
+        verify_git_repo(&self.cli, &spec.repo_path).await?;
+        let branch = format!(
+            "kern/{}-r{revision}",
+            slugify(&spec.feature_id, MAX_SLUG_LEN)
+        );
+        let target_path = self
+            .config()
+            .worktrees_root
+            .join(slugify(&spec.workspace_slug, MAX_SLUG_LEN))
+            .join(sanitize_path_segment(&spec.feature_readable_id, "FEAT"))
+            .join(format!("revision-{revision}"))
+            .join(slugify(&spec.repo_name, MAX_SLUG_LEN));
+
+        // Pin the starting commit so recovery can reuse an already-created worktree
+        // even if the base branch moves before SQLite records it.
+        let base_ref = format!("refs/kern/reopens/{branch}");
+        let existing = self
+            .cli
+            .run_raw(&spec.repo_path, ["rev-parse", "--verify", &base_ref])
+            .await?;
+        let base_sha = if existing.success {
+            existing.stdout_lossy().trim().to_owned()
+        } else {
+            let remote_ref = format!("refs/heads/{base_branch}");
+            self.cli
+                .run(&spec.repo_path, ["check-ref-format", &remote_ref])
+                .await?;
+            let refspec = format!("{remote_ref}:{base_ref}");
+            self.cli
+                .run(&spec.repo_path, ["fetch", "--no-tags", "origin", &refspec])
+                .await?;
+            self.cli
+                .run(&spec.repo_path, ["rev-parse", "--verify", &base_ref])
+                .await?
+                .stdout_lossy()
+                .trim()
+                .to_owned()
+        };
+        self.ensure_from_base(
+            &spec.repo_path,
+            &target_path,
+            &branch,
+            (base_branch.to_owned(), base_ref, base_sha),
+            spec.install_cmd.as_deref(),
+        )
+        .await
+    }
+
     async fn ensure_at_path(
         &self,
         repo_path: &Path,
@@ -185,8 +240,19 @@ impl WorktreeManager {
     ) -> Result<WorktreeInfo, GitError> {
         verify_git_repo(&self.cli, repo_path).await?;
 
-        let (base_branch, start_point, base_sha) = resolve_base_ref(&self.cli, repo_path).await?;
+        let base = resolve_base_ref(&self.cli, repo_path).await?;
+        self.ensure_from_base(repo_path, target_path, branch, base, install_cmd)
+            .await
+    }
 
+    async fn ensure_from_base(
+        &self,
+        repo_path: &Path,
+        target_path: &Path,
+        branch: &str,
+        (base_branch, start_point, base_sha): (String, String, String),
+        install_cmd: Option<&str>,
+    ) -> Result<WorktreeInfo, GitError> {
         // Check whether this exact worktree already exists and belongs to this branch.
         if let Some(existing_branch) =
             find_registered_worktree(&self.cli, repo_path, target_path).await?

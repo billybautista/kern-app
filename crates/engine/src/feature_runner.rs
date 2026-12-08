@@ -25,14 +25,20 @@ use crate::checkout_guard::{
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::events::{CrashPoint, FeatureNotification, KernStepContext, KernStepRepo, StepResult};
+use crate::review_flow::DeliveryFailure;
+use crate::review_model::{
+    UsageAccumulator, finding_responses_correction, finding_responses_schema,
+    read_finding_responses,
+};
 use crate::setter::{
     SETTER_STEP, block_feature_with_keyed_technical_task, block_feature_with_technical_task,
     delivery_proposal_json, ensure_brief_review_task, feature_to_summary, run_setter_turn,
     task_record_to_protocol,
 };
 use crate::step_planner::{
-    BudgetState, BudgetVerdict, PlannerDecision, RepoTurnDisposition, failure_fingerprint,
-    judge_budget, plan_after_failure, plan_failure_jump, plan_next_step, repo_turn_disposition,
+    BudgetState, BudgetVerdict, ExecutionCursorView, PlannerDecision, RepoTurnDisposition,
+    delivery_revision_of, failure_fingerprint, judge_budget, newest_records, plan_after_failure,
+    plan_execution_cursor, plan_failure_jump, plan_next_step, repo_turn_disposition,
 };
 use crate::workflow_model::{
     AgentDef, AgentPermission, ApprovalKind, Deliverable, KernStepKind, Step, StepKind, Workflow,
@@ -40,6 +46,9 @@ use crate::workflow_model::{
 
 /// Extra turns one Developer turn may get to read Kern's command results.
 const MAX_KERN_FOLLOW_UPS: u32 = 5;
+
+/// Text the adapters put in `TurnFailed` when the answer does not match the schema.
+const SCHEMA_REJECTION: &str = "structured output failed schema validation";
 
 #[derive(Debug)]
 pub(crate) enum RunnerCommand {
@@ -58,13 +67,34 @@ pub(crate) enum RunnerCommand {
     Cancel,
 }
 
-enum InternalStepOutcome {
-    Passed { output: Option<Value> },
-    Failed { findings: Vec<String> },
-    Blocked { reason: String },
+pub(crate) enum InternalStepOutcome {
+    Passed {
+        output: Option<Value>,
+    },
+    Failed {
+        findings: Vec<String>,
+    },
+    Blocked {
+        reason: String,
+    },
     Crashed,
     Paused,
     Cancelled,
+    /// The step left a cursor. Do not mark it done and do not increment cycles.
+    Rewind,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RunScope {
+    pub execution_key: String,
+    pub force_read_only: bool,
+    pub fresh_session: bool,
+    pub prompts_by_repo: std::collections::BTreeMap<String, String>,
+    pub output_schema: Option<Value>,
+    pub agent_override: Option<String>,
+    pub require_reproduction: bool,
+    pub validate_responses: bool,
+    pub delivery_revision: u32,
 }
 
 pub(crate) async fn run_feature_loop(
@@ -184,11 +214,61 @@ async fn run_feature_loop_inner(
         };
         let workflow: Workflow = serde_json::from_str(&wf_rec.model_json)?;
 
+        if !crate::review_flow::resume_pr_reconciliations(shared, feature_id, cmd_rx).await? {
+            return Ok(());
+        }
         let steps_state = shared.store.list_feature_steps(feature_id).await?;
         let cycles = shared.store.get_step_cycles(feature_id).await?;
+        let stored_cursor = shared.store.get_execution_cursor(feature_id).await?;
+        let active_cursor = stored_cursor.filter(|cursor| cursor.status == "active");
+        if let Some(cursor) = &active_cursor {
+            if cursor.kind == "delivery_revision" {
+                crate::review_flow::prepare_reopened_delivery(shared, feature_id, cursor.revision)
+                    .await?;
+            }
+            match crate::review_flow::apply_delivery_failure(
+                shared,
+                feature_id,
+                &workflow,
+                cursor,
+                &steps_state,
+            )
+            .await?
+            {
+                DeliveryFailure::None => {}
+                DeliveryFailure::Retried => continue,
+                DeliveryFailure::Blocked => return Ok(()),
+            }
+        }
+        let run_key = active_cursor
+            .as_ref()
+            .map(|cursor| cursor.execution_key.clone())
+            .unwrap_or_default();
+        let decision = if let Some(cursor) = &active_cursor {
+            plan_execution_cursor(
+                &workflow,
+                &steps_state,
+                &ExecutionCursorView {
+                    execution_key: cursor.execution_key.clone(),
+                    resume_step_index: usize::try_from(cursor.resume_step_index).unwrap_or(0),
+                    end_step_index: usize::try_from(cursor.end_step_index).unwrap_or(0),
+                    visible_cycle: cursor.visible_cycle,
+                },
+            )
+        } else {
+            plan_next_step(&workflow, &steps_state, &cycles)
+        };
 
-        match plan_next_step(&workflow, &steps_state, &cycles) {
+        match decision {
             PlannerDecision::Complete => {
+                if !shared
+                    .store
+                    .list_pending_pr_reconciliations(feature_id)
+                    .await?
+                    .is_empty()
+                {
+                    return Ok(());
+                }
                 let latest = shared.store.get_feature(feature_id).await?;
                 if latest.status == "running" {
                     let receipt = shared
@@ -209,6 +289,23 @@ async fn run_feature_loop_inner(
             }
             PlannerDecision::Block { step_id, reason } => {
                 block_feature_with_technical_task(shared, feature_id, &step_id, &reason).await?;
+                return Ok(());
+            }
+            PlannerDecision::CursorFinished => {
+                if let Some(cursor) = active_cursor.as_ref() {
+                    crate::review_flow::finish_execution_cursor(
+                        shared, feature_id, &workflow, cursor, cmd_rx,
+                    )
+                    .await?;
+                    continue;
+                }
+                block_feature_with_technical_task(
+                    shared,
+                    feature_id,
+                    "engine",
+                    "El planificador principal no usa cursores de ejecución.",
+                )
+                .await?;
                 return Ok(());
             }
             PlannerDecision::RunStep {
@@ -278,6 +375,7 @@ async fn run_feature_loop_inner(
                             step_index: step_idx_i64,
                             step_id: step_id.clone(),
                             cycle,
+                            execution_key: run_key.clone(),
                             status: StepStatus::Running,
                             output_json: None,
                             findings_json: None,
@@ -303,7 +401,49 @@ async fn run_feature_loop_inner(
                 )
                 .await?;
 
+                let cursor_kind = active_cursor
+                    .as_ref()
+                    .map(|cursor| cursor.kind.as_str())
+                    .unwrap_or("");
+                let is_cursor_resume = active_cursor.as_ref().is_some_and(|cursor| {
+                    usize::try_from(cursor.resume_step_index).ok() == Some(step_index)
+                });
+                let rescue_agent = active_cursor.as_ref().and_then(|cursor| {
+                    (cursor.kind == "repair_rescue" && is_cursor_resume)
+                        .then(|| cursor.agent_id.clone())
+                });
+                let repair_turn = (cursor_kind == "repair_focused"
+                    || cursor_kind == "repair_rescue")
+                    && is_cursor_resume;
+                let delivery_revision = active_cursor
+                    .as_ref()
+                    .filter(|cursor| cursor.kind == "delivery_revision")
+                    .map(|cursor| cursor.revision)
+                    .unwrap_or(0);
+                let scope = RunScope {
+                    execution_key: run_key.clone(),
+                    agent_override: rescue_agent,
+                    fresh_session: repair_turn || (is_cursor_resume && delivery_revision > 0),
+                    require_reproduction: cursor_kind == "repair_focused" && is_cursor_resume,
+                    validate_responses: repair_turn,
+                    delivery_revision,
+                    ..RunScope::default()
+                };
                 let outcome = match &step.kind {
+                    StepKind::Agent { agent_id } if workflow.is_review_step(&step) => {
+                        crate::review_flow::execute_review_step(
+                            shared,
+                            feature_id,
+                            &workflow,
+                            &step,
+                            step_idx_i64,
+                            agent_id,
+                            cycle,
+                            &scope,
+                            cmd_rx,
+                        )
+                        .await?
+                    }
                     StepKind::Agent { agent_id } => {
                         execute_agent_step(
                             shared,
@@ -313,6 +453,7 @@ async fn run_feature_loop_inner(
                             step_idx_i64,
                             agent_id,
                             cycle,
+                            &scope,
                             cmd_rx,
                         )
                         .await?
@@ -331,13 +472,15 @@ async fn run_feature_loop_inner(
                             title.as_deref(),
                             instructions.as_deref(),
                             cycle,
+                            &run_key,
                             cmd_rx,
                         )
                         .await?
                     }
                     StepKind::Kern { kern } => {
                         execute_kern_step(
-                            shared, feature_id, &workflow, step_index, &step, *kern, cycle, cmd_rx,
+                            shared, feature_id, &workflow, step_index, &step, *kern, cycle,
+                            &run_key, cmd_rx,
                         )
                         .await?
                     }
@@ -355,6 +498,7 @@ async fn run_feature_loop_inner(
                                 step_index: step_idx_i64,
                                 step_id: step_id.clone(),
                                 cycle,
+                                execution_key: run_key.clone(),
                                 status: StepStatus::Done,
                                 output_json,
                                 findings_json: None,
@@ -368,6 +512,52 @@ async fn run_feature_loop_inner(
                             json!({ "stepId": step_id, "cycle": cycle }),
                         )
                         .await?;
+                        if !run_key.is_empty()
+                            && active_cursor.as_ref().is_some_and(|cursor| {
+                                cursor.kind.starts_with("repair_")
+                                    && usize::try_from(cursor.end_step_index).ok()
+                                        == Some(step_index)
+                            })
+                            && shared.should_crash(&CrashPoint::AfterRepairAttemptCheckpoint {
+                                execution_key: run_key.clone(),
+                            })
+                        {
+                            return Ok(());
+                        }
+                    }
+                    InternalStepOutcome::Rewind => {}
+                    InternalStepOutcome::Failed { findings } if !run_key.is_empty() => {
+                        let redacted_findings: Vec<String> =
+                            findings.iter().map(|f| shared.redactor.redact(f)).collect();
+                        let findings_json = serde_json::to_string(&redacted_findings)?;
+                        shared
+                            .store
+                            .upsert_feature_step(UpsertFeatureStep {
+                                feature_id: feature_id.to_owned(),
+                                step_index: step_idx_i64,
+                                step_id: step_id.clone(),
+                                cycle,
+                                execution_key: run_key.clone(),
+                                status: StepStatus::Failed,
+                                output_json: None,
+                                findings_json: Some(findings_json),
+                            })
+                            .await?;
+                        clear_persisted_baselines(shared, feature_id, &step_id, cycle).await?;
+                        emit_feature_event(
+                            shared,
+                            feature_id,
+                            FeatureEventKind::StepFailed,
+                            json!({
+                                "stepId": step_id,
+                                "cycle": cycle,
+                                "execution": run_key,
+                                "findings": redacted_findings
+                            }),
+                        )
+                        .await?;
+                        // The next loop turn reads this row: an attempt goes on to its
+                        // review and a delivery revision applies the step's failure rule.
                     }
                     InternalStepOutcome::Failed { findings } => {
                         if shared.should_crash(&CrashPoint::BeforeFailureDecision {
@@ -418,7 +608,9 @@ async fn run_feature_loop_inner(
                                 reason: reason.clone(),
                                 logical_key: format!("technical:{step_id}"),
                             },
-                            PlannerDecision::RunStep { .. } | PlannerDecision::Complete => {
+                            PlannerDecision::RunStep { .. }
+                            | PlannerDecision::Complete
+                            | PlannerDecision::CursorFinished => {
                                 StepFailureAction::Jump { expected_count }
                             }
                         };
@@ -427,6 +619,7 @@ async fn run_feature_loop_inner(
                             step_index: step_idx_i64,
                             step_id: step_id.clone(),
                             cycle,
+                            execution_key: String::new(),
                             status: StepStatus::Failed,
                             output_json: None,
                             findings_json: Some(findings_json),
@@ -517,7 +710,7 @@ async fn wait_until_resumed(cmd_rx: &mut mpsc::Receiver<RunnerCommand>) -> WaitR
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn execute_agent_step(
+pub(crate) async fn execute_agent_step(
     shared: &EngineShared,
     feature_id: &str,
     workflow: &Workflow,
@@ -525,8 +718,11 @@ async fn execute_agent_step(
     step_index: i64,
     agent_id: &str,
     cycle: u32,
+    scope: &RunScope,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<InternalStepOutcome, EngineError> {
+    let agent_id = scope.agent_override.as_deref().unwrap_or(agent_id);
+    let execution_key = scope.execution_key.clone();
     let Some(agent_def) = workflow.find_agent(agent_id) else {
         return Ok(InternalStepOutcome::Blocked {
             reason: format!("Agente '{agent_id}' no encontrado en el workflow."),
@@ -552,21 +748,39 @@ async fn execute_agent_step(
     // Idempotent checkpoint recovery (AC-10): if the turn ALREADY completed before a crash
     // and persisted its `output_json` on the running step record, do NOT re-send it to the provider!
     // Older databases stored that aggregate before per-repo rows existed.
-    let _ = shared
-        .store
-        .materialize_legacy_repo_turns(feature_id, &step.id, cycle)
-        .await?;
+    if execution_key.is_empty() {
+        let _ = shared
+            .store
+            .materialize_legacy_repo_turns(feature_id, &step.id, cycle)
+            .await?;
+    }
+    let write = agent_def.permissions == AgentPermission::Write && !scope.force_read_only;
+    let is_repair_target = write
+        && (scope.validate_responses
+            || ((execution_key.is_empty()
+                || scope.delivery_revision > 0
+                || execution_key.ends_with(":focused"))
+                && workflow.is_review_repair_step(step)));
+
     if let Some(existing_step) = shared
         .store
-        .get_feature_step(feature_id, &step.id, cycle)
+        .get_feature_step_scoped(feature_id, &step.id, cycle, &execution_key)
         .await?
         && existing_step.status == StepStatus::Running
         && let Some(saved_output) = existing_step.output_json
     {
         let parsed: Value = serde_json::from_str(&saved_output).unwrap_or(Value::Null);
-        return Ok(InternalStepOutcome::Passed {
-            output: Some(parsed),
-        });
+        return crate::review_flow::finish_agent_output(
+            shared,
+            feature_id,
+            &step.id,
+            cycle,
+            &execution_key,
+            !is_repair_target,
+            scope.require_reproduction,
+            parsed,
+        )
+        .await;
     }
 
     let Some(provider) = shared.providers.get(&agent_def.provider) else {
@@ -579,6 +793,17 @@ async fn execute_agent_step(
 
     // Resolve repos for this agent.
     let target_repos = select_agent_repos(agent_def, &ws.repositories, &worktrees);
+    if scope.force_read_only
+        && target_repos.iter().any(|(repo, worktree)| {
+            worktree.is_none() || !scope.prompts_by_repo.contains_key(&repo.id)
+        })
+    {
+        return Ok(InternalStepOutcome::Failed {
+            findings: vec![
+                "El Reviewer requiere un worktree activo y un diff por repositorio.".to_owned(),
+            ],
+        });
+    }
     if target_repos.is_empty() {
         return Ok(InternalStepOutcome::Blocked {
             reason: format!(
@@ -599,12 +824,45 @@ async fn execute_agent_step(
 
     let wt_manager = WorktreeManager::with_cli(git_cli.clone());
     let mut repo_outputs = Vec::new();
+    // Attempts and delivery runs reuse the cycle, and agents reuse their request ids:
+    // an answer or a command result from another run must not be reused.
+    let run_suffix = if execution_key.is_empty() {
+        String::new()
+    } else {
+        format!(":{execution_key}")
+    };
+    let run_request_id = |request_id: &str| {
+        if execution_key.is_empty() {
+            request_id.to_owned()
+        } else {
+            format!("{execution_key}/{request_id}")
+        }
+    };
 
     for (repo, wt_opt) in target_repos {
+        let custom = scope.prompts_by_repo.get(&repo.id).cloned();
+        let repair = if custom.is_none() && is_repair_target {
+            crate::review_flow::repair_prompt_for_repo(
+                shared,
+                feature_id,
+                workflow,
+                &previous_steps,
+                &repo.id,
+                scope.require_reproduction,
+                &execution_key,
+            )
+            .await?
+        } else {
+            None
+        };
         if agent_def.deliverable == Deliverable::Code
-            && cycle > 1
-            && !latest_findings.is_empty()
-            && filter_findings_for_repo(&latest_findings, &repo, &ws.repositories).is_empty()
+            && repair.is_none()
+            && ((execution_key.is_empty()
+                && cycle > 1
+                && !latest_findings.is_empty()
+                && filter_findings_for_repo(&latest_findings, &repo, &ws.repositories).is_empty())
+                // A focused attempt only repairs repositories with open findings.
+                || (execution_key.ends_with(":focused") && is_repair_target))
         {
             let turn = shared
                 .store
@@ -612,6 +870,7 @@ async fn execute_agent_step(
                     feature_id: feature_id.to_owned(),
                     step_id: step.id.clone(),
                     cycle,
+                    execution_key: execution_key.clone(),
                     repo_id: repo.id.clone(),
                     repo_name: repo.name.clone(),
                     agent_id: agent_def.id.clone(),
@@ -626,6 +885,7 @@ async fn execute_agent_step(
                         feature_id,
                         &step.id,
                         cycle,
+                        &execution_key,
                         &repo.id,
                         RepoTurnUpdate::Done {
                             output_json: "{\"skipped\":true}".to_owned(),
@@ -640,30 +900,27 @@ async fn execute_agent_step(
             }));
             continue;
         }
-        let (working_dir, mut writable_roots, perm_mode) = match agent_def.permissions {
-            AgentPermission::Read => {
-                let dir = wt_opt
-                    .as_ref()
-                    .map(|w| PathBuf::from(&w.path))
-                    .unwrap_or_else(|| PathBuf::from(&repo.path));
-                (dir, Vec::new(), PermissionMode::ReadOnly)
-            }
-            AgentPermission::Write => {
-                let Some(wt) = wt_opt.as_ref() else {
-                    return Ok(InternalStepOutcome::Blocked {
-                        reason: format!(
-                            "El agente de escritura '{}' requiere un worktree activo para '{}'.",
-                            agent_def.id, repo.name
-                        ),
-                    });
-                };
-                let wt_path = PathBuf::from(&wt.path);
-                (
-                    wt_path.clone(),
-                    vec![wt_path],
-                    PermissionMode::WorkspaceWrite,
-                )
-            }
+        let (working_dir, mut writable_roots, perm_mode) = if write {
+            let Some(wt) = wt_opt.as_ref() else {
+                return Ok(InternalStepOutcome::Blocked {
+                    reason: format!(
+                        "El agente de escritura '{}' requiere un worktree activo para '{}'.",
+                        agent_def.id, repo.name
+                    ),
+                });
+            };
+            let wt_path = PathBuf::from(&wt.path);
+            (
+                wt_path.clone(),
+                vec![wt_path],
+                PermissionMode::WorkspaceWrite,
+            )
+        } else {
+            let dir = wt_opt
+                .as_ref()
+                .map(|w| PathBuf::from(&w.path))
+                .unwrap_or_else(|| PathBuf::from(&repo.path));
+            (dir, Vec::new(), PermissionMode::ReadOnly)
         };
 
         let qa_tests_dir =
@@ -695,16 +952,39 @@ async fn execute_agent_step(
             None
         };
         let repo_findings = filter_findings_for_repo(&latest_findings, &repo, &ws.repositories);
-        let mut prompt = build_agent_turn_prompt(
-            &feature,
-            agent_def,
-            &repo,
-            &brief_json,
-            &previous_steps,
-            &repo_findings,
-            cycle,
-            plan_for_prompt.as_deref(),
-        );
+        let (repair_prompt, repair_ids) = match repair {
+            Some(turn) => (Some(turn.prompt), turn.finding_ids),
+            None => (None, Vec::new()),
+        };
+        let output_schema = if repair_ids.is_empty() {
+            scope.output_schema.clone()
+        } else {
+            Some(finding_responses_schema(scope.require_reproduction))
+        };
+        let mut prompt = custom.or(repair_prompt).unwrap_or_else(|| {
+            build_agent_turn_prompt(
+                &feature,
+                agent_def,
+                &repo,
+                &brief_json,
+                &previous_steps,
+                &repo_findings,
+                cycle,
+                plan_for_prompt.as_deref(),
+            )
+        });
+        if write
+            && scope.delivery_revision > 0
+            && let Some(revision_note) = crate::review_flow::delivery_revision_prompt_for_repo(
+                shared,
+                feature_id,
+                scope.delivery_revision,
+            )
+            .await?
+        {
+            prompt.push_str("\n\n");
+            prompt.push_str(&revision_note);
+        }
         if agent_def.deliverable == Deliverable::Plan {
             for other in ws.repositories.iter().filter(|item| item.id != repo.id) {
                 prompt.push_str(&format!("\n\n# Checks de `{}`\n", other.name));
@@ -730,7 +1010,6 @@ async fn execute_agent_step(
                 }
             ));
         }
-        let write = agent_def.permissions == AgentPermission::Write;
         let is_developer = agent_def.deliverable == Deliverable::Code && write;
         let turn = shared
             .store
@@ -738,6 +1017,7 @@ async fn execute_agent_step(
                 feature_id: feature_id.to_owned(),
                 step_id: step.id.clone(),
                 cycle,
+                execution_key: execution_key.clone(),
                 repo_id: repo.id.clone(),
                 repo_name: repo.name.clone(),
                 agent_id: agent_def.id.clone(),
@@ -779,6 +1059,7 @@ async fn execute_agent_step(
                         feature_id,
                         &step.id,
                         cycle,
+                        &execution_key,
                         &repo.id,
                         RepoTurnUpdate::Uncertain,
                     )
@@ -810,6 +1091,7 @@ async fn execute_agent_step(
                         feature_id,
                         &step.id,
                         cycle,
+                        &execution_key,
                         &repo.id,
                         RepoTurnUpdate::Running,
                     )
@@ -830,7 +1112,7 @@ async fn execute_agent_step(
             env_policy: EnvPolicy::minimal(),
             env_overrides: crate::setup_flow::tools_env(&shared.data_dir),
             instructions,
-            output_schema: None,
+            output_schema: output_schema.clone(),
             model: agent_def.model.clone(),
             timeout: agents::DEFAULT_TURN_TIMEOUT,
             redactor: shared.redactor.clone(),
@@ -851,13 +1133,19 @@ async fn execute_agent_step(
         let mut final_text = String::new();
         let mut structured_output: Option<Value> = None;
         let mut qa_session = None;
+        let turn_started = std::time::Instant::now();
+        let mut step_usage: Option<UsageAccumulator> = None;
         let turn_outcome: Result<Option<InternalStepOutcome>, EngineError> = async {
-            // Open or resume session per (feature_id, agent_id, repo_id).
-            let session = match shared
-                .store
-                .get_agent_session(feature_id, &agent_def.id, &repo.id)
-                .await?
-            {
+            // Review and escalation open a new session. Other turns resume when the provider can.
+            let existing = if scope.fresh_session {
+                None
+            } else {
+                shared
+                    .store
+                    .get_agent_session(feature_id, &agent_def.id, &repo.id)
+                    .await?
+            };
+            let session = match existing {
                 Some(existing)
                     if existing.provider == agent_def.provider && provider.capabilities().resume =>
                 {
@@ -897,6 +1185,9 @@ async fn execute_agent_step(
 
             let mut next_prompt = prompt;
             let mut follow_ups = 0_u32;
+            // A repair whose answer cannot be read gets one correction in the same
+            // session, because its code changes may be right.
+            let mut corrected = false;
 
             // One pass per provider turn. Kern's answers to delegated commands go back
             // to the Developer as another turn of the same session.
@@ -907,9 +1198,20 @@ async fn execute_agent_step(
                 let mut answered_question = false;
                 let mut tool_commands: std::collections::HashMap<String, String> =
                     std::collections::HashMap::new();
-                let mut stream = provider
-                    .start_turn(&session, TurnInput::new(next_prompt))
-                    .await?;
+                let mut usage = UsageAccumulator::default();
+                let mut schema_error: Option<String> = None;
+                let mut input = TurnInput::new(next_prompt);
+                input.output_schema = output_schema.clone();
+                let mut stream = match provider.start_turn(&session, input).await {
+                    Ok(stream) => stream,
+                    Err(err) if corrected => {
+                        tracing::warn!(feature_id = %feature_id, error = %err, "correction turn did not start");
+                        final_text = previous_text;
+                        structured_output = previous_output;
+                        break;
+                    }
+                    Err(err) => return Err(err.into()),
+                };
                 loop {
                     tokio::select! {
                         maybe_cmd = cmd_rx.recv() => {
@@ -928,6 +1230,7 @@ async fn execute_agent_step(
                                         feature_id,
                                         &step.id,
                                         cycle,
+                                        &execution_key,
                                         &repo.id,
                                         write,
                                         &git_cli,
@@ -962,7 +1265,8 @@ async fn execute_agent_step(
                                             details,
                                             payload,
                                         } => {
-                                            if let Some(command) = crate::delegated::parse_kern_command(&request_id, &payload) {
+                                            if let Some(mut command) = crate::delegated::parse_kern_command(&request_id, &payload) {
+ command.request_id = run_request_id(&command.request_id);
                                                 if !is_developer {
                                                     provider
                                                         .respond_to_request(
@@ -1012,6 +1316,7 @@ async fn execute_agent_step(
                                                             feature_id,
                                                             &step.id,
                                                             cycle,
+                                                            &execution_key,
                                                             &repo.id,
                                                             write,
                                                             &git_cli,
@@ -1049,7 +1354,7 @@ async fn execute_agent_step(
                                                 vec![]
                                             };
                                             let logical_key = format!(
-                                                "{}:{}:{cycle}:{}:{request_id}",
+                                                "{}:{}:{cycle}{run_suffix}:{}:{request_id}",
                                                 if kind == AgentRequestKind::Permission {
                                                     "permission"
                                                 } else {
@@ -1175,6 +1480,7 @@ async fn execute_agent_step(
                                                         feature_id,
                                                         &step.id,
                                                         cycle,
+                                                        &execution_key,
                                                         &repo.id,
                                                         write,
                                                         &git_cli,
@@ -1209,6 +1515,14 @@ async fn execute_agent_step(
                                             }
                                             break;
                                         }
+AgentEvent::TurnFailed { message, .. }
+    if !corrected
+        && !repair_ids.is_empty()
+        && message.contains(SCHEMA_REJECTION) =>
+{
+    schema_error = Some(message);
+    break;
+}
                                         AgentEvent::TurnFailed { message, .. } => {
                                             let outside =
                                                 verify_against_baselines(&git_cli, &baselines).await;
@@ -1225,12 +1539,28 @@ async fn execute_agent_step(
                                                     feature_id,
                                                     &step.id,
                                                     cycle,
+                                                    &execution_key,
                                                     &repo.id,
                                                     RepoTurnUpdate::Failed { findings_json },
                                                 )
                                                 .await?;
                                             return Ok(Some(InternalStepOutcome::Failed { findings }));
                                         }
+AgentEvent::Usage {
+    input_tokens,
+    output_tokens,
+    cache_read_tokens,
+    cache_write_tokens,
+    cost_usd,
+} => {
+    usage.observe(
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        cost_usd,
+    );
+}
                                         AgentEvent::ToolStarted { call_id, input, .. } => {
                                             if let Some(command) = tool_command_text(&input) {
                                                 tool_commands.insert(call_id, command);
@@ -1252,7 +1582,7 @@ async fn execute_agent_step(
                                                 && !crate::delegated::command_exposes(&command)
                                             {
                                                 let command = crate::delegated::KernCommand {
-                                                    request_id: format!("sandbox-{call_id}"),
+                                                    request_id: run_request_id(&format!("sandbox-{call_id}")),
                                                     purpose: "sandbox".to_owned(),
                                                     command,
                                                     variables: Vec::new(),
@@ -1294,6 +1624,7 @@ async fn execute_agent_step(
                                             feature_id,
                                             &step.id,
                                             cycle,
+                                            &execution_key,
                                             &repo.id,
                                             RepoTurnUpdate::Failed { findings_json },
                                         )
@@ -1304,6 +1635,11 @@ async fn execute_agent_step(
                         }
                     }
                 }
+
+match &mut step_usage {
+    Some(total) => total.add_turn(&usage),
+    None => step_usage = Some(usage),
+}
 
                 if let Some(value) =
                     crate::plan_schema::extract_json_object(&final_text, structured_output.as_ref())
@@ -1322,6 +1658,7 @@ async fn execute_agent_step(
                                     command.request_id =
                                         format!("turn-{follow_ups}/{}", command.request_id);
                                 }
+command.request_id = run_request_id(&command.request_id);
                                 match crate::delegated::handle_kern_command(
                                     shared,
                                     feature_id,
@@ -1341,7 +1678,7 @@ async fn execute_agent_step(
                                     crate::delegated::FollowUp::HaltPaused => {
                                         let _ = provider.interrupt_turn(&session).await;
                                         return finish_paused_repo_turn(
-                                            shared, feature_id, &step.id, cycle, &repo.id, write,
+                                            shared, feature_id, &step.id, cycle, &execution_key, &repo.id, write,
                                             &git_cli, &baselines,
                                         )
                                         .await.map(Some);
@@ -1355,10 +1692,11 @@ async fn execute_agent_step(
                                 }
                             }
                         }
-                        let scope = format!("{}:{cycle}:{}:{follow_ups}", step.id, repo.id);
+                        let question_scope =
+ format!("{}:{cycle}{run_suffix}:{}:{follow_ups}", step.id, repo.id);
                         for question in crate::delegated::parse_questions(&value) {
                             match crate::delegated::ask_question(
-                                shared, feature_id, &step.id, &scope, &question, cmd_rx,
+                                shared, feature_id, &step.id, &question_scope, &question, cmd_rx,
                             )
                             .await?
                             {
@@ -1372,7 +1710,7 @@ async fn execute_agent_step(
                                 crate::delegated::QuestionAnswer::Paused => {
                                     let _ = provider.interrupt_turn(&session).await;
                                     return finish_paused_repo_turn(
-                                        shared, feature_id, &step.id, cycle, &repo.id, write,
+                                        shared, feature_id, &step.id, cycle, &execution_key, &repo.id, write,
                                         &git_cli, &baselines,
                                     )
                                     .await.map(Some);
@@ -1459,6 +1797,7 @@ async fn execute_agent_step(
                                     feature_id,
                                     &step.id,
                                     cycle,
+                                    &execution_key,
                                     &repo.id,
                                     RepoTurnUpdate::Failed { findings_json },
                                 )
@@ -1471,20 +1810,57 @@ async fn execute_agent_step(
                     final_text = previous_text;
                     structured_output = previous_output;
                 }
-                if kern_notes.is_empty() {
-                    break;
-                }
                 let notes = kern_notes.join("\n\n");
                 // The limit stops an agent that loops alone. An answer always reaches it.
-                if follow_ups >= MAX_KERN_FOLLOW_UPS && !answered_question {
-                    final_text.push('\n');
-                    final_text.push_str(&notes);
+                let follows_up = !kern_notes.is_empty()
+                    && (follow_ups < MAX_KERN_FOLLOW_UPS || answered_question);
+                if !corrected
+                    && !repair_ids.is_empty()
+                    && (schema_error.is_some() || !follows_up)
+                    && let Some(problem) = schema_error.or_else(|| {
+                        read_finding_responses(
+                            structured_output.as_ref(),
+                            &final_text,
+                            &repair_ids,
+                            scope.require_reproduction,
+                        )
+                        .err()
+                    })
+                {
+                    let outside = verify_against_baselines(&git_cli, &baselines).await;
+                    if !outside.is_empty() {
+                        return Ok(Some(InternalStepOutcome::Blocked {
+                            reason: format_outside_writes_reason(&outside),
+                        }));
+                    }
+                    corrected = true;
+                    next_prompt = finding_responses_correction(
+                        &problem,
+                        &repair_ids,
+                        scope.require_reproduction,
+                    );
+                    if !notes.is_empty() {
+                        next_prompt = format!("# Resultado de Kern\n{notes}\n\n{next_prompt}");
+                    }
+                    continue;
+                }
+                if !follows_up {
+                    // A repair answer is JSON, so the notes would make it unreadable.
+                    if !notes.is_empty() && repair_ids.is_empty() {
+                        final_text.push('\n');
+                        final_text.push_str(&notes);
+                    }
                     break;
                 }
                 follow_ups += 1;
                 next_prompt = format!(
                     "# Resultado de Kern\n{notes}\n\nSeguí con el plan teniendo en cuenta estos resultados. Si ya terminaste, cerrá con el resumen final."
                 );
+                if !repair_ids.is_empty() {
+                    next_prompt.push_str(
+                        " El resumen final es el JSON con `findingResponses` de los hallazgos asignados.",
+                    );
+                }
             }
 
             Ok(None)
@@ -1506,6 +1882,10 @@ async fn execute_agent_step(
         }
         qa_close?;
         if ran_qa_turn {
+            shared
+                .store
+                .clear_step_evidence(feature_id, &step.id, cycle, Some(&repo.id))
+                .await?;
             let qa_req = crate::qa_session::QaRunRequest {
                 feature_id: feature_id.to_owned(),
                 workspace_id: feature.workspace_id.clone(),
@@ -1581,6 +1961,7 @@ async fn execute_agent_step(
                         feature_id,
                         &step.id,
                         cycle,
+                        &execution_key,
                         &repo.id,
                         RepoTurnUpdate::Failed { findings_json },
                     )
@@ -1669,9 +2050,42 @@ async fn execute_agent_step(
                 feature_id,
                 &step.id,
                 cycle,
+                &execution_key,
                 &repo.id,
                 RepoTurnUpdate::Done { output_json },
             )
+            .await?;
+        let usage = step_usage.unwrap_or_default();
+        let elapsed_ms = i64::try_from(turn_started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let kind = if workflow.is_review_step(step) {
+            "review"
+        } else {
+            "agent"
+        };
+        let perf_key = format!(
+            "{kind}:{}:{}:{}:{cycle}:{execution_key}",
+            agent_def.id, repo.id, step.id
+        );
+        shared
+            .store
+            .upsert_performance(&store::review_state::NewPerformance {
+                feature_id: feature_id.to_owned(),
+                execution_key: perf_key,
+                run_key: execution_key.clone(),
+                step_id: step.id.clone(),
+                provider: agent_def.provider.clone(),
+                model: agent_def.model.clone(),
+                role: agent_def.id.clone(),
+                repo_id: Some(repo.id.clone()),
+                change_kind: crate::review_flow::change_kind_from_steps(&previous_steps),
+                cycles: cycle,
+                execution_ms: Some(elapsed_ms),
+                input_tokens: usage.input_tokens.and_then(|n| i64::try_from(n).ok()),
+                output_tokens: usage.output_tokens.and_then(|n| i64::try_from(n).ok()),
+                cache_read_tokens: usage.cache_read_tokens.and_then(|n| i64::try_from(n).ok()),
+                cache_write_tokens: usage.cache_write_tokens.and_then(|n| i64::try_from(n).ok()),
+                cost_usd: usage.cost_usd,
+            })
             .await?;
         if shared.should_crash(&CrashPoint::AfterRepoTurnPersisted {
             step_id: step.id.clone(),
@@ -1691,7 +2105,7 @@ async fn execute_agent_step(
             usize::try_from(step_index).unwrap_or_default(),
         )
     {
-        let gaps = evidence_gaps(shared, feature_id, workflow).await?;
+        let gaps = evidence_gaps(shared, feature_id, workflow, &execution_key).await?;
         if !gaps.is_empty() {
             return Ok(InternalStepOutcome::Failed { findings: gaps });
         }
@@ -1709,6 +2123,7 @@ async fn execute_agent_step(
             step_index,
             step_id: step.id.clone(),
             cycle,
+            execution_key: execution_key.clone(),
             status: StepStatus::Running,
             output_json: Some(output_json_str),
             findings_json: None,
@@ -1722,9 +2137,17 @@ async fn execute_agent_step(
         return Ok(InternalStepOutcome::Crashed);
     }
 
-    Ok(InternalStepOutcome::Passed {
-        output: Some(step_output),
-    })
+    crate::review_flow::finish_agent_output(
+        shared,
+        feature_id,
+        &step.id,
+        cycle,
+        &execution_key,
+        !is_repair_target,
+        scope.require_reproduction,
+        step_output,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1737,11 +2160,15 @@ async fn execute_approval_step(
     custom_title: Option<&str>,
     custom_instructions: Option<&str>,
     cycle: u32,
+    execution_key: &str,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<InternalStepOutcome, EngineError> {
-    // Reuse the approval for this step and cycle, including one that was already resolved
-    // before the step checkpoint was written.
-    let logical_key = format!("approval:{}:{cycle}", step.id);
+    // Reuse the approval for this step, cycle and run, including one that was already
+    // resolved before the step checkpoint was written.
+    let mut logical_key = format!("approval:{}:{cycle}", step.id);
+    if !execution_key.is_empty() {
+        logical_key = format!("{logical_key}:{execution_key}");
+    }
     let existing_by_key = shared
         .store
         .find_task_by_logical_key(feature_id, &logical_key)
@@ -1751,7 +2178,7 @@ async fn execute_approval_step(
             .as_ref()
             .is_some_and(|task| task.status == HumanTaskStatus::Resolved)
     {
-        let gaps = evidence_gaps(shared, feature_id, workflow).await?;
+        let gaps = evidence_gaps(shared, feature_id, workflow, execution_key).await?;
         if !gaps.is_empty() {
             if step.on_failure.is_some() {
                 return Ok(InternalStepOutcome::Failed { findings: gaps });
@@ -1782,6 +2209,7 @@ async fn execute_approval_step(
             approval,
             custom_title,
             custom_instructions,
+            execution_key,
         )
         .await?;
         let created = shared
@@ -1823,13 +2251,32 @@ async fn execute_approval_step(
         save_approved_delivery_texts(shared, feature_id, cycle, resp.data.as_ref()).await?;
     }
 
+    let mut output = json!({
+        "taskId": task_id,
+        "selectedOption": resp.selected_option,
+        "text": resp.text,
+        "data": resp.data,
+    });
+    if approval == ApprovalKind::Plan
+        && let Some(approval_run) = shared
+            .store
+            .get_feature_step_scoped(feature_id, &step.id, cycle, execution_key)
+            .await?
+    {
+        let steps = shared.store.list_feature_steps(feature_id).await?;
+        let record = shared
+            .store
+            .get_feature_workflow(feature_id)
+            .await?
+            .ok_or_else(|| EngineError::InvalidState("la feature no tiene workflow".to_owned()))?;
+        let workflow: Workflow = serde_json::from_str(&record.model_json)?;
+        output["planStepRuns"] =
+            json!(crate::review_evidence::plan_runs_before_approval(
+            &workflow, &steps, &approval_run,
+        ).iter().map(|run| &run.id).collect::<Vec<_>>());
+    }
     Ok(InternalStepOutcome::Passed {
-        output: Some(json!({
-            "taskId": task_id,
-            "selectedOption": resp.selected_option,
-            "text": resp.text,
-            "data": resp.data,
-        })),
+        output: Some(output),
     })
 }
 
@@ -1869,6 +2316,7 @@ async fn build_approval_task(
     approval: ApprovalKind,
     custom_title: Option<&str>,
     custom_instructions: Option<&str>,
+    execution_key: &str,
 ) -> Result<NewHumanTask, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
     let options = vec![
@@ -1889,6 +2337,17 @@ async fn build_approval_task(
             let ws = shared.store.get_workspace(&feature.workspace_id).await?;
             let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
             let wt_manager = WorktreeManager::new(shared.git_config.clone());
+            let revision = match delivery_revision_of(execution_key) {
+                Some(number) => shared
+                    .store
+                    .current_delivery_revision(feature_id)
+                    .await?
+                    .filter(|current| current.revision == number),
+                None => None,
+            };
+            let revision_reason = revision
+                .as_ref()
+                .and_then(|current| current.reason.as_deref());
 
             let mut proposed_repos = Vec::new();
             for wt_rec in &worktrees {
@@ -1908,19 +2367,38 @@ async fn build_approval_task(
                     installed: true,
                 };
                 let change_set = wt_manager.changes(&wt_info).await.unwrap_or_default();
-                let commit_message = format!(
-                    "feat({}): {}",
-                    feature.readable_id.to_lowercase(),
-                    feature.title
-                );
-                let pr_title = format!("[{}] {}", feature.readable_id, feature.title);
-                let pr_body = format!(
-                    "## {}\n\n{}\n\nCambios en `{}`: {} archivo(s).",
-                    feature.title,
-                    feature.description,
-                    repo.name,
-                    change_set.files.len()
-                );
+                let scope = feature.readable_id.to_lowercase();
+                let commit_message = match revision_reason.and_then(|reason| reason.lines().next())
+                {
+                    Some(reason) => {
+                        let subject: String = reason.chars().take(72).collect();
+                        format!("fix({scope}): {subject}")
+                    }
+                    None => format!("feat({scope}): {}", feature.title),
+                };
+                // A revision keeps the PR texts the user already approved.
+                let approved = if revision.is_some() {
+                    shared
+                        .store
+                        .get_feature_delivery(feature_id, &repo.id, "delivery_plan")
+                        .await?
+                } else {
+                    None
+                };
+                let (approved_title, approved_body) = approved
+                    .map(|plan| (plan.pr_title, plan.pr_body))
+                    .unwrap_or_default();
+                let pr_title = approved_title
+                    .unwrap_or_else(|| format!("[{}] {}", feature.readable_id, feature.title));
+                let pr_body = approved_body.unwrap_or_else(|| {
+                    format!(
+                        "## {}\n\n{}\n\nCambios en `{}`: {} archivo(s).",
+                        feature.title,
+                        feature.description,
+                        repo.name,
+                        change_set.files.len()
+                    )
+                });
 
                 // Seed defaults into `feature_deliveries` so approval without edits uses them directly.
                 shared
@@ -1951,14 +2429,23 @@ async fn build_approval_task(
             }
 
             let data_json = serde_json::to_string_pretty(&delivery_proposal_json(&proposed_repos))?;
+            let intro = match &revision {
+                Some(current) => format!(
+                    "Revisión de entrega {}: {}\n\nRevisá los cambios nuevos y el mensaje de commit antes de commitear. Un PR que ya está abierto conserva su título y su descripción.",
+                    current.revision,
+                    revision_reason.unwrap_or("cambio pedido")
+                ),
+                None => {
+                    "Revisá y editá el mensaje de commit y el PR propuestos antes de commitear."
+                        .to_owned()
+                }
+            };
             Ok(NewHumanTask {
                 feature_id: feature_id.to_owned(),
                 step: step.id.clone(),
                 kind: HumanTaskKind::DeliveryApproval,
                 title: format!("Aprobar entrega de {}", feature.readable_id),
-                instructions_md: format!(
-                    "Revisá y editá el mensaje de commit y el PR propuestos antes de commitear.\n\n```json\n{data_json}\n```"
-                ),
+                instructions_md: format!("{intro}\n\n```json\n{data_json}\n```"),
                 options,
                 expected_response: "Aprobar o rechazar entrega; podés editar commitMessage, prTitle y prBody en data.repos.".to_owned(),
             })
@@ -2060,85 +2547,36 @@ async fn execute_kern_step(
     step: &Step,
     kern: KernStepKind,
     cycle: u32,
+    execution_key: &str,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<InternalStepOutcome, EngineError> {
     match kern {
-        KernStepKind::Commit => execute_commit_step(shared, feature_id, step, cycle).await,
-        KernStepKind::PullRequest => execute_pr_step(shared, feature_id, step, cycle).await,
+        KernStepKind::Commit => {
+            execute_commit_step(shared, feature_id, step, cycle, execution_key).await
+        }
+        KernStepKind::PullRequest => {
+            execute_pr_step(
+                shared,
+                feature_id,
+                workflow,
+                step,
+                cycle,
+                execution_key,
+                cmd_rx,
+            )
+            .await
+        }
         KernStepKind::ManualVerification => {
-            let pending = crate::evidence::pending_manual_checks(&shared.store, feature_id).await?;
-            if pending.is_empty() {
-                return Ok(InternalStepOutcome::Passed { output: None });
-            }
-            let manual_key = format!("manual:{}:{cycle}", step.id);
-            let task_id =
-                if let Some(existing) = shared.store.find_pending_task(feature_id, &step.id).await?
-                {
-                    existing.id
-                } else if let Some(existing) = shared
-                    .store
-                    .find_task_by_logical_key(feature_id, &manual_key)
-                    .await?
-                    && existing.status == HumanTaskStatus::Pending
-                {
-                    existing.id
-                } else {
-                    let created = shared
-                        .store
-                        .create_human_task_with_key(
-                            NewHumanTask {
-                                feature_id: feature_id.to_owned(),
-                                step: step.id.clone(),
-                                kind: HumanTaskKind::ManualVerification,
-                                title: "Verificación manual requerida".to_owned(),
-                                instructions_md: crate::evidence::format_manual_checklist(&pending),
-                                options: vec![
-                                    HumanTaskOption {
-                                        id: "approve".to_owned(),
-                                        label: "Verificado".to_owned(),
-                                        description: None,
-                                    },
-                                    HumanTaskOption {
-                                        id: "reject".to_owned(),
-                                        label: "Reportar problema".to_owned(),
-                                        description: None,
-                                    },
-                                ],
-                                expected_response: "Confirmá o reportá hallazgos.".to_owned(),
-                            },
-                            Some(&manual_key),
-                            Some(&shared.redactor),
-                        )
-                        .await?;
-                    let id = created.task.id.clone();
-                    shared.events.publish(FeatureNotification::TaskCreated(
-                        task_record_to_protocol(created.task),
-                    ));
-                    shared
-                        .events
-                        .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
-                            &created.feature,
-                        )));
-                    id
-                };
-
-            match wait_for_task_resolution(shared, &task_id, cmd_rx).await? {
-                TaskWaitOutcome::Resolved(t) => {
-                    let resp = t.response.unwrap_or_default();
-                    if matches!(resp.selected_option.as_deref(), Some("reject")) {
-                        Ok(InternalStepOutcome::Failed {
-                            findings: vec![
-                                resp.text
-                                    .unwrap_or_else(|| "Verificación manual rechazada.".to_owned()),
-                            ],
-                        })
-                    } else {
-                        Ok(InternalStepOutcome::Passed { output: None })
-                    }
-                }
-                TaskWaitOutcome::Cancelled => Ok(InternalStepOutcome::Cancelled),
-                TaskWaitOutcome::Paused => Ok(InternalStepOutcome::Paused),
-            }
+            crate::review_flow::execute_manual_step(
+                shared,
+                feature_id,
+                workflow,
+                step,
+                cycle,
+                execution_key,
+                cmd_rx,
+            )
+            .await
         }
         KernStepKind::Checks | KernStepKind::FunctionalTests | KernStepKind::BrowserTests => {
             let feature = shared.store.get_feature(feature_id).await?;
@@ -2159,6 +2597,7 @@ async fn execute_kern_step(
                 })
                 .collect();
 
+            let repo_ids: Vec<String> = repos.iter().map(|repo| repo.repo_id.clone()).collect();
             let ctx = KernStepContext {
                 feature_id: feature_id.to_owned(),
                 step_id: step.id.clone(),
@@ -2166,8 +2605,12 @@ async fn execute_kern_step(
                 repos,
             };
 
+            shared
+                .store
+                .clear_step_evidence(feature_id, &step.id, cycle, None)
+                .await?;
             let mut asked_hosts: Vec<String> = Vec::new();
-            loop {
+            let outcome = loop {
                 match shared.kern_runner.run(ctx.clone(), kern).await {
                     StepResult::NeedsServicePermission { host } => {
                         if asked_hosts.contains(&host) {
@@ -2194,21 +2637,37 @@ async fn execute_kern_step(
                     }
                     StepResult::Passed { output } => {
                         if !has_later_verification_before_delivery(workflow, step_index) {
-                            let findings = evidence_gaps(shared, feature_id, workflow).await?;
+                            let findings =
+                                evidence_gaps(shared, feature_id, workflow, execution_key).await?;
                             if !findings.is_empty() {
-                                return Ok(InternalStepOutcome::Failed { findings });
+                                break InternalStepOutcome::Failed { findings };
                             }
                         }
-                        return Ok(InternalStepOutcome::Passed { output });
+                        break InternalStepOutcome::Passed { output };
                     }
                     StepResult::Failed { findings } => {
-                        return Ok(InternalStepOutcome::Failed { findings });
+                        break InternalStepOutcome::Failed { findings };
                     }
                     StepResult::Blocked { reason } => {
-                        return Ok(InternalStepOutcome::Blocked { reason });
+                        break InternalStepOutcome::Blocked { reason };
                     }
                 }
+            };
+            let passed = matches!(outcome, InternalStepOutcome::Passed { .. });
+            for repo_id in &repo_ids {
+                let _ = shared
+                    .store
+                    .set_gate_indicator(
+                        feature_id,
+                        repo_id,
+                        cycle,
+                        execution_key,
+                        "verification",
+                        passed,
+                    )
+                    .await;
             }
+            Ok(outcome)
         }
     }
 }
@@ -2218,12 +2677,17 @@ async fn execute_commit_step(
     feature_id: &str,
     step: &Step,
     cycle: u32,
+    execution_key: &str,
 ) -> Result<InternalStepOutcome, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
     let ws = shared.store.get_workspace(&feature.workspace_id).await?;
     let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
     let delivery = Delivery::new(GitCli::new(shared.git_config.clone()));
-    let step_key = format!("{}/{cycle}", step.id);
+    let step_key = if execution_key.is_empty() {
+        format!("{}/{cycle}", step.id)
+    } else {
+        format!("{}/{cycle}/{execution_key}", step.id)
+    };
 
     let mut summary_items = Vec::new();
 
@@ -2354,20 +2818,43 @@ async fn execute_commit_step(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_pr_step(
     shared: &EngineShared,
     feature_id: &str,
+    workflow: &Workflow,
     step: &Step,
     cycle: u32,
+    execution_key: &str,
+    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<InternalStepOutcome, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
     let ws = shared.store.get_workspace(&feature.workspace_id).await?;
     let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
     let delivery = Delivery::new(GitCli::new(shared.git_config.clone()));
-    let step_key = format!("{}/{cycle}", step.id);
+    let step_key = if execution_key.is_empty() {
+        format!("{}/{cycle}", step.id)
+    } else {
+        format!("{}/{cycle}/{execution_key}", step.id)
+    };
 
+    let revision_settled =
+        crate::review_flow::is_revision_settled_for_execution(shared, feature_id, execution_key)
+            .await?
+            .is_some();
+    let manual_items = crate::review_flow::collect_manual_items(shared, feature_id).await?;
+    let notice = if manual_items.is_empty() || revision_settled {
+        None
+    } else {
+        let ids = manual_items
+            .iter()
+            .map(|item| item.criterion_id.clone())
+            .collect::<Vec<_>>();
+        Some(git::render_do_not_merge_notice(&ids))
+    };
     let mut prs: Vec<PrRef> = Vec::new();
     let mut pr_records: Vec<(String, PrRef)> = Vec::new();
+    let mut unchanged_repos: Vec<&str> = Vec::new();
 
     for wt_rec in &worktrees {
         if wt_rec.state != WorktreeState::Active {
@@ -2415,12 +2902,39 @@ async fn execute_pr_step(
             .as_ref()
             .and_then(|d| d.pr_title.clone())
             .unwrap_or_else(|| format!("[{}] {}", feature.readable_id, feature.title));
-        let pr_body = planned
+        let mut pr_body = planned
             .as_ref()
             .and_then(|d| d.pr_body.clone())
             .unwrap_or_else(|| format!("## {}\n\n{}", feature.title, feature.description));
+        if let Some(notice) = &notice {
+            pr_body = git::upsert_delimited_block(
+                &pr_body,
+                git::DO_NOT_MERGE_START,
+                git::DO_NOT_MERGE_END,
+                notice,
+                true,
+            );
+        }
 
         let wt_path = PathBuf::from(&wt_rec.path);
+        match delivery
+            .needs_pr(&wt_path, &wt_rec.branch, &wt_rec.base_sha)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                unchanged_repos.push(&repo.name);
+                continue;
+            }
+            Err(err) => {
+                return Ok(InternalStepOutcome::Blocked {
+                    reason: format!(
+                        "No se pudo comprobar si '{}' necesita un PR: {err}",
+                        repo.name
+                    ),
+                });
+            }
+        }
         let pr = match delivery
             .ensure_pr(
                 &repo.name,
@@ -2475,6 +2989,15 @@ async fn execute_pr_step(
         pr_records.push((repo.id.clone(), pr));
     }
 
+    if prs.is_empty() && !unchanged_repos.is_empty() {
+        return Ok(InternalStepOutcome::Blocked {
+            reason: format!(
+                "No hay cambios para entregar en: {}.",
+                unchanged_repos.join(", ")
+            ),
+        });
+    }
+
     if prs.len() > 1
         && let Err(err) = delivery.link_related_prs(&prs).await
     {
@@ -2483,9 +3006,18 @@ async fn execute_pr_step(
         });
     }
 
-    Ok(InternalStepOutcome::Passed {
-        output: Some(json!({ "prs": prs })),
-    })
+    crate::review_flow::finish_pr_checklist(
+        shared,
+        feature_id,
+        workflow,
+        step,
+        cycle,
+        execution_key,
+        &pr_records,
+        &manual_items,
+        cmd_rx,
+    )
+    .await
 }
 
 async fn persisted_halt(
@@ -2506,6 +3038,7 @@ async fn finish_paused_repo_turn(
     feature_id: &str,
     step_id: &str,
     cycle: u32,
+    execution_key: &str,
     repo_id: &str,
     write: bool,
     git_cli: &GitCli,
@@ -2527,7 +3060,7 @@ async fn finish_paused_repo_turn(
     };
     shared
         .store
-        .update_repo_turn(feature_id, step_id, cycle, repo_id, update)
+        .update_repo_turn(feature_id, step_id, cycle, execution_key, repo_id, update)
         .await?;
     Ok(InternalStepOutcome::Paused)
 }
@@ -2885,6 +3418,7 @@ async fn evidence_gaps(
     shared: &EngineShared,
     feature_id: &str,
     workflow: &Workflow,
+    execution_key: &str,
 ) -> Result<Vec<String>, EngineError> {
     let Some(brief_rec) = shared.store.get_feature_brief(feature_id, None).await? else {
         return Ok(Vec::new());
@@ -2924,6 +3458,13 @@ async fn evidence_gaps(
             step.id.clone(),
             crate::step_planner::required_cycle_for_step(workflow, &cycles, idx),
         );
+    }
+    // Attempts and delivery runs use the cycle of their cursor, not the planned one.
+    if !execution_key.is_empty() {
+        let steps = shared.store.list_feature_steps(feature_id).await?;
+        for record in newest_records(&steps) {
+            active_cycle_by_step.insert(record.step_id.clone(), record.cycle);
+        }
     }
     let all_results = shared
         .store
@@ -3019,13 +3560,12 @@ async fn verification_failure_decision(
     Ok((decision, Some(budget)))
 }
 
-/// The store lists steps by position, so the most recent failure is the one that
-/// finished last, not the last in the list.
+/// Findings of the most recent failure that no later run of the same step replaced.
 fn collect_latest_findings(steps: &[store::FeatureStepRecord]) -> Vec<String> {
-    steps
-        .iter()
-        .filter(|s| s.status == StepStatus::Failed && s.findings_json.is_some())
-        .max_by(|a, b| (&a.finished_at, a.cycle).cmp(&(&b.finished_at, b.cycle)))
+    newest_records(steps)
+        .into_iter()
+        .rev()
+        .find(|s| s.status == StepStatus::Failed && s.findings_json.is_some())
         .and_then(|s| s.findings_json.as_deref())
         .and_then(|j| serde_json::from_str::<Vec<String>>(j).ok())
         .unwrap_or_default()
@@ -3047,6 +3587,7 @@ pub(crate) async fn emit_feature_event(
         FeatureEventKind::Delivery => "delivery",
         FeatureEventKind::Worktree => "worktree",
         FeatureEventKind::Setup => "setup",
+        FeatureEventKind::Escalation => "escalation",
     };
     let rec = shared
         .store
@@ -3075,11 +3616,13 @@ mod tests {
         finding: &str,
     ) -> store::FeatureStepRecord {
         store::FeatureStepRecord {
-            id: format!("{step}-{cycle}"),
+            // Row ids are ULIDs: they sort by the time the run was created.
+            id: finished.to_owned(),
             feature_id: "f".to_owned(),
             step_index: index,
             step_id: step.to_owned(),
             cycle,
+            execution_key: String::new(),
             status: StepStatus::Failed,
             output_json: None,
             findings_json: Some(json!([finding]).to_string()),

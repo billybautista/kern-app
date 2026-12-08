@@ -25,3 +25,12 @@ When you need Kern to act, emit a `kern.command` request or finish the turn with
 A manual check goes to the user's checklist. It replaces automated evidence only for criteria the approved brief marks as `manual` or the approved plan marks `needsRealEnv`. Every other criterion still needs a test that runs without the environment.
 
 On a fix cycle, run every check of this repository that your sandbox allows, not only the one that failed.
+
+## Repairing Review Findings
+
+When a turn assigns blocking findings, they replace the output format above:
+
+1. Return only JSON with `findingResponses`: exactly one entry per assigned `findingId`.
+2. Each response has `findingId`, `status` (`fixed` or `disputed`), and `description`. `fixed` describes the change. `disputed` explains why the finding should not be fixed.
+3. On a focused repair, first add a test that reproduces the problem and run it before the fix. Include `reproductionTest` and `reproductionResult` on every response. On other repairs, use `null` in both when there is no reproduction.
+4. A turn with no assigned findings uses the normal output. Do not invent finding ids.

@@ -16,6 +16,7 @@ pub const PROMPT_DEFAULT_MD: &str = include_str!("../../../prompts/default.md");
 pub const PROMPT_ARCHITECT_MD: &str = include_str!("../../../prompts/architect.md");
 pub const PROMPT_DEVELOPER_MD: &str = include_str!("../../../prompts/developer.md");
 pub const PROMPT_QA_MD: &str = include_str!("../../../prompts/qa.md");
+pub const PROMPT_REVIEWER_MD: &str = include_str!("../../../prompts/reviewer.md");
 
 const BUILTIN_SPECS: [(&str, &str); 5] = [
     ("completo", TEMPLATE_COMPLETO_YAML),
@@ -58,6 +59,7 @@ pub fn builtin_prompt(agent_id: &str) -> &'static str {
         "architect" => PROMPT_ARCHITECT_MD,
         "developer" | "backend" | "frontend" => PROMPT_DEVELOPER_MD,
         "qa" => PROMPT_QA_MD,
+        "reviewer" => PROMPT_REVIEWER_MD,
         _ => PROMPT_DEFAULT_MD,
     }
 }
@@ -70,6 +72,7 @@ pub fn builtin_prompt_for(agent_id: &str, deliverable: Deliverable) -> &'static 
         Deliverable::Plan => PROMPT_ARCHITECT_MD,
         Deliverable::Code => PROMPT_DEVELOPER_MD,
         Deliverable::Tests => PROMPT_QA_MD,
-        Deliverable::Review | Deliverable::Answer => builtin_prompt(agent_id),
+        Deliverable::Review => PROMPT_REVIEWER_MD,
+        Deliverable::Answer => builtin_prompt(agent_id),
     }
 }

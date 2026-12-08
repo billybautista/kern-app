@@ -247,6 +247,32 @@ impl Delivery {
         Ok(PushOutcome::Pushed)
     }
 
+    /// Whether the branch needs a PR: one is already open, or it has commits over
+    /// its base that no merged PR delivered. GitHub rejects a PR otherwise.
+    pub async fn needs_pr(
+        &self,
+        worktree_path: &Path,
+        branch: &str,
+        base_sha: &str,
+    ) -> Result<bool, DeliveryError> {
+        let gh = self.gh();
+        if gh.has_open_pr(worktree_path, branch).await? {
+            return Ok(true);
+        }
+        let range = format!("{base_sha}..HEAD");
+        let ahead = self
+            .cli
+            .run(worktree_path, ["rev-list", "--count", &range])
+            .await?;
+        if ahead.stdout_lossy().trim() == "0" {
+            return Ok(false);
+        }
+        let head = self.cli.run(worktree_path, ["rev-parse", "HEAD"]).await?;
+        Ok(!gh
+            .is_head_merged(worktree_path, branch, head.stdout_lossy().trim())
+            .await?)
+    }
+
     /// Reconciles and ensures an open PR exists for `branch` via `gh`.
     pub async fn ensure_pr(
         &self,

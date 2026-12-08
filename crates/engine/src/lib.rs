@@ -12,6 +12,9 @@ pub mod evidence;
 pub mod feature_runner;
 pub mod plan_schema;
 pub mod qa_session;
+mod review_evidence;
+pub mod review_flow;
+pub mod review_model;
 pub mod role_assignments;
 pub mod setter;
 pub mod setup_flow;
@@ -43,7 +46,8 @@ pub use qa_session::{
 };
 pub use role_assignments::read_only_builtin_roles;
 pub use step_planner::{
-    BudgetState, BudgetVerdict, failure_fingerprint, judge_budget, plan_failure_jump,
+    BudgetState, BudgetVerdict, ExecutionCursorView, failure_fingerprint, judge_budget,
+    plan_execution_cursor, plan_failure_jump,
 };
 pub use step_planner::{
     PlannerDecision, RepoTurnDisposition, plan_after_failure, plan_next_step,
@@ -51,8 +55,9 @@ pub use step_planner::{
 };
 pub use verification::ProductionKernStepRunner;
 pub use workflow_model::{
-    AgentDef, AgentPermission, ApprovalKind, Deliverable, KernStepKind, OnFailure, Step, StepKind,
-    Workflow, WorkflowRepos, WorkflowValidationContext,
+    AgentDef, AgentPermission, ApprovalKind, Deliverable, FindingSeverity, KernStepKind, OnFailure,
+    RescueSelection, RescueSelectionError, Step, StepKind, Workflow, WorkflowRepos,
+    WorkflowValidationContext,
 };
 pub use workflow_parse::{LOCKED_GUARANTEE_KEYS, ParsedWorkflow, parse_workflow_yaml};
 pub use workflow_validate::{parse_and_validate_workflow, validate_parsed_workflow};

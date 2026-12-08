@@ -468,7 +468,7 @@ async fn e2e_workflow_runs_steps_approvals_permissions_delivery_edit_and_complet
         }
     });
     let rev_p = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(simple_turn_jsonl("LGTM")).with_id("rev_p"),
+        FakeProvider::from_jsonl_str(simple_turn_jsonl("{\"findings\":[]}")).with_id("rev_p"),
     );
 
     let providers = ProviderRegistry::new(vec![

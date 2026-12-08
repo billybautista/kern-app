@@ -2055,33 +2055,37 @@ async fn qa_reverts_product_edits_and_keeps_tagged_tests_as_evidence() {
 async fn manual_checks_reach_the_post_pr_checklist_without_a_permission_task() {
     let dev = RecordingProvider::new(authenticated_fake(
         "claude",
-        vec![format!(
-            "{}\n{}",
-            kern_command(
-                "verify-env",
-                "verify",
-                "cargo test",
-                &["DATABASE_URL"],
-                false
+        vec![
+            format!(
+                "{}\n{}",
+                kern_command(
+                    "verify-env",
+                    "verify",
+                    "cargo test",
+                    &["DATABASE_URL"],
+                    false
+                ),
+                done(
+                    "sigo",
+                    Some(json!({
+                        "manualChecks": [{
+                            "criterionId": "AC-1",
+                            "steps": ["llamá al endpoint de salud"],
+                            "expected": "responde 200",
+                            "reason": "necesita el .env real"
+                        }]
+                    }))
+                )
             ),
-            done(
-                "sigo",
-                Some(json!({
-                    "manualChecks": [{
-                        "criterionId": "AC-1",
-                        "steps": ["llamá al endpoint de salud"],
-                        "expected": "responde 200",
-                        "reason": "necesita el .env real"
-                    }]
-                }))
-            )
-        )],
+            done("review", Some(json!({"findings": []}))),
+        ],
     ))
     .with_on_turn(|role, dir, _, _| {
         if role == "backend" {
             std::fs::write(dir.join("feature.rs"), "pub fn feature() {}\n").unwrap();
         }
     });
+    dev.inner.share_turns_across_sessions();
     let setter = authenticated_fake(
         "setter_p",
         vec![manual_brief_turn(

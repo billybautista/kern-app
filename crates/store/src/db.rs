@@ -10,9 +10,9 @@ use crate::error::StoreError;
 
 /// Highest schema version supported by this binary.
 /// Must be bumped whenever a new migration file is added under `migrations/`.
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 9;
-const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 9";
-const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 9);
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 11;
+const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 11";
+const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 11);
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -208,7 +208,16 @@ mod tests {
             "chat_events",
             "chat_messages",
             "chats",
+            "agent_performance",
             "feature_attachments",
+            "feature_checklist_items",
+            "feature_delivery_revisions",
+            "feature_execution_cursors",
+            "feature_finding_observations",
+            "feature_finding_responses",
+            "feature_findings",
+            "feature_pr_reconciliations",
+            "feature_repair_attempts",
             "feature_brief_messages",
             "feature_briefs",
             "feature_deliveries",
@@ -231,6 +240,16 @@ mod tests {
                 "missing table {expected}, found {tables:?}"
             );
         }
+
+        let columns = store.agent_performance_columns().await.unwrap();
+        for forbidden in ["prompt", "code", "secret", "diff", "body"] {
+            assert!(
+                columns.iter().all(|column| column != forbidden),
+                "agent_performance must not store {forbidden}: {columns:?}"
+            );
+        }
+        assert!(columns.iter().any(|column| column == "input_tokens"));
+        assert!(columns.iter().any(|column| column == "cost_usd"));
 
         store.close().await;
     }

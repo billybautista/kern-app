@@ -303,6 +303,38 @@ impl Store {
         Ok(count > 0)
     }
 
+    /// Drops what an earlier run of this step proved in the same cycle.
+    ///
+    /// Attempts and delivery revisions repeat a cycle over new code, so a result
+    /// from the previous run must not count for it. Manual checks are kept.
+    pub async fn clear_step_evidence(
+        &self,
+        feature_id: &str,
+        step_id: &str,
+        cycle: u32,
+        repo_id: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.begin_write().await?;
+        for query in [
+            "DELETE FROM feature_verification_results
+             WHERE feature_id = ?1 AND step_id = ?2 AND cycle = ?3
+               AND (?4 IS NULL OR repo_id = ?4)",
+            "DELETE FROM feature_criterion_evidence
+             WHERE feature_id = ?1 AND step_id = ?2 AND cycle = ?3
+               AND (?4 IS NULL OR repo_id = ?4) AND status <> 'MANUAL'",
+        ] {
+            sqlx::query(query)
+                .bind(feature_id)
+                .bind(step_id)
+                .bind(i64::from(cycle))
+                .bind(repo_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn insert_verification_results(
         &self,
         rows: &[VerificationResultRecord],

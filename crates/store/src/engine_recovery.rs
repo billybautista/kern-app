@@ -78,6 +78,7 @@ pub struct FeatureStepRepoTurnRecord {
     pub feature_id: String,
     pub step_id: String,
     pub cycle: u32,
+    pub execution_key: String,
     pub repo_id: String,
     pub repo_name: String,
     pub agent_id: String,
@@ -95,6 +96,7 @@ pub struct BeginRepoTurn {
     pub feature_id: String,
     pub step_id: String,
     pub cycle: u32,
+    pub execution_key: String,
     pub repo_id: String,
     pub repo_name: String,
     pub agent_id: String,
@@ -182,6 +184,7 @@ struct RepoTurnRow {
     feature_id: String,
     step_id: String,
     cycle: i64,
+    execution_key: String,
     repo_id: String,
     repo_name: String,
     agent_id: String,
@@ -206,6 +209,7 @@ impl TryFrom<RepoTurnRow> for FeatureStepRepoTurnRecord {
             feature_id: row.feature_id,
             step_id: row.step_id,
             cycle,
+            execution_key: row.execution_key,
             repo_id: row.repo_id,
             repo_name: row.repo_name,
             agent_id: row.agent_id,
@@ -235,14 +239,15 @@ impl Store {
         let result = async {
             sqlx::query(
                 "INSERT OR IGNORE INTO feature_step_repo_turns (
-                    id, feature_id, step_id, cycle, repo_id, repo_name, agent_id, permission,
+                    id, feature_id, step_id, cycle, execution_key, repo_id, repo_name, agent_id, permission,
                     status, prompt_text, output_json, findings_json, started_at, finished_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, NULL, NULL)",
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, NULL, NULL)",
             )
             .bind(new_ulid())
             .bind(&input.feature_id)
             .bind(&input.step_id)
             .bind(i64::from(input.cycle))
+            .bind(&input.execution_key)
             .bind(&input.repo_id)
             .bind(&input.repo_name)
             .bind(&input.agent_id)
@@ -255,6 +260,7 @@ impl Store {
                 &input.feature_id,
                 &input.step_id,
                 input.cycle,
+                &input.execution_key,
                 &input.repo_id,
             )
             .await?
@@ -269,19 +275,21 @@ impl Store {
         feature_id: &str,
         step_id: &str,
         cycle: u32,
+        execution_key: &str,
         repo_id: &str,
         update: RepoTurnUpdate,
     ) -> Result<FeatureStepRepoTurnRecord, StoreError> {
         let now = now_rfc3339_ms()?;
         let mut tx = self.begin_write().await?;
         let result = async {
-            let current = load_repo_turn_tx(&mut tx, feature_id, step_id, cycle, repo_id)
-                .await?
-                .ok_or_else(|| {
-                    StoreError::NotFound(format!(
-                        "repo turn {feature_id}/{step_id}/{cycle}/{repo_id}"
-                    ))
-                })?;
+            let current =
+                load_repo_turn_tx(&mut tx, feature_id, step_id, cycle, execution_key, repo_id)
+                    .await?
+                    .ok_or_else(|| {
+                        StoreError::NotFound(format!(
+                            "repo turn {feature_id}/{step_id}/{cycle}/{repo_id}"
+                        ))
+                    })?;
             if current.status.is_terminal() {
                 return Ok(current);
             }
@@ -329,7 +337,7 @@ impl Store {
             .bind(&current.id)
             .execute(&mut *tx)
             .await?;
-            load_repo_turn_tx(&mut tx, feature_id, step_id, cycle, repo_id)
+            load_repo_turn_tx(&mut tx, feature_id, step_id, cycle, execution_key, repo_id)
                 .await?
                 .ok_or_else(|| StoreError::NotFound("repo turn missing after update".to_owned()))
         }
@@ -344,10 +352,10 @@ impl Store {
         cycle: u32,
     ) -> Result<Vec<FeatureStepRepoTurnRecord>, StoreError> {
         let rows = sqlx::query_as::<_, RepoTurnRow>(
-            "SELECT id, feature_id, step_id, cycle, repo_id, repo_name, agent_id, permission,
+            "SELECT id, feature_id, step_id, cycle, execution_key, repo_id, repo_name, agent_id, permission,
                     status, prompt_text, output_json, findings_json, started_at, finished_at
              FROM feature_step_repo_turns
-             WHERE feature_id = ? AND step_id = ? AND cycle = ?
+             WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ''
              ORDER BY id ASC",
         )
         .bind(feature_id)
@@ -401,9 +409,9 @@ impl Store {
                 let output = serde_json::to_string(repo)?;
                 sqlx::query(
                     "INSERT OR IGNORE INTO feature_step_repo_turns (
-                        id, feature_id, step_id, cycle, repo_id, repo_name, agent_id, permission,
+                        id, feature_id, step_id, cycle, execution_key, repo_id, repo_name, agent_id, permission,
                         status, prompt_text, output_json, findings_json, started_at, finished_at
-                     ) VALUES (?, ?, ?, ?, ?, ?, 'legacy', 'read', 'done', '', ?, NULL, ?, ?)",
+                     ) VALUES (?, ?, ?, ?, '', ?, ?, 'legacy', 'read', 'done', '', ?, NULL, ?, ?)",
                 )
                 .bind(new_ulid())
                 .bind(feature_id)
@@ -418,10 +426,10 @@ impl Store {
                 .await?;
             }
             let rows = sqlx::query_as::<_, RepoTurnRow>(
-                "SELECT id, feature_id, step_id, cycle, repo_id, repo_name, agent_id, permission,
+                "SELECT id, feature_id, step_id, cycle, execution_key, repo_id, repo_name, agent_id, permission,
                         status, prompt_text, output_json, findings_json, started_at, finished_at
                  FROM feature_step_repo_turns
-                 WHERE feature_id = ? AND step_id = ? AND cycle = ?
+                 WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ''
                  ORDER BY id ASC",
             )
             .bind(feature_id)
@@ -515,9 +523,15 @@ impl Store {
                 upsert_budget_tx(&mut tx, budget).await?;
             }
             let cycle_count = read_cycle_count_tx(&mut tx, &feature_id, &step_id).await?;
-            let step = load_step_tx(&mut tx, &feature_id, &step_id, failed.cycle)
-                .await?
-                .ok_or_else(|| StoreError::NotFound("step missing after failure".to_owned()))?;
+            let step = load_step_tx(
+                &mut tx,
+                &feature_id,
+                &step_id,
+                failed.cycle,
+                &failed.execution_key,
+            )
+            .await?
+            .ok_or_else(|| StoreError::NotFound("step missing after failure".to_owned()))?;
             Ok(StepFailureReceipt {
                 step,
                 cycle_count,
@@ -1213,17 +1227,19 @@ async fn load_repo_turn_tx(
     feature_id: &str,
     step_id: &str,
     cycle: u32,
+    execution_key: &str,
     repo_id: &str,
 ) -> Result<Option<FeatureStepRepoTurnRecord>, StoreError> {
     let row = sqlx::query_as::<_, RepoTurnRow>(
-        "SELECT id, feature_id, step_id, cycle, repo_id, repo_name, agent_id, permission,
+        "SELECT id, feature_id, step_id, cycle, execution_key, repo_id, repo_name, agent_id, permission,
                 status, prompt_text, output_json, findings_json, started_at, finished_at
          FROM feature_step_repo_turns
-         WHERE feature_id = ? AND step_id = ? AND cycle = ? AND repo_id = ?",
+         WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ? AND repo_id = ?",
     )
     .bind(feature_id)
     .bind(step_id)
     .bind(i64::from(cycle))
+    .bind(execution_key)
     .bind(repo_id)
     .fetch_optional(&mut **tx)
     .await?;
@@ -1253,10 +1269,10 @@ async fn upsert_step_tx(
     };
     sqlx::query(
         "INSERT INTO feature_steps (
-            id, feature_id, step_index, step_id, cycle, status,
+            id, feature_id, step_index, step_id, cycle, execution_key, status,
             output_json, findings_json, started_at, finished_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(feature_id, step_id, cycle) DO UPDATE SET
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(feature_id, step_id, cycle, execution_key) DO UPDATE SET
             step_index = excluded.step_index,
             status = excluded.status,
             output_json = COALESCE(excluded.output_json, feature_steps.output_json),
@@ -1269,6 +1285,7 @@ async fn upsert_step_tx(
     .bind(input.step_index)
     .bind(&input.step_id)
     .bind(i64::from(input.cycle))
+    .bind(&input.execution_key)
     .bind(input.status.as_str())
     .bind(&input.output_json)
     .bind(&input.findings_json)
@@ -1284,16 +1301,18 @@ async fn load_step_tx(
     feature_id: &str,
     step_id: &str,
     cycle: u32,
+    execution_key: &str,
 ) -> Result<Option<FeatureStepRecord>, StoreError> {
     let row = sqlx::query_as::<_, FeatureStepRow>(
-        "SELECT id, feature_id, step_index, step_id, cycle, status,
+        "SELECT id, feature_id, step_index, step_id, cycle, execution_key, status,
                 output_json, findings_json, started_at, finished_at
          FROM feature_steps
-         WHERE feature_id = ? AND step_id = ? AND cycle = ?",
+         WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ?",
     )
     .bind(feature_id)
     .bind(step_id)
     .bind(i64::from(cycle))
+    .bind(execution_key)
     .fetch_optional(&mut **tx)
     .await?;
     row.map(FeatureStepRecord::try_from).transpose()
@@ -1512,6 +1531,7 @@ mod tests {
             step_index: 3,
             step_id: "checks".to_owned(),
             cycle: 1,
+            execution_key: String::new(),
             status: StepStatus::Failed,
             output_json: None,
             findings_json: Some(r#"["lint"]"#.to_owned()),

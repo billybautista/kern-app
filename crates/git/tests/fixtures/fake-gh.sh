@@ -15,6 +15,7 @@ exec /usr/bin/env python3 - "$FAKE_GH_STATE_DIR" "$@" <<'PY'
 import hashlib
 import json
 import os
+import subprocess
 import sys
 
 state_dir = sys.argv[1]
@@ -27,9 +28,12 @@ if len(args) < 2 or args[0] != "pr":
 subcmd = args[1]
 rest = args[2:]
 
-cwd = os.path.realpath(os.getcwd())
-repo_name = os.path.basename(cwd) or "repo"
-repo_key = hashlib.sha1(cwd.encode("utf-8")).hexdigest()[:12]
+common_dir = subprocess.check_output(
+    ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], text=True
+).strip()
+repo_root = os.path.dirname(os.path.realpath(common_dir))
+repo_name = os.path.basename(repo_root) or "repo"
+repo_key = hashlib.sha1(repo_root.encode("utf-8")).hexdigest()[:12]
 state_path = os.path.join(state_dir, f"{repo_name}-{repo_key}.json")
 
 def load_state():
@@ -39,10 +43,16 @@ def load_state():
     return {"next_number": 1, "prs": []}
 
 def save_state(state):
-    tmp = state_path + ".tmp"
+    tmp = f"{state_path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2)
     os.replace(tmp, state_path)
+
+def remote_head(branch):
+    out = subprocess.check_output(
+        ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"], text=True
+    ).split()
+    return out[0] if out else None
 
 def parse_flags(tokens):
     flags = {}
@@ -65,9 +75,20 @@ def parse_flags(tokens):
 def project(pr, fields):
     if not fields:
         return pr
-    return {k: pr.get(k) for k in fields}
+    return {
+        k: pr["state"].upper() if k == "state"
+        else pr["base"] if k == "baseRefName"
+        else pr.get(k)
+        for k in fields
+    }
 
 state = load_state()
+# GitHub follows the branch while a PR is open and freezes its head afterwards.
+for item in state["prs"]:
+    if item["state"] == "open":
+        item["headRefOid"] = remote_head(item["head"]) or item.get("headRefOid")
+if state["prs"]:
+    save_state(state)
 
 if subcmd == "list":
     _, flags = parse_flags(rest)
@@ -92,6 +113,18 @@ elif subcmd == "create":
     if body_file:
         with open(body_file, "r", encoding="utf-8") as f:
             body = f.read()
+    head_sha = remote_head(head)
+    # Opt-in: reject what GitHub rejects, an unpublished or empty branch.
+    if os.environ.get("FAKE_GH_STRICT"):
+        if head_sha is None:
+            sys.stderr.write(f"head branch {head} has not been pushed\n")
+            sys.exit(1)
+        base_sha = remote_head(base)
+        if base_sha is not None and subprocess.check_output(
+            ["git", "rev-list", "--count", f"{base_sha}..{head_sha}"], text=True
+        ).strip() == "0":
+            sys.stderr.write(f"No commits between {base} and {head}\n")
+            sys.exit(1)
     num = state["next_number"]
     state["next_number"] = num + 1
     url = f"https://github.com/test-org/{repo_name}/pull/{num}"
@@ -103,17 +136,24 @@ elif subcmd == "create":
         "title": title,
         "body": body,
         "state": "open",
+        "headRefOid": head_sha,
     }
     state["prs"].append(pr)
     save_state(state)
     print(url)
 
 elif subcmd == "view":
+    failure_marker = os.path.join(state_dir, "fail-next-view")
+    if os.path.exists(failure_marker):
+        os.unlink(failure_marker)
+        sys.stderr.write("transient fake GitHub failure\n")
+        sys.exit(1)
     positional, flags = parse_flags(rest)
     selector = positional[0] if positional else ""
     fields = [f.strip() for f in flags.get("--json", "").split(",") if f.strip()]
+    # Like `gh`, a branch selector resolves to its newest pull request.
     found = None
-    for pr in state["prs"]:
+    for pr in reversed(state["prs"]):
         if str(pr["number"]) == selector or pr["head"] == selector:
             found = pr
             break

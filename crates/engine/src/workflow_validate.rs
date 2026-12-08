@@ -6,7 +6,7 @@ use protocol::WorkflowIssue;
 
 use crate::workflow_model::{
     AgentPermission, ApprovalKind, Deliverable, KernStepKind, StepKind, Workflow, WorkflowRepos,
-    WorkflowValidationContext, issue,
+    WorkflowValidationContext, agent_covers_repo_names, issue,
 };
 use crate::workflow_parse::{ParsedWorkflow, parse_workflow_yaml};
 use crate::yaml_parser::Span;
@@ -356,6 +356,77 @@ pub fn validate_parsed_workflow(
                 ));
             }
         }
+
+        if wf.is_review_step(step)
+            && let Some(rule) = wf.failure_rule(step)
+            && wf
+                .step_index(&rule.go_to)
+                .is_some_and(|target| target < idx)
+        {
+            let required = review_repo_scope(wf, step, ctx);
+            let agents = wf.review_repair_agents(step);
+            let covered = match &required {
+                Some(repos) => {
+                    !repos.is_empty()
+                        && repos.iter().all(|repo| {
+                            let repo = BTreeSet::from([repo.clone()]);
+                            agents
+                                .iter()
+                                .any(|agent| agent_covers_repo_names(agent, &repo))
+                        })
+                }
+                None => true, // Setter scope is checked again when the feature starts.
+            };
+            if wf.original_repair_agent(step).is_none() || !covered {
+                let field = if step.on_failure.is_some() {
+                    format!("{prefix}.on_failure.go_to")
+                } else {
+                    format!("{prefix}.agent")
+                };
+                let span = span_of(&field);
+                errors.push(issue(
+                    "invalid_review_repair", field, span.line, span.column,
+                    "El destino de reparación del review debe ser un Developer, y entre él y los Developers siguientes deben poder escribir en todos los repositorios revisados.",
+                ));
+            }
+        }
+
+        if let Some(target_id) = step
+            .on_failure
+            .as_ref()
+            .and_then(|rule| rule.escalate_to.clone())
+        {
+            validate_escalate_to(parsed, ctx, step, idx, &prefix, &target_id, &mut errors);
+        }
+
+        if let Some(list) = &step.blocking_severities {
+            let field = format!("{prefix}.blocking_severities");
+            let span = span_of(&field);
+            if !wf.is_review_step(step) {
+                errors.push(issue(
+                    "invalid_value",
+                    field.clone(),
+                    span.line,
+                    span.column,
+                    "blocking_severities solo se permite en un paso de review",
+                ));
+            }
+            let mut seen = BTreeSet::new();
+            for severity in list {
+                if !seen.insert(*severity) {
+                    errors.push(issue(
+                        "invalid_value",
+                        field.clone(),
+                        span.line,
+                        span.column,
+                        format!(
+                            "la severidad '{}' está repetida en blocking_severities",
+                            severity.as_str()
+                        ),
+                    ));
+                }
+            }
+        }
     }
 
     // --- Non-configurable workflow-level guarantees ---
@@ -529,4 +600,145 @@ pub fn validate_parsed_workflow(
     } else {
         Err(errors)
     }
+}
+
+fn validate_escalate_to(
+    parsed: &ParsedWorkflow,
+    ctx: Option<&WorkflowValidationContext>,
+    step: &crate::workflow_model::Step,
+    step_index: usize,
+    prefix: &str,
+    target_id: &str,
+    errors: &mut Vec<WorkflowIssue>,
+) {
+    let wf = &parsed.workflow;
+    let field = format!("{prefix}.on_failure.escalate_to");
+    let span = parsed
+        .field_spans
+        .get(&field)
+        .copied()
+        .unwrap_or(parsed.root_span);
+    let Some(agent) = wf.find_agent(target_id) else {
+        errors.push(issue(
+            "invalid_escalate_to",
+            field,
+            span.line,
+            span.column,
+            format!("escalate_to referencia un agente inexistente '{target_id}'"),
+        ));
+        return;
+    };
+    if wf
+        .original_repair_agent(step)
+        .is_some_and(|original| original.id == target_id)
+    {
+        errors.push(issue(
+            "invalid_escalate_to",
+            field,
+            span.line,
+            span.column,
+            format!("escalate_to no puede ser el agente original '{target_id}'"),
+        ));
+        return;
+    }
+    if agent.permissions != AgentPermission::Write || agent.deliverable.requires_read_only() {
+        errors.push(issue(
+            "invalid_escalate_to",
+            field,
+            span.line,
+            span.column,
+            format!(
+                "escalate_to '{target_id}' es de solo lectura y no puede reparar el repositorio"
+            ),
+        ));
+        return;
+    }
+    if let Some(required) =
+        escalate_required_repos(wf, step_index, ctx).filter(|repos| !repos.is_empty())
+        && !agent_covers_repo_names(agent, &required)
+    {
+        let names = required.into_iter().collect::<Vec<_>>().join(", ");
+        errors.push(issue(
+            "invalid_escalate_to",
+            field,
+            span.line,
+            span.column,
+            format!(
+                "escalate_to '{target_id}' no tiene acceso a los repositorios del paso: {names}"
+            ),
+        ));
+    }
+}
+
+fn review_repo_scope(
+    wf: &Workflow,
+    step: &crate::workflow_model::Step,
+    ctx: Option<&WorkflowValidationContext>,
+) -> Option<BTreeSet<String>> {
+    let StepKind::Agent { agent_id } = &step.kind else {
+        return None;
+    };
+    let scope = wf
+        .find_agent(agent_id)
+        .and_then(|agent| agent.repos.as_ref());
+    let universe = ctx
+        .and_then(|ctx| ctx.resolved_repos.clone())
+        .or_else(|| match &wf.repos {
+            WorkflowRepos::Explicit(repos) => Some(repos.iter().cloned().collect()),
+            WorkflowRepos::Setter => None,
+        });
+    match universe {
+        Some(universe) => Some(
+            universe
+                .into_iter()
+                .filter(|repo| scope.is_none_or(|names| names.contains(repo)))
+                .collect(),
+        ),
+        None => scope.map(|repos| repos.iter().cloned().collect()),
+    }
+}
+
+fn escalate_required_repos(
+    wf: &Workflow,
+    step_index: usize,
+    ctx: Option<&WorkflowValidationContext>,
+) -> Option<BTreeSet<String>> {
+    let step = wf.steps.get(step_index)?;
+    if wf.is_review_step(step) {
+        return review_repo_scope(wf, step, ctx);
+    }
+    let rule = step.on_failure.as_ref()?;
+    let step_repos = match &step.kind {
+        StepKind::Agent { agent_id } => wf
+            .find_agent(agent_id)
+            .and_then(|agent| agent.repos.clone())
+            .map(|repos| repos.into_iter().collect::<BTreeSet<_>>()),
+        StepKind::Approval { .. } | StepKind::Kern { .. } => None,
+    };
+    let go_to_repos = wf
+        .steps
+        .iter()
+        .find(|candidate| candidate.id == rule.go_to)
+        .and_then(|target| {
+            let StepKind::Agent { agent_id } = &target.kind else {
+                return None;
+            };
+            wf.find_agent(agent_id)
+                .and_then(|agent| agent.repos.clone())
+                .map(|repos| repos.into_iter().collect::<BTreeSet<_>>())
+        });
+    let universe = ctx
+        .and_then(|ctx| ctx.resolved_repos.clone())
+        .or_else(|| match &wf.repos {
+            WorkflowRepos::Explicit(list) => Some(list.iter().cloned().collect()),
+            WorkflowRepos::Setter => None,
+        });
+    let mut required: Option<BTreeSet<String>> = None;
+    for scope in [universe, go_to_repos, step_repos].into_iter().flatten() {
+        required = Some(match required {
+            None => scope,
+            Some(current) => current.intersection(&scope).cloned().collect(),
+        });
+    }
+    required
 }

@@ -169,6 +169,9 @@ pub struct FeatureDetail {
     pub brief_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief_approved_version: Option<u32>,
+    /// Active delivery revision. Absent until Kern prepares pull requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_revision: Option<u32>,
 }
 
 // --- Setter Brief types ---
@@ -274,6 +277,196 @@ pub struct FeatureBriefApproveParams {
     pub version: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureFindingsParams {
+    pub feature_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingObservationInfo {
+    pub cycle: u32,
+    pub execution_key: String,
+    pub severity: String,
+    pub line: u32,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_reason: Option<String>,
+    pub blocking: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingResponseInfo {
+    pub cycle: u32,
+    pub execution_key: String,
+    pub status: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reproduction_test: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reproduction_result: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairAttemptInfo {
+    pub execution_key: String,
+    pub repo_id: String,
+    pub step_id: String,
+    pub cycle: u32,
+    pub stage: String,
+    pub agent_id: String,
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub status: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingInfo {
+    pub finding_id: String,
+    pub repo_id: String,
+    pub file: String,
+    pub line: u32,
+    pub category: String,
+    pub title: String,
+    pub severity: String,
+    pub blocking: bool,
+    pub status: String,
+    pub detail: String,
+    pub recommendation: String,
+    pub observations: Vec<FindingObservationInfo>,
+    pub responses: Vec<FindingResponseInfo>,
+    pub attempts: Vec<RepairAttemptInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureFindingsResult {
+    pub feature_id: String,
+    pub findings: Vec<FindingInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StepTimeInfo {
+    pub step_id: String,
+    #[specta(type = Number)]
+    pub duration_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentUsageInfo {
+    pub agent_id: String,
+    pub role: String,
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<Number>)]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<Number>)]
+    pub output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<Number>)]
+    pub cache_read_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<Number>)]
+    pub cache_write_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportPullRequest {
+    pub repo_id: String,
+    #[specta(type = Number)]
+    pub number: u64,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportCriterion {
+    pub criterion_id: String,
+    pub revision: u32,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureReport {
+    pub feature_id: String,
+    pub status: FeatureStatus,
+    #[specta(type = Number)]
+    pub execution_ms: i64,
+    pub step_times: Vec<StepTimeInfo>,
+    pub human_interventions: u32,
+    pub cycles: u32,
+    pub attempts: Vec<RepairAttemptInfo>,
+    pub usage_by_agent: Vec<AgentUsageInfo>,
+    pub pull_requests: Vec<ReportPullRequest>,
+    pub criteria: Vec<ReportCriterion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiver_reason: Option<String>,
+    pub delivery_revision: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureReportParams {
+    pub feature_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureRevisionParams {
+    pub feature_id: String,
+    pub revision: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureRejectCriterionParams {
+    pub feature_id: String,
+    pub revision: u32,
+    pub criterion_id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureRequestChangeParams {
+    pub feature_id: String,
+    pub revision: u32,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureReasonParams {
+    pub feature_id: String,
+    pub revision: u32,
+    pub reason: String,
+}
+
 // --- Feature notifications ---
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
@@ -287,6 +480,7 @@ pub enum FeatureEventKind {
     Delivery,
     Worktree,
     Setup,
+    Escalation,
 }
 
 /// Params of `feature.event` (published on `feature:<id>`).
