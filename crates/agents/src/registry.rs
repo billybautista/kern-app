@@ -217,6 +217,9 @@ impl ProviderRegistry {
                         status_note: Some(ProviderStatusNote::AuthCheckFailed),
                     },
                 };
+                if status.installed && status.authenticated != AuthState::Unauthenticated {
+                    provider.refresh_models().await;
+                }
                 ProviderEntry {
                     id: provider.id().to_owned(),
                     name: provider.display_name().to_owned(),

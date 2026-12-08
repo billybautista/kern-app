@@ -124,7 +124,7 @@ export function makeProvider(
       tokenUsage: true,
       cost: false,
     },
-    models: [{ id: "default", name: "Default", isDefault: true }],
+    models: [{ id: "default", name: "Default", isDefault: true, efforts: [] }],
     checkedAt: "2026-01-01T00:00:00Z",
     ...overrides,
   };

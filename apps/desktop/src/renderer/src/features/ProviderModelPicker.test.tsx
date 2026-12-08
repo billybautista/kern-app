@@ -20,8 +20,8 @@ const PROVIDERS: ProviderInfo[] = [
     id: "claude",
     name: "Claude",
     models: [
-      { id: "sonnet", name: "Sonnet", isDefault: true },
-      { id: "opus", name: "Opus", isDefault: false },
+      { id: "sonnet", name: "Sonnet", isDefault: true, efforts: [] },
+      { id: "opus", name: "Opus", isDefault: false, efforts: [] },
     ],
   }),
   makeProvider({ id: "codex", name: "Codex" }),

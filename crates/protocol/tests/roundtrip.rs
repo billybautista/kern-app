@@ -1067,11 +1067,13 @@ fn provider_messages_and_notifications() {
         id: "claude-sonnet-4-5".into(),
         name: "Claude Sonnet 4.5".into(),
         is_default: true,
+        efforts: vec!["low".into(), "high".into()],
     };
     let model_json = json!({
         "id": "claude-sonnet-4-5",
         "name": "Claude Sonnet 4.5",
-        "isDefault": true
+        "isDefault": true,
+        "efforts": ["low", "high"]
     });
     roundtrip(&model, model_json.clone());
 
@@ -1206,6 +1208,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
         repo_id: Some("r1".into()),
         provider: "fake".into(),
         model: Some("fake-default".into()),
+        effort: None,
         permission: ChatPermission::ReadOnly,
         status: ChatStatus::Idle,
         title: "Debug chat".into(),
@@ -1219,6 +1222,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             repo_id: Some("r1".into()),
             provider: "fake".into(),
             model: Some("fake-default".into()),
+            effort: Some("high".into()),
             permission: ChatPermission::WriteWorktree,
             title: Some("Debug chat".into()),
         },
@@ -1227,6 +1231,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             "repoId": "r1",
             "provider": "fake",
             "model": "fake-default",
+            "effort": "high",
             "permission": "write_worktree",
             "title": "Debug chat"
         }),

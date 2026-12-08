@@ -18,7 +18,7 @@ const PROVIDER = {
     tokenUsage: true,
     cost: false,
   },
-  models: [{ id: "gpt", name: "GPT", isDefault: true }],
+  models: [{ id: "gpt", name: "GPT", isDefault: true, efforts: [] }],
   checkedAt: "2026-01-01T00:00:00Z",
 };
 

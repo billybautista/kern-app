@@ -28,7 +28,7 @@ const PROVIDERS: ProviderInfo[] = [
   makeProvider({
     id: "claude",
     name: "Claude",
-    models: [{ id: "sonnet", name: "Sonnet", isDefault: true }],
+    models: [{ id: "sonnet", name: "Sonnet", isDefault: true, efforts: [] }],
   }),
 ];
 

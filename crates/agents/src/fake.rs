@@ -103,6 +103,7 @@ impl FakeProvider {
                     id: "fake-default".to_owned(),
                     name: "Fake Default".to_owned(),
                     is_default: true,
+                    efforts: Vec::new(),
                 }],
                 recordings,
                 sessions: Mutex::new(HashMap::new()),

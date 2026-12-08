@@ -133,6 +133,7 @@ pub async fn handle_thread_create(
                 repo_id: params.repo_id,
                 provider: params.provider,
                 model: params.model,
+                effort: params.effort,
                 permission: params.permission,
                 title: params.title,
             },

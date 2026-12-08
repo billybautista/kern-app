@@ -494,6 +494,7 @@ pub(crate) fn provider_info_from_entry(entry: agents::ProviderEntry) -> Provider
                 id: m.id,
                 name: m.name,
                 is_default: m.is_default,
+                efforts: m.efforts,
             })
             .collect(),
         checked_at: entry.checked_at,

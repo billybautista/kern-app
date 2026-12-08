@@ -30,6 +30,7 @@ use crate::error::{AgentError, ErrorClass};
 use crate::events::{
     AgentEvent, AgentRequestKind, FileChangeKind, MessageRole, RedactedEventSender,
 };
+use crate::model_discovery::{ModelCatalog, discover_claude_models, fallback_model};
 use crate::provider_status_check::{classify_provider_error, run_passive_status};
 use crate::schema::{extract_and_validate, validate_json_schema};
 use crate::supervisor::{ProcessSupervisor, SpawnSpec, StdioConfig, SupervisedChild};
@@ -83,6 +84,11 @@ pub fn build_claude_launch_plan(
     {
         args.push("--model".to_owned());
         args.push(model.clone());
+    }
+
+    if let Some(effort) = &request.effort {
+        args.push("--effort".to_owned());
+        args.push(effort.clone());
     }
 
     if !request.instructions.trim().is_empty() {
@@ -272,6 +278,7 @@ struct ClaudeProviderInner {
     supervisor: ProcessSupervisor,
     max_line_bytes: usize,
     sessions: AsyncMutex<HashMap<SessionId, ClaudeSessionState>>,
+    catalog: ModelCatalog,
 }
 
 /// [`AgentProvider`] implementation backed by a persistent Claude Code
@@ -301,6 +308,7 @@ impl ClaudeProvider {
                 supervisor: ProcessSupervisor::new(),
                 max_line_bytes: DEFAULT_MAX_LINE_BYTES,
                 sessions: AsyncMutex::new(HashMap::new()),
+                catalog: ModelCatalog::default(),
             }),
         }
     }
@@ -313,6 +321,7 @@ impl ClaudeProvider {
                 supervisor,
                 max_line_bytes: self.inner.max_line_bytes,
                 sessions: AsyncMutex::new(HashMap::new()),
+                catalog: ModelCatalog::default(),
             }),
         }
     }
@@ -325,6 +334,7 @@ impl ClaudeProvider {
                 supervisor: self.inner.supervisor.clone(),
                 max_line_bytes: max_line_bytes.max(1),
                 sessions: AsyncMutex::new(HashMap::new()),
+                catalog: ModelCatalog::default(),
             }),
         }
     }
@@ -344,23 +354,24 @@ impl AgentProvider for ClaudeProvider {
     }
 
     fn models(&self) -> Vec<ProviderModel> {
-        vec![
-            ProviderModel {
-                id: "claude-sonnet-4-5".to_owned(),
-                name: "Claude Sonnet 4.5".to_owned(),
-                is_default: true,
-            },
-            ProviderModel {
-                id: "claude-opus-4-1".to_owned(),
-                name: "Claude Opus 4.1".to_owned(),
-                is_default: false,
-            },
-            ProviderModel {
-                id: "claude-haiku-4-5".to_owned(),
-                name: "Claude Haiku 4.5".to_owned(),
-                is_default: false,
-            },
-        ]
+        self.inner.catalog.models_or(|| {
+            vec![
+                fallback_model("opus", "Opus", true),
+                fallback_model("sonnet", "Sonnet", false),
+                fallback_model("haiku", "Haiku", false),
+            ]
+        })
+    }
+
+    fn refresh_models(&self) -> BoxFuture<'_, ()> {
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move {
+            if inner.catalog.claim_refresh()
+                && let Ok(models) = discover_claude_models(&inner.binary, &inner.supervisor).await
+            {
+                inner.catalog.store(models);
+            }
+        })
     }
 
     fn status(&self) -> BoxFuture<'_, Result<ProviderStatus, AgentError>> {

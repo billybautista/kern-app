@@ -123,6 +123,7 @@ async fn providers_rpc_list_reports_states_and_respects_ttl_cache() {
                 id: "claude-sonnet-4-5".to_owned(),
                 name: "Claude Sonnet 4.5".to_owned(),
                 is_default: true,
+                efforts: Vec::new(),
             }]),
     );
 
@@ -165,6 +166,7 @@ async fn providers_rpc_list_reports_states_and_respects_ttl_cache() {
                 id: "auto".to_owned(),
                 name: "Auto".to_owned(),
                 is_default: true,
+                efforts: Vec::new(),
             }]),
     );
 
@@ -303,6 +305,32 @@ async fn providers_rpc_spy_supervisor_verifies_passive_checks_only() {
     assert_eq!(refresh_reply["result"]["changed"], json!(false));
 
     let spawns = recorded_spawns.lock().unwrap().clone();
+    // Asking for the models starts no turn, MCP server or hook, and happens once.
+    let model_lists: [&[&str]; 3] = [
+        &[
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--mcp-config",
+            r#"{"mcpServers":{}}"#,
+        ],
+        &["app-server"],
+        &["models"],
+    ];
+    for expected in model_lists {
+        let times = spawns.iter().filter(|(_, args)| args == expected).count();
+        assert_eq!(times, 1, "{expected:?} in {spawns:?}");
+    }
+    let spawns: Vec<RecordedSpawn> = spawns
+        .into_iter()
+        .filter(|(_, args)| !model_lists.iter().any(|expected| args == expected))
+        .collect();
     // 3 providers x 2 commands (--version + auth check) x 2 RPC calls = 12 spawns.
     assert_eq!(spawns.len(), 12, "unexpected spawns: {spawns:?}");
 

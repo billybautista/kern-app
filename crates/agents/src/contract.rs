@@ -41,12 +41,15 @@ pub enum ProviderStatusNote {
     AuthCheckTimedOut,
 }
 
-/// Static model descriptor advertised by an [`AgentProvider`].
+/// Model descriptor advertised by an [`AgentProvider`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderModel {
     pub id: String,
     pub name: String,
     pub is_default: bool,
+    /// Effort levels the model takes, from less to more. Empty when unknown.
+    #[serde(default)]
+    pub efforts: Vec<String>,
 }
 
 /// Passive status check for an agent provider (must never open a live session).
@@ -100,6 +103,7 @@ pub struct SessionRequest {
     pub instructions: String,
     pub output_schema: Option<Value>,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub timeout: Duration,
     pub redactor: Redactor,
 }
@@ -118,6 +122,7 @@ impl SessionRequest {
             instructions: String::new(),
             output_schema: None,
             model: None,
+            effort: None,
             timeout: DEFAULT_TURN_TIMEOUT,
             redactor: Redactor::new(),
         }
@@ -213,9 +218,16 @@ pub trait AgentProvider: Send + Sync {
         self.id()
     }
 
-    /// Static catalog of models offered by this provider (must never spawn processes).
+    /// Models offered by this provider, as last reported by
+    /// [`AgentProvider::refresh_models`] (must never spawn processes).
     fn models(&self) -> Vec<ProviderModel> {
         Vec::new()
+    }
+
+    /// Asks the CLI for its models, at most once in a while. Never starts a turn;
+    /// a failure keeps the models already known.
+    fn refresh_models(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
     }
 
     /// Passive installation/auth check; must never start a live agent session.

@@ -1,3 +1,4 @@
+import { SquareKanban } from "lucide-react";
 import type {
   HumanTaskItem,
   ProjectInfo,
@@ -15,7 +16,11 @@ import {
 import { Badge, Button, Select } from "ui";
 import { ChatActivity } from "../chat/ChatActivity";
 import { ChatHistory } from "../chat/ChatHistory";
-import { Composer, type LockedChatConfig } from "../chat/Composer";
+import {
+  CONTEXT_SELECT,
+  Composer,
+  type LockedChatConfig,
+} from "../chat/Composer";
 import {
   createTask,
   lookupUncertainTasks,
@@ -95,6 +100,7 @@ export function ThreadView({
   const running = session.chat?.status === "running" || session.turnActive;
   const chatProvider = session.chat?.provider ?? null;
   const chatModel = session.chat?.model ?? null;
+  const chatEffort = session.chat?.effort ?? null;
   const chatRepoId = session.chat?.repoId ?? null;
   const chatPermission = session.chat?.permission ?? null;
   const locked = useMemo<LockedChatConfig | null>(() => {
@@ -104,10 +110,11 @@ export function ThreadView({
     return {
       provider: chatProvider,
       model: chatModel,
+      effort: chatEffort,
       repoId: chatRepoId,
       permission: chatPermission,
     };
-  }, [chatModel, chatPermission, chatProvider, chatRepoId]);
+  }, [chatEffort, chatModel, chatPermission, chatProvider, chatRepoId]);
   const repositories = useMemo(
     () =>
       (workspace.data?.repositories ?? []).map((repo) => ({
@@ -284,39 +291,16 @@ export function ThreadView({
       ) : null}
 
       {isNew ? (
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-2)] px-[var(--kern-space-6)] pb-[var(--kern-space-3)] pt-[var(--kern-space-8)]">
+        <div className="mx-auto mt-auto flex w-full max-w-3xl flex-col items-center gap-[var(--kern-space-2)] px-[var(--kern-space-6)] pb-[var(--kern-space-5)] pt-[var(--kern-space-8)] text-center">
           <p
             data-testid="workspace-home-heading"
-            className="truncate text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
+            className="max-w-full truncate text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
           >
             {summary.name}
           </p>
-          <div className="flex items-center justify-between gap-[var(--kern-space-4)]">
-            <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
-              {t("home.heading")}
-            </h2>
-            {projects.length > 1 ? (
-              <Select
-                aria-label={t("home.project")}
-                className="w-48"
-                value={
-                  newThreadProjectId ??
-                  projects.find((project) => project.isGeneral)?.id
-                }
-                options={projects.map((project) => ({
-                  value: project.id,
-                  label: project.name,
-                }))}
-                onValueChange={(id) =>
-                  onChooseProject(
-                    projects.find((project) => project.id === id)?.isGeneral
-                      ? null
-                      : id,
-                  )
-                }
-              />
-            ) : null}
-          </div>
+          <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
+            {t("home.heading")}
+          </h2>
         </div>
       ) : (
         history
@@ -337,6 +321,30 @@ export function ThreadView({
             ? (session.chat?.title ?? null)
             : null
         }
+        projectPicker={
+          isNew && projects.length > 1 ? (
+            <Select
+              aria-label={t("home.project")}
+              className={CONTEXT_SELECT}
+              icon={<SquareKanban size={14} strokeWidth={1.75} />}
+              value={
+                newThreadProjectId ??
+                projects.find((project) => project.isGeneral)?.id
+              }
+              options={projects.map((project) => ({
+                value: project.id,
+                label: project.name,
+              }))}
+              onValueChange={(id) =>
+                onChooseProject(
+                  projects.find((project) => project.id === id)?.isGeneral
+                    ? null
+                    : id,
+                )
+              }
+            />
+          ) : null
+        }
         onSubmit={session.submit}
         onStartNewChat={onNewThread}
         onCreateTask={submitTask}
@@ -344,12 +352,14 @@ export function ThreadView({
         onOpenFeature={onOpenFeature}
       />
       {isNew ? (
-        <HomeWork
-          threads={threads}
-          projects={projects}
-          inboxTasks={inboxTasks}
-          onOpenThread={onOpenThread}
-        />
+        <div className="mb-auto">
+          <HomeWork
+            threads={threads}
+            projects={projects}
+            inboxTasks={inboxTasks}
+            onOpenThread={onOpenThread}
+          />
+        </div>
       ) : null}
     </div>
   );

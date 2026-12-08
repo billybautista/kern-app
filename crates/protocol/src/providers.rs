@@ -39,13 +39,15 @@ pub struct ProviderCapabilitiesInfo {
     pub cost: bool,
 }
 
-/// Static model descriptor advertised by a provider.
+/// Model descriptor advertised by a provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderModelInfo {
     pub id: String,
     pub name: String,
     pub is_default: bool,
+    /// Effort levels the model takes, from less to more. Empty when unknown.
+    pub efforts: Vec<String>,
 }
 
 /// Passive status snapshot for one agent provider.

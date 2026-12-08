@@ -1642,6 +1642,7 @@ impl AgentProvider for HoldingRogueProvider {
             id: "rogue".to_owned(),
             name: "Rogue".to_owned(),
             is_default: true,
+            efforts: Vec::new(),
         }]
     }
     fn status(&self) -> BoxFuture<'_, Result<ProviderStatus, AgentError>> {

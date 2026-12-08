@@ -141,6 +141,7 @@ async fn add_chat(store: &Store, workspace_id: &str, project_id: Option<&str>) -
                 repo_id: None,
                 provider: "fake".to_owned(),
                 model: None,
+                effort: None,
                 permission: ChatPermission::ReadOnly,
                 title: "Charla".to_owned(),
                 working_dir: "/x".to_owned(),

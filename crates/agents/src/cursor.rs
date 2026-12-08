@@ -23,6 +23,7 @@ use crate::contract::{
 };
 use crate::error::{AgentError, ErrorClass};
 use crate::events::{AgentEvent, FileChangeKind, MessageRole, RedactedEventSender};
+use crate::model_discovery::{ModelCatalog, discover_cursor_models, fallback_model};
 use crate::provider_status_check::{classify_provider_error, run_passive_status};
 use crate::schema::extract_and_validate;
 use crate::supervisor::{CancelHandle, ProcessSupervisor, SpawnSpec, StdioConfig};
@@ -53,6 +54,7 @@ struct CursorProviderInner {
     supervisor: ProcessSupervisor,
     max_line_bytes: usize,
     sessions: Mutex<HashMap<SessionId, CursorSessionState>>,
+    catalog: ModelCatalog,
 }
 
 /// [`AgentProvider`] implementation backed by `cursor-agent -p --output-format stream-json`.
@@ -81,6 +83,7 @@ impl CursorProvider {
                 supervisor: ProcessSupervisor::new(),
                 max_line_bytes: DEFAULT_MAX_LINE_BYTES,
                 sessions: Mutex::new(HashMap::new()),
+                catalog: ModelCatalog::default(),
             }),
         }
     }
@@ -93,6 +96,7 @@ impl CursorProvider {
                 supervisor,
                 max_line_bytes: self.inner.max_line_bytes,
                 sessions: Mutex::new(HashMap::new()),
+                catalog: ModelCatalog::default(),
             }),
         }
     }
@@ -105,6 +109,7 @@ impl CursorProvider {
                 supervisor: self.inner.supervisor.clone(),
                 max_line_bytes: max_line_bytes.max(1),
                 sessions: Mutex::new(HashMap::new()),
+                catalog: ModelCatalog::default(),
             }),
         }
     }
@@ -149,6 +154,11 @@ pub fn build_cursor_turn_plan(
     {
         args.push("--model".to_owned());
         args.push(model.clone());
+    }
+
+    if let Some(effort) = &request.effort {
+        args.push("--reasoning-effort".to_owned());
+        args.push(effort.clone());
     }
 
     if let Some(sid) = resume_session_id
@@ -285,23 +295,23 @@ impl AgentProvider for CursorProvider {
     }
 
     fn models(&self) -> Vec<ProviderModel> {
-        vec![
-            ProviderModel {
-                id: "auto".to_owned(),
-                name: "Auto".to_owned(),
-                is_default: true,
-            },
-            ProviderModel {
-                id: "sonnet-4".to_owned(),
-                name: "Claude Sonnet 4".to_owned(),
-                is_default: false,
-            },
-            ProviderModel {
-                id: "gpt-5".to_owned(),
-                name: "GPT-5".to_owned(),
-                is_default: false,
-            },
-        ]
+        self.inner.catalog.models_or(|| {
+            vec![
+                fallback_model("grok-4.7", "grok-4.7", true),
+                fallback_model("claude-opus-5-5", "claude-opus-5-5", false),
+            ]
+        })
+    }
+
+    fn refresh_models(&self) -> BoxFuture<'_, ()> {
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move {
+            if inner.catalog.claim_refresh()
+                && let Ok(models) = discover_cursor_models(&inner.binary, &inner.supervisor).await
+            {
+                inner.catalog.store(models);
+            }
+        })
     }
 
     fn status(&self) -> BoxFuture<'_, Result<ProviderStatus, AgentError>> {

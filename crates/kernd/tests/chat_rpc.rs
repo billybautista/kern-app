@@ -139,6 +139,7 @@ impl AgentProvider for ControlledProvider {
             id: "fake-chat".to_owned(),
             name: "Fake Chat".to_owned(),
             is_default: true,
+            efforts: Vec::new(),
         }]
     }
     fn status(&self) -> BoxFuture<'_, Result<ProviderStatus, AgentError>> {

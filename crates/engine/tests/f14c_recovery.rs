@@ -346,6 +346,7 @@ impl AgentProvider for ScriptProvider {
             id: "script".to_owned(),
             name: "Script".to_owned(),
             is_default: true,
+            efforts: Vec::new(),
         }]
     }
     fn status(&self) -> BoxFuture<'_, Result<ProviderStatus, AgentError>> {

@@ -23,6 +23,7 @@ export {
   type MenuSeparatorProps,
   type MenuTriggerProps,
 } from "./components/Menu";
+export { Popover, type PopoverContentProps } from "./components/Popover";
 export {
   ResizablePanel,
   type ResizablePanelProps,

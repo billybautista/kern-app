@@ -30,6 +30,7 @@ use crate::error::{AgentError, ErrorClass};
 use crate::events::{
     AgentEvent, AgentRequestKind, FileChangeKind, MessageRole, RedactedEventSender,
 };
+use crate::model_discovery::{ModelCatalog, discover_codex_models, fallback_model};
 use crate::provider_status_check::{classify_provider_error, run_passive_status};
 use crate::schema::extract_and_validate;
 use crate::supervisor::{ProcessSupervisor, SpawnSpec, StdioConfig, SupervisedChild};
@@ -205,6 +206,7 @@ struct CodexProviderInner {
     supervisor: ProcessSupervisor,
     max_line_bytes: usize,
     sessions: AsyncMutex<HashMap<SessionId, CodexSessionState>>,
+    catalog: ModelCatalog,
 }
 
 /// [`AgentProvider`] implementation backed by `codex app-server` over [`StdioJsonRpc`].
@@ -233,6 +235,7 @@ impl CodexProvider {
                 supervisor: ProcessSupervisor::new(),
                 max_line_bytes: DEFAULT_MAX_LINE_BYTES,
                 sessions: AsyncMutex::new(HashMap::new()),
+                catalog: ModelCatalog::default(),
             }),
         }
     }
@@ -245,6 +248,7 @@ impl CodexProvider {
                 supervisor,
                 max_line_bytes: self.inner.max_line_bytes,
                 sessions: AsyncMutex::new(HashMap::new()),
+                catalog: ModelCatalog::default(),
             }),
         }
     }
@@ -257,6 +261,7 @@ impl CodexProvider {
                 supervisor: self.inner.supervisor.clone(),
                 max_line_bytes: max_line_bytes.max(1),
                 sessions: AsyncMutex::new(HashMap::new()),
+                catalog: ModelCatalog::default(),
             }),
         }
     }
@@ -276,23 +281,23 @@ impl AgentProvider for CodexProvider {
     }
 
     fn models(&self) -> Vec<ProviderModel> {
-        vec![
-            ProviderModel {
-                id: "gpt-5.2-codex".to_owned(),
-                name: "GPT-5.2 Codex".to_owned(),
-                is_default: true,
-            },
-            ProviderModel {
-                id: "gpt-5.1-codex".to_owned(),
-                name: "GPT-5.1 Codex".to_owned(),
-                is_default: false,
-            },
-            ProviderModel {
-                id: "o3".to_owned(),
-                name: "o3".to_owned(),
-                is_default: false,
-            },
-        ]
+        self.inner.catalog.models_or(|| {
+            vec![
+                fallback_model("gpt-6.2-sol", "GPT-6.2-Sol", true),
+                fallback_model("gpt-6-luna", "GPT-6-Luna", false),
+            ]
+        })
+    }
+
+    fn refresh_models(&self) -> BoxFuture<'_, ()> {
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move {
+            if inner.catalog.claim_refresh()
+                && let Ok(models) = discover_codex_models(&inner.binary, &inner.supervisor).await
+            {
+                inner.catalog.store(models);
+            }
+        })
     }
 
     fn status(&self) -> BoxFuture<'_, Result<ProviderStatus, AgentError>> {
@@ -350,6 +355,7 @@ impl AgentProvider for CodexProvider {
                 rpc,
                 thread_id,
                 sandbox_policy,
+                effort,
                 active_turn_slot,
                 effective_schema,
                 effective_timeout,
@@ -401,6 +407,7 @@ impl AgentProvider for CodexProvider {
                     state.rpc.clone(),
                     state.thread_id.clone(),
                     state.thread_config.sandbox_policy.clone(),
+                    state.request.effort.clone(),
                     Arc::clone(&state.active_turn),
                     effective_schema,
                     effective_timeout,
@@ -417,6 +424,9 @@ impl AgentProvider for CodexProvider {
                 json!([{ "type": "text", "text": input.prompt }]),
             );
             params.insert("sandboxPolicy".to_owned(), sandbox_policy);
+            if let Some(effort) = effort {
+                params.insert("effort".to_owned(), Value::String(effort));
+            }
             if let Some(schema) = effective_schema {
                 params.insert("outputSchema".to_owned(), schema);
             }
