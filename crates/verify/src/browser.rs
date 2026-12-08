@@ -102,6 +102,9 @@ pub async fn run_browser_tests(
 }
 
 fn validate_browser(spec: &BrowserSpec, ctx: &RunContext) -> Option<BrowserReport> {
+    if spec.sandbox_profile.is_some() && !cfg!(target_os = "macos") {
+        return Some(blocked(ctx, "El aislamiento de Playwright requiere macOS."));
+    }
     if !spec.playwright_bin.is_file() {
         return Some(blocked(
             ctx,
@@ -146,7 +149,7 @@ fn validate_browser(spec: &BrowserSpec, ctx: &RunContext) -> Option<BrowserRepor
 
 async fn probe_browser(spec: &BrowserSpec, ctx: &RunContext) -> Option<BrowserReport> {
     let package = package_dir(spec)?;
-    match chromium_probe(&package, &spec.env, ctx).await {
+    match chromium_probe(&package, &spec.env, spec.sandbox_profile.as_deref(), ctx).await {
         ChromiumProbe::Ready | ChromiumProbe::Unknown => None,
         ChromiumProbe::Cancelled => Some(failed(ctx, "operación cancelada")),
         ChromiumProbe::Missing(line) => {
@@ -167,6 +170,7 @@ enum ChromiumProbe {
 async fn chromium_probe(
     package: &Path,
     suite_env: &BTreeMap<String, String>,
+    sandbox_profile: Option<&str>,
     ctx: &RunContext,
 ) -> ChromiumProbe {
     if ctx.cancel.is_cancelled() {
@@ -181,7 +185,13 @@ async fn chromium_probe(
         "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD".to_owned(),
         "1".to_owned(),
     );
-    let mut command = Command::new("node");
+    let mut command = if let Some(profile) = sandbox_profile {
+        let mut wrapped = Command::new("/usr/bin/sandbox-exec");
+        wrapped.args(["-p", profile, "node"]);
+        wrapped
+    } else {
+        Command::new("node")
+    };
     command
         .args(["-e", PROBE_JS])
         .env_clear()
@@ -242,6 +252,12 @@ async fn execute_suite(
     args.push("--browser".to_owned());
     args.push("chromium".to_owned());
 
+    let program = if let Some(profile) = &spec.sandbox_profile {
+        args.splice(..0, ["-p".to_owned(), profile.clone(), program]);
+        "/usr/bin/sandbox-exec".to_owned()
+    } else {
+        program
+    };
     let host = ctx.host();
     let spawned = SupervisedProcess::spawn(SpawnRequest {
         program: &program,
@@ -558,11 +574,11 @@ mod tests {
             browsers.display().to_string(),
         );
         assert!(matches!(
-            chromium_probe(&package, &suite_env, &ctx).await,
+            chromium_probe(&package, &suite_env, None, &ctx).await,
             ChromiumProbe::Ready
         ));
         assert!(matches!(
-            chromium_probe(&package, &BTreeMap::new(), &ctx).await,
+            chromium_probe(&package, &BTreeMap::new(), None, &ctx).await,
             ChromiumProbe::Missing(_)
         ));
     }
@@ -574,7 +590,7 @@ mod tests {
         let ctx = RunContext::new(root.path().join("evidence"), RedactorBuilder::new().build());
         ctx.cancel.cancel();
         assert!(matches!(
-            chromium_probe(&package, &BTreeMap::new(), &ctx).await,
+            chromium_probe(&package, &BTreeMap::new(), None, &ctx).await,
             ChromiumProbe::Cancelled
         ));
     }

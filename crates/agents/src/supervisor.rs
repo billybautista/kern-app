@@ -46,6 +46,7 @@ pub struct SpawnSpec {
     pub program: String,
     pub args: Vec<String>,
     pub working_dir: PathBuf,
+    pub sandbox_profile: Option<String>,
     pub env_policy: EnvPolicy,
     pub env_overrides: BTreeMap<String, String>,
     /// Optional explicit host environment (defaults to `std::env::vars()` when `None`).
@@ -61,6 +62,7 @@ impl SpawnSpec {
             program: program.into(),
             args: Vec::new(),
             working_dir: working_dir.into(),
+            sandbox_profile: None,
             env_policy: EnvPolicy::minimal(),
             env_overrides: BTreeMap::new(),
             host_env: None,
@@ -250,7 +252,18 @@ impl ProcessSupervisor {
             observer(&spec);
         }
         let resolved_env = spec.resolved_env();
-        let mut cmd = Command::new(&spec.program);
+        let mut cmd = if let Some(profile) = &spec.sandbox_profile {
+            if !cfg!(target_os = "macos") {
+                return Err(AgentError::InvalidRequest(
+                    "filesystem sandbox requires macOS".to_owned(),
+                ));
+            }
+            let mut command = Command::new(crate::filesystem_sandbox::SANDBOX_EXEC);
+            command.args(["-p", profile, &spec.program]);
+            command
+        } else {
+            Command::new(&spec.program)
+        };
         cmd.args(&spec.args)
             .current_dir(&spec.working_dir)
             .env_clear()

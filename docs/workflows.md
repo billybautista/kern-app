@@ -150,7 +150,7 @@ Cada error devuelto por `workflow.validate` incluye `{ code, field, line, column
 | `duplicate_step_id` | Dos pasos comparten el mismo `id`. |
 | `unknown_agent` | Un paso referencia un agente no definido en `agents`. |
 | `invalid_go_to` | `on_failure.go_to` apunta a un paso inexistente o no anterior. |
-| `invalid_review_repair` | El destino de reparación de un paso `review` no es un Developer con escritura en todos los repositorios revisados. |
+| `invalid_review_repair` | El destino de reparación de un paso `review` no es un Developer, o entre él y los Developers siguientes (uno por repositorio) no pueden escribir en todos los repositorios revisados. |
 | `invalid_max_cycles` | `on_failure.max_cycles` está fuera del rango `1..=10`. |
 | `invalid_escalate_to` | `on_failure.escalate_to` apunta al agente original, a un agente de solo lectura, a uno inexistente o a uno sin acceso a los repositorios del paso. |
 | `unknown_repo` | Repositorio no encontrado en el workspace validado. |

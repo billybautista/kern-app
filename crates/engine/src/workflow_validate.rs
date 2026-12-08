@@ -364,12 +364,20 @@ pub fn validate_parsed_workflow(
                 .is_some_and(|target| target < idx)
         {
             let required = review_repo_scope(wf, step, ctx);
-            if !wf.original_repair_agent(step).is_some_and(|agent| {
-                match &required {
-                    Some(repos) => !repos.is_empty() && agent_covers_repo_names(agent, repos),
-                    None => true, // Setter scope is checked again when the feature starts.
+            let agents = wf.review_repair_agents(step);
+            let covered = match &required {
+                Some(repos) => {
+                    !repos.is_empty()
+                        && repos.iter().all(|repo| {
+                            let repo = BTreeSet::from([repo.clone()]);
+                            agents
+                                .iter()
+                                .any(|agent| agent_covers_repo_names(agent, &repo))
+                        })
                 }
-            }) {
+                None => true, // Setter scope is checked again when the feature starts.
+            };
+            if wf.original_repair_agent(step).is_none() || !covered {
                 let field = if step.on_failure.is_some() {
                     format!("{prefix}.on_failure.go_to")
                 } else {
@@ -378,7 +386,7 @@ pub fn validate_parsed_workflow(
                 let span = span_of(&field);
                 errors.push(issue(
                     "invalid_review_repair", field, span.line, span.column,
-                    "El destino de reparación del review debe ser un Developer con escritura en todos los repositorios revisados.",
+                    "El destino de reparación del review debe ser un Developer, y entre él y los Developers siguientes deben poder escribir en todos los repositorios revisados.",
                 ));
             }
         }

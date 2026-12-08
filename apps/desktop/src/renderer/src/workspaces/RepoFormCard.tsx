@@ -14,6 +14,7 @@ const COMMAND_LABEL_KEYS: Record<CommandField, I18nKey> = {
   test: "workspace.repo.command.test",
   build: "workspace.repo.command.build",
   start: "workspace.repo.command.start",
+  e2e: "workspace.repo.command.e2e",
 };
 
 export interface RepoFormCardProps {

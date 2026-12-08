@@ -15,14 +15,16 @@ protocol = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 store = { workspace = true }
+verify = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 ulid = { workspace = true }
-
-[dev-dependencies]
+sha2 = { workspace = true }
 tempfile = { workspace = true }
+hex = { workspace = true }
+url = { workspace = true }
 
 [lints]
 workspace = true

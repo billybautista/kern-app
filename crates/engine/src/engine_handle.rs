@@ -56,20 +56,31 @@ pub struct EngineConfig {
     pub setter_provider: Option<String>,
     pub crash_hook: Option<CrashHook>,
     pub agent_turns: Arc<dyn AgentTurnObserver>,
+    pub data_dir: PathBuf,
+    pub browser_install_command: String,
+    /// Program that adds Rust targets.
+    pub rustup_program: String,
+    pub qa_runner: Arc<dyn crate::qa_session::QaRunner>,
 }
 
 impl EngineConfig {
     pub fn new(store: Store, providers: ProviderRegistry, git_config: GitConfig) -> Self {
+        let redactor = Redactor::new();
+        let qa_runner = crate::qa_session::PlaywrightQaRunner::new(store.clone(), redactor.clone());
         Self {
             store,
             providers,
             git_config,
             events: Arc::new(NoopEngineEvents),
             kern_runner: Arc::new(DefaultKernStepRunner),
-            redactor: Redactor::new(),
+            redactor,
             setter_provider: None,
             crash_hook: None,
             agent_turns: Arc::new(NoopAgentTurnObserver),
+            data_dir: std::env::temp_dir().join("kern-engine-data"),
+            browser_install_command: crate::setup_flow::BROWSER_INSTALL_COMMAND.to_owned(),
+            rustup_program: "rustup".to_owned(),
+            qa_runner,
         }
     }
 }
@@ -86,6 +97,40 @@ pub(crate) struct EngineShared {
     pub(crate) crash_hook: Option<CrashHook>,
     pub(crate) agent_turns: Arc<dyn AgentTurnObserver>,
     lifecycle: Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) browser_install_command: String,
+    pub(crate) rustup_program: String,
+    pub(crate) qa_runner: Arc<dyn crate::qa_session::QaRunner>,
+}
+
+impl EngineShared {
+    pub(crate) fn agent_filesystem_profile(
+        &self,
+        repos: &[store::Repository],
+        working_dir: &std::path::Path,
+        writable_roots: &[PathBuf],
+    ) -> Result<String, EngineError> {
+        let checkouts: Vec<_> = repos.iter().map(|repo| PathBuf::from(&repo.path)).collect();
+        let env_files: Vec<_> = repos
+            .iter()
+            .flat_map(|repo| {
+                let root = std::path::Path::new(&repo.path);
+                repo.env_files.iter().map(|name| root.join(name))
+            })
+            .collect();
+        agents::filesystem_sandbox::provider_profile(
+            &self.data_dir,
+            &checkouts,
+            std::slice::from_ref(&self.git_config.worktrees_root),
+            &env_files,
+            &[
+                working_dir.to_owned(),
+                self.data_dir.join(crate::setup_flow::TOOLS_DIR),
+            ],
+            writable_roots,
+        )
+        .map_err(|err| EngineError::InvalidState(err.to_string()))
+    }
 }
 
 pub(crate) struct AgentTurnGuard {
@@ -175,6 +220,73 @@ impl fmt::Debug for EngineHandle {
     }
 }
 
+fn test_env_path(data_dir: &std::path::Path, workspace_id: &str) -> Result<PathBuf, EngineError> {
+    if workspace_id.is_empty()
+        || workspace_id.contains('/')
+        || workspace_id.contains('\\')
+        || workspace_id.contains("..")
+    {
+        return Err(EngineError::InvalidInput(
+            "el id del workspace no es un nombre de archivo válido".to_owned(),
+        ));
+    }
+    Ok(data_dir.join(format!("{workspace_id}.test.env")))
+}
+
+fn read_test_env(path: &std::path::Path) -> BTreeMap<String, String> {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return BTreeMap::new();
+    };
+    kern_core::parse_dotenv_values(&content)
+        .into_iter()
+        .collect()
+}
+
+fn write_test_env(
+    path: &std::path::Path,
+    values: &BTreeMap<String, String>,
+) -> Result<(), EngineError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| EngineError::InvalidState(err.to_string()))?;
+    }
+    let tmp = path.with_extension("tmp");
+    let mut body = String::new();
+    for (name, value) in values {
+        body.push_str(name);
+        body.push('=');
+        body.push_str(&value.replace(['\n', '\r'], ""));
+        body.push('\n');
+    }
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|err| EngineError::InvalidState(err.to_string()))?;
+        file.write_all(body.as_bytes())
+            .map_err(|err| EngineError::InvalidState(err.to_string()))?;
+    }
+    std::fs::rename(&tmp, path).map_err(|err| EngineError::InvalidState(err.to_string()))?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|err| EngineError::InvalidState(err.to_string()))?;
+    Ok(())
+}
+
+fn valid_env_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
 impl EngineHandle {
     pub fn new(config: EngineConfig) -> Self {
         Self {
@@ -189,6 +301,10 @@ impl EngineHandle {
                 crash_hook: config.crash_hook,
                 agent_turns: config.agent_turns,
                 lifecycle: Arc::new(Mutex::new(HashMap::new())),
+                data_dir: config.data_dir,
+                browser_install_command: config.browser_install_command,
+                rustup_program: config.rustup_program,
+                qa_runner: config.qa_runner,
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -253,6 +369,23 @@ impl EngineHandle {
         &self,
         params: FeatureApplyWorkflowParams,
     ) -> Result<FeatureDetail, EngineError> {
+        let selected = [
+            params.yaml.is_some(),
+            params.template_id.is_some(),
+            params.draft_revision.is_some(),
+        ]
+        .into_iter()
+        .filter(|present| *present)
+        .count();
+        if selected != 1 {
+            return Err(EngineError::InvalidInput(
+                "indicá exactamente uno de yaml, templateId o draftRevision".to_owned(),
+            ));
+        }
+        if let Some(revision) = params.draft_revision {
+            crate::suggestion::apply_draft(&self.shared, &params.feature_id, revision).await?;
+            return self.get_feature(&params.feature_id).await;
+        }
         let (yaml, source) = match (params.yaml, params.template_id) {
             (Some(y), None) => (y, "custom".to_owned()),
             (None, Some(tid)) => {
@@ -262,7 +395,7 @@ impl EngineHandle {
             }
             _ => {
                 return Err(EngineError::InvalidInput(
-                    "specify exactly one of 'yaml' or 'templateId'".to_owned(),
+                    "indicá exactamente uno de yaml, templateId o draftRevision".to_owned(),
                 ));
             }
         };
@@ -397,14 +530,14 @@ impl EngineHandle {
                 continue;
             }
             let wt = wt_manager
-                .ensure(WorktreeSpec {
+                .ensure_checkout(WorktreeSpec {
                     workspace_slug: ws.workspace.name.clone(),
                     feature_readable_id: feature.readable_id.clone(),
                     feature_id: feature.id.clone(),
                     feature_slug: feature.title.clone(),
                     repo_name: repo.name.clone(),
                     repo_path,
-                    install_cmd: repo.commands.install.clone(),
+                    install_cmd: None,
                 })
                 .await?;
             self.shared
@@ -505,6 +638,39 @@ impl EngineHandle {
 
     pub async fn resume_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
         let _gate = self.shared.lifecycle_gate(feature_id).await;
+        let feature = self.shared.store.get_feature(feature_id).await?;
+        if feature.status == "blocked"
+            && let Some(step_id) = self.shared.store.blocked_cycle_cap_step(feature_id).await?
+        {
+            let logical_key = format!("technical:{step_id}");
+            let receipt = self
+                .shared
+                .store
+                .resume_cycle_cap(
+                    feature_id,
+                    &step_id,
+                    &logical_key,
+                    Some(&self.shared.redactor),
+                )
+                .await?;
+            self.shared
+                .events
+                .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                    &receipt.feature,
+                )));
+            if let Some(task) = receipt.cancelled_task {
+                self.shared
+                    .events
+                    .publish(FeatureNotification::TaskResolved {
+                        task: crate::setter::task_record_to_protocol(task),
+                        feature_status: protocol::FeatureStatus::Running,
+                        remaining_pending_tasks: 0,
+                    });
+            }
+            self.ensure_runner_spawned(feature_id);
+            self.send_cmd(feature_id, RunnerCommand::Resume);
+            return self.get_feature(feature_id).await;
+        }
         let receipt = self
             .shared
             .store
@@ -522,6 +688,87 @@ impl EngineHandle {
         self.ensure_runner_spawned(feature_id);
         self.send_cmd(feature_id, RunnerCommand::Resume);
         self.get_feature(feature_id).await
+    }
+
+    pub async fn suggest_workflow(
+        &self,
+        feature_id: &str,
+    ) -> Result<protocol::FeatureSuggestWorkflowResult, EngineError> {
+        crate::suggestion::suggest_workflow(&self.shared, feature_id).await
+    }
+
+    pub async fn update_workflow_draft(
+        &self,
+        params: protocol::FeatureUpdateWorkflowDraftParams,
+    ) -> Result<protocol::FeatureUpdateWorkflowDraftResult, EngineError> {
+        crate::suggestion::update_workflow_draft(&self.shared, params).await
+    }
+
+    pub async fn install_browser(&self) -> Result<protocol::BrowserInstallResult, EngineError> {
+        let path = self.shared.data_dir.join("browsers");
+        let log = crate::setup_flow::install_browser(
+            &self.shared.data_dir,
+            &self.shared.browser_install_command,
+        )
+        .await
+        .map_err(EngineError::InvalidState)?;
+        let _ = log;
+        Ok(protocol::BrowserInstallResult {
+            status: "installed".to_owned(),
+            path: path.display().to_string(),
+        })
+    }
+
+    pub async fn set_test_users(
+        &self,
+        workspace_id: &str,
+        variables: &[(String, String)],
+    ) -> Result<Vec<String>, EngineError> {
+        self.shared.store.get_workspace(workspace_id).await?;
+        let path = test_env_path(&self.shared.data_dir, workspace_id)?;
+        let mut merged = read_test_env(&path);
+        for (name, value) in variables {
+            if !valid_env_name(name) {
+                return Err(EngineError::InvalidInput(format!(
+                    "nombre de variable inválido: {name}"
+                )));
+            }
+            merged.insert(name.clone(), value.clone());
+        }
+        write_test_env(&path, &merged)?;
+        let names: Vec<String> = merged.keys().cloned().collect();
+        self.shared
+            .store
+            .upsert_test_user_names(workspace_id, &names)
+            .await?;
+        Ok(self.shared.store.list_test_user_names(workspace_id).await?)
+    }
+
+    pub async fn list_test_user_names(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<String>, EngineError> {
+        self.shared.store.get_workspace(workspace_id).await?;
+        Ok(self.shared.store.list_test_user_names(workspace_id).await?)
+    }
+
+    pub async fn remove_test_user_names(
+        &self,
+        workspace_id: &str,
+        names: &[String],
+    ) -> Result<Vec<String>, EngineError> {
+        self.shared.store.get_workspace(workspace_id).await?;
+        let path = test_env_path(&self.shared.data_dir, workspace_id)?;
+        let mut merged = read_test_env(&path);
+        for name in names {
+            merged.remove(name);
+        }
+        write_test_env(&path, &merged)?;
+        self.shared
+            .store
+            .remove_test_user_names(workspace_id, names)
+            .await?;
+        Ok(self.shared.store.list_test_user_names(workspace_id).await?)
     }
 
     pub async fn cancel_feature(

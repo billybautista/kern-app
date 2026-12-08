@@ -59,3 +59,8 @@ steps:
     kern: commit
   - id: pull_request
     kern: pull_request
+  - id: manual_verification
+    kern: manual_verification
+    on_failure:
+      go_to: backend
+      max_cycles: 2

@@ -333,39 +333,97 @@ impl AgentProvider for SpyProvider {
     }
 }
 
+/// Returns the scripted results. A pass also records evidence for every criterion
+/// that is not manual, as Kern's real checks do. A pass without output proves nothing.
 struct EvidenceKernRunner {
+    store: Store,
     calls: AtomicUsize,
     outputs: Mutex<Vec<StepResult>>,
 }
 
 impl EvidenceKernRunner {
-    fn always_pass(output: Value) -> Self {
-        Self {
-            calls: AtomicUsize::new(0),
-            outputs: Mutex::new(vec![StepResult::Passed {
+    fn always_pass(store: &Store, output: Value) -> Self {
+        Self::sequence(
+            store,
+            vec![StepResult::Passed {
                 output: Some(output),
-            }]),
-        }
+            }],
+        )
     }
 
-    fn sequence(results: Vec<StepResult>) -> Self {
+    fn sequence(store: &Store, results: Vec<StepResult>) -> Self {
         Self {
+            store: store.clone(),
             calls: AtomicUsize::new(0),
             outputs: Mutex::new(results),
         }
     }
 }
 
+async fn record_evidence(store: &Store, ctx: &KernStepContext) {
+    let brief = store
+        .get_feature_brief(&ctx.feature_id, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let brief: protocol::Brief = serde_json::from_str(&brief.brief_json).unwrap();
+    for criterion in brief
+        .acceptance_criteria
+        .iter()
+        .filter(|item| item.verification != protocol::VerificationMethod::Manual)
+    {
+        for repo in &ctx.repos {
+            store
+                .upsert_criterion_evidence(&store::CriterionEvidenceRecord {
+                    id: store::new_row_id(),
+                    feature_id: ctx.feature_id.clone(),
+                    criterion_id: criterion.id.clone(),
+                    repo_id: Some(repo.repo_id.clone()),
+                    step_id: ctx.step_id.clone(),
+                    cycle: ctx.cycle,
+                    status: "PASSED".to_owned(),
+                    steps_text: None,
+                    expected_text: None,
+                    reason: None,
+                    created_at: String::new(),
+                })
+                .await
+                .unwrap();
+        }
+    }
+}
+
 impl KernStepRunner for EvidenceKernRunner {
-    fn run(&self, _ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
+    fn run(&self, ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
         let idx = self.calls.fetch_add(1, Ordering::SeqCst);
-        let guard = self.outputs.lock().unwrap();
-        let res = guard
-            .get(idx)
-            .or_else(|| guard.last())
-            .cloned()
-            .unwrap_or(StepResult::Passed { output: None });
-        Box::pin(async move { res })
+        let res = {
+            let guard = self.outputs.lock().unwrap();
+            guard
+                .get(idx)
+                .or_else(|| guard.last())
+                .cloned()
+                .unwrap_or(StepResult::Passed { output: None })
+        };
+        Box::pin(async move {
+            if matches!(&res, StepResult::Passed { output: Some(_) }) {
+                record_evidence(&self.store, &ctx).await;
+            }
+            res
+        })
+    }
+}
+
+/// QA tests that pass, without opening a browser.
+struct PassingQa;
+
+impl engine::QaRunner for PassingQa {
+    fn run(&self, _request: engine::QaRunRequest) -> BoxFuture<'_, engine::QaRunOutcome> {
+        Box::pin(async {
+            engine::QaRunOutcome::Completed {
+                criteria: Vec::new(),
+                findings: Vec::new(),
+            }
+        })
     }
 }
 
@@ -457,6 +515,7 @@ async fn start_with_workflow(
             feature_id: feat.id.clone(),
             yaml: Some(yaml.to_owned()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -617,29 +676,32 @@ steps:
         .with_id("rev_p"),
     );
 
-    let kern_runner = Arc::new(EvidenceKernRunner::sequence(vec![
-        StepResult::Passed {
-            output: Some(json!({
-                "evidence": {
-                    "plan": {"changeKind": "bugfix", "steps": ["S1"]},
-                    "checks": {"lint": "ok", "run": 1},
-                    "tests": {"unit": "pass", "run": 1},
-                    "qaReport": "QA smoke passed on cycle 1",
-                    "criteria": [{"criterionId": "AC-1", "status": "passed", "evidence": "cargo test ok"}]
-                }
-            })),
-        },
-        StepResult::Passed {
-            output: Some(json!({
-                "evidence": {
-                    "plan": {"changeKind": "bugfix", "steps": ["S1"]},
-                    "checks": {"lint": "ok", "run": 2},
-                    "tests": {"unit": "pass", "run": 2},
-                    "criteria": [{"criterionId": "AC-1", "status": "passed", "evidence": "cargo test ok run 2"}]
-                }
-            })),
-        },
-    ]));
+    let kern_runner = Arc::new(EvidenceKernRunner::sequence(
+        &store,
+        vec![
+            StepResult::Passed {
+                output: Some(json!({
+                    "evidence": {
+                        "plan": {"changeKind": "bugfix", "steps": ["S1"]},
+                        "checks": {"lint": "ok", "run": 1},
+                        "tests": {"unit": "pass", "run": 1},
+                        "qaReport": "QA smoke passed on cycle 1",
+                        "criteria": [{"criterionId": "AC-1", "status": "passed", "evidence": "cargo test ok"}]
+                    }
+                })),
+            },
+            StepResult::Passed {
+                output: Some(json!({
+                    "evidence": {
+                        "plan": {"changeKind": "bugfix", "steps": ["S1"]},
+                        "checks": {"lint": "ok", "run": 2},
+                        "tests": {"unit": "pass", "run": 2},
+                        "criteria": [{"criterionId": "AC-1", "status": "passed", "evidence": "cargo test ok run 2"}]
+                    }
+                })),
+            },
+        ],
+    ));
 
     let providers = ProviderRegistry::new(vec![
         Arc::new(setter),
@@ -975,7 +1037,7 @@ steps:
     );
 
     let events_a = Arc::new(RecordingEvents::default());
-    let kern_a = Arc::new(EvidenceKernRunner::always_pass(json!({"ok": true})));
+    let kern_a = Arc::new(EvidenceKernRunner::always_pass(&store, json!({"ok": true})));
     let mut cfg_a = EngineConfig::new(
         store.clone(),
         ProviderRegistry::new(vec![
@@ -1117,7 +1179,7 @@ steps:
         test_git_config(&dir.path().join("wt_b"), &dir.path().join("gh_b")),
     );
     cfg_b.setter_provider = Some("setter_p".to_owned());
-    cfg_b.kern_runner = Arc::new(EvidenceKernRunner::always_pass(json!({"ok": true})));
+    cfg_b.kern_runner = Arc::new(EvidenceKernRunner::always_pass(&store, json!({"ok": true})));
     let engine_b = EngineHandle::new(cfg_b);
 
     let feat_b = start_with_workflow(&engine_b, &store, &ws_id, "Rescue blocks", &wf_block).await;
@@ -1408,17 +1470,20 @@ steps:
         .map(|_| json_turn_jsonl(json!({"findings": []}), None))
         .collect();
     let rev_a = SpyProvider::new(FakeProvider::from_jsonl_turns(rev_turns).with_id("rev_p"));
-    let kern_a = Arc::new(EvidenceKernRunner::always_pass(json!({
-        "evidence": {
-            "checks": {"ok": true},
-            "manualPending": [{
-                "criterionId": "AC-2",
-                "steps": ["Trigger real webhook"],
-                "expected": "200 OK in real env",
-                "reason": "needs real webhook secret"
-            }]
-        }
-    })));
+    let kern_a = Arc::new(EvidenceKernRunner::always_pass(
+        &store,
+        json!({
+            "evidence": {
+                "checks": {"ok": true},
+                "manualPending": [{
+                    "criterionId": "AC-2",
+                    "steps": ["Trigger real webhook"],
+                    "expected": "200 OK in real env",
+                    "reason": "needs real webhook secret"
+                }]
+            }
+        }),
+    ));
 
     let mut cfg_a = EngineConfig::new(
         store.clone(),
@@ -1595,7 +1660,7 @@ steps:
         test_git_config(&dir.path().join("wt_b"), &gh_b),
     );
     cfg_b.setter_provider = Some("setter_p".to_owned());
-    cfg_b.kern_runner = Arc::new(EvidenceKernRunner::always_pass(json!({"ok": true})));
+    cfg_b.kern_runner = Arc::new(EvidenceKernRunner::always_pass(&store, json!({"ok": true})));
     let engine_b = EngineHandle::new(cfg_b);
 
     let feat_b = start_with_workflow(&engine_b, &store, &ws_id, "Waive & Reopen", wf).await;
@@ -1919,7 +1984,7 @@ steps:
         test_git_config(&dir.path().join("wt_c2"), &gh_b),
     );
     cfg_b.setter_provider = Some("setter_b".to_owned());
-    cfg_b.kern_runner = Arc::new(EvidenceKernRunner::always_pass(json!({"ok": true})));
+    cfg_b.kern_runner = Arc::new(EvidenceKernRunner::always_pass(&store, json!({"ok": true})));
     cfg_b.crash_hook = Some(Arc::new(move |point| {
         arm_flag.load(Ordering::SeqCst)
             && matches!(point, CrashPoint::AfterPrNoticeEdited { .. })
@@ -1996,7 +2061,7 @@ steps:
         test_git_config(&dir.path().join("wt_c2"), &gh_b),
     );
     cfg_b2.setter_provider = Some("setter_b".to_owned());
-    cfg_b2.kern_runner = Arc::new(EvidenceKernRunner::always_pass(json!({"ok": true})));
+    cfg_b2.kern_runner = Arc::new(EvidenceKernRunner::always_pass(&store, json!({"ok": true})));
     let engine_b2 = EngineHandle::new(cfg_b2);
     engine_b2.resume_all_on_startup().await.unwrap();
 
@@ -2152,16 +2217,19 @@ steps:
         .with_id("rev_p"),
     );
     // Checks pass in cycle 1 & 2, then FAIL in focused attempt!
-    let kern = Arc::new(EvidenceKernRunner::sequence(vec![
-        StepResult::Passed {
-            output: Some(json!({"evidence": {"checks": {"ok": true, "cycle": 1}}})),
-        },
-        StepResult::Passed {
-            output: Some(json!({"evidence": {"checks": {"ok": true, "cycle": 2}}})),
-        },
-        checks_failed("cargo build failed: syntax error"),
-        checks_ok(),
-    ]));
+    let kern = Arc::new(EvidenceKernRunner::sequence(
+        &store,
+        vec![
+            StepResult::Passed {
+                output: Some(json!({"evidence": {"checks": {"ok": true, "cycle": 1}}})),
+            },
+            StepResult::Passed {
+                output: Some(json!({"evidence": {"checks": {"ok": true, "cycle": 2}}})),
+            },
+            checks_failed("cargo build failed: syntax error"),
+            checks_ok(),
+        ],
+    ));
 
     let mut cfg = EngineConfig::new(
         store.clone(),
@@ -2289,7 +2357,7 @@ steps:
         test_git_config(&dir.path().join("wt"), &gh_dir),
     );
     cfg.setter_provider = Some("setter_p".to_owned());
-    cfg.kern_runner = Arc::new(EvidenceKernRunner::always_pass(json!({"ok": true})));
+    cfg.kern_runner = Arc::new(EvidenceKernRunner::always_pass(&store, json!({"ok": true})));
     cfg.crash_hook = Some(Arc::new(move |point| {
         arm_flag.load(Ordering::SeqCst)
             && matches!(point, CrashPoint::AfterPrNoticeEdited { .. })
@@ -2370,7 +2438,7 @@ steps:
         test_git_config(&dir.path().join("wt"), &gh_dir),
     );
     cfg2.setter_provider = Some("setter_p".to_owned());
-    cfg2.kern_runner = Arc::new(EvidenceKernRunner::always_pass(json!({"ok": true})));
+    cfg2.kern_runner = Arc::new(EvidenceKernRunner::always_pass(&store, json!({"ok": true})));
     let engine2 = EngineHandle::new(cfg2);
     engine2.resume_all_on_startup().await.unwrap();
 
@@ -2745,7 +2813,10 @@ steps:
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
     cfg.setter_provider = Some("setter_p".to_owned());
-    cfg.kern_runner = Arc::new(EvidenceKernRunner::always_pass(json!({"ok": true})));
+    cfg.kern_runner = Arc::new(EvidenceKernRunner::always_pass(&store, json!({"ok": true})));
+    cfg.qa_runner = Arc::new(PassingQa);
+    cfg.data_dir = dir.path().join("kern-data");
+    cfg.browser_install_command = "true".to_owned();
     let engine = EngineHandle::new(cfg);
 
     let feat_id = start_with_workflow(&engine, &store, &ws_id, "Fix4 QA flow", wf).await;
@@ -2914,7 +2985,7 @@ impl RevisionScenario {
             test_git_config(&dir.join("wt"), &dir.join("gh")),
         );
         cfg.setter_provider = Some("setter_p".to_owned());
-        cfg.kern_runner = Arc::new(EvidenceKernRunner::sequence(checks));
+        cfg.kern_runner = Arc::new(EvidenceKernRunner::sequence(&store, checks));
         let engine = EngineHandle::new(cfg);
         let feature_id =
             start_with_workflow(&engine, &store, ws_id, "Revision", REVISION_WORKFLOW).await;
@@ -3223,6 +3294,159 @@ async fn failed_check_in_delivery_revision_returns_to_developer_and_respects_the
             .any(|task| task.kind == HumanTaskKind::TechnicalBlock
                 && task.instructions_md.contains("build roto 2"))
     );
+}
+
+#[tokio::test]
+async fn delivery_revision_does_not_reuse_the_evidence_of_the_previous_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let (ws_id, _) = setup_workspace(&store, dir.path(), &["app"]).await;
+    let run = RevisionScenario::start(
+        dir.path(),
+        store,
+        &ws_id,
+        (0..4).map(|_| summary_turn()).collect(),
+        vec![],
+        (0..4).map(|_| clean_review()).collect(),
+        vec![
+            checks_ok(),
+            // Revision 2 repeats the cycle: green, but without the criterion's test.
+            StepResult::Passed { output: None },
+            checks_ok(),
+        ],
+    )
+    .await;
+    run.engine
+        .request_change(&run.feature_id, 1, "Ajustar el copy", None)
+        .await
+        .unwrap();
+    run.approve_delivery(None).await;
+    run.wait_manual(2).await;
+    let prompts = run.dev.prompts_for_role("developer");
+    assert_eq!(prompts.len(), 3);
+    assert!(prompts[2].contains("Falta evidencia de"), "{}", prompts[2]);
+}
+
+#[tokio::test]
+async fn each_developer_repairs_only_the_findings_of_its_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let (ws_id, repos) = setup_workspace(&store, dir.path(), &["api", "web"]).await;
+    let web = repos.iter().find(|repo| repo.name == "web").unwrap();
+    let id = engine::review_model::finding_identity(&web.id, "src/a.ts", "bug", "Broken form");
+    let workflow = r#"name: Two Developers
+description: One Developer per repository.
+repos: [api, web]
+agents:
+  - id: setter
+    name: Setter
+    provider: setter_p
+    permissions: read
+    responsibility: Brief
+    deliverable: brief
+  - id: developer-api
+    name: Developer API
+    provider: api_p
+    permissions: write
+    repos: [api]
+    responsibility: Code
+    deliverable: code
+  - id: developer-web
+    name: Developer Web
+    provider: web_p
+    permissions: write
+    repos: [web]
+    responsibility: Code
+    deliverable: code
+  - id: reviewer
+    name: Reviewer
+    provider: rev_p
+    permissions: read
+    responsibility: Review
+    deliverable: review
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: developer-api
+    agent: developer-api
+  - id: developer-web
+    agent: developer-web
+  - id: checks
+    kern: checks
+    on_failure:
+      go_to: developer-api
+      max_cycles: 2
+  - id: reviewer
+    agent: reviewer
+    on_failure:
+      go_to: developer-api
+      max_cycles: 2
+"#;
+    let high = json!({"findings": [{
+        "severity": "HIGH", "file": "src/a.ts", "line": 2, "category": "bug",
+        "title": "Broken form", "detail": "Fails on empty input", "recommendation": "Guard it"
+    }]});
+    let closed = json!({
+        "findings": [],
+        "previousDecisions": [{"findingId": id, "decision": "closed", "reason": "guarded"}]
+    });
+    let fixed = json!({"findingResponses": [
+        {"findingId": id, "status": "fixed", "description": "guard added"}
+    ]});
+    let write = |_: &str, path: &Path, count: usize, _: &str| {
+        std::fs::write(path.join(format!("change_{count}.txt")), "x\n").unwrap();
+    };
+    let api = SpyProvider::new(
+        FakeProvider::from_jsonl_turns([summary_turn(), summary_turn()]).with_id("api_p"),
+    )
+    .with_on_turn(write);
+    let web = SpyProvider::new(
+        FakeProvider::from_jsonl_turns([summary_turn(), json_turn_jsonl(fixed, None)])
+            .with_id("web_p"),
+    )
+    .with_on_turn(write);
+    // The Reviewer takes the repositories in order: api and web, twice.
+    let reviewer = FakeProvider::from_jsonl_turns([
+        clean_review(),
+        json_turn_jsonl(high, None),
+        clean_review(),
+        json_turn_jsonl(closed, None),
+    ])
+    .with_id("rev_p");
+    let setter = FakeProvider::from_jsonl_str(brief_jsonl(
+        &["api", "web"],
+        json!([{"id": "AC-1", "statement": "Works", "verification": "unit"}]),
+        None,
+    ))
+    .with_id("setter_p");
+    let mut config = EngineConfig::new(
+        store.clone(),
+        ProviderRegistry::new(vec![
+            Arc::new(setter),
+            Arc::new(api.clone()),
+            Arc::new(web.clone()),
+            Arc::new(SpyProvider::new(reviewer)),
+        ]),
+        test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
+    );
+    config.setter_provider = Some("setter_p".to_owned());
+    config.kern_runner = Arc::new(EvidenceKernRunner::sequence(&store, vec![checks_ok()]));
+    let engine = EngineHandle::new(config);
+    let feature = start_with_workflow(&engine, &store, &ws_id, "Two developers", workflow).await;
+    wait_until(Duration::from_secs(10), || async {
+        engine.get_feature(&feature).await.unwrap().status == FeatureStatus::Completed
+    })
+    .await;
+
+    // Nothing to repair in `api`: its Developer does not spend another turn.
+    assert_eq!(api.prompts_for_role("developer-api").len(), 1);
+    let prompts = web.prompts_for_role("developer-web");
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[1].contains(&id), "{}", prompts[1]);
+    let findings = engine.feature_findings(&feature).await.unwrap().findings;
+    assert_eq!(findings[0].responses[0].description, "guard added");
 }
 
 #[tokio::test]
@@ -3689,7 +3913,7 @@ async fn contradictory_reviewer_output_does_not_close_a_blocking_finding() {
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
     config.setter_provider = Some("setter_p".to_owned());
-    config.kern_runner = Arc::new(EvidenceKernRunner::sequence(vec![checks_ok()]));
+    config.kern_runner = Arc::new(EvidenceKernRunner::sequence(&store, vec![checks_ok()]));
     let engine = EngineHandle::new(config);
     let feature = start_with_workflow(
         &engine,
@@ -3751,6 +3975,7 @@ impl KernStepRunner for InvalidateReviewWorktree {
                         .unwrap();
                 }
             }
+            record_evidence(&self.store, &ctx).await;
             checks_ok()
         })
     }
@@ -3985,7 +4210,7 @@ async fn reopening_merged_repositories_delivers_only_the_ones_that_changed() {
         test_git_config(&dir.path().join("wt"), &gh),
     );
     config.setter_provider = Some("setter_p".to_owned());
-    config.kern_runner = Arc::new(EvidenceKernRunner::sequence(vec![checks_ok()]));
+    config.kern_runner = Arc::new(EvidenceKernRunner::sequence(&store, vec![checks_ok()]));
     let engine = EngineHandle::new(config);
     let workflow = REVISION_WORKFLOW.replace("repos: [app]", "repos: [app, api]");
     let feature_id = start_with_workflow(&engine, &store, &ws_id, "Two repos", &workflow).await;
@@ -4164,8 +4389,15 @@ async fn reviewer_uses_only_repo_evidence_all_suites_and_the_approved_plan() {
         )
         .unwrap();
     });
-    let approved_plan = json_turn_jsonl(json!({"plan": "APPROVED_PLAN_MARKER"}), None);
-    let later_plan = json_turn_jsonl(json!({"plan": "UNAPPROVED_PLAN_MARKER"}), None);
+    let plan = |marker: &str| {
+        let repos: Vec<Value> = ["app", "api"]
+            .iter()
+            .map(|repo| json!({"repo": repo, "steps": [marker]}))
+            .collect();
+        json_turn_jsonl(json!({ "repos": repos }), None)
+    };
+    let approved_plan = plan("APPROVED_PLAN_MARKER");
+    let later_plan = plan("UNAPPROVED_PLAN_MARKER");
     let architect = SpyProvider::new(
         FakeProvider::from_jsonl_turns([
             approved_plan.clone(),
@@ -4200,6 +4432,9 @@ async fn reviewer_uses_only_repo_evidence_all_suites_and_the_approved_plan() {
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
     config.kern_runner = Arc::new(RepositoryEvidenceRunner);
+    config.qa_runner = Arc::new(PassingQa);
+    config.data_dir = dir.path().join("kern-data");
+    config.browser_install_command = "true".to_owned();
     config.setter_provider = Some("setter_p".to_owned());
     let engine = EngineHandle::new(config);
     let workflow = REVISION_WORKFLOW

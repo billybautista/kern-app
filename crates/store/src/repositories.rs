@@ -23,6 +23,7 @@ pub(crate) struct RepositoryRow {
     cmd_test: Option<String>,
     cmd_build: Option<String>,
     cmd_start: Option<String>,
+    cmd_e2e: Option<String>,
     port: Option<i64>,
     env_files_json: String,
     created_at: String,
@@ -62,6 +63,7 @@ impl TryFrom<RepositoryRow> for Repository {
                 test: row.cmd_test,
                 build: row.cmd_build,
                 start: row.cmd_start,
+                e2e: row.cmd_e2e,
             },
             port,
             env_files,
@@ -85,9 +87,9 @@ pub(crate) async fn insert_repository_tx(
     sqlx::query(
         "INSERT INTO repositories (
             id, workspace_id, name, path, stack, package_manager,
-            cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start,
+            cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start, cmd_e2e,
             port, env_files_json, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(workspace_id)
@@ -101,6 +103,7 @@ pub(crate) async fn insert_repository_tx(
     .bind(&input.commands.test)
     .bind(&input.commands.build)
     .bind(&input.commands.start)
+    .bind(&input.commands.e2e)
     .bind(port_i64)
     .bind(&env_files_json)
     .bind(&now)
@@ -138,7 +141,7 @@ pub(crate) async fn update_repository_tx(
 ) -> Result<Repository, StoreError> {
     let row = sqlx::query_as::<_, RepositoryRow>(
         "SELECT id, workspace_id, name, path, stack, package_manager,
-                cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start,
+                cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start, cmd_e2e,
                 port, env_files_json, created_at, updated_at
          FROM repositories
          WHERE id = ? AND workspace_id = ?",
@@ -192,7 +195,7 @@ pub(crate) async fn update_repository_tx(
         "UPDATE repositories
          SET name = ?, stack = ?, package_manager = ?,
              cmd_install = ?, cmd_lint = ?, cmd_typecheck = ?,
-             cmd_test = ?, cmd_build = ?, cmd_start = ?,
+             cmd_test = ?, cmd_build = ?, cmd_start = ?, cmd_e2e = ?,
              port = ?, env_files_json = ?, updated_at = ?
          WHERE id = ? AND workspace_id = ?",
     )
@@ -205,6 +208,7 @@ pub(crate) async fn update_repository_tx(
     .bind(&repo.commands.test)
     .bind(&repo.commands.build)
     .bind(&repo.commands.start)
+    .bind(&repo.commands.e2e)
     .bind(port_i64)
     .bind(&env_files_json)
     .bind(&now)
@@ -231,7 +235,7 @@ pub(crate) async fn list_repositories_tx(
 ) -> Result<Vec<Repository>, StoreError> {
     let rows = sqlx::query_as::<_, RepositoryRow>(
         "SELECT id, workspace_id, name, path, stack, package_manager,
-                cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start,
+                cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start, cmd_e2e,
                 port, env_files_json, created_at, updated_at
          FROM repositories
          WHERE workspace_id = ?
@@ -278,7 +282,7 @@ impl Store {
     ) -> Result<Vec<Repository>, StoreError> {
         let rows = sqlx::query_as::<_, RepositoryRow>(
             "SELECT id, workspace_id, name, path, stack, package_manager,
-                    cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start,
+                    cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start, cmd_e2e,
                     port, env_files_json, created_at, updated_at
              FROM repositories
              WHERE workspace_id = ?
@@ -298,7 +302,7 @@ impl Store {
     ) -> Result<Repository, StoreError> {
         let row = sqlx::query_as::<_, RepositoryRow>(
             "SELECT id, workspace_id, name, path, stack, package_manager,
-                    cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start,
+                    cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start, cmd_e2e,
                     port, env_files_json, created_at, updated_at
              FROM repositories
              WHERE id = ? AND workspace_id = ?",
@@ -317,7 +321,7 @@ impl Store {
     pub async fn get_repository_by_id(&self, repo_id: &str) -> Result<Repository, StoreError> {
         let row = sqlx::query_as::<_, RepositoryRow>(
             "SELECT id, workspace_id, name, path, stack, package_manager,
-                    cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start,
+                    cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start, cmd_e2e,
                     port, env_files_json, created_at, updated_at
              FROM repositories
              WHERE id = ?",
@@ -333,7 +337,7 @@ impl Store {
     pub async fn list_all_repositories(&self) -> Result<Vec<Repository>, StoreError> {
         let rows = sqlx::query_as::<_, RepositoryRow>(
             "SELECT id, workspace_id, name, path, stack, package_manager,
-                    cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start,
+                    cmd_install, cmd_lint, cmd_typecheck, cmd_test, cmd_build, cmd_start, cmd_e2e,
                     port, env_files_json, created_at, updated_at
              FROM repositories
              ORDER BY name ASC, id ASC",

@@ -868,6 +868,7 @@ async fn f14a_ac7_role_settings_persist_overlay_and_reject_atomically() {
             feature_id: created.id.clone(),
             yaml: None,
             template_id: Some("hotfix".to_owned()),
+            draft_revision: None,
         })
         .await
         .unwrap();
@@ -915,6 +916,7 @@ async fn f14a_ac7_role_settings_persist_overlay_and_reject_atomically() {
             feature_id: custom.id.clone(),
             yaml: Some(yaml.clone()),
             template_id: None,
+            draft_revision: None,
         })
         .await
         .unwrap();

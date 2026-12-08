@@ -75,6 +75,11 @@ export type BriefVersion = {
 	approvedAt?: string | null,
 };
 
+export type BrowserInstallResult = {
+	status: string,
+	path: string,
+};
+
 export type ChatAckResult = Record<string, never>;
 
 export type ChatArchiveParams = {
@@ -226,6 +231,8 @@ export type FeatureApplyWorkflowParams = {
 	featureId: string,
 	yaml?: string | null,
 	templateId?: string | null,
+	/**  Revision of a stored workflow draft. Exclusive with `yaml` and `template_id`. */
+	draftRevision?: number | null,
 };
 
 export type FeatureAttachmentInput = {
@@ -303,7 +310,7 @@ export type FeatureDurationsInfo = {
 	totalMs: number,
 };
 
-export type FeatureEventKind = "step_started" | "step_finished" | "step_failed" | "agent_event" | "brief_version" | "delivery" | "worktree" | "escalation";
+export type FeatureEventKind = "step_started" | "step_finished" | "step_failed" | "agent_event" | "brief_version" | "delivery" | "worktree" | "setup" | "escalation";
 
 /**  Params of `feature.event` (published on `feature:<id>`). */
 export type FeatureEventParams = {
@@ -388,6 +395,15 @@ export type FeatureStepInfo = {
 	cycle: number,
 };
 
+export type FeatureSuggestWorkflowResult = {
+	revision: number,
+	briefVersion: number,
+	templateId: string,
+	yaml: string,
+	rationale: string,
+	assignments: WorkflowAssignmentInfo[],
+};
+
 export type FeatureSummary = {
 	id: string,
 	workspaceId: string,
@@ -397,6 +413,19 @@ export type FeatureSummary = {
 	currentStep?: string | null,
 	createdAt: string,
 	updatedAt: string,
+};
+
+export type FeatureUpdateWorkflowDraftParams = {
+	featureId: string,
+	revision: number,
+	yaml: string,
+};
+
+export type FeatureUpdateWorkflowDraftResult = {
+	applied: boolean,
+	revision: number,
+	yaml: string,
+	issues: WorkflowIssue[],
 };
 
 /**  Params of `feature.updated` (published on `feature:<id>` and `system`). */
@@ -636,6 +665,7 @@ export type RepoCommands = {
 	test?: string | null,
 	build?: string | null,
 	start?: string | null,
+	e2e?: string | null,
 };
 
 export type RepoRemoveParams = {
@@ -933,12 +963,29 @@ export type TerminalWriteParams = {
 };
 
 /**
+ *  One test-user variable sent on the authenticated connection.
+ *  Responses never echo `value`.
+ */
+export type TestUserVariable = {
+	name: string,
+	value: string,
+};
+
+/**
  *  A subscription topic: `system`, `feature:<id>`, or `chat:<id>` with a non-empty id.
  *  On the wire (and in TypeScript) it is a plain string.
  */
 export type Topic = string;
 
 export type VerificationMethod = "unit" | "integration" | "e2e" | "playwright" | "maestro" | "manual";
+
+export type WorkflowAssignmentInfo = {
+	agentId: string,
+	repoId?: string | null,
+	provider: string,
+	model: string,
+	reason: string,
+};
 
 export type WorkflowIssue = {
 	code: string,
@@ -1040,6 +1087,24 @@ export type WorkspaceSummary = {
 	updatedAt: string,
 };
 
+export type WorkspaceTestUserNamesResult = {
+	names: string[],
+};
+
+export type WorkspaceTestUsersListParams = {
+	workspaceId: string,
+};
+
+export type WorkspaceTestUsersRemoveParams = {
+	workspaceId: string,
+	names: string[],
+};
+
+export type WorkspaceTestUsersSetParams = {
+	workspaceId: string,
+	variables: TestUserVariable[],
+};
+
 export type WorkspaceUpdateParams = {
 	id: string,
 	name?: string | null,
@@ -1102,6 +1167,8 @@ export const METHODS = {
 	"workflow.save_template": "workflow.save_template",
 	"feature.create": "feature.create",
 	"feature.apply_workflow": "feature.apply_workflow",
+	"feature.suggest_workflow": "feature.suggest_workflow",
+	"feature.update_workflow_draft": "feature.update_workflow_draft",
 	"feature.start": "feature.start",
 	"feature.pause": "feature.pause",
 	"feature.resume": "feature.resume",
@@ -1128,6 +1195,10 @@ export const METHODS = {
 	"system.activity": "system.activity",
 	"settings.get": "settings.get",
 	"settings.update": "settings.update",
+	"browser.install": "browser.install",
+	"workspace.test_users.set": "workspace.test_users.set",
+	"workspace.test_users.list": "workspace.test_users.list",
+	"workspace.test_users.remove": "workspace.test_users.remove",
 } as const;
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 
@@ -1162,6 +1233,8 @@ export type MethodMap = {
 	"workflow.save_template": { params: WorkflowSaveTemplateParams; result: WorkflowTemplateInfo };
 	"feature.create": { params: FeatureCreateParams; result: FeatureDetail };
 	"feature.apply_workflow": { params: FeatureApplyWorkflowParams; result: FeatureDetail };
+	"feature.suggest_workflow": { params: FeatureIdParams; result: FeatureSuggestWorkflowResult };
+	"feature.update_workflow_draft": { params: FeatureUpdateWorkflowDraftParams; result: FeatureUpdateWorkflowDraftResult };
 	"feature.start": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.pause": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.resume": { params: FeatureIdParams; result: FeatureDetail };
@@ -1188,6 +1261,10 @@ export type MethodMap = {
 	"system.activity": { params: EmptyParams; result: SystemActivityResult };
 	"settings.get": { params: SettingsGetParams; result: SettingsResult };
 	"settings.update": { params: SettingsUpdateParams; result: SettingsResult };
+	"browser.install": { params: EmptyParams; result: BrowserInstallResult };
+	"workspace.test_users.set": { params: WorkspaceTestUsersSetParams; result: WorkspaceTestUserNamesResult };
+	"workspace.test_users.list": { params: WorkspaceTestUsersListParams; result: WorkspaceTestUserNamesResult };
+	"workspace.test_users.remove": { params: WorkspaceTestUsersRemoveParams; result: WorkspaceTestUserNamesResult };
 };
 
 export const NOTIFICATIONS = {

@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::evidence::{prepare_private_dir, relative_inside};
 use crate::types::{CaseResult, CaseStatus, CriterionResult};
 
-pub(crate) struct ParsedReport {
+pub struct ParsedReport {
     pub criteria: Vec<CriterionResult>,
     pub untagged: Vec<CaseResult>,
     pub error: Option<String>,
@@ -23,7 +23,7 @@ pub(crate) struct ParsedReport {
     pub note: Option<String>,
 }
 
-pub(crate) fn parse_playwright_report(
+pub fn parse_playwright_report(
     raw: &str,
     evidence_dir: &Path,
     redactor: &Redactor,

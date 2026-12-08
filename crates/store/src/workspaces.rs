@@ -236,6 +236,7 @@ mod tests {
                 test: Some("cargo test".to_owned()),
                 build: Some("cargo build".to_owned()),
                 start: Some("cargo run".to_owned()),
+                e2e: None,
             },
             port: Some(8080),
             env_files: vec![".env".to_owned(), ".env.local".to_owned()],

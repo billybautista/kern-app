@@ -7,6 +7,7 @@ pub mod deliveries;
 pub mod engine_recovery;
 pub mod engine_state;
 pub mod error;
+pub mod f12b;
 pub mod features;
 pub mod human_tasks;
 pub mod models;
@@ -26,9 +27,9 @@ pub use chats::{
 pub use db::{SUPPORTED_SCHEMA_VERSION, Store};
 pub use deliveries::{FeatureDeliveryRecord, UpsertFeatureDelivery};
 pub use engine_recovery::{
-    BeginRepoTurn, BriefAdjustmentReceipt, BriefApprovalReceipt, EnableWorkflowReceipt,
-    FeatureStepRepoTurnRecord, PublishedBrief, RepoTurnStatus, RepoTurnUpdate, StepFailureAction,
-    StepFailureReceipt, TechnicalBlockReceipt,
+    BeginRepoTurn, BriefAdjustmentReceipt, BriefApprovalReceipt, CycleCapResumeReceipt,
+    EnableWorkflowReceipt, FeatureStepRepoTurnRecord, PublishedBrief, RepoTurnStatus,
+    RepoTurnUpdate, StepFailureAction, StepFailureReceipt, TechnicalBlockReceipt,
 };
 pub use engine_state::{
     AgentSessionRecord, AttachmentKind, FeatureAttachmentRecord, FeatureBriefMessageRecord,
@@ -36,6 +37,10 @@ pub use engine_state::{
     UpsertFeatureStep,
 };
 pub use error::StoreError;
+pub use f12b::{
+    CriterionEvidenceRecord, DelegatedCommandRecord, FeaturePlanRecord, ServicePermissionRecord,
+    SetupRunRecord, StepBudgetRecord, VerificationResultRecord, WorkflowDraftRecord, new_row_id,
+};
 pub use human_tasks::{
     CreateHumanTaskReceipt, HumanTaskRecord, InboxFilter, NewHumanTask, RespondHumanTaskReceipt,
 };
