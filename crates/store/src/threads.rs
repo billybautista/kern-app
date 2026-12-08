@@ -1,28 +1,62 @@
-//! Threads of a project (migration 0015): one conversation, one task, or both.
+//! Threads of a project (migrations 0015 and 0017): a conversation and its tasks.
+//!
+//! The user sees a thread as a session.
 
 use sqlx::{FromRow, Sqlite, Transaction};
 
 use crate::db::{Store, new_ulid};
 use crate::error::StoreError;
-use crate::projects::{general_project_tx, project_tx};
+use crate::projects::{Project, general_project_tx, project_tx};
 
 /// Longest conversation handed to a task. The most recent messages win.
 const MAX_TASK_CONTEXT_CHARS: usize = 40_000;
 const OMITTED_MESSAGES: &str = "[Earlier messages omitted]";
 
-#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Thread {
     pub id: String,
     pub project_id: String,
     pub workspace_id: String,
-    /// The title of the task, or of the chat while there is no task.
+    /// The title of the chat, or of the first task when there is no chat.
     pub title: String,
     pub chat_id: Option<String>,
-    pub feature_id: Option<String>,
+    /// Its tasks, in the order they were created.
+    pub feature_ids: Vec<String>,
     /// The chat is archived and there is no task to follow.
     pub archived: bool,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(FromRow)]
+struct ThreadRow {
+    id: String,
+    project_id: String,
+    workspace_id: String,
+    title: String,
+    chat_id: Option<String>,
+    feature_ids_json: String,
+    archived: bool,
+    created_at: String,
+    updated_at: String,
+}
+
+impl TryFrom<ThreadRow> for Thread {
+    type Error = StoreError;
+
+    fn try_from(row: ThreadRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: row.id,
+            project_id: row.project_id,
+            workspace_id: row.workspace_id,
+            title: row.title,
+            chat_id: row.chat_id,
+            feature_ids: serde_json::from_str(&row.feature_ids_json)?,
+            archived: row.archived,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        })
+    }
 }
 
 /// Where a new task goes.
@@ -32,7 +66,7 @@ pub enum TaskTarget<'a> {
     Workspace(&'a str),
     /// A new thread in the project.
     Project(&'a str),
-    /// An existing thread without a task. Its conversation goes to the task.
+    /// An existing thread, after its other tasks. Its conversation goes to the task.
     Thread(&'a str),
 }
 
@@ -40,16 +74,25 @@ macro_rules! select_threads {
     ($tail:literal) => {
         concat!(
             "SELECT t.id, t.project_id, p.workspace_id,
-                    COALESCE(f.title, c.title, '') AS title,
-                    t.chat_id, t.feature_id,
-                    (t.feature_id IS NULL AND c.status = 'archived') IS TRUE AS archived,
+                    COALESCE(c.title, (SELECT f.title FROM thread_tasks tt
+                                       JOIN features f ON f.id = tt.feature_id
+                                       WHERE tt.thread_id = t.id
+                                       ORDER BY tt.position LIMIT 1), '') AS title,
+                    t.chat_id,
+                    (SELECT json_group_array(feature_id)
+                     FROM (SELECT tt.feature_id FROM thread_tasks tt
+                           WHERE tt.thread_id = t.id ORDER BY tt.position)) AS feature_ids_json,
+                    (c.status = 'archived' AND NOT EXISTS (
+                        SELECT 1 FROM thread_tasks tt WHERE tt.thread_id = t.id)) IS TRUE
+                        AS archived,
                     t.created_at,
-                    MAX(t.created_at, COALESCE(c.updated_at, ''), COALESCE(f.updated_at, ''))
-                        AS updated_at
+                    MAX(t.created_at, COALESCE(c.updated_at, ''),
+                        COALESCE((SELECT MAX(f.updated_at) FROM thread_tasks tt
+                                  JOIN features f ON f.id = tt.feature_id
+                                  WHERE tt.thread_id = t.id), '')) AS updated_at
              FROM threads t
              JOIN projects p ON p.id = t.project_id
-             LEFT JOIN chats c ON c.id = t.chat_id
-             LEFT JOIN features f ON f.id = t.feature_id ",
+             LEFT JOIN chats c ON c.id = t.chat_id ",
             $tail
         )
     };
@@ -59,31 +102,67 @@ async fn thread_tx(
     tx: &mut Transaction<'_, Sqlite>,
     thread_id: &str,
 ) -> Result<Thread, StoreError> {
-    sqlx::query_as::<_, Thread>(select_threads!("WHERE t.id = ?"))
+    sqlx::query_as::<_, ThreadRow>(select_threads!("WHERE t.id = ?"))
         .bind(thread_id)
         .fetch_optional(&mut **tx)
         .await?
-        .ok_or_else(|| StoreError::NotFound(format!("thread {thread_id}")))
+        .ok_or_else(|| StoreError::NotFound(format!("thread {thread_id}")))?
+        .try_into()
 }
 
 async fn insert_thread_tx(
     tx: &mut Transaction<'_, Sqlite>,
     project_id: &str,
     chat_id: Option<&str>,
-    feature_id: Option<&str>,
     now: &str,
+) -> Result<String, StoreError> {
+    let id = new_ulid();
+    sqlx::query("INSERT INTO threads (id, project_id, chat_id, created_at) VALUES (?, ?, ?, ?)")
+        .bind(&id)
+        .bind(project_id)
+        .bind(chat_id)
+        .bind(now)
+        .execute(&mut **tx)
+        .await?;
+    Ok(id)
+}
+
+/// Adds a task after the others of its thread.
+async fn insert_thread_task_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    thread_id: &str,
+    feature_id: &str,
+    context: Option<&str>,
 ) -> Result<(), StoreError> {
     sqlx::query(
-        "INSERT INTO threads (id, project_id, chat_id, feature_id, task_context, created_at)
-         VALUES (?, ?, ?, ?, NULL, ?)",
+        "INSERT INTO thread_tasks (feature_id, thread_id, position, context)
+         VALUES (?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM thread_tasks
+                        WHERE thread_id = ?), ?)",
     )
-    .bind(new_ulid())
-    .bind(project_id)
-    .bind(chat_id)
     .bind(feature_id)
-    .bind(now)
+    .bind(thread_id)
+    .bind(thread_id)
+    .bind(context)
     .execute(&mut **tx)
     .await?;
+    Ok(())
+}
+
+/// A chat works on its own repository, so the project of its thread must have it.
+async fn check_chat_repo_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    chat_id: &str,
+    project: &Project,
+) -> Result<(), StoreError> {
+    let repo_id: Option<String> = sqlx::query_scalar("SELECT repo_id FROM chats WHERE id = ?")
+        .bind(chat_id)
+        .fetch_one(&mut **tx)
+        .await?;
+    if repo_id.is_some_and(|id| !project.repo_ids.contains(&id)) {
+        return Err(StoreError::InvalidData(
+            "el proyecto no tiene el repositorio de este chat".to_owned(),
+        ));
+    }
     Ok(())
 }
 
@@ -104,15 +183,17 @@ pub(crate) async fn add_chat_thread_tx(
                     "el proyecto es de otro workspace".to_owned(),
                 ));
             }
+            check_chat_repo_tx(tx, chat_id, &project).await?;
             project.id
         }
         (None, Some(workspace_id)) => general_project_tx(tx, workspace_id, now).await?,
         (None, None) => return Ok(()),
     };
-    insert_thread_tx(tx, &project_id, Some(chat_id), None, now).await
+    insert_thread_tx(tx, &project_id, Some(chat_id), now).await?;
+    Ok(())
 }
 
-/// The workspace a task for `target` belongs to. Fails when the thread has a task.
+/// The workspace a task for `target` belongs to.
 pub(crate) async fn task_workspace_tx(
     tx: &mut Transaction<'_, Sqlite>,
     target: TaskTarget<'_>,
@@ -120,15 +201,7 @@ pub(crate) async fn task_workspace_tx(
     match target {
         TaskTarget::Workspace(workspace_id) => Ok(workspace_id.to_owned()),
         TaskTarget::Project(project_id) => Ok(project_tx(tx, project_id).await?.workspace_id),
-        TaskTarget::Thread(thread_id) => {
-            let thread = thread_tx(tx, thread_id).await?;
-            if thread.feature_id.is_some() {
-                return Err(StoreError::InvalidState(
-                    "el thread ya tiene una task: otra task va en un thread nuevo".to_owned(),
-                ));
-            }
-            Ok(thread.workspace_id)
-        }
+        TaskTarget::Thread(thread_id) => Ok(thread_tx(tx, thread_id).await?.workspace_id),
     }
 }
 
@@ -142,10 +215,12 @@ pub(crate) async fn attach_task_tx(
     match target {
         TaskTarget::Workspace(workspace_id) => {
             let project_id = general_project_tx(tx, workspace_id, now).await?;
-            insert_thread_tx(tx, &project_id, None, Some(feature_id), now).await
+            let thread_id = insert_thread_tx(tx, &project_id, None, now).await?;
+            insert_thread_task_tx(tx, &thread_id, feature_id, None).await
         }
         TaskTarget::Project(project_id) => {
-            insert_thread_tx(tx, project_id, None, Some(feature_id), now).await
+            let thread_id = insert_thread_tx(tx, project_id, None, now).await?;
+            insert_thread_task_tx(tx, &thread_id, feature_id, None).await
         }
         TaskTarget::Thread(thread_id) => {
             let messages: Vec<(String, String)> = sqlx::query_as(
@@ -157,13 +232,8 @@ pub(crate) async fn attach_task_tx(
             .bind(thread_id)
             .fetch_all(&mut **tx)
             .await?;
-            sqlx::query("UPDATE threads SET feature_id = ?, task_context = ? WHERE id = ?")
-                .bind(feature_id)
-                .bind(conversation_text(&messages))
-                .bind(thread_id)
-                .execute(&mut **tx)
-                .await?;
-            Ok(())
+            let context = conversation_text(&messages);
+            insert_thread_task_tx(tx, thread_id, feature_id, context.as_deref()).await
         }
     }
 }
@@ -194,27 +264,32 @@ fn conversation_text(messages: &[(String, String)]) -> Option<String> {
 
 impl Store {
     pub async fn get_thread(&self, thread_id: &str) -> Result<Thread, StoreError> {
-        sqlx::query_as::<_, Thread>(select_threads!("WHERE t.id = ?"))
+        sqlx::query_as::<_, ThreadRow>(select_threads!("WHERE t.id = ?"))
             .bind(thread_id)
             .fetch_optional(self.pool())
             .await?
-            .ok_or_else(|| StoreError::NotFound(format!("thread {thread_id}")))
+            .ok_or_else(|| StoreError::NotFound(format!("thread {thread_id}")))?
+            .try_into()
     }
 
     pub async fn thread_of_chat(&self, chat_id: &str) -> Result<Thread, StoreError> {
-        sqlx::query_as::<_, Thread>(select_threads!("WHERE t.chat_id = ?"))
+        sqlx::query_as::<_, ThreadRow>(select_threads!("WHERE t.chat_id = ?"))
             .bind(chat_id)
             .fetch_optional(self.pool())
             .await?
-            .ok_or_else(|| StoreError::NotFound(format!("thread of chat {chat_id}")))
+            .ok_or_else(|| StoreError::NotFound(format!("thread of chat {chat_id}")))?
+            .try_into()
     }
 
     pub async fn thread_of_feature(&self, feature_id: &str) -> Result<Thread, StoreError> {
-        sqlx::query_as::<_, Thread>(select_threads!("WHERE t.feature_id = ?"))
-            .bind(feature_id)
-            .fetch_optional(self.pool())
-            .await?
-            .ok_or_else(|| StoreError::NotFound(format!("thread of feature {feature_id}")))
+        sqlx::query_as::<_, ThreadRow>(select_threads!(
+            "WHERE t.id = (SELECT thread_id FROM thread_tasks WHERE feature_id = ?)"
+        ))
+        .bind(feature_id)
+        .fetch_optional(self.pool())
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("thread of feature {feature_id}")))?
+        .try_into()
     }
 
     /// The threads of a project, the most recently used first.
@@ -223,17 +298,21 @@ impl Store {
         project_id: &str,
         include_archived: bool,
     ) -> Result<Vec<Thread>, StoreError> {
-        let mut threads = sqlx::query_as::<_, Thread>(select_threads!(
+        let rows = sqlx::query_as::<_, ThreadRow>(select_threads!(
             "WHERE t.project_id = ? ORDER BY updated_at DESC, t.id DESC"
         ))
         .bind(project_id)
         .fetch_all(self.pool())
         .await?;
+        let mut threads = rows
+            .into_iter()
+            .map(Thread::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
         threads.retain(|thread| include_archived || !thread.archived);
         Ok(threads)
     }
 
-    /// Moves a thread to another project of its workspace while its task has not started.
+    /// Moves a thread to another project of its workspace while none of its tasks started.
     pub async fn move_thread(
         &self,
         thread_id: &str,
@@ -248,16 +327,19 @@ impl Store {
             ));
         }
         let started: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM features
-                            WHERE id = ? AND workflow_started_at IS NOT NULL)",
+            "SELECT EXISTS (SELECT 1 FROM thread_tasks tt JOIN features f ON f.id = tt.feature_id
+                            WHERE tt.thread_id = ? AND f.workflow_started_at IS NOT NULL)",
         )
-        .bind(&thread.feature_id)
+        .bind(thread_id)
         .fetch_one(&mut *tx)
         .await?;
         if started {
             return Err(StoreError::InvalidState(
-                "la task ya empezó: el thread no se puede mover de proyecto".to_owned(),
+                "la sesión tiene una task empezada: no se puede mover de proyecto".to_owned(),
             ));
+        }
+        if let Some(chat_id) = &thread.chat_id {
+            check_chat_repo_tx(&mut tx, chat_id, &project).await?;
         }
         sqlx::query("UPDATE threads SET project_id = ? WHERE id = ?")
             .bind(project_id)
@@ -272,7 +354,7 @@ impl Store {
     /// The conversation the task was created from, if it came from one.
     pub async fn task_conversation(&self, feature_id: &str) -> Result<Option<String>, StoreError> {
         let context: Option<Option<String>> =
-            sqlx::query_scalar("SELECT task_context FROM threads WHERE feature_id = ?")
+            sqlx::query_scalar("SELECT context FROM thread_tasks WHERE feature_id = ?")
                 .bind(feature_id)
                 .fetch_optional(self.pool())
                 .await?;

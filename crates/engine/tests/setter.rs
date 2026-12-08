@@ -11,7 +11,7 @@ use agents::{
 use engine::{CrashPoint, EngineConfig, EngineError, EngineHandle};
 use git::GitConfig;
 use kern_core::{HumanTaskKind, HumanTaskResponse};
-use protocol::{FeatureCreateParams, FeatureStatus};
+use protocol::{FeatureApplyWorkflowParams, FeatureCreateParams, FeatureStatus};
 use serde_json::{Value, json};
 use store::{NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
 
@@ -733,4 +733,96 @@ async fn a_task_created_from_a_thread_gives_its_conversation_to_the_setter() {
     let prompt = format!("{:?}", spy.turn_inputs()[0]);
     assert!(prompt.contains("the status must include the queue"));
     assert!(!prompt.contains("hunter2-secret"));
+}
+
+#[tokio::test]
+async fn a_task_only_works_on_the_repos_of_its_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let repo = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        store::NewRepository {
+            name: name.to_owned(),
+            path: path.to_string_lossy().into_owned(),
+            stack: store::RepoStack::Rust,
+            package_manager: None,
+            commands: store::RepoCommands::default(),
+            port: None,
+            env_files: vec![],
+        }
+    };
+    let ws = store
+        .create_workspace(NewWorkspace {
+            name: "Work".to_owned(),
+            root_path: Some(dir.path().to_string_lossy().into_owned()),
+            repositories: vec![repo("api"), repo("payroll")],
+        })
+        .await
+        .unwrap();
+    let api = ws.repositories[0].id.clone();
+    let project = store
+        .create_project(&ws.workspace.id, "Api", None, Some(&[api]))
+        .await
+        .unwrap();
+
+    let turn = turn_jsonl_with_structured(valid_brief("Status", json!([])));
+    let spy = SpyProvider::new(FakeProvider::from_jsonl_turns([turn]).with_id("fake"));
+    let mut cfg = EngineConfig::new(
+        store.clone(),
+        ProviderRegistry::new(vec![Arc::new(spy.clone())]),
+        GitConfig::new(dir.path().join("wt")),
+    );
+    cfg.setter_provider = Some("fake".to_owned());
+    let engine = EngineHandle::new(cfg);
+    let created = engine
+        .create_feature_in(
+            store::TaskTarget::Project(&project.id),
+            FeatureCreateParams {
+                workspace_id: ws.workspace.id.clone(),
+                title: "Status".to_owned(),
+                description: "Add it".to_owned(),
+                attachments: None,
+            },
+        )
+        .await
+        .unwrap();
+    wait_for(Duration::from_secs(5), || async {
+        store
+            .find_pending_task(&created.id, "brief")
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    let prompt = format!("{:?}", spy.turn_inputs()[0]);
+    assert!(prompt.contains("- api (path:"));
+    assert!(!prompt.contains("payroll"));
+    assert_eq!(
+        spy.session_requests()[0].working_dir,
+        dir.path().join("api"),
+        "the workspace root also holds the repos of other projects"
+    );
+
+    // The project drops the repo of an approved brief: the task does not start without it.
+    engine.brief_approve(&created.id, 1).await.unwrap();
+    engine
+        .apply_workflow(FeatureApplyWorkflowParams {
+            feature_id: created.id.clone(),
+            yaml: None,
+            template_id: Some("completo".to_owned()),
+            draft_revision: None,
+        })
+        .await
+        .unwrap();
+    let no_repos = store::ProjectUpdate {
+        repo_ids: Some(vec![]),
+        ..store::ProjectUpdate::default()
+    };
+    store.update_project(&project.id, no_repos).await.unwrap();
+    let refused = engine.start_feature(&created.id).await;
+    assert!(
+        matches!(&refused, Err(engine::EngineError::FeatureNotReady(reason)) if reason.contains("'api'")),
+        "{refused:?}"
+    );
 }

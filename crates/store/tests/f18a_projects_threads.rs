@@ -82,7 +82,7 @@ async fn migrating_puts_chats_and_features_in_general_with_their_state() {
     assert_eq!(visible.len(), 3, "the archived chat stays archived");
 
     let chat = store.thread_of_chat("chat-1").await.unwrap();
-    assert_eq!((chat.title.as_str(), chat.feature_id), ("Charla", None));
+    assert_eq!((chat.title.as_str(), chat.feature_ids), ("Charla", vec![]));
     let page = store
         .list_chat_messages_page("chat-1", None, 50)
         .await
@@ -171,11 +171,11 @@ async fn mark_started(store: &Store, feature_id: &str) {
 }
 
 #[tokio::test]
-async fn a_thread_takes_one_task_and_gives_it_its_conversation() {
+async fn a_thread_gives_its_conversation_to_each_of_its_tasks() {
     let dir = tempfile::tempdir().unwrap();
     let (store, workspace) = open_with_workspace(dir.path()).await;
     let project = store
-        .create_project(&workspace, "Pagos", Some("Cobrar"))
+        .create_project(&workspace, "Pagos", Some("Cobrar"), None)
         .await
         .unwrap();
     let thread = add_chat(&store, &workspace, Some(&project.id)).await;
@@ -205,20 +205,35 @@ async fn a_thread_takes_one_task_and_gives_it_its_conversation() {
 
     let task = add_task(&store, TaskTarget::Thread(&thread)).await.unwrap();
     let linked = store.get_thread(&thread).await.unwrap();
-    assert_eq!(linked.feature_id.as_deref(), Some(task.as_str()));
+    assert_eq!(linked.feature_ids, [task.as_str()]);
     assert_eq!(linked.project_id, project.id);
     assert_eq!(
         store.task_conversation(&task).await.unwrap().as_deref(),
         Some("User: quiero cobrar\n\nAgent: con tarjeta")
     );
 
-    let second = add_task(&store, TaskTarget::Thread(&thread)).await;
-    assert!(matches!(second, Err(StoreError::InvalidState(_))));
+    store
+        .append_chat_message(
+            &chat,
+            ChatMessageRole::User,
+            "y con efectivo",
+            ChatMessageState::Sent,
+            None,
+        )
+        .await
+        .unwrap();
+    let second = add_task(&store, TaskTarget::Thread(&thread)).await.unwrap();
+    let linked = store.get_thread(&thread).await.unwrap();
+    assert_eq!(linked.feature_ids, [task.as_str(), second.as_str()]);
+    assert_eq!(linked.title, "Charla");
+    let context = store.task_conversation(&second).await.unwrap().unwrap();
+    assert!(context.ends_with("y con efectivo"));
     assert_eq!(
-        store.list_features(&workspace).await.unwrap().len(),
-        1,
-        "the refused task leaves nothing behind"
+        store.task_conversation(&task).await.unwrap().as_deref(),
+        Some("User: quiero cobrar\n\nAgent: con tarjeta"),
+        "a task keeps the conversation it was created with"
     );
+    assert_eq!(store.thread_of_feature(&second).await.unwrap().id, thread);
 
     let alone = add_task(&store, TaskTarget::Project(&project.id))
         .await
@@ -237,7 +252,7 @@ async fn general_stays_and_a_started_task_keeps_its_project() {
     ));
 
     let project = store
-        .create_project(&workspace, "Pagos", None)
+        .create_project(&workspace, "Pagos", None, None)
         .await
         .unwrap();
     let task = add_task(&store, TaskTarget::Workspace(&workspace))
@@ -269,7 +284,7 @@ async fn deleting_a_project_moves_its_threads_to_general() {
     let (store, workspace) = open_with_workspace(dir.path()).await;
     let general = store.list_projects(&workspace).await.unwrap().remove(0);
     let project = store
-        .create_project(&workspace, "Pagos", None)
+        .create_project(&workspace, "Pagos", None, None)
         .await
         .unwrap();
     let thread = add_chat(&store, &workspace, Some(&project.id)).await;

@@ -1,38 +1,53 @@
-import type { HumanTaskItem, ProjectInfo, ThreadInfo } from "protocol-ts";
+import type {
+  FeatureSummary,
+  HumanTaskItem,
+  ProjectInfo,
+  ThreadInfo,
+} from "protocol-ts";
 import { Badge } from "ui";
 import {
   featureStatusKey,
   featureStatusTone,
 } from "../features/feature-status";
 import { useI18n } from "../i18n";
-import { threadIsFinished, threadWaitsForUser } from "./thread-state";
+import { taskIsFinished, taskWaitsForUser } from "./thread-state";
+
+interface OpenTask {
+  thread: ThreadInfo;
+  feature: FeatureSummary;
+}
 
 /** What waits for the user and what is in progress, across the workspace. */
 export function HomeWork({
   threads,
   projects,
   inboxTasks,
-  onOpenThread,
+  onOpenFeature,
 }: {
   threads: readonly ThreadInfo[];
   projects: readonly ProjectInfo[];
   inboxTasks: readonly HumanTaskItem[];
-  onOpenThread: (thread: ThreadInfo) => void;
+  onOpenFeature: (featureId: string) => void;
 }) {
   const { t } = useI18n();
   const open = threads
-    .filter((thread) => thread.feature != null && !threadIsFinished(thread))
-    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-  const waiting = open.filter((thread) =>
-    threadWaitsForUser(thread, inboxTasks),
+    .flatMap((thread): OpenTask[] =>
+      thread.features.map((feature) => ({ thread, feature })),
+    )
+    .filter(({ feature }) => !taskIsFinished(feature))
+    .sort((left, right) =>
+      right.feature.updatedAt.localeCompare(left.feature.updatedAt),
+    );
+  const waiting = open.filter(({ feature }) =>
+    taskWaitsForUser(feature, inboxTasks),
   );
-  const moving = open.filter((thread) => !waiting.includes(thread));
+  const moving = open.filter((task) => !waiting.includes(task));
   const projectName = (thread: ThreadInfo): string =>
     projects.find((project) => project.id === thread.projectId)?.name ?? "";
 
   const section = (
     heading: string,
-    list: readonly ThreadInfo[],
+    list: readonly OpenTask[],
     waits: boolean,
   ) =>
     list.length === 0 ? null : (
@@ -44,24 +59,20 @@ export function HomeWork({
           {heading}
         </h3>
         <ul className="flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]">
-          {list.map((thread) => {
-            const feature = thread.feature;
-            if (feature == null) {
-              return null;
-            }
+          {list.map(({ thread, feature }) => {
             const decision = inboxTasks.find(
               (task) =>
                 task.featureId === feature.id && task.status === "pending",
             );
             return (
-              <li key={thread.id}>
+              <li key={feature.id}>
                 <button
                   type="button"
                   data-testid="feature-row"
                   data-feature-id={feature.id}
                   data-feature-status={feature.status}
                   aria-label={t("features.row.open", { title: feature.title })}
-                  onClick={() => onOpenThread(thread)}
+                  onClick={() => onOpenFeature(feature.id)}
                   className="kern-focus-ring flex w-full cursor-pointer items-center gap-[var(--kern-space-4)] px-[var(--kern-space-2)] py-[var(--kern-space-3)] text-left transition-colors hover:bg-[var(--kern-color-surface)]"
                 >
                   <span className="flex min-w-0 flex-1 flex-col">

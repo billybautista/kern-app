@@ -29,7 +29,11 @@ import {
   setSidebarChatFilter,
   useSidebarChatFilter,
 } from "../state/active-chat-store";
-import { threadIsFinished, threadWaitsForUser } from "../threads/thread-state";
+import {
+  currentTask,
+  threadIsFinished,
+  threadWaitsForUser,
+} from "../threads/thread-state";
 import type { ShellView } from "./TopBar";
 
 const MAX_PROJECT_THREADS = 8;
@@ -273,7 +277,7 @@ function SidebarThread({
   onArchive: () => void;
 }) {
   const { t } = useI18n();
-  const status = thread.feature?.status ?? null;
+  const status = currentTask(thread)?.status ?? null;
   const canArchive = status === null && !thread.archived;
   return (
     <li className="group relative">

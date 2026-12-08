@@ -866,7 +866,7 @@ pub(crate) async fn execute_agent_step(
     };
 
     let feature = shared.store.get_feature(feature_id).await?;
-    let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+    let ws = shared.store.feature_workspace(&feature.id).await?;
     let git_cli = GitCli::new(shared.git_config.clone());
 
     // Persist or reload the pre-step checkout baseline for every workspace repo (AC-2).
@@ -2752,7 +2752,7 @@ async fn run_failed_qa_suites(
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<InternalStepOutcome, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
-    let workspace = shared.store.get_workspace(&feature.workspace_id).await?;
+    let workspace = shared.store.feature_workspace(&feature.id).await?;
     let mut all_findings = Vec::new();
     for (repo_id, worktree) in active_worktrees(&shared.store, feature_id).await? {
         let Some(repo) = workspace
@@ -3004,7 +3004,7 @@ async fn build_approval_task(
 
     match approval {
         ApprovalKind::Delivery => {
-            let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+            let ws = shared.store.feature_workspace(&feature.id).await?;
             let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
             let wt_manager = WorktreeManager::new(shared.git_config.clone());
             let revision = match delivery_revision_of(execution_key) {
@@ -3251,7 +3251,7 @@ async fn execute_kern_step(
         }
         KernStepKind::Checks | KernStepKind::FunctionalTests | KernStepKind::BrowserTests => {
             let feature = shared.store.get_feature(feature_id).await?;
-            let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+            let ws = shared.store.feature_workspace(&feature.id).await?;
             let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
             let repos: Vec<KernStepRepo> = worktrees
                 .into_iter()
@@ -3375,7 +3375,7 @@ async fn execute_commit_step(
     execution_key: &str,
 ) -> Result<InternalStepOutcome, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
-    let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+    let ws = shared.store.feature_workspace(&feature.id).await?;
     let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
     let delivery = Delivery::new(GitCli::new(shared.git_config.clone()));
     let step_key = if execution_key.is_empty() {
@@ -3524,7 +3524,7 @@ async fn execute_pr_step(
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<InternalStepOutcome, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
-    let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+    let ws = shared.store.feature_workspace(&feature.id).await?;
     let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
     let delivery = Delivery::new(GitCli::new(shared.git_config.clone()));
     let step_key = if execution_key.is_empty() {
@@ -4117,7 +4117,7 @@ async fn evidence_gaps(
     // An unreadable brief must stop the feature, not open the gate.
     let brief: protocol::Brief = serde_json::from_str(&brief_rec.brief_json)?;
     let feature = shared.store.get_feature(feature_id).await?;
-    let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+    let ws = shared.store.feature_workspace(&feature.id).await?;
     let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
     let active_repos: Vec<(String, String)> = worktrees
         .into_iter()

@@ -479,7 +479,7 @@ pub(crate) async fn execute_review_step(
         });
     };
     let feature = shared.store.get_feature(feature_id).await?;
-    let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+    let ws = shared.store.feature_workspace(&feature.id).await?;
     let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
     let steps = shared.store.list_feature_steps(feature_id).await?;
     let brief_json = shared
@@ -1667,7 +1667,7 @@ async fn rescue_repos(
     failed_verification: bool,
 ) -> Result<Vec<String>, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
-    let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+    let ws = shared.store.feature_workspace(&feature.id).await?;
     let worktrees = shared.store.list_feature_worktrees(feature_id).await?;
     let original_scope = workflow
         .original_repair_agent(review)
@@ -2516,7 +2516,7 @@ pub(crate) async fn prepare_reopened_delivery(
     if feature.status != "running" {
         return Ok(());
     }
-    let ws = shared.store.get_workspace(&feature.workspace_id).await?;
+    let ws = shared.store.feature_workspace(&feature.id).await?;
     // A delivery records only the repositories it changed, so the last PR of a
     // repository can come from an older revision.
     let mut last_prs: BTreeMap<String, Vec<u64>> = BTreeMap::new();

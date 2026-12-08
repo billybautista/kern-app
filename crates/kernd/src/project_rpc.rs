@@ -4,8 +4,8 @@ use engine::EngineError;
 use protocol::{
     ChatCreateParams, FeatureCreateParams, ProjectCreateParams, ProjectDeleteResult,
     ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult, ProjectUpdateParams,
-    RpcError, ThreadCreateParams, ThreadCreateTaskParams, ThreadInfo, ThreadListParams,
-    ThreadListResult, ThreadMoveParams,
+    RpcError, ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadIdParams,
+    ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
 };
 use serde_json::Value;
 use store::{Project, ProjectUpdate, StoreError, TaskTarget, Thread};
@@ -20,28 +20,25 @@ fn project_info(project: Project, ctx: &RpcContext) -> ProjectInfo {
         name: ctx.secrets.redact(&project.name),
         goal: project.goal.map(|goal| ctx.secrets.redact(&goal)),
         is_general: project.is_general,
+        repo_ids: project.repo_ids,
         created_at: project.created_at,
         updated_at: project.updated_at,
     }
 }
 
 async fn thread_info(thread: Thread, ctx: &RpcContext) -> Result<ThreadInfo, RpcError> {
-    let feature = match &thread.feature_id {
-        Some(id) => Some(
-            ctx.engine
-                .feature_summary(id)
-                .await
-                .map_err(|err| map_engine_error(err, &ctx.secrets))?,
-        ),
-        None => None,
-    };
+    let mut features = Vec::with_capacity(thread.feature_ids.len());
+    for id in &thread.feature_ids {
+        let summary = ctx.engine.feature_summary(id).await;
+        features.push(summary.map_err(|err| map_engine_error(err, &ctx.secrets))?);
+    }
     Ok(ThreadInfo {
         id: thread.id,
         project_id: thread.project_id,
         workspace_id: thread.workspace_id,
         title: ctx.secrets.redact(&thread.title),
         chat_id: thread.chat_id,
-        feature,
+        features,
         archived: thread.archived,
         created_at: thread.created_at,
         updated_at: thread.updated_at,
@@ -60,6 +57,7 @@ pub async fn handle_create(params: Option<Value>, ctx: &RpcContext) -> Result<Va
             &params.workspace_id,
             &ctx.secrets.redact(&params.name),
             params.goal.map(|goal| ctx.secrets.redact(&goal)).as_deref(),
+            params.repo_ids.as_deref(),
         )
         .await
         .map_err(|err| store_error(err, ctx))?;
@@ -84,6 +82,7 @@ pub async fn handle_update(params: Option<Value>, ctx: &RpcContext) -> Result<Va
     let update = ProjectUpdate {
         name: params.name.map(|name| ctx.secrets.redact(&name)),
         goal: params.goal.map(|goal| ctx.secrets.redact(&goal)),
+        repo_ids: params.repo_ids,
     };
     let project = ctx
         .store
@@ -125,6 +124,14 @@ pub async fn handle_thread_create(
         .get_project(&params.project_id)
         .await
         .map_err(|err| store_error(err, ctx))?;
+    // Before the chat creates its worktree.
+    if let Some(repo_id) = &params.repo_id
+        && !project.repo_ids.contains(repo_id)
+    {
+        return Err(RpcError::invalid_params(
+            "el repositorio no es de este proyecto",
+        ));
+    }
     let chat = ctx
         .chats
         .create_in_project(
@@ -169,6 +176,19 @@ pub async fn handle_thread_list(
     to_value(&ThreadListResult { threads })
 }
 
+pub async fn handle_thread_board(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadIdParams = parse_params(params)?;
+    let board = ctx
+        .engine
+        .thread_board(&params.thread_id)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&board)
+}
+
 pub async fn handle_thread_move(
     params: Option<Value>,
     ctx: &RpcContext,
@@ -208,11 +228,15 @@ pub async fn handle_thread_create_task(
         description: params.description,
         attachments: params.attachments,
     };
-    let created = async {
+    let (thread, feature_id) = async {
         let feature = ctx.engine.create_feature_in(target, create).await?;
-        Ok::<_, EngineError>(ctx.store.thread_of_feature(&feature.id).await?)
+        let thread = ctx.store.thread_of_feature(&feature.id).await?;
+        Ok::<_, EngineError>((thread, feature.id))
     }
     .await
     .map_err(|err| map_engine_error(err, &ctx.secrets))?;
-    to_value(&thread_info(created, ctx).await?)
+    to_value(&ThreadCreateTaskResult {
+        thread: thread_info(thread, ctx).await?,
+        feature_id,
+    })
 }

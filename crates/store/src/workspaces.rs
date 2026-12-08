@@ -5,7 +5,7 @@ use crate::error::StoreError;
 use crate::models::{
     NewWorkspace, UpdateWorkspace, Workspace, WorkspaceSummary, WorkspaceWithRepos,
 };
-use crate::projects::general_project_tx;
+use crate::projects::{add_project_repo_tx, general_project_tx};
 use crate::repositories::{insert_repository_tx, list_repositories_tx, update_repository_tx};
 
 #[derive(Debug, FromRow)]
@@ -89,13 +89,11 @@ impl Store {
         .execute(&mut *tx)
         .await?;
 
-        general_project_tx(&mut tx, &id, &now).await?;
+        let general = general_project_tx(&mut tx, &id, &now).await?;
 
         for repo in input.repositories {
-            if let Err(err) = insert_repository_tx(&mut tx, &id, repo).await {
-                let _ = tx.rollback().await;
-                return Err(err);
-            }
+            let repo = insert_repository_tx(&mut tx, &id, repo).await?;
+            add_project_repo_tx(&mut tx, &general, &repo.id).await?;
         }
 
         let repositories = list_repositories_tx(&mut tx, &id).await?;

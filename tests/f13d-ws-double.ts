@@ -87,6 +87,7 @@ const GENERAL: ProjectInfo = {
   name: "General",
   goal: null,
   isGeneral: true,
+  repoIds: WORKSPACE.repositories.map((repo) => repo.id),
   createdAt: NOW,
   updatedAt: NOW,
 };
@@ -296,7 +297,7 @@ export async function startFollowDouble(
         workspaceId: WORKSPACE.id,
         title: "Buscador",
         chatId: null,
-        feature: summary(),
+        features: [summary()],
         archived: false,
         createdAt: NOW,
         updatedAt,
@@ -344,7 +345,9 @@ export async function startFollowDouble(
 
   /** A task the app created: its brief is not ready yet. */
   function createdDetail(id: string): FeatureDetail {
-    const feature = created.find((item) => item.feature?.id === id)?.feature;
+    const feature = created
+      .flatMap((item) => item.features)
+      .find((item) => item.id === id);
     if (feature == null) {
       throw { code: ErrorCode.NotFound, message: "missing feature" };
     }
@@ -538,7 +541,7 @@ export async function startFollowDouble(
           cards: threads()
             .filter((thread) => thread.projectId === params.projectId)
             .flatMap((thread) =>
-              thread.feature == null ? [] : [boardCard(thread, thread.feature)],
+              thread.features.map((feature) => boardCard(thread, feature)),
             ),
         };
       case "thread.list":
@@ -570,7 +573,7 @@ export async function startFollowDouble(
           workspaceId: WORKSPACE.id,
           title: chat.title,
           chatId: chat.id,
-          feature: null,
+          features: [],
           archived: false,
           createdAt: NOW,
           updatedAt: NOW,
@@ -605,19 +608,24 @@ export async function startFollowDouble(
         }
         const thread: ThreadInfo = {
           ...source,
-          title: String(params.title),
-          feature: {
-            ...summary(),
-            id: `feat-${source.id}`,
-            readableId: "F-2",
-            title: String(params.title),
-            status: "running",
-            currentStep: "setter",
-          },
+          features: [
+            ...source.features,
+            {
+              ...summary(),
+              id: `feat-${source.id}-${source.features.length + 1}`,
+              readableId: "F-2",
+              title: String(params.title),
+              status: "running",
+              currentStep: "setter",
+            },
+          ],
         };
         created = created.map((item) => (item === source ? thread : item));
         announceFeature();
-        return thread;
+        return {
+          thread,
+          featureId: thread.features.at(-1)?.id ?? "",
+        };
       }
       case "terminal.list":
         return { sessions: [] };

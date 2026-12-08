@@ -75,10 +75,10 @@ pub use methods::{
     SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SubscriptionParams,
     SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet, TaskRespond,
     TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite,
-    ThreadCreate, ThreadCreateTask, ThreadList, ThreadMove, Unsubscribe, WorkflowSaveTemplate,
-    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
-    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
-    WorkspaceUpdate,
+    ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadList, ThreadMove, Unsubscribe,
+    WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect,
+    WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
+    WorkspaceTestUsersSet, WorkspaceUpdate,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
@@ -86,10 +86,10 @@ pub use notifications::{
     SystemLogParams, TaskCreated, TaskResolved,
 };
 pub use projects::{
-    BoardCard, BoardColumnInfo, BoardWaitInfo, ProjectBoardResult, ProjectCreateParams,
+    BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, ProjectCreateParams,
     ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult,
-    ProjectUpdateParams, ThreadCreateParams, ThreadCreateTaskParams, ThreadInfo, ThreadListParams,
-    ThreadListResult, ThreadMoveParams,
+    ProjectUpdateParams, ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult,
+    ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
 };
 pub use providers::{
     ProviderAuthState, ProviderCapabilitiesInfo, ProviderInfo, ProviderModelInfo,

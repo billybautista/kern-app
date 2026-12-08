@@ -1,10 +1,10 @@
-//! The board of a project: reads what each task recorded and places it.
+//! The board of a thread or a project: reads what each task recorded and places it.
 
 use std::str::FromStr;
 
 use kern_core::{BoardColumn, BoardStage, BoardWait, FeatureStatus, QueueWait, place_task};
-use protocol::{BoardCard, BoardColumnInfo, BoardWaitInfo, ProjectBoardResult};
-use store::{Feature, FeatureTaskStatus, StepStatus};
+use protocol::{BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo};
+use store::{Feature, FeatureTaskStatus, StepStatus, Thread};
 
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
@@ -16,22 +16,40 @@ use crate::workflow_model::{Deliverable, StepKind, Workflow};
 pub(crate) async fn project_board(
     shared: &EngineShared,
     project_id: &str,
-) -> Result<ProjectBoardResult, EngineError> {
+) -> Result<BoardResult, EngineError> {
     shared.store.get_project(project_id).await?;
     let mut cards = Vec::new();
     for thread in shared.store.list_threads(project_id, true).await? {
-        let Some(feature_id) = &thread.feature_id else {
-            continue;
-        };
+        add_thread_cards(shared, &thread, &mut cards).await?;
+    }
+    Ok(BoardResult { cards })
+}
+
+/// The tasks of one thread, in the order they were created.
+pub(crate) async fn thread_board(
+    shared: &EngineShared,
+    thread_id: &str,
+) -> Result<BoardResult, EngineError> {
+    let thread = shared.store.get_thread(thread_id).await?;
+    let mut cards = Vec::new();
+    add_thread_cards(shared, &thread, &mut cards).await?;
+    Ok(BoardResult { cards })
+}
+
+async fn add_thread_cards(
+    shared: &EngineShared,
+    thread: &Thread,
+    cards: &mut Vec<BoardCard>,
+) -> Result<(), EngineError> {
+    for feature_id in &thread.feature_ids {
         let feature = shared.store.get_feature(feature_id).await?;
         let status = FeatureStatus::from_str(&feature.status)
             .map_err(|err| EngineError::InvalidState(err.to_string()))?;
-        if status == FeatureStatus::Cancelled {
-            continue;
+        if status != FeatureStatus::Cancelled {
+            cards.push(card(shared, thread.id.clone(), &feature, status).await?);
         }
-        cards.push(card(shared, thread.id, &feature, status).await?);
     }
-    Ok(ProjectBoardResult { cards })
+    Ok(())
 }
 
 async fn card(

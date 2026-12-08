@@ -50,6 +50,11 @@ export type BoardCard = {
 
 export type BoardColumnInfo = "todo" | "in_progress" | "review" | "done";
 
+/**  Cancelled tasks are not on the board. */
+export type BoardResult = {
+	cards: BoardCard[],
+};
+
 export type BoardWaitInfo = "user" | "agent_slot" | "heavy_slot" | "usage_limit" | "paused" | "blocked" | "interrupted" | "failed";
 
 export type Brief = {
@@ -697,15 +702,12 @@ export type PackageManager = "pnpm" | "npm" | "yarn" | "bun" | "cargo" | "uv" | 
 /**  Result of `ping`: the literal `"pong"`. */
 export type Pong = "pong";
 
-/**  Cancelled tasks are not on the board. */
-export type ProjectBoardResult = {
-	cards: BoardCard[],
-};
-
 export type ProjectCreateParams = {
 	workspaceId: string,
 	name: string,
 	goal?: string | null,
+	/**  Absent takes every repository of the workspace. */
+	repoIds?: string[] | null,
 };
 
 export type ProjectDeleteResult = {
@@ -724,6 +726,8 @@ export type ProjectInfo = {
 	goal?: string | null,
 	/**  The project for loose work. Every workspace has one and it cannot be deleted. */
 	isGeneral: boolean,
+	/**  The only repositories its chats and tasks see. One can be in several projects. */
+	repoIds: string[],
 	createdAt: string,
 	updatedAt: string,
 };
@@ -737,11 +741,12 @@ export type ProjectListResult = {
 	projects: ProjectInfo[],
 };
 
-/**  Only the given fields change. An empty `goal` clears it. */
+/**  Only the given fields change. An empty `goal` clears it and `repoIds` replaces the list. */
 export type ProjectUpdateParams = {
 	projectId: string,
 	name?: string | null,
 	goal?: string | null,
+	repoIds?: string[] | null,
 };
 
 /**  Returned in the `data` of the version-mismatch error. */
@@ -866,6 +871,8 @@ export type RepairAttemptInfo = {
 
 export type RepoAddParams = {
 	workspaceId: string,
+	/**  The project that gets the repository. General without it. */
+	projectId?: string | null,
 	path: string,
 	name?: string | null,
 	stack?: RepoStack | null,
@@ -1205,8 +1212,8 @@ export type ThreadCreateParams = {
 };
 
 /**
- *  Exactly one of `threadId` and `projectId`. With a thread, its conversation goes to
- *  the task; a thread takes only one. With a project, the task gets a new thread.
+ *  Exactly one of `threadId` and `projectId`. With a thread, the task goes after
+ *  the others and takes the conversation so far. With a project, it gets a new thread.
  */
 export type ThreadCreateTaskParams = {
 	threadId?: string | null,
@@ -1216,14 +1223,25 @@ export type ThreadCreateTaskParams = {
 	attachments?: FeatureAttachmentInput[] | null,
 };
 
-/**  One conversation (`chatId`), one task (`feature`), or both. */
+export type ThreadCreateTaskResult = {
+	thread: ThreadInfo,
+	/**  The new task, among those of the thread. */
+	featureId: string,
+};
+
+export type ThreadIdParams = {
+	threadId: string,
+};
+
+/**  A conversation (`chatId`) and its tasks. The user sees it as a session. */
 export type ThreadInfo = {
 	id: string,
 	projectId: string,
 	workspaceId: string,
 	title: string,
 	chatId?: string | null,
-	feature?: FeatureSummary | null,
+	/**  In the order they were created. Empty while the conversation is only questions. */
+	features: FeatureSummary[],
 	archived: boolean,
 	createdAt: string,
 	updatedAt: string,
@@ -1488,6 +1506,7 @@ export const METHODS = {
 	"project.board": "project.board",
 	"thread.create": "thread.create",
 	"thread.list": "thread.list",
+	"thread.board": "thread.board",
 	"thread.move": "thread.move",
 	"thread.create_task": "thread.create_task",
 } as const;
@@ -1566,11 +1585,12 @@ export type MethodMap = {
 	"project.list": { params: ProjectListParams; result: ProjectListResult };
 	"project.update": { params: ProjectUpdateParams; result: ProjectInfo };
 	"project.delete": { params: ProjectIdParams; result: ProjectDeleteResult };
-	"project.board": { params: ProjectIdParams; result: ProjectBoardResult };
+	"project.board": { params: ProjectIdParams; result: BoardResult };
 	"thread.create": { params: ThreadCreateParams; result: ThreadInfo };
 	"thread.list": { params: ThreadListParams; result: ThreadListResult };
+	"thread.board": { params: ThreadIdParams; result: BoardResult };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
-	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadInfo };
+	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };
 };
 
 export const NOTIFICATIONS = {

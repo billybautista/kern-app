@@ -449,11 +449,7 @@ impl EngineHandle {
         };
 
         let feature = self.shared.store.get_feature(&params.feature_id).await?;
-        let ws = self
-            .shared
-            .store
-            .get_workspace(&feature.workspace_id)
-            .await?;
+        let ws = self.shared.store.feature_workspace(&feature.id).await?;
         let known_repos: BTreeSet<String> =
             ws.repositories.iter().map(|r| r.name.clone()).collect();
         let ctx = WorkflowValidationContext {
@@ -522,11 +518,7 @@ impl EngineHandle {
             })?;
         let workflow: Workflow = serde_json::from_str(&wf_rec.model_json)?;
         let brief: Brief = serde_json::from_str(&brief_rec.brief_json)?;
-        let ws = self
-            .shared
-            .store
-            .get_workspace(&feature.workspace_id)
-            .await?;
+        let ws = self.shared.store.feature_workspace(&feature.id).await?;
 
         // Determine target repositories from explicit workflow repos or Setter brief.
         let target_repo_names: Vec<String> = match &workflow.repos {
@@ -537,6 +529,25 @@ impl EngineHandle {
                 .map(|r| r.repo.clone())
                 .collect(),
         };
+
+        // The project may have dropped a repository after the brief was approved.
+        if feature.workflow_started_at.is_none() {
+            let all = self
+                .shared
+                .store
+                .list_repositories(&feature.workspace_id)
+                .await?;
+            let dropped = all.iter().find(|repo| {
+                target_repo_names.contains(&repo.name)
+                    && !ws.repositories.iter().any(|kept| kept.id == repo.id)
+            });
+            if let Some(repo) = dropped {
+                return Err(EngineError::FeatureNotReady(format!(
+                    "el proyecto ya no tiene el repositorio '{}' que necesita esta task",
+                    repo.name
+                )));
+            }
+        }
 
         if feature.workflow_started_at.is_none() && !target_repo_names.is_empty() {
             let resolved = target_repo_names.iter().cloned().collect();
@@ -876,11 +887,7 @@ impl EngineHandle {
             .await?;
 
         // Clean up clean worktrees and preserve dirty ones.
-        let ws = self
-            .shared
-            .store
-            .get_workspace(&receipt.feature.workspace_id)
-            .await?;
+        let ws = self.shared.store.feature_workspace(feature_id).await?;
         let wt_records = self.shared.store.list_feature_worktrees(feature_id).await?;
         let mut wt_infos = Vec::new();
         let mut repo_ids = Vec::new();
@@ -1187,8 +1194,15 @@ impl EngineHandle {
     pub async fn project_board(
         &self,
         project_id: &str,
-    ) -> Result<protocol::ProjectBoardResult, EngineError> {
+    ) -> Result<protocol::BoardResult, EngineError> {
         crate::project_board::project_board(&self.shared, project_id).await
+    }
+
+    pub async fn thread_board(
+        &self,
+        thread_id: &str,
+    ) -> Result<protocol::BoardResult, EngineError> {
+        crate::project_board::thread_board(&self.shared, thread_id).await
     }
 
     pub async fn list_features(

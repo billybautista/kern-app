@@ -220,6 +220,15 @@ export const Composer = memo(function Composer({
     usePersistedStore(modelChoiceStore),
     providers,
   );
+  // Another project may not have the repository that was chosen.
+  if (
+    repoId !== NO_REPO &&
+    lockedConfig === null &&
+    !repositories.some((repo) => repo.id === repoId)
+  ) {
+    setRepoId(NO_REPO);
+    setPermission("read_only");
+  }
   const repoSelected = repoId !== NO_REPO;
   const permissionOptions = repoSelected
     ? [

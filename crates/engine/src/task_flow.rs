@@ -269,7 +269,7 @@ pub(crate) async fn planned_task_infos(
         return Ok(Vec::new());
     };
     let feature = shared.store.get_feature(feature_id).await?;
-    let workspace = shared.store.get_workspace(&feature.workspace_id).await?;
+    let workspace = shared.store.feature_workspace(&feature.id).await?;
     let workflow = feature_workflow(shared, feature_id).await?;
     let rows = shared.store.list_feature_tasks(feature_id).await?;
     let choices = shared.store.list_task_model_choices(feature_id).await?;
@@ -363,7 +363,7 @@ pub(crate) async fn set_task_model(
         .ok_or_else(|| EngineError::NotFound("la feature todavía no tiene un plan".to_owned()))?;
     let plan = crate::evidence::plan_from_json(&record.plan_json)
         .ok_or_else(|| EngineError::NotFound("la feature todavía no tiene un plan".to_owned()))?;
-    let workspace = shared.store.get_workspace(&feature.workspace_id).await?;
+    let workspace = shared.store.feature_workspace(&feature.id).await?;
     let repo = workspace
         .repositories
         .iter()
