@@ -1263,6 +1263,11 @@ impl EngineHandle {
         crate::worktree_cleanup::list(&self.shared, workspace_id).await
     }
 
+    /// Frees the worktrees of a task that is about to be deleted.
+    pub async fn release_task_worktrees(&self, feature_id: &str) -> Result<u32, EngineError> {
+        crate::worktree_cleanup::release(&self.shared, feature_id).await
+    }
+
     /// Cleans the completed features of the workspace and lists what is left.
     pub async fn cleanup_worktrees(
         &self,

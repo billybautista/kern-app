@@ -165,6 +165,23 @@ pub async fn handle_thread_delete(
     if let Some(chat_id) = thread.chat_id {
         let _ = ctx.chats.archive(ChatArchiveParams { chat_id }).await;
     }
+    if ctx
+        .store
+        .thread_has_running_task(&params.thread_id)
+        .await
+        .map_err(|err| store_error(err, ctx))?
+    {
+        return Err(RpcError::invalid_state(
+            "la sesión tiene tasks en curso: cancelalas o esperá a que terminen",
+        ));
+    }
+    // Before the rows go: they say where each worktree is. A failure only leaves
+    // the folder behind, it must not keep the user from deleting the session.
+    for feature_id in &thread.feature_ids {
+        if let Err(err) = ctx.engine.release_task_worktrees(feature_id).await {
+            tracing::warn!(feature_id = %feature_id, error = %err, "worktree not released");
+        }
+    }
     let deleted = ctx
         .store
         .delete_thread(&params.thread_id)

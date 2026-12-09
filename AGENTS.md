@@ -96,6 +96,14 @@ Para la suite completa de todos modos:
 scripts/check.sh
 ```
 
+## Disco
+
+Cada worktree compila Rust en su propio `target/` y puede pasar los 10 GB. Para no multiplicarlo:
+
+- Compartí el directorio de compilación entre worktrees: `export CARGO_TARGET_DIR="$HOME/.cache/kern-target"` en tu shell. Las dependencias se compilan una sola vez.
+- `pnpm reclaim-space` muestra qué se puede liberar (worktrees ya mergeados y limpios, `target/` y `node_modules/` sin uso en 7 días); `pnpm reclaim-space --apply` lo borra. Nunca toca el checkout principal ni el worktree desde el que lo corrés.
+- Borrá el worktree cuando se mergea su PR.
+
 ## No hacer
 
 - Escribir fuera del worktree o del repo.

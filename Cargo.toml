@@ -9,6 +9,11 @@ rust-version = "1.100"
 license = "UNLICENSED"
 publish = false
 
+# Line tables are enough for backtraces; full debug info made each target/ folder
+# several times bigger without helping anyone who is not stepping through a debugger.
+[profile.dev]
+debug = "line-tables-only"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
