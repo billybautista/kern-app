@@ -6,9 +6,9 @@ use protocol::{
     ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams,
     ProjectListResult, ProjectUpdateParams, RpcError, ThreadBacklogApproveParams,
     ThreadBacklogMessageParams, ThreadBacklogMessageResult, ThreadBacklogSaveParams,
-    ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadDeleteResult,
-    ThreadDeliveryApproveParams, ThreadDeliveryRejectParams, ThreadIdParams, ThreadInfo,
-    ThreadListParams, ThreadListResult, ThreadMoveParams,
+    ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadDeleteParams,
+    ThreadDeleteResult, ThreadDeliveryApproveParams, ThreadDeliveryRejectParams, ThreadIdParams,
+    ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
 };
 use serde_json::Value;
 use store::{Project, ProjectUpdate, StoreError, TaskTarget, Thread};
@@ -205,19 +205,62 @@ pub async fn handle_delete(params: Option<Value>, ctx: &RpcContext) -> Result<Va
     })
 }
 
+/// The worktree of a chat that writes in its own worktree. Like the ones of the
+/// tasks, it goes with the session; a failure only leaves the folder behind.
+async fn discard_chat_worktree(chat_id: &str, ctx: &RpcContext) {
+    let Ok(chat) = ctx.store.get_chat(chat_id).await else {
+        return;
+    };
+    let (Some(branch), Some(repo_id)) = (chat.worktree_branch, chat.repo_id) else {
+        return;
+    };
+    let Ok(repo) = ctx.store.get_repository_by_id(&repo_id).await else {
+        return;
+    };
+    let info = git::WorktreeInfo {
+        repo_path: std::path::PathBuf::from(repo.path),
+        path: std::path::PathBuf::from(chat.working_dir),
+        branch,
+        base_branch: String::new(),
+        base_sha: String::new(),
+        manifest_fingerprint: String::new(),
+        installed: true,
+    };
+    let cli = git::GitCli::new(ctx.git_config.clone());
+    if let Err(err) = git::discard_worktrees(&cli, &[info]).await {
+        tracing::warn!(chat_id = %chat_id, error = %err, "chat worktree not removed");
+    }
+}
+
 pub async fn handle_thread_delete(
     params: Option<Value>,
     ctx: &RpcContext,
 ) -> Result<Value, RpcError> {
-    let params: ThreadIdParams = parse_params(params)?;
+    let params: ThreadDeleteParams = parse_params(params)?;
     let thread = ctx
         .store
         .get_thread(&params.thread_id)
         .await
         .map_err(|err| store_error(err, ctx))?;
+    let force = params.force.unwrap_or(false);
     // Stops the chat's own work first; if it cannot, the store still decides.
-    if let Some(chat_id) = thread.chat_id {
-        let _ = ctx.chats.archive(ChatArchiveParams { chat_id }).await;
+    if let Some(chat_id) = &thread.chat_id {
+        let _ = ctx
+            .chats
+            .archive(ChatArchiveParams {
+                chat_id: chat_id.clone(),
+            })
+            .await;
+    }
+    if force {
+        // The user was told the work is lost: nothing of the session keeps running.
+        ctx.engine
+            .discard_thread_work(&params.thread_id)
+            .await
+            .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+        if let Some(chat_id) = &thread.chat_id {
+            discard_chat_worktree(chat_id, ctx).await;
+        }
     }
     if ctx
         .store

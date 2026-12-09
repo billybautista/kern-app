@@ -19,7 +19,7 @@ pub use changes::{
     ChangeSet, FileChange, FileChangeStatus, collect_checkout_changes, diff_for_review,
 };
 pub use checkout_guard::CheckoutSnapshot;
-pub use cleanup::CleanupResult;
+pub use cleanup::{CleanupResult, discard_worktrees};
 pub use content_version::content_version;
 pub use delivery::{CommitOutcome, Delivery, PushOutcome, is_sensitive_file_path};
 pub use error::{DeliveryError, GitError};

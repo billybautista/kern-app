@@ -99,3 +99,35 @@ async fn is_branch_pushed(
     }
     Ok(!out.stdout_lossy().trim().is_empty())
 }
+
+/// Removes worktrees with everything in them, uncommitted changes included. For
+/// a session the user chose to delete, nothing of its work is kept on disk.
+///
+/// A `kern/` branch goes too unless it was pushed: what is on the remote is
+/// not ours to delete. A worktree that is already gone is only pruned.
+pub async fn discard_worktrees(
+    cli: &GitCli,
+    worktrees: &[WorktreeInfo],
+) -> Result<Vec<PathBuf>, GitError> {
+    let mut removed = Vec::with_capacity(worktrees.len());
+
+    for wt in worktrees {
+        if wt.path.exists() {
+            let path_str = wt.path.to_string_lossy().into_owned();
+            cli.run(&wt.repo_path, ["worktree", "remove", "--force", &path_str])
+                .await?;
+        } else {
+            cli.run_raw(&wt.repo_path, ["worktree", "prune"]).await?;
+        }
+        if wt.branch.starts_with("kern/")
+            && !is_branch_pushed(cli, &wt.repo_path, &wt.branch).await?
+        {
+            let _ = cli
+                .run_raw(&wt.repo_path, ["branch", "-D", &wt.branch])
+                .await;
+        }
+        removed.push(wt.path.clone());
+    }
+
+    Ok(removed)
+}

@@ -1699,6 +1699,16 @@ export type ThreadCreateTaskResult = {
 	featureId: string,
 };
 
+/**
+ *  With `force`, what the session still runs is stopped and its worktrees are
+ *  removed, uncommitted work included. Without it, a session with running tasks
+ *  is not deleted.
+ */
+export type ThreadDeleteParams = {
+	threadId: string,
+	force?: boolean | null,
+};
+
 export type ThreadDeleteResult = {
 	/**  Tasks that went with the thread. */
 	deletedTasks: number,
@@ -2238,7 +2248,7 @@ export type MethodMap = {
 	"project.memory.decide": { params: ProjectMemoryDecideParams; result: ProjectKnowledgeResult };
 	"thread.create": { params: ThreadCreateParams; result: ThreadInfo };
 	"thread.list": { params: ThreadListParams; result: ThreadListResult };
-	"thread.delete": { params: ThreadIdParams; result: ThreadDeleteResult };
+	"thread.delete": { params: ThreadDeleteParams; result: ThreadDeleteResult };
 	"thread.board": { params: ThreadIdParams; result: BoardResult };
 	"thread.backlog": { params: ThreadIdParams; result: ThreadBacklogResult };
 	"thread.backlog_save": { params: ThreadBacklogSaveParams; result: Backlog };

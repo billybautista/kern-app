@@ -931,6 +931,10 @@ export const messagesEs = {
   "thread.delete.description":
     "Se borran para siempre la conversación y sus tasks. Las ramas y los PR que ya subió no se tocan.",
   "thread.delete.confirm": "Borrar",
+  "thread.delete.workWarning":
+    "Esta sesión tiene trabajo y se va a perder: se frenan los agentes que estén trabajando y se borran la conversación, las tasks y sus worktrees, con los cambios que no se commitearon. Las ramas y los PR que ya subió no se tocan.",
+  "thread.delete.unfinished": "Tasks sin terminar: {count}.",
+  "thread.delete.confirmWork": "Borrar todo",
   "thread.delete.busy":
     "La sesión tiene tasks en curso. Esperá a que terminen o cancelalas.",
   "project.delete": "Borrar proyecto",

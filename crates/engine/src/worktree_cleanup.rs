@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use git::{
-    CleanupResult, GhCli, GitCli, WorktreeInfo, WorktreeManager, remove_build_outputs,
-    remove_merged_worktree, size_on_disk,
+    CleanupResult, GhCli, GitCli, WorktreeInfo, WorktreeManager, discard_worktrees,
+    remove_build_outputs, remove_merged_worktree, size_on_disk,
 };
 use protocol::{WorktreeStateInfo, WorktreeUsageInfo, WorktreesResult};
 use store::{FeatureWorktreeRecord, WorktreeState};
@@ -195,4 +195,37 @@ pub(crate) async fn list(
         worktrees,
         removed: 0,
     })
+}
+
+/// Removes every worktree of a feature, with what was not committed. Only for a
+/// session the user chose to delete.
+pub(crate) async fn discard(shared: &EngineShared, feature_id: &str) -> Result<u32, EngineError> {
+    let _gate = shared.lifecycle_gate(feature_id).await;
+    let workspace = shared.store.feature_workspace(feature_id).await?;
+    let mut infos = Vec::new();
+    for record in shared.store.list_feature_worktrees(feature_id).await? {
+        if record.state == WorktreeState::Removed {
+            continue;
+        }
+        if let Some(repo) = workspace
+            .repositories
+            .iter()
+            .find(|repo| repo.id == record.repo_id)
+        {
+            infos.push(WorktreeInfo {
+                repo_path: PathBuf::from(&repo.path),
+                path: PathBuf::from(&record.path),
+                branch: record.branch,
+                base_branch: record.base_branch,
+                base_sha: record.base_sha,
+                manifest_fingerprint: record.manifest_fingerprint,
+                installed: true,
+            });
+        }
+    }
+    if infos.is_empty() {
+        return Ok(0);
+    }
+    let removed = discard_worktrees(&GitCli::new(shared.git_config.clone()), &infos).await?;
+    Ok(removed.len() as u32)
 }

@@ -899,6 +899,10 @@ export const messagesEn: Record<I18nKey, string> = {
   "thread.delete.description":
     "The conversation and its tasks are deleted for good. Branches and pull requests already pushed are not touched.",
   "thread.delete.confirm": "Delete",
+  "thread.delete.workWarning":
+    "This session has work and it will be lost: the agents that are working are stopped, and the conversation, the tasks and their worktrees are deleted, including what was not committed. Branches and pull requests already pushed are not touched.",
+  "thread.delete.unfinished": "Unfinished tasks: {count}.",
+  "thread.delete.confirmWork": "Delete everything",
   "thread.delete.busy":
     "The session has tasks running. Wait for them to finish or cancel them.",
   "project.delete": "Delete project",
