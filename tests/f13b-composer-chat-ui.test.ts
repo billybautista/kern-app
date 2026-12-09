@@ -27,8 +27,6 @@ const fakeCodexSource = join(
   repoRoot,
   "crates/agents/tests/fixtures/fake-codex.sh",
 );
-const DEV_WEB_PORT = 5173;
-const DEV_WEB_ORIGIN = `http://localhost:${DEV_WEB_PORT}`;
 
 interface ChromiumProbeResult {
   available: boolean;
@@ -39,6 +37,7 @@ interface BrowserHarness {
   tempRoot: string;
   dataDir: string;
   perfChatId: string;
+  webOrigin: string;
   stop: () => Promise<void>;
 }
 
@@ -67,17 +66,9 @@ function withTimeout<T>(
   });
 }
 
-async function waitForHttpReady(
-  url: string,
-  timeoutMs: number,
-  checkExited?: () => string | null,
-): Promise<void> {
+async function waitForHttpReady(url: string, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const exitReason = checkExited?.() ?? null;
-    if (exitReason !== null) {
-      throw new Error(exitReason);
-    }
     try {
       const response = await fetch(url);
       if (response.ok) {
@@ -449,7 +440,7 @@ async function startBrowserHarness(): Promise<BrowserHarness> {
 
     await client.close();
 
-    // Launch `pnpm dev:web` wired to the ephemeral loopback kernd endpoint.
+    // Run Vite with the normal renderer config on an OS-assigned loopback port.
     const webEnv: NodeJS.ProcessEnv = {
       ...process.env,
       KERND_URL: `ws://127.0.0.1:${ready.port}/ws`,
@@ -460,28 +451,62 @@ async function startBrowserHarness(): Promise<BrowserHarness> {
     delete webEnv.VITEST_POOL_ID;
 
     let devWebStderr = "";
-    devWebChild = spawn("pnpm", ["dev:web"], {
-      cwd: repoRoot,
-      detached: true,
-      env: webEnv,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    devWebChild.stderr?.setEncoding("utf8");
-    devWebChild.stderr?.on("data", (chunk: string) => {
+    const viteScript = `
+      import { createServer } from "vite";
+      const server = await createServer({
+        configFile: "vite.web.config.ts",
+        server: { host: "127.0.0.1", port: 0, strictPort: true },
+      });
+      await server.listen();
+      process.stdout.write("KERN_WEB_PORT=" + server.httpServer.address().port + "\\n");
+    `;
+    const webChild = spawn(
+      process.execPath,
+      ["--input-type=module", "-e", viteScript],
+      {
+        cwd: join(repoRoot, "apps/desktop"),
+        detached: true,
+        env: webEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    devWebChild = webChild;
+    webChild.stderr?.setEncoding("utf8");
+    webChild.stderr?.on("data", (chunk: string) => {
       devWebStderr += chunk;
     });
 
-    await waitForHttpReady(DEV_WEB_ORIGIN, 25_000, () => {
-      if (devWebChild && devWebChild.exitCode !== null) {
-        return `pnpm dev:web exited early (${devWebChild.exitCode}): ${redactToken(devWebStderr, token)}`;
-      }
-      return null;
-    });
+    const webPort = await withTimeout(
+      new Promise<string>((resolve, reject) => {
+        let stdout = "";
+        webChild.stdout?.setEncoding("utf8");
+        webChild.stdout?.on("data", (chunk: string) => {
+          stdout += chunk;
+          const port = /^KERN_WEB_PORT=(\d+)$/m.exec(stdout)?.[1];
+          if (port !== undefined) {
+            resolve(port);
+          }
+        });
+        webChild.once("error", reject);
+        webChild.once("exit", (code) => {
+          reject(
+            new Error(
+              `Vite exited early (${code}): ${redactToken(devWebStderr, token)}`,
+            ),
+          );
+        });
+      }),
+      25_000,
+      "Vite listen",
+    );
+    const webOrigin = `http://127.0.0.1:${webPort}`;
+    await waitForHttpReady(webOrigin, 10_000);
 
     return {
       tempRoot,
       dataDir,
       perfChatId: perfChat.id,
+      webOrigin,
       stop: cleanupAll,
     };
   } catch (err) {
@@ -490,13 +515,16 @@ async function startBrowserHarness(): Promise<BrowserHarness> {
   }
 }
 
-function runPlaywrightCase(grepPattern: string): {
+function runPlaywrightCase(
+  webOrigin: string,
+  grepPattern: string,
+): {
   status: number | null;
   output: string;
 } {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    BASE_URL: DEV_WEB_ORIGIN,
+    BASE_URL: webOrigin,
   };
   delete env.VITEST;
   delete env.VITEST_WORKER_ID;
@@ -554,7 +582,10 @@ describe("F-13b Composer and Chat mode UI", () => {
       );
       ctx.skip(probe.diagnostic);
     }
-    const run = runPlaywrightCase("@AC-1");
+    if (harness === null) {
+      throw new Error("Browser harness is unavailable");
+    }
+    const run = runPlaywrightCase(harness.webOrigin, "@AC-1");
     expect(run.status, run.output).toBe(0);
   }, 120_000);
 
@@ -565,7 +596,10 @@ describe("F-13b Composer and Chat mode UI", () => {
       );
       ctx.skip(probe.diagnostic);
     }
-    const run = runPlaywrightCase("@AC-2");
+    if (harness === null) {
+      throw new Error("Browser harness is unavailable");
+    }
+    const run = runPlaywrightCase(harness.webOrigin, "@AC-2");
     expect(run.status, run.output).toBe(0);
   }, 120_000);
 

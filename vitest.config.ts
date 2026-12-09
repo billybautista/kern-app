@@ -1,4 +1,4 @@
-import { defineConfig, mergeConfig } from "vitest/config";
+import { defaultExclude, defineConfig, mergeConfig } from "vitest/config";
 import { sharedConfig } from "./vitest.shared";
 
 export default mergeConfig(
@@ -10,6 +10,7 @@ export default mergeConfig(
       hookTimeout: 600_000,
       // One test file at a time avoids overlapping dist:mac, typecheck, and builds.
       fileParallelism: false,
+      exclude: [...defaultExclude, "**/.claude/worktrees/**"],
     },
   }),
 );

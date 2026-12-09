@@ -168,6 +168,10 @@ pub struct StagePr {
 pub struct StageDelivery {
     /// Every task is integrated and verified.
     pub ready: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verifying: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_error: Option<String>,
     pub tasks: Vec<StageTask>,
     pub wave_seconds: Vec<u32>,
     pub heads: Vec<StageHead>,

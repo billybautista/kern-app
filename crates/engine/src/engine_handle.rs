@@ -72,6 +72,8 @@ pub struct EngineConfig {
     pub test_session_idle: std::time::Duration,
     /// Time source for the usage-limit waits.
     pub clock: Arc<dyn kern_core::Clock>,
+    /// Replaces the silence limits of every workspace. Only tests set it.
+    pub idle_policy: Option<agents::IdlePolicy>,
 }
 
 impl EngineConfig {
@@ -97,6 +99,7 @@ impl EngineConfig {
             process_ledger: None,
             test_session_idle: crate::test_session::DEFAULT_IDLE_TIMEOUT,
             clock: Arc::new(agents::SystemClock),
+            idle_policy: None,
         }
     }
 }
@@ -105,7 +108,8 @@ impl EngineConfig {
 pub(crate) struct EngineShared {
     pub(crate) store: Store,
     pub(crate) providers: ProviderRegistry,
-    pub(crate) proposals: crate::orchestrator::Proposals,
+    pub(crate) proposals: crate::orchestrator::SessionJobs,
+    pub(crate) stage_verifications: crate::orchestrator::SessionJobs,
     pub(crate) git_config: GitConfig,
     pub(crate) events: Arc<dyn EngineEvents>,
     pub(crate) kern_runner: Arc<dyn KernStepRunner>,
@@ -126,6 +130,8 @@ pub(crate) struct EngineShared {
     pub(crate) test_sessions: crate::test_session::TestSessions,
     pub(crate) usage_limits: crate::usage_limits::UsageLimits,
     pub(crate) clock: Arc<dyn kern_core::Clock>,
+    pub(crate) turn_gates: crate::turn_watch::TurnGates,
+    pub(crate) idle_policy: Option<agents::IdlePolicy>,
 }
 
 impl EngineShared {
@@ -327,6 +333,7 @@ impl EngineHandle {
                 store: config.store,
                 providers: config.providers,
                 proposals: Default::default(),
+                stage_verifications: Default::default(),
                 git_config: config.git_config,
                 events: config.events,
                 kern_runner: config.kern_runner,
@@ -349,6 +356,8 @@ impl EngineHandle {
                 process_ledger: config.process_ledger,
                 usage_limits: crate::usage_limits::UsageLimits::default(),
                 clock: config.clock,
+                turn_gates: Default::default(),
+                idle_policy: config.idle_policy,
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -1524,6 +1533,13 @@ impl EngineHandle {
         thread_id: &str,
     ) -> Result<protocol::StageDelivery, EngineError> {
         crate::stage_delivery::get(&self.shared, thread_id).await
+    }
+
+    pub async fn verify_thread_delivery(
+        &self,
+        thread_id: &str,
+    ) -> Result<protocol::StageDelivery, EngineError> {
+        crate::stage_delivery::start_verification(&self.shared, thread_id).await
     }
 
     pub async fn approve_thread_delivery(

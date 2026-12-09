@@ -168,19 +168,39 @@ pub(crate) async fn run_setter_turn(
 
     // Attempt 1 + at most 1 schema-repair retry on invalid output.
     // Every turn exit path (valid, invalid, or paused) verifies the persisted checkout baseline.
-    let brief = match execute_and_validate_setter_turn(
+    let mut session = session;
+    let mut first = execute_and_validate_setter_turn(
         shared,
         feature_id,
         setter_cycle,
-        provider.as_ref(),
+        &provider,
         session_req.model.as_deref(),
         &session,
-        prompt,
+        prompt.clone(),
         &repo_names,
         cmd_rx,
     )
-    .await
+    .await;
+    if matches!(first, SetterTurnOutcome::TimedOut(_))
+        && verify_against_baselines(&git_cli, &baselines)
+            .await
+            .is_empty()
     {
+        session = provider.open_session(session_req.clone()).await?;
+        first = execute_and_validate_setter_turn(
+            shared,
+            feature_id,
+            setter_cycle,
+            &provider,
+            session_req.model.as_deref(),
+            &session,
+            prompt,
+            &repo_names,
+            cmd_rx,
+        )
+        .await;
+    }
+    let brief = match first {
         SetterTurnOutcome::Crashed | SetterTurnOutcome::Cancelled => return Ok(()),
         SetterTurnOutcome::Paused => {
             let outside = verify_against_baselines(&git_cli, &baselines).await;
@@ -199,6 +219,16 @@ pub(crate) async fn run_setter_turn(
             }
             b
         }
+        SetterTurnOutcome::TimedOut(errors) => {
+            let outside = verify_against_baselines(&git_cli, &baselines).await;
+            let reason = if outside.is_empty() {
+                format!("El Setter no respondió: {}", errors.join("; "))
+            } else {
+                format_outside_writes_reason(&outside)
+            };
+            block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason).await?;
+            return Ok(());
+        }
         SetterTurnOutcome::Invalid(first_errors) => {
             let outside = verify_against_baselines(&git_cli, &baselines).await;
             if !outside.is_empty() {
@@ -215,7 +245,7 @@ pub(crate) async fn run_setter_turn(
                 shared,
                 feature_id,
                 setter_cycle,
-                provider.as_ref(),
+                &provider,
                 session_req.model.as_deref(),
                 &session,
                 repair_prompt,
@@ -244,7 +274,8 @@ pub(crate) async fn run_setter_turn(
                     }
                     b
                 }
-                SetterTurnOutcome::Invalid(second_errors) => {
+                SetterTurnOutcome::Invalid(second_errors)
+                | SetterTurnOutcome::TimedOut(second_errors) => {
                     let outside = verify_against_baselines(&git_cli, &baselines).await;
                     if !outside.is_empty() {
                         let reason = format_outside_writes_reason(&outside);
@@ -294,6 +325,7 @@ pub(crate) async fn run_setter_turn(
                 feature_id: feature_id.to_owned(),
                 seq: Some(ev_row.seq),
                 kind: FeatureEventKind::BriefVersion,
+                turn_id: None,
                 payload: ev_payload,
             }));
     }
@@ -552,6 +584,8 @@ pub(crate) async fn approve_brief_version(
 enum SetterTurnOutcome {
     Valid(Brief),
     Invalid(Vec<String>),
+    /// Silence ended the turn and closed its session.
+    TimedOut(Vec<String>),
     Paused,
     Cancelled,
     Crashed,
@@ -562,13 +596,60 @@ async fn execute_and_validate_setter_turn(
     shared: &EngineShared,
     feature_id: &str,
     setter_cycle: u32,
-    provider: &dyn agents::AgentProvider,
+    provider: &Arc<dyn agents::AgentProvider>,
     model: Option<&str>,
     session: &SessionHandle,
     prompt: String,
     repo_names: &[String],
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> SetterTurnOutcome {
+    // A provider at its usage limit is waited for, never retried at once.
+    loop {
+        let provider_id = provider.id().to_owned();
+        match crate::usage_limits::wait_out_limits(shared, feature_id, cmd_rx, || async {
+            Ok(provider_id.clone())
+        })
+        .await
+        {
+            Ok(Ok(_)) => {}
+            Ok(Err(crate::usage_limits::Halted::Paused)) => return SetterTurnOutcome::Paused,
+            Ok(Err(crate::usage_limits::Halted::Cancelled)) => {
+                let _ = provider.close(session.clone()).await;
+                return SetterTurnOutcome::Cancelled;
+            }
+            Err(e) => return SetterTurnOutcome::Invalid(vec![e.to_string()]),
+        }
+        let attempt = one_setter_turn(
+            shared,
+            feature_id,
+            setter_cycle,
+            provider,
+            model,
+            session,
+            prompt.clone(),
+            repo_names,
+            cmd_rx,
+        )
+        .await;
+        if let Some(outcome) = attempt {
+            return outcome;
+        }
+    }
+}
+
+/// One provider turn of the Setter. `None` when it reached a usage limit.
+#[allow(clippy::too_many_arguments)]
+async fn one_setter_turn(
+    shared: &EngineShared,
+    feature_id: &str,
+    setter_cycle: u32,
+    provider: &Arc<dyn agents::AgentProvider>,
+    model: Option<&str>,
+    session: &SessionHandle,
+    prompt: String,
+    repo_names: &[String],
+    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+) -> Option<SetterTurnOutcome> {
     let mut input = TurnInput::new(prompt);
     input.output_schema = Some(setter_output_schema());
 
@@ -582,16 +663,26 @@ async fn execute_and_validate_setter_turn(
     .await
     {
         Ok(crate::work_queue::SlotOutcome::Granted(permit)) => permit,
-        Ok(crate::work_queue::SlotOutcome::Paused) => return SetterTurnOutcome::Paused,
+        Ok(crate::work_queue::SlotOutcome::Paused) => return Some(SetterTurnOutcome::Paused),
         Ok(crate::work_queue::SlotOutcome::Cancelled) => {
             let _ = provider.close(session.clone()).await;
-            return SetterTurnOutcome::Cancelled;
+            return Some(SetterTurnOutcome::Cancelled);
         }
-        Err(e) => return SetterTurnOutcome::Invalid(vec![e.to_string()]),
+        Err(e) => return Some(SetterTurnOutcome::Invalid(vec![e.to_string()])),
     };
-    let mut stream = match provider.start_turn(session, input).await {
+    let mut stream = match crate::turn_watch::WatchedTurn::start(
+        shared,
+        feature_id,
+        SETTER_STEP,
+        "workspace",
+        Arc::clone(provider),
+        session,
+        input,
+    )
+    .await
+    {
         Ok(s) => s,
-        Err(e) => return SetterTurnOutcome::Invalid(vec![e.to_string()]),
+        Err(e) => return Some(SetterTurnOutcome::Invalid(vec![e.to_string()])),
     };
     let _agent_turn =
         crate::engine_handle::AgentTurnGuard::start(Arc::clone(&shared.agent_turns), feature_id);
@@ -607,33 +698,26 @@ async fn execute_and_validate_setter_turn(
                 match maybe_cmd {
                     Some(RunnerCommand::Cancel) | None => {
                         let _ = provider.interrupt_turn(session).await;
+                        stream.stop().await;
                         let _ = provider.close(session.clone()).await;
-                        return SetterTurnOutcome::Cancelled;
+                        return Some(SetterTurnOutcome::Cancelled);
                     }
                     Some(RunnerCommand::Pause) => {
                         let _ = provider.interrupt_turn(session).await;
-                        return SetterTurnOutcome::Paused;
+                        stream.stop().await;
+                        return Some(SetterTurnOutcome::Paused);
                     }
                     Some(RunnerCommand::Resume | RunnerCommand::TaskResolved { .. } | RunnerCommand::BriefMessage { .. }) => {}
                 }
             }
             maybe_item = stream.next() => {
                 let Some(item) = maybe_item else {
+                    stream.flush().await;
                     break;
                 };
                 match item {
                     Ok(ev) => {
-                        // Forward agent events on feature:<id>.
-                        if let Ok(payload) = serde_json::to_value(&ev) {
-                            shared
-                                .events
-                                .publish(FeatureNotification::FeatureEvent(FeatureEventParams {
-                                    feature_id: feature_id.to_owned(),
-                                    seq: None,
-                                    kind: FeatureEventKind::AgentEvent,
-                                    payload: shared.redactor.redact_json(&payload),
-                                }));
-                        }
+                        stream.record(&ev).await;
                         match ev {
                             AgentEvent::Message {
                                 text,
@@ -660,8 +744,24 @@ async fn execute_and_validate_setter_turn(
                                 }
                                 break;
                             }
-                            AgentEvent::TurnFailed { message, .. } => {
-                                return SetterTurnOutcome::Invalid(vec![message]);
+                            AgentEvent::TurnFailed {
+                                error_class,
+                                message,
+                                reset_at,
+                                ..
+                            } => {
+                                if error_class == agents::ErrorClass::RateLimit {
+                                    shared.usage_limits.record(
+                                        provider.id(),
+                                        reset_at.as_deref(),
+                                        shared.clock.now_ms(),
+                                    );
+                                    return None;
+                                }
+                                if stream.timed_out() {
+                                    return Some(SetterTurnOutcome::TimedOut(vec![message]));
+                                }
+                                return Some(SetterTurnOutcome::Invalid(vec![message]));
                             }
                             AgentEvent::Usage {
                                 input_tokens,
@@ -681,7 +781,10 @@ async fn execute_and_validate_setter_turn(
                             _ => {}
                         }
                     }
-                    Err(err) => return SetterTurnOutcome::Invalid(vec![err.to_string()]),
+                    Err(err) => {
+                        stream.flush().await;
+                        return Some(SetterTurnOutcome::Invalid(vec![err.to_string()]));
+                    }
                 }
             }
         }
@@ -691,7 +794,7 @@ async fn execute_and_validate_setter_turn(
         step_id: SETTER_STEP.to_owned(),
         cycle: setter_cycle,
     }) {
-        return SetterTurnOutcome::Crashed;
+        return Some(SetterTurnOutcome::Crashed);
     }
 
     let elapsed_ms = i64::try_from(turn_started.elapsed().as_millis()).unwrap_or(i64::MAX);
@@ -718,8 +821,8 @@ async fn execute_and_validate_setter_turn(
         })
         .await;
     match validate_brief_output(structured_output.as_ref(), &final_text, repo_names) {
-        Ok(brief) => SetterTurnOutcome::Valid(brief),
-        Err(errs) => SetterTurnOutcome::Invalid(errs),
+        Ok(brief) => Some(SetterTurnOutcome::Valid(brief)),
+        Err(errs) => Some(SetterTurnOutcome::Invalid(errs)),
     }
 }
 

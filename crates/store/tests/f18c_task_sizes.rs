@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use store::{ProjectUpdate, Store};
 
-const SIZES_MIGRATION: i64 = 22;
+const SIZES_MIGRATION: i64 = 24;
 
 /// A database from before projects had a workflow, with a task that has its own
 /// and one that has none.

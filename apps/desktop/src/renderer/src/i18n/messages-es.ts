@@ -116,6 +116,12 @@ export const messagesEs = {
     "No pudimos confirmar tu sesión en Codex. Probá «codex login» en tu terminal y volvé a chequear.",
   "onboarding.guide.cursor.install":
     "Instalá Cursor CLI desde la aplicación de Cursor y volvé a chequear.",
+  "onboarding.guide.antigravity.install":
+    "Instalá la CLI de Antigravity («agy») y luego presioná Volver a chequear.",
+  "onboarding.guide.antigravity.login":
+    "Abrí «agy» en una terminal e iniciá sesión; luego presioná Volver a chequear.",
+  "onboarding.guide.antigravity.unknown":
+    "Kern no puede saber si «agy» tiene sesión iniciada. Si un turno falla por autenticación, abrí «agy» en una terminal.",
   "onboarding.guide.cursor.login":
     "Iniciá sesión desde Cursor CLI («cursor-agent login») y luego presioná Volver a chequear.",
   "onboarding.guide.cursor.unknown":
@@ -157,6 +163,12 @@ export const messagesEs = {
   "workspace.create.save": "Crear workspace",
   "workspace.create.saving": "Guardando…",
   "workspace.create.toastSaved": "Workspace «{name}» creado.",
+  "workspace.settings.idleTimeoutLabel":
+    "Tiempo máximo sin actividad del agente (segundos)",
+  "workspace.settings.idleTimeoutHelp":
+    "Kern avisa a los 120 s y corta el turno al llegar a este valor. Vale desde el próximo turno.",
+  "workspace.settings.idleTimeoutInvalid":
+    "El tiempo sin actividad tiene que ser un número entero mayor que 120.",
   "workspace.settings.title": "Ajustes del workspace",
   "workspace.settings.subtitle":
     "Editá el nombre, los comandos y el puerto de cada repositorio.",
@@ -252,6 +264,13 @@ export const messagesEs = {
   "chat.message.queued": "En cola",
   "chat.streaming.label": "Respuesta en curso",
   "chat.activity.heading": "Actividad del turno",
+  "chat.turn.working": "Trabajando · {time}",
+  "chat.turn.idle": "Sin actividad hace {time}",
+  "chat.reasoning.heading": "Resumen del razonamiento",
+  "chat.plan.heading": "Plan",
+  "chat.plan.pending": "Pendiente",
+  "chat.plan.inProgress": "En curso",
+  "chat.plan.completed": "Hecho",
   "chat.tools.heading": "Herramientas usadas",
   "chat.tools.running": "En curso",
   "chat.tools.done": "Completada",
@@ -739,6 +758,8 @@ export const messagesEs = {
   "delivery.queued.zone": "toca lo mismo que otra en curso",
   "delivery.queued.concurrency": "espera un lugar",
   "delivery.queued.decisions": "primero respondé lo pendiente",
+  "delivery.verify": "Volver a verificar lo integrado",
+  "delivery.verifying": "Verificando lo integrado…",
   "delivery.try": "Probá lo integrado: {branches}",
   "delivery.verified": "Ya probé lo integrado",
   "delivery.approve": "Aprobar y abrir PRs",

@@ -18,12 +18,12 @@ use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::thread_backlog::{self, Notes};
 
-/// The proposals in progress and the last failure of each session. Kept in memory:
-/// after a restart the user asks again.
+/// In-progress work and the last failure for each session. After a restart the
+/// user can request it again.
 #[derive(Clone, Default)]
-pub(crate) struct Proposals(Arc<Mutex<HashMap<String, Option<String>>>>);
+pub(crate) struct SessionJobs(Arc<Mutex<HashMap<String, Option<String>>>>);
 
-impl Proposals {
+impl SessionJobs {
     fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<String>>> {
         self.0
             .lock()
@@ -39,7 +39,7 @@ impl Proposals {
         }
     }
 
-    fn begin(&self, thread_id: &str) -> bool {
+    pub(crate) fn begin(&self, thread_id: &str) -> bool {
         let mut entries = self.entries();
         if matches!(entries.get(thread_id), Some(None)) {
             return false;
@@ -48,7 +48,7 @@ impl Proposals {
         true
     }
 
-    fn end(&self, thread_id: &str, error: Option<String>) {
+    pub(crate) fn end(&self, thread_id: &str, error: Option<String>) {
         match error {
             Some(error) => self.entries().insert(thread_id.to_owned(), Some(error)),
             None => self.entries().remove(thread_id),
@@ -165,9 +165,10 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
         timeout: agents::DEFAULT_TURN_TIMEOUT,
         redactor: shared.redactor.clone(),
     };
+    let policy = shared.idle_policy_of_workspace(&job.workspace_id).await;
     let session = job.provider.open_session(request).await?;
     let answered = async {
-        let first = turn(job.provider.as_ref(), &session, prompt).await?;
+        let first = turn(Arc::clone(&job.provider), policy, &session, prompt).await?;
         match parse(&first, &repo_names) {
             Ok(proposal) if proposal.fits(max_criteria) => Ok(proposal),
             outcome => {
@@ -181,7 +182,7 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
                     "Fix your answer and return the whole JSON again:\n- {}",
                     problems.join("\n- ")
                 );
-                let second = turn(job.provider.as_ref(), &session, repair).await?;
+                let second = turn(Arc::clone(&job.provider), policy, &session, repair).await?;
                 // A task that is still too big is split below.
                 parse(&second, &repo_names).or(outcome).map_err(|errors| {
                     EngineError::InvalidState(format!(
@@ -218,13 +219,15 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
 }
 
 async fn turn(
-    provider: &dyn AgentProvider,
+    provider: Arc<dyn AgentProvider>,
+    policy: agents::IdlePolicy,
     session: &agents::SessionHandle,
     prompt: String,
 ) -> Result<(Option<Value>, String), EngineError> {
     let mut input = TurnInput::new(prompt);
     input.output_schema = Some(proposal_schema());
-    let mut stream = provider.start_turn(session, input).await?;
+    let supervision = agents::Supervision::new(ulid::Ulid::generate().to_string(), policy);
+    let mut stream = agents::SupervisedTurn::start(provider, session, input, supervision).await?;
     let mut text = String::new();
     let mut structured = None;
     while let Some(item) = stream.next().await {

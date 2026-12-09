@@ -324,6 +324,19 @@ pub async fn handle_thread_delivery_get(
     to_value(&result)
 }
 
+pub async fn handle_thread_delivery_verify(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadIdParams = parse_params(params)?;
+    let result = ctx
+        .engine
+        .verify_thread_delivery(&params.thread_id)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&result)
+}
+
 pub async fn handle_thread_delivery_approve(
     params: Option<Value>,
     ctx: &RpcContext,

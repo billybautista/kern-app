@@ -9,7 +9,7 @@ export interface ProviderStatusPresentation {
   guidanceKey: I18nKey | null;
 }
 
-type KnownProviderId = "claude" | "codex" | "cursor";
+type KnownProviderId = "claude" | "codex" | "cursor" | "antigravity";
 
 const KNOWN_PROVIDER_GUIDES: Record<
   KnownProviderId,
@@ -29,6 +29,11 @@ const KNOWN_PROVIDER_GUIDES: Record<
     install: "onboarding.guide.cursor.install",
     login: "onboarding.guide.cursor.login",
     unknown: "onboarding.guide.cursor.unknown",
+  },
+  antigravity: {
+    install: "onboarding.guide.antigravity.install",
+    login: "onboarding.guide.antigravity.login",
+    unknown: "onboarding.guide.antigravity.unknown",
   },
 };
 

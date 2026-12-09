@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 
 use agents::BoxFuture;
-use protocol::{FeatureEventParams, FeatureStatus, FeatureSummary, HumanTaskItem};
+use protocol::{
+    FeatureEventParams, FeatureStatus, FeatureSummary, HumanTaskItem, TurnActivityParams,
+    TurnIdleParams,
+};
 use serde_json::Value;
 
 use crate::workflow_model::KernStepKind;
@@ -12,6 +15,9 @@ use crate::workflow_model::KernStepKind;
 #[derive(Debug, Clone)]
 pub enum FeatureNotification {
     FeatureEvent(FeatureEventParams),
+    /// Clock of a running agent turn. Never persisted.
+    TurnActivity(TurnActivityParams),
+    TurnIdle(TurnIdleParams),
     FeatureUpdated(FeatureSummary),
     TaskCreated(HumanTaskItem),
     TaskResolved {

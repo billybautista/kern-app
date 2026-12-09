@@ -52,6 +52,20 @@ impl EngineEvents for BusEngineEvents {
                 self.events
                     .publish(vec![topic], ServerNotification::FeatureEvent(params));
             }
+            FeatureNotification::TurnActivity(params) => {
+                let topics = params.feature_id.clone().map(Topic::Feature);
+                self.events.publish(
+                    topics.into_iter().collect(),
+                    ServerNotification::TurnActivity(params),
+                );
+            }
+            FeatureNotification::TurnIdle(params) => {
+                let topics = params.feature_id.clone().map(Topic::Feature);
+                self.events.publish(
+                    topics.into_iter().collect(),
+                    ServerNotification::TurnIdle(params),
+                );
+            }
             FeatureNotification::FeatureUpdated(mut feature) => {
                 feature.title = self.secrets.redact(&feature.title);
                 let topic = Topic::Feature(feature.id.clone());

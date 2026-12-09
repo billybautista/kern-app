@@ -1,6 +1,7 @@
 //! Agent provider contract, process supervisor, stdio transports, fake replay
 //! provider and Cursor adapter.
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod contract;
@@ -16,7 +17,9 @@ pub mod registry;
 pub mod schema;
 pub mod supervisor;
 pub mod transport;
+pub mod turn_supervision;
 
+pub use antigravity::{AntigravityProvider, DEFAULT_ANTIGRAVITY_BINARY};
 pub use claude::{
     ClaudeLaunchPlan, ClaudeProvider, DEFAULT_CLAUDE_BINARY, build_claude_launch_plan,
 };
@@ -34,8 +37,8 @@ pub use cursor::{
 };
 pub use error::{AgentError, ErrorClass};
 pub use events::{
-    AgentEvent, AgentRequestKind, FileChangeKind, MessageRole, RedactedEventSender,
-    redact_agent_event,
+    AgentEvent, AgentRequestKind, FileChangeKind, MessageRole, PlanEntry, PlanStatus,
+    RedactedEventSender, redact_agent_event,
 };
 pub use fake::{FakeProvider, RecordingSource};
 pub use process_ledger::{LedgerEntry, ProcessIdentity, ProcessLedger, ReapOutcome, ReapReport};
@@ -55,6 +58,10 @@ pub use supervisor::{
 pub use transport::{
     DEFAULT_MAX_LINE_BYTES, IncomingNotification, IncomingRequest, IncomingRequestResponder,
     JsonRpcChannels, JsonRpcId, StdioJsonRpc, StdioJsonl, StdioJsonlReader, StdioJsonlWriter,
+};
+pub use turn_supervision::{
+    DEFAULT_IDLE_TIMEOUT, IDLE_WARN_AFTER, IdlePolicy, SupervisedTurn, Supervision, TurnClock,
+    TurnMonitor, TurnState,
 };
 
 #[cfg(test)]

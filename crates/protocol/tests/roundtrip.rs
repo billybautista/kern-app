@@ -523,7 +523,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 89);
+    assert_eq!(methods::ALL.len(), 90);
     assert_eq!(methods::FeatureSetSize::NAME, "feature.set_size");
     assert_eq!(methods::ProjectCreate::NAME, "project.create");
     assert_eq!(methods::ProjectList::NAME, "project.list");
@@ -536,6 +536,10 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::ThreadBacklogSave::NAME, "thread.backlog_save");
     assert_eq!(methods::ThreadWaves::NAME, "thread.waves");
     assert_eq!(methods::ThreadDeliveryGet::NAME, "thread.delivery_get");
+    assert_eq!(
+        methods::ThreadDeliveryVerify::NAME,
+        "thread.delivery_verify"
+    );
     assert_eq!(
         methods::ThreadDeliveryApprove::NAME,
         "thread.delivery_approve"
@@ -587,7 +591,78 @@ fn method_names_are_lowercase_with_dots() {
         notifications::SYSTEM_FEATURE_FINISHED,
         "system.feature_finished"
     );
-    assert_eq!(notifications::ALL.len(), 10);
+    assert_eq!(notifications::TURN_ACTIVITY, "turn.activity");
+    assert_eq!(notifications::TURN_IDLE, "turn.idle");
+    assert_eq!(notifications::ALL.len(), 12);
+}
+
+#[test]
+fn live_turn_messages() {
+    roundtrip(
+        &ServerNotification::TurnActivity(protocol::TurnActivityParams {
+            turn_id: "t1".into(),
+            chat_id: Some("c1".into()),
+            feature_id: None,
+            step_id: None,
+            started_at: "2026-12-09T10:00:00Z".into(),
+            last_event_at: "2026-12-09T10:00:05Z".into(),
+            elapsed_seconds: 7,
+            idle_seconds: 2,
+            state: protocol::TurnLiveState::Running,
+        }),
+        json!({
+            "method": "turn.activity",
+            "params": {
+                "turnId": "t1",
+                "chatId": "c1",
+                "startedAt": "2026-12-09T10:00:00Z",
+                "lastEventAt": "2026-12-09T10:00:05Z",
+                "elapsedSeconds": 7,
+                "idleSeconds": 2,
+                "state": "running"
+            }
+        }),
+    );
+    roundtrip(
+        &ServerNotification::TurnIdle(protocol::TurnIdleParams {
+            turn_id: "t1".into(),
+            chat_id: None,
+            feature_id: Some("f1".into()),
+            step_id: Some("dev".into()),
+            started_at: "2026-12-09T10:00:00Z".into(),
+            last_event_at: "2026-12-09T10:00:05Z".into(),
+            elapsed_seconds: 125,
+            idle_seconds: 120,
+        }),
+        json!({
+            "method": "turn.idle",
+            "params": {
+                "turnId": "t1",
+                "featureId": "f1",
+                "stepId": "dev",
+                "startedAt": "2026-12-09T10:00:00Z",
+                "lastEventAt": "2026-12-09T10:00:05Z",
+                "elapsedSeconds": 125,
+                "idleSeconds": 120
+            }
+        }),
+    );
+    roundtrip(
+        &AgentEventInfo::CommandOutputDelta {
+            call_id: "cmd".into(),
+            text: "one".into(),
+        },
+        json!({"type": "command_output_delta", "callId": "cmd", "text": "one"}),
+    );
+    roundtrip(
+        &AgentEventInfo::PlanUpdated {
+            entries: vec![protocol::PlanEntryInfo {
+                text: "Read".into(),
+                status: protocol::PlanStatusInfo::InProgress,
+            }],
+        },
+        json!({"type": "plan_updated", "entries": [{"text": "Read", "status": "in_progress"}]}),
+    );
 }
 
 #[test]
@@ -755,6 +830,7 @@ fn workspace_and_repo_messages() {
             name: "Main".into(),
             root_path: Some("/work".into()),
             repositories: vec![repo_cfg],
+            agent_idle_timeout_seconds: 600,
             created_at: "2026-12-02T16:38:00Z".into(),
             updated_at: "2026-12-02T16:38:00Z".into(),
         },
@@ -763,6 +839,7 @@ fn workspace_and_repo_messages() {
             "name":"Main",
             "rootPath":"/work",
             "repositories":[repo_cfg_json],
+            "agentIdleTimeoutSeconds":600,
             "createdAt":"2026-12-02T16:38:00Z",
             "updatedAt":"2026-12-02T16:38:00Z"
         }),
@@ -782,9 +859,11 @@ fn workspace_and_repo_messages() {
                 port: Some(8081),
                 env_files: Some(vec![".env".into()]),
             }]),
+            agent_idle_timeout_seconds: Some(900),
         },
         json!({
             "id":"01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            "agentIdleTimeoutSeconds":900,
             "name":"Renamed",
             "repositories":[{
                 "id":"01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -1362,6 +1441,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
     let chat_ev = ChatEventParams {
         chat_id: "c1".into(),
         seq: Some(1),
+        turn_id: None,
         event: AgentEventInfo::Request {
             request_id: "r1".into(),
             kind: AgentRequestKindInfo::Permission,
@@ -1678,6 +1758,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             feature_id: "f1".into(),
             seq: Some(2),
             kind: FeatureEventKind::StepStarted,
+            turn_id: None,
             payload: json!({"stepId": "dev"}),
         }),
         json!({

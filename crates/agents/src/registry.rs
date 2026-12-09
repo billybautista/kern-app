@@ -9,6 +9,7 @@ use futures::future::join_all;
 use kern_core::{Clock, format_rfc3339_ms};
 use tokio::sync::Mutex;
 
+use crate::antigravity::AntigravityProvider;
 use crate::claude::ClaudeProvider;
 use crate::codex::CodexProvider;
 use crate::contract::{
@@ -100,12 +101,13 @@ impl ProviderRegistry {
     }
 
     /// Creates a registry pre-populated with Kern's built-in CLI providers
-    /// (`claude`, `codex`, `cursor`).
+    /// (`claude`, `codex`, `cursor`, `antigravity`).
     pub fn default_providers() -> Self {
         Self::new(vec![
             Arc::new(ClaudeProvider::new()),
             Arc::new(CodexProvider::new()),
             Arc::new(CursorProvider::new()),
+            Arc::new(AntigravityProvider::new()),
         ])
     }
 

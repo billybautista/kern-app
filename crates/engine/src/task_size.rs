@@ -135,6 +135,7 @@ pub(crate) async fn record_promotion(
                 seq: Some(event.seq),
                 kind: FeatureEventKind::TaskSizePromoted,
                 payload,
+                turn_id: None,
             }));
     }
     Ok(())

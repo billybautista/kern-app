@@ -36,7 +36,8 @@ const LIMIT: Duration = Duration::from_secs(60);
 /// Answers with the code it read when it started, so a test can tell which
 /// version is running.
 const SERVER_PY: &str = r#"import sys
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingTCPServer
 
 code = open("code.txt", encoding="utf-8").read().strip().encode()
 
@@ -50,8 +51,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
-class Server(ThreadingHTTPServer):
+# Not an HTTPServer: before listening it looks up the name of the machine, and
+# without a quick DNS answer the service misses its deadline.
+class Server(ThreadingTCPServer):
     allow_reuse_address = True
+    daemon_threads = True
 
 Server(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
 "#;
@@ -1022,11 +1026,10 @@ async fn ac_5_a_killed_kernd_leaves_its_services_in_the_ledger_for_the_next_one(
     })
     .await
     .unwrap();
-    assert_eq!(
-        report.stopped().len(),
-        2,
-        "the app and its suite: {report:?}"
-    );
+    // This engine is still alive: if the suite is reaped first, it may stop the
+    // app itself before its turn. The closed port below proves the app stopped.
+    assert_eq!(report.entries.len(), 2, "the app and its suite: {report:?}");
+    assert!(!report.stopped().is_empty(), "{report:?}");
     until("closed port", || async { !listening(port) }).await;
     engine.cancel_feature(&id, None).await.unwrap();
     assert_eq!(

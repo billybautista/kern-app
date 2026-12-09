@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use agents::{
     AgentError, AgentEvent, AgentProvider, AgentRequestDecision, AgentRequestResponse,
-    ClaudeProvider, CodexProvider, CursorProvider, FakeProvider, PermissionMode, SessionRequest,
-    TurnInput,
+    AntigravityProvider, ClaudeProvider, CodexProvider, CursorProvider, FakeProvider,
+    PermissionMode, SessionRequest, TurnInput,
 };
 use kern_core::{EnvPolicy, Redactor, RedactorBuilder};
 
@@ -24,7 +24,7 @@ use crate::cli::{DebugAgentArgs, DebugPermissionMode};
 #[derive(Debug, thiserror::Error)]
 pub enum DebugAgentError {
     #[error(
-        "unsupported debug-agent provider '{0}' (expected 'claude', 'codex', 'cursor', or 'fake')"
+        "unsupported debug-agent provider '{0}' (expected 'claude', 'codex', 'cursor', 'antigravity', or 'fake')"
     )]
     UnsupportedProvider(String),
 
@@ -152,6 +152,13 @@ fn build_provider(
             let provider = match binary {
                 Some(bin) => CursorProvider::with_binary(bin),
                 None => CursorProvider::new(),
+            };
+            Ok(Arc::new(provider))
+        }
+        "antigravity" => {
+            let provider = match binary {
+                Some(bin) => AntigravityProvider::with_binary(bin),
+                None => AntigravityProvider::new(),
             };
             Ok(Arc::new(provider))
         }

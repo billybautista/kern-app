@@ -149,6 +149,7 @@ pub struct Workspace {
     pub name: String,
     pub root_path: Option<String>,
     pub next_feature_seq: i64,
+    pub agent_idle_timeout_seconds: u32,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -196,6 +197,7 @@ pub struct UpdateWorkspace {
     pub name: Option<String>,
     pub root_path: Option<String>,
     pub repositories: Option<Vec<UpdateRepository>>,
+    pub agent_idle_timeout_seconds: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

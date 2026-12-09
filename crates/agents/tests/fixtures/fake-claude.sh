@@ -142,6 +142,23 @@ while IFS= read -r line; do
           printf '{"type":"system","subtype":"init","session_id":"%s","model":"%s"}\n' "$SESSION_ID" "$MODEL"
           printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"{\\"summary\\":\\"Claude review ok\\",\\"approved\\":true}","structured_output":{"summary":"Claude review ok","approved":true},"usage":{"input_tokens":120,"output_tokens":25},"total_cost_usd":0.0029}\n' "$SESSION_ID"
           ;;
+        *"SCENARIO_ACTIVITY"*)
+          printf '%s\n' '{"type":"system","subtype":"init","session_id":"claude-activity","model":"m"}'
+          printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Thinking about "}}}'
+          printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"it. "}}}'
+          printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Thinking about it. "}]}}'
+          printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Reading "}}}'
+          printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"now. "}}}'
+          printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading now. "}]}}'
+          printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-plan","name":"TodoWrite","input":{"todos":[{"content":"Read","status":"in_progress"}]}}]}}'
+          printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu-plan","content":"ok"}]}}'
+          printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-edit","name":"Edit","input":{"file_path":"src/lib.rs"}}]}}'
+          printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu-edit","content":"edited"}]}}'
+          printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"All done."}}}'
+          printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"All done."}]}}'
+          printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"All done."}]}}'
+          printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"claude-activity","result":"All done."}'
+          ;;
         *"SCENARIO_SLOW"*)
           printf '{"type":"system","subtype":"init","session_id":"%s","model":"%s"}\n' "$SESSION_ID" "$MODEL"
           sleep 3

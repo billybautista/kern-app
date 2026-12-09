@@ -37,6 +37,7 @@ pub mod test_session;
 mod thread_backlog;
 mod thread_board;
 pub(crate) mod turn_recovery;
+mod turn_watch;
 pub(crate) mod usage_limits;
 pub mod verification;
 pub mod work_queue;
@@ -74,6 +75,7 @@ pub use step_planner::{
     PlannerDecision, RepoTurnDisposition, plan_after_failure, plan_next_step,
     post_brief_start_index, repo_turn_disposition, required_cycle_for_step,
 };
+pub use turn_watch::{TurnOwner, turn_activity_params, turn_idle_params};
 pub use verification::ProductionKernStepRunner;
 pub use workflow_model::{
     AgentDef, AgentPermission, ApprovalKind, Deliverable, FindingSeverity, KernStepKind, OnFailure,

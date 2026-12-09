@@ -397,6 +397,27 @@ impl Store {
         tx.commit().await?;
         Ok(ev)
     }
+
+    /// Appends `(kind, payload_json)` events in one transaction, in the given order.
+    pub async fn append_feature_events(
+        &self,
+        feature_id: &str,
+        events: &[(String, String)],
+    ) -> Result<Vec<FeatureEvent>, StoreError> {
+        if events.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut tx = self.begin_write().await?;
+        let now = now_rfc3339();
+        let mut records = Vec::with_capacity(events.len());
+        for (kind, payload_json) in events {
+            records.push(
+                append_feature_event_tx(&mut tx, feature_id, kind, payload_json, &now).await?,
+            );
+        }
+        tx.commit().await?;
+        Ok(records)
+    }
 }
 
 pub(crate) async fn append_feature_event_tx(

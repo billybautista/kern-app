@@ -1,4 +1,4 @@
-//! Size of a loose task and the reviews of its brief with its plan (migration 0022).
+//! Size of a loose task and the reviews of its brief with its plan (migration 0024).
 
 use sqlx::FromRow;
 

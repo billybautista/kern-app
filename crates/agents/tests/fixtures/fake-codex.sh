@@ -172,6 +172,25 @@ while IFS= read -r line; do
         *"SCENARIO_RATE_LIMIT"*)
           printf '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"%s","turn":{"id":"%s","status":"failed","error":{"message":"Request blocked. Try again at 2026-12-03T09:00:00Z.","codexErrorInfo":"usageLimitExceeded"}}}}\n' "$THREAD_ID" "$TURN_ID"
           ;;
+        *"SCENARIO_ACTIVITY"*)
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/reasoning/summaryTextDelta","params":{"itemId":"r","delta":"Thinking about "}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/reasoning/textDelta","params":{"itemId":"r","delta":"RAW REASONING"}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/reasoning/summaryTextDelta","params":{"itemId":"r","delta":"it. "}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"id":"r","type":"reasoning","summary":["Thinking about it. "],"content":["RAW REASONING"]}}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"itemId":"m1","delta":"Reading "}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"itemId":"m1","delta":"now. "}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"id":"m1","type":"agentMessage","text":"Reading now. "}}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"turn/plan/updated","params":{"plan":[{"step":"Read","status":"inProgress"}]}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/started","params":{"item":{"id":"cmd","type":"commandExecution","command":"ls"}}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/commandExecution/outputDelta","params":{"itemId":"cmd","delta":"one "}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/commandExecution/outputDelta","params":{"itemId":"cmd","delta":"two "}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"id":"cmd","type":"commandExecution","exitCode":0,"status":"completed","aggregatedOutput":"one two "}}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"id":"fc","type":"fileChange","status":"completed","changes":[{"path":"src/lib.rs","kind":"update"}]}}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"itemId":"m2","delta":"All done."}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"id":"m2","type":"agentMessage","text":"All done."}}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"id":"m2","type":"agentMessage","text":"All done."}}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}}'
+          ;;
         *"SCENARIO_SLOW"*)
           sleep 3
           printf '{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"id":"msg-slow-%s","type":"agentMessage","text":"slow turn %s completed"}}}\n' "$TURN_COUNT" "$TURN_COUNT"

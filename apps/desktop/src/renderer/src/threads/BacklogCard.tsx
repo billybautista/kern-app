@@ -261,7 +261,9 @@ export function BacklogCard({
           })}
         </p>
       ) : null}
-      {approved ? <StageDeliveryPanel threadId={threadId} /> : null}
+      {state.versions.some((version) => version.approvedAt != null) ? (
+        <StageDeliveryPanel threadId={threadId} />
+      ) : null}
       {notices}
       {change !== null ? (
         <Textarea

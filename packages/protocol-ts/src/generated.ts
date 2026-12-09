@@ -14,7 +14,15 @@ export type ActivityFeatureSummary = {
 };
 
 /**  Serializable wire mirror of normalized agent events (always redacted). */
-export type AgentEventInfo = { type: "session_started"; sessionId: string; provider: string; model?: string | null } | { type: "message_delta"; text: string } | { type: "message"; role: ChatMessageRole; text: string; structuredOutput?: unknown | null } | { type: "tool_started"; callId: string; name: string; input?: unknown } | { type: "tool_finished"; callId: string; name: string; output?: unknown; isError?: boolean } | { type: "file_changed"; path: string; kind: AgentFileChangeKindInfo } | { type: "request"; requestId: string; kind: AgentRequestKindInfo; title: string; details?: string | null; payload?: unknown } | { type: "usage"; inputTokens?: number | null; outputTokens?: number | null; cacheReadTokens?: number | null; cacheWriteTokens?: number | null; costUsd?: number | null } | { type: "turn_completed"; sessionId: string; finalText: string; structuredOutput?: unknown | null } | { type: "turn_failed"; errorClass: string; message: string; resetAt?: string | null; exitCode?: number | null };
+export type AgentEventInfo = { type: "session_started"; sessionId: string; provider: string; model?: string | null } | { type: "message_delta"; text: string } | 
+/**  A piece of the public summary of the reasoning, never persisted. */
+{ type: "reasoning_delta"; text: string } | 
+/**  The whole summary of one block of reasoning. */
+{ type: "reasoning"; text: string } | 
+/**  A piece of the output of a running command, never persisted. */
+{ type: "command_output_delta"; callId: string; text: string } | 
+/**  The whole plan the agent keeps, each time it changes. */
+{ type: "plan_updated"; entries: PlanEntryInfo[] } | { type: "message"; role: ChatMessageRole; text: string; structuredOutput?: unknown | null } | { type: "tool_started"; callId: string; name: string; input?: unknown } | { type: "tool_finished"; callId: string; name: string; output?: unknown; isError?: boolean } | { type: "file_changed"; path: string; kind: AgentFileChangeKindInfo } | { type: "request"; requestId: string; kind: AgentRequestKindInfo; title: string; details?: string | null; payload?: unknown } | { type: "usage"; inputTokens?: number | null; outputTokens?: number | null; cacheReadTokens?: number | null; cacheWriteTokens?: number | null; costUsd?: number | null } | { type: "turn_completed"; sessionId: string; finalText: string; structuredOutput?: unknown | null } | { type: "turn_failed"; errorClass: string; message: string; resetAt?: string | null; exitCode?: number | null };
 
 export type AgentFileChangeKindInfo = "created" | "modified" | "deleted" | "renamed";
 
@@ -173,6 +181,8 @@ export type ChatCreateParams = {
 export type ChatEventParams = {
 	chatId: string,
 	seq?: number | null,
+	/**  The turn that produced the event, to match it with `turn.activity`. */
+	turnId?: string | null,
 	event: AgentEventInfo,
 };
 
@@ -461,6 +471,8 @@ export type FeatureEventParams = {
 	featureId: string,
 	seq?: number | null,
 	kind: FeatureEventKind,
+	/**  Set on `agent_event`: the turn that produced it. */
+	turnId?: string | null,
 	payload: unknown,
 };
 
@@ -775,6 +787,13 @@ export type Notification<P> = {
 
 export type PackageManager = "pnpm" | "npm" | "yarn" | "bun" | "cargo" | "uv" | "poetry" | "pipenv" | "pip" | "go";
 
+export type PlanEntryInfo = {
+	text: string,
+	status: PlanStatusInfo,
+};
+
+export type PlanStatusInfo = "pending" | "in_progress" | "completed";
+
 /**  Result of `ping`: the literal `"pong"`. */
 export type Pong = "pong";
 
@@ -1088,7 +1107,7 @@ export type ScopeRiskInfo = "product_decision" | "schema_change" | "cross_repo_c
 export type ScopeSizeInfo = "small" | "normal" | "large";
 
 /**  Every server notification as one tagged union. */
-export type ServerNotification = { method: "system.log"; params: SystemLogParams } | { method: "task.created"; params: TaskCreatedParams } | { method: "task.resolved"; params: TaskResolvedParams } | { method: "providers.changed"; params: ProvidersChangedParams } | { method: "chat.event"; params: ChatEventParams } | { method: "chat.updated"; params: ChatUpdatedParams } | { method: "feature.event"; params: FeatureEventParams } | { method: "feature.updated"; params: FeatureUpdatedParams } | { method: "system.activity_changed"; params: SystemActivityChangedParams } | { method: "system.feature_finished"; params: SystemFeatureFinishedParams };
+export type ServerNotification = { method: "system.log"; params: SystemLogParams } | { method: "task.created"; params: TaskCreatedParams } | { method: "task.resolved"; params: TaskResolvedParams } | { method: "providers.changed"; params: ProvidersChangedParams } | { method: "chat.event"; params: ChatEventParams } | { method: "chat.updated"; params: ChatUpdatedParams } | { method: "feature.event"; params: FeatureEventParams } | { method: "feature.updated"; params: FeatureUpdatedParams } | { method: "system.activity_changed"; params: SystemActivityChangedParams } | { method: "system.feature_finished"; params: SystemFeatureFinishedParams } | { method: "turn.activity"; params: TurnActivityParams } | { method: "turn.idle"; params: TurnIdleParams };
 
 /**  Params of `settings.get`. */
 export type SettingsGetParams = {
@@ -1109,6 +1128,8 @@ export type SettingsUpdateParams = {
 export type StageDelivery = {
 	/**  Every task is integrated and verified. */
 	ready: boolean,
+	verifying?: boolean | null,
+	verificationError?: string | null,
 	tasks: StageTask[],
 	waveSeconds: number[],
 	heads: StageHead[],
@@ -1483,6 +1504,37 @@ export type ThreadWavesResult = {
  */
 export type Topic = string;
 
+/**  Params of `turn.activity`, on `chat:<id>` or `feature:<id>`. Never persisted. */
+export type TurnActivityParams = {
+	turnId: string,
+	chatId?: string | null,
+	featureId?: string | null,
+	stepId?: string | null,
+	/**  RFC 3339, UTC. */
+	startedAt: string,
+	/**  RFC 3339, UTC. */
+	lastEventAt: string,
+	elapsedSeconds: number,
+	idleSeconds: number,
+	state: TurnLiveState,
+};
+
+/**  Params of `turn.idle`: sent once per period of silence. */
+export type TurnIdleParams = {
+	turnId: string,
+	chatId?: string | null,
+	featureId?: string | null,
+	stepId?: string | null,
+	/**  RFC 3339, UTC. */
+	startedAt: string,
+	/**  RFC 3339, UTC. */
+	lastEventAt: string,
+	elapsedSeconds: number,
+	idleSeconds: number,
+};
+
+export type TurnLiveState = "running" | "idle" | "finished";
+
 export type VerificationMethod = "unit" | "integration" | "e2e" | "playwright" | "maestro" | "manual";
 
 /**  The kind of slot a queued feature waits for. */
@@ -1566,6 +1618,8 @@ export type WorkspaceDetail = {
 	name: string,
 	rootPath?: string | null,
 	repositories: RepositoryConfig[],
+	/**  Seconds without agent activity before Kern stops a turn. */
+	agentIdleTimeoutSeconds: number,
 	createdAt: string,
 	updatedAt: string,
 };
@@ -1619,6 +1673,8 @@ export type WorkspaceUpdateParams = {
 	name?: string | null,
 	rootPath?: string | null,
 	repositories?: RepositoryUpdate[] | null,
+	/**  Must be above 120. The stored value stays when omitted. */
+	agentIdleTimeoutSeconds?: number | null,
 };
 
 export type WorktreeStateInfo = "active" | "removed" | "kept";
@@ -1753,6 +1809,7 @@ export const METHODS = {
 	"thread.backlog_save": "thread.backlog_save",
 	"thread.waves": "thread.waves",
 	"thread.delivery_get": "thread.delivery_get",
+	"thread.delivery_verify": "thread.delivery_verify",
 	"thread.delivery_approve": "thread.delivery_approve",
 	"thread.delivery_reject": "thread.delivery_reject",
 	"thread.backlog_message": "thread.backlog_message",
@@ -1846,6 +1903,7 @@ export type MethodMap = {
 	"thread.backlog_save": { params: ThreadBacklogSaveParams; result: Backlog };
 	"thread.waves": { params: ThreadIdParams; result: ThreadWavesResult };
 	"thread.delivery_get": { params: ThreadIdParams; result: StageDelivery };
+	"thread.delivery_verify": { params: ThreadIdParams; result: StageDelivery };
 	"thread.delivery_approve": { params: ThreadDeliveryApproveParams; result: StageDelivery };
 	"thread.delivery_reject": { params: ThreadDeliveryRejectParams; result: StageDelivery };
 	"thread.backlog_message": { params: ThreadBacklogMessageParams; result: ThreadBacklogMessageResult };
@@ -1868,6 +1926,8 @@ export const NOTIFICATIONS = {
 	"feature.updated": "feature.updated",
 	"system.activity_changed": "system.activity_changed",
 	"system.feature_finished": "system.feature_finished",
+	"turn.activity": "turn.activity",
+	"turn.idle": "turn.idle",
 } as const;
 export type NotificationName = (typeof NOTIFICATIONS)[keyof typeof NOTIFICATIONS];
 
@@ -1882,4 +1942,6 @@ export type NotificationMap = {
 	"feature.updated": FeatureUpdatedParams;
 	"system.activity_changed": SystemActivityChangedParams;
 	"system.feature_finished": SystemFeatureFinishedParams;
+	"turn.activity": TurnActivityParams;
+	"turn.idle": TurnIdleParams;
 };

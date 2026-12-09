@@ -91,6 +91,12 @@ export const messagesEn: Record<I18nKey, string> = {
     "Kern could not confirm your Codex session. Try “codex login” and check again.",
   "onboarding.guide.cursor.install":
     "Install the Cursor CLI from the Cursor app and check again.",
+  "onboarding.guide.antigravity.install":
+    "Install the Antigravity CLI (“agy”), then press Check again.",
+  "onboarding.guide.antigravity.login":
+    "Open “agy” in a terminal and sign in, then press Check again.",
+  "onboarding.guide.antigravity.unknown":
+    "Kern cannot tell whether “agy” is signed in. If a turn fails on authentication, open “agy” in a terminal.",
   "onboarding.guide.cursor.login":
     "Sign in from the Cursor CLI (“cursor-agent login”), then press Check again.",
   "onboarding.guide.cursor.unknown":
@@ -127,6 +133,11 @@ export const messagesEn: Record<I18nKey, string> = {
   "workspace.create.save": "Create workspace",
   "workspace.create.saving": "Saving…",
   "workspace.create.toastSaved": "Workspace “{name}” created.",
+  "workspace.settings.idleTimeoutLabel": "Longest agent silence (seconds)",
+  "workspace.settings.idleTimeoutHelp":
+    "Kern warns at 120 s and stops the turn at this value. Applies from the next turn.",
+  "workspace.settings.idleTimeoutInvalid":
+    "The silence limit must be a whole number above 120.",
   "workspace.settings.title": "Workspace settings",
   "workspace.settings.subtitle":
     "Edit the name, commands and port of each repository.",
@@ -421,6 +432,13 @@ export const messagesEn: Record<I18nKey, string> = {
   "chat.message.queued": "Queued",
   "chat.streaming.label": "Response in progress",
   "chat.activity.heading": "Turn activity",
+  "chat.turn.working": "Working · {time}",
+  "chat.turn.idle": "No activity for {time}",
+  "chat.reasoning.heading": "Reasoning summary",
+  "chat.plan.heading": "Plan",
+  "chat.plan.pending": "Pending",
+  "chat.plan.inProgress": "In progress",
+  "chat.plan.completed": "Done",
   "chat.tools.heading": "Tools used",
   "chat.tools.running": "Running",
   "chat.tools.done": "Completed",
@@ -709,6 +727,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "delivery.queued.zone": "touches the same files as a running one",
   "delivery.queued.concurrency": "waits for a free place",
   "delivery.queued.decisions": "answer what is pending first",
+  "delivery.verify": "Verify the integrated code again",
+  "delivery.verifying": "Verifying the integrated code…",
   "delivery.try": "Try what was integrated: {branches}",
   "delivery.verified": "I tried what was integrated",
   "delivery.approve": "Approve and open PRs",

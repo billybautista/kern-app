@@ -51,6 +51,7 @@ const WORKSPACE: WorkspaceDetail = {
   id: "ws-1",
   name: "Proyecto Demo",
   rootPath: "/tmp/demo",
+  agentIdleTimeoutSeconds: 600,
   repositories: [
     {
       id: "repo-1",
@@ -1156,6 +1157,15 @@ export async function startFollowDouble(
         tasks?: Array<Partial<FeatureTaskInfo>>;
       };
       plannedTasks = remember((body.tasks ?? []).map(taskFromControl));
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/notify") {
+      const body = (await readJsonBody(req)) as {
+        method: string;
+        params: unknown;
+      };
+      broadcast(body.method, body.params);
       sendJson(res, 200, { ok: true });
       return;
     }

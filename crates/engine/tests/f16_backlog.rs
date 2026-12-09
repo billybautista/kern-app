@@ -47,6 +47,26 @@ fn git_ok(cwd: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+fn integration_dir(repo: &Path) -> PathBuf {
+    let list = git_ok(repo, &["worktree", "list", "--porcelain"]);
+    let entry = list
+        .split("\n\n")
+        .find(|entry| {
+            entry
+                .lines()
+                .any(|line| line.starts_with("branch refs/heads/kern/session-"))
+        })
+        .expect("integration worktree");
+    PathBuf::from(
+        entry
+            .lines()
+            .next()
+            .unwrap()
+            .strip_prefix("worktree ")
+            .unwrap(),
+    )
+}
+
 fn init_temp_repo(dir: &Path, name: &str) -> PathBuf {
     let bare = dir.join(format!("{name}.git"));
     let repo = dir.join(name);
@@ -364,8 +384,44 @@ async fn confirmed_in(
     runner: impl FnOnce(Store) -> Arc<dyn KernStepRunner>,
     items: Vec<protocol::BacklogItem>,
 ) -> Session {
+    setup(project_workflow, dev, runner, items, &[("app", None)]).await
+}
+
+async fn confirmed_in_repos(
+    dev: ProgrammableProvider,
+    runner: impl FnOnce(Store) -> Arc<dyn KernStepRunner>,
+    items: Vec<protocol::BacklogItem>,
+    repos: &[(&str, Option<&str>)],
+) -> Session {
+    setup(None, dev, runner, items, repos).await
+}
+
+async fn setup(
+    project_workflow: Option<String>,
+    dev: ProgrammableProvider,
+    runner: impl FnOnce(Store) -> Arc<dyn KernStepRunner>,
+    items: Vec<protocol::BacklogItem>,
+    repos: &[(&str, Option<&str>)],
+) -> Session {
     let dir = tempfile::tempdir().unwrap();
-    let repo_path = init_temp_repo(dir.path(), "app");
+    let repositories: Vec<_> = repos
+        .iter()
+        .map(|(name, install)| NewRepository {
+            name: (*name).to_owned(),
+            path: init_temp_repo(dir.path(), name)
+                .to_string_lossy()
+                .into_owned(),
+            stack: RepoStack::Rust,
+            package_manager: None,
+            commands: RepoCommands {
+                install: install.map(str::to_owned),
+                ..Default::default()
+            },
+            port: None,
+            env_files: vec![],
+        })
+        .collect();
+    let repo_path = dir.path().join(repos[0].0);
     let wt_root = dir.path().join("worktrees");
     let gh_state = dir.path().join("gh-state");
     std::fs::create_dir_all(&gh_state).unwrap();
@@ -374,15 +430,7 @@ async fn confirmed_in(
         .create_workspace(NewWorkspace {
             name: "Backlog WS".to_owned(),
             root_path: None,
-            repositories: vec![NewRepository {
-                name: "app".to_owned(),
-                path: repo_path.to_string_lossy().into_owned(),
-                stack: RepoStack::Rust,
-                package_manager: None,
-                commands: RepoCommands::default(),
-                port: None,
-                env_files: vec![],
-            }],
+            repositories,
         })
         .await
         .unwrap();
@@ -402,7 +450,12 @@ async fn confirmed_in(
             &ws.workspace.id,
             "Tienda",
             None,
-            Some(&[ws.repositories[0].id.clone()]),
+            Some(
+                &ws.repositories
+                    .iter()
+                    .map(|repo| repo.id.clone())
+                    .collect::<Vec<_>>(),
+            ),
         )
         .await
         .unwrap();
@@ -585,11 +638,69 @@ async fn delivered_once(project_workflow: Option<String>) {
             .await
             .is_err()
     );
-    let mut old = stage.heads.clone();
-    old[0].sha = "0".repeat(40);
+    // A new draft may describe the next stage, but cannot confirm it before delivery.
+    let mut items = engine
+        .thread_backlog(&thread)
+        .await
+        .unwrap()
+        .backlog
+        .unwrap()
+        .items;
+    let mut next = item("next", &["web"], "next");
+    next.stage = Some("Second".to_owned());
+    items.push(next);
+    let draft = store
+        .save_thread_backlog(
+            &thread,
+            &serde_json::to_string(&items).unwrap(),
+            &json!({ "stages": [
+            { "name": "First", "summary": "Existing work" },
+            { "name": "Second", "summary": "Pending confirmation" }
+        ] })
+            .to_string(),
+        )
+        .await
+        .unwrap();
     assert!(
         engine
-            .approve_thread_delivery(approve(old, true))
+            .approve_thread_backlog(&thread, draft.version.try_into().unwrap())
+            .await
+            .is_err()
+    );
+
+    let integration = integration_dir(&repo_path);
+    git_ok(
+        &integration,
+        &["commit", "--allow-empty", "-m", "Change after verification"],
+    );
+    let stale = engine.thread_delivery(&thread).await.unwrap();
+    assert_eq!(stale.tasks.len(), 2);
+    assert!(!stale.ready);
+    assert_ne!(stale.heads, stage.heads);
+    assert!(
+        engine
+            .approve_thread_delivery(approve(stale.heads, true))
+            .await
+            .is_err()
+    );
+
+    engine.verify_thread_delivery(&thread).await.unwrap();
+    let previous_heads = stage.heads;
+    let stage = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let stage = engine.thread_delivery(&thread).await.unwrap();
+            assert!(stage.verification_error.is_none(), "{stage:?}");
+            if stage.ready {
+                break stage;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        engine
+            .approve_thread_delivery(approve(previous_heads, true))
             .await
             .is_err()
     );
@@ -615,6 +726,25 @@ async fn delivered_once(project_workflow: Option<String>) {
         .unwrap();
     assert!(!reopened.ready);
     assert_eq!(reopened.tasks.len(), 3);
+    let draft = engine
+        .thread_backlog(&thread)
+        .await
+        .unwrap()
+        .backlog
+        .unwrap();
+    assert!(draft.approved_at.is_none());
+    assert!(
+        draft
+            .items
+            .iter()
+            .any(|item| item.key == "next" && item.feature_id.is_none())
+    );
+    assert!(
+        draft
+            .items
+            .iter()
+            .any(|item| item.key == "web-fix-1" && item.feature_id.is_some())
+    );
 }
 
 /// Fails the first verification of what was integrated, like a task that breaks another.
@@ -813,4 +943,106 @@ async fn ac_7_missing_evidence_stops_the_task_and_its_dependents() {
     assert!(dependent.workflow_started_at.is_none());
     let bare = session.dir.path().join("app.git");
     assert_eq!(git_ok(&bare, &["branch", "--list", "kern/*"]), "");
+}
+
+#[tokio::test]
+async fn an_install_error_after_merging_rolls_back_every_repo() {
+    let dev = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(simple_turn_jsonl("Done")).with_id("dev_p"),
+    )
+    .with_on_turn(|_, working_dir, _| {
+        std::fs::write(working_dir.join("change.txt"), "new content").unwrap();
+    });
+    let mut task = item("both", &[], "change.txt");
+    task.zones.push(protocol::BacklogZone {
+        repo: "service".to_owned(),
+        paths: vec!["change.txt".to_owned()],
+    });
+    let session = confirmed_in_repos(
+        dev,
+        passing,
+        vec![task],
+        &[("app", None), ("service", Some("test ! -e change.txt"))],
+    )
+    .await;
+    let feature = &session.features[0];
+    drive(&session, || async {
+        let row = session.store.get_feature(feature).await.unwrap();
+        matches!(row.status.as_str(), "blocked" | "failed")
+    })
+    .await;
+
+    for repo in ["app", "service"] {
+        let repo = session.dir.path().join(repo);
+        let integrated = integration_dir(&repo);
+        assert_eq!(
+            git_ok(&integrated, &["rev-parse", "HEAD"]),
+            git_ok(&repo, &["rev-parse", "HEAD"])
+        );
+        assert!(!integrated.join("change.txt").exists());
+    }
+    assert_eq!(
+        session
+            .store
+            .integration_state(&session.thread)
+            .await
+            .unwrap(),
+        (None, None)
+    );
+}
+
+struct CaptureIntegration {
+    store: Store,
+    browser_runs: Arc<Mutex<Vec<String>>>,
+}
+
+impl KernStepRunner for CaptureIntegration {
+    fn run(&self, ctx: KernStepContext, kind: KernStepKind) -> BoxFuture<'_, StepResult> {
+        if ctx.step_id.starts_with("integration:")
+            && kind == KernStepKind::BrowserTests
+            && ctx
+                .repos
+                .iter()
+                .map(|repo| repo.repo_name.as_str())
+                .eq(["app", "service"])
+        {
+            self.browser_runs
+                .lock()
+                .unwrap()
+                .push(ctx.feature_id.clone());
+        }
+        let inner = passing(self.store.clone());
+        Box::pin(async move { inner.run(ctx, kind).await })
+    }
+}
+
+#[tokio::test]
+async fn a_merge_rechecks_the_browser_suite_of_an_earlier_repo() {
+    let browser_runs = Arc::new(Mutex::new(Vec::new()));
+    let dev = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(simple_turn_jsonl("Done")).with_id("dev_p"),
+    )
+    .with_on_turn(|_, working_dir, _| {
+        std::fs::write(working_dir.join("change.txt"), "new content").unwrap();
+    });
+    let app = item("app", &[], "change.txt");
+    let mut service = item("service", &["app"], "change.txt");
+    service.zones[0].repo = "service".to_owned();
+    let session = confirmed_in_repos(
+        dev,
+        |store| {
+            Arc::new(CaptureIntegration {
+                store,
+                browser_runs: browser_runs.clone(),
+            })
+        },
+        vec![app, service],
+        &[("app", None), ("service", None)],
+    )
+    .await;
+    drive(&session, || {
+        all_completed(&session.store, &session.features)
+    })
+    .await;
+    assert!(browser_runs.lock().unwrap().contains(&session.features[0]));
 }

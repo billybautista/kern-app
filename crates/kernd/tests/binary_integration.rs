@@ -148,11 +148,12 @@ fn token_never_reaches_stdout_or_log_files() {
     let dir = tempfile::tempdir().unwrap();
     let token = "distinctive-token-9f3a1c7e";
     let mut cmd = command(dir.path());
-    cmd.args(["--token", token]).env("RUST_LOG", "debug");
-    // A file, not a pipe: debug logging while starting is more than a pipe holds
-    // and would block kernd before it says it is ready.
+    // A file and not a pipe: debug logging of the startup alone can fill a pipe
+    // before the ready line, and would block kernd.
     let stderr = dir.path().join("stderr.txt");
-    cmd.stderr(std::fs::File::create(&stderr).unwrap());
+    cmd.args(["--token", token])
+        .env("RUST_LOG", "debug")
+        .stderr(std::fs::File::create(&stderr).unwrap());
     let mut running = start(cmd);
 
     // Touch the server with the token in the query string and with a bad one.

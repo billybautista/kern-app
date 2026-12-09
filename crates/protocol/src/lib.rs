@@ -24,6 +24,7 @@ pub mod system;
 pub mod tasks;
 pub mod terminal;
 pub mod topic;
+pub mod turns;
 pub mod workflows;
 pub mod workspaces;
 pub mod worktrees;
@@ -41,7 +42,7 @@ pub use chat::{
     ChatInterruptParams, ChatListParams, ChatListResult, ChatMessage, ChatMessageRole,
     ChatMessageState, ChatPermission, ChatRespondDecision, ChatRespondParams, ChatSendParams,
     ChatSendResult, ChatStatus, ChatSteerDelivery, ChatSteerParams, ChatSteerResult, ChatSummary,
-    ChatUpdatedParams,
+    ChatUpdatedParams, PlanEntryInfo, PlanStatusInfo,
 };
 pub use diagnostics::{
     DiagnosticsExportResult, DiagnosticsFeatureCount, DiagnosticsParams, DiagnosticsProvider,
@@ -87,15 +88,16 @@ pub use methods::{
     TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite,
     ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave,
     ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadDeliveryApprove,
-    ThreadDeliveryGet, ThreadDeliveryReject, ThreadList, ThreadMove, ThreadWaves, Unsubscribe,
-    WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect,
-    WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
-    WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
+    ThreadDeliveryGet, ThreadDeliveryReject, ThreadDeliveryVerify, ThreadList, ThreadMove,
+    ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
+    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
+    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup,
+    WorktreesList,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
     NotificationSpec, ProvidersChanged, ServerNotification, SystemActivityChanged, SystemLog,
-    SystemLogParams, TaskCreated, TaskResolved,
+    SystemLogParams, TaskCreated, TaskResolved, TurnActivity, TurnIdle,
 };
 pub use projects::{
     BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, ProjectCreateParams,
@@ -127,6 +129,7 @@ pub use terminal::{
     TerminalWriteParams,
 };
 pub use topic::{Topic, TopicError};
+pub use turns::{TurnActivityParams, TurnIdleParams, TurnLiveState};
 pub use workflows::{
     WorkflowIssue, WorkflowSaveTemplateParams, WorkflowStepKindInfo, WorkflowStepSummary,
     WorkflowSummary, WorkflowTemplateInfo, WorkflowTemplateSource, WorkflowTemplatesParams,

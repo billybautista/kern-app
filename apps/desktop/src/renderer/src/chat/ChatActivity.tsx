@@ -3,7 +3,14 @@ import { useState } from "react";
 import { Badge, Button } from "ui";
 import type { I18nKey } from "../i18n";
 import { useI18n } from "../i18n";
-import type { FileEntry, LiveTurn, MetricsState, ToolEntry } from "./live-turn";
+import {
+  type FileEntry,
+  type LiveTurn,
+  type MetricsState,
+  reasoningOf,
+  type ToolEntry,
+  type TurnClock,
+} from "./live-turn";
 
 function metricValue(value: number | null, missing: string): string {
   return value === null ? missing : String(value);
@@ -91,6 +98,40 @@ function ToolBlock({ tool }: { tool: ToolEntry }) {
   );
 }
 
+function duration(seconds: number): string {
+  return seconds < 60
+    ? `${seconds} s`
+    : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+/** Shown only while the turn is alive, with the times the daemon reports. */
+function TurnIndicator({ clock }: { clock: TurnClock }) {
+  const { t } = useI18n();
+  const idle = clock.state === "idle";
+  return (
+    <p
+      role="status"
+      data-testid="turn-indicator"
+      data-state={clock.state}
+      className={`text-[length:var(--kern-font-size-sm)] ${
+        idle
+          ? "text-[var(--kern-color-danger)]"
+          : "text-[var(--kern-color-text-muted)]"
+      }`}
+    >
+      {idle
+        ? t("chat.turn.idle", { time: duration(clock.idleSeconds) })
+        : t("chat.turn.working", { time: duration(clock.elapsedSeconds) })}
+    </p>
+  );
+}
+
+const PLAN_STATUS_KEYS: Record<LiveTurn["plan"][number]["status"], I18nKey> = {
+  pending: "chat.plan.pending",
+  in_progress: "chat.plan.inProgress",
+  completed: "chat.plan.completed",
+};
+
 const FILE_KIND_KEYS: Record<FileEntry["kind"], I18nKey> = {
   created: "chat.files.created",
   modified: "chat.files.modified",
@@ -139,7 +180,14 @@ export function ChatActivity({
     live.metrics.cacheWriteTokens !== null ||
     live.metrics.costUsd !== null;
 
+  const clock =
+    live.clock !== null && live.clock.state !== "finished" ? live.clock : null;
+  const reasoning = reasoningOf(live);
+
   if (
+    clock === null &&
+    reasoning.length === 0 &&
+    live.plan.length === 0 &&
     live.draftText.length === 0 &&
     live.tools.length === 0 &&
     live.files.length === 0 &&
@@ -160,6 +208,7 @@ export function ChatActivity({
   const hasDetail =
     live.tools.length > 0 ||
     live.files.length > 0 ||
+    live.plan.length > 0 ||
     showMetrics ||
     (compact && live.draftText.length > 0);
 
@@ -168,6 +217,19 @@ export function ChatActivity({
       aria-label={t("chat.activity.heading")}
       className="flex flex-col gap-[var(--kern-space-3)] py-[var(--kern-space-2)]"
     >
+      {clock !== null ? <TurnIndicator clock={clock} /> : null}
+
+      {reasoning.length > 0 ? (
+        <details data-testid="reasoning-summary">
+          <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+            {t("chat.reasoning.heading")}
+          </summary>
+          <p className="mt-[var(--kern-space-2)] whitespace-pre-wrap text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+            {reasoning}
+          </p>
+        </details>
+      ) : null}
+
       {compact ? null : draft}
 
       {live.failedMessage !== null ? (
@@ -189,6 +251,31 @@ export function ChatActivity({
           </summary>
           <div className="mt-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-3)]">
             {compact ? draft : null}
+            {live.plan.length > 0 ? (
+              <div className="flex flex-col gap-[var(--kern-space-1)]">
+                <h3 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
+                  {t("chat.plan.heading")}
+                </h3>
+                <ul
+                  data-testid="turn-plan"
+                  className="flex flex-col gap-[var(--kern-space-1)]"
+                >
+                  {live.plan.map((entry, index) => (
+                    <li
+                      // Entries have no identity: the plan is replaced whole.
+                      // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                      key={index}
+                      className="flex items-center justify-between gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
+                    >
+                      <span>{entry.text}</span>
+                      <Badge tone="neutral">
+                        {t(PLAN_STATUS_KEYS[entry.status])}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {live.tools.length > 0 ? (
               <div className="flex flex-col gap-[var(--kern-space-2)]">
                 <h3 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">

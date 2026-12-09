@@ -233,6 +233,7 @@ impl Redactor {
         StreamRedactor {
             redactor: self.clone(),
             pending: String::new(),
+            emitted: 0,
         }
     }
 
@@ -265,6 +266,9 @@ impl Redactor {
 pub struct StreamRedactor {
     redactor: Redactor,
     pending: String,
+    /// Bytes at the front of `pending` that [`StreamRedactor::pause`] already
+    /// emitted and are kept only so a later match can still see them.
+    emitted: usize,
 }
 
 impl fmt::Debug for StreamRedactor {
@@ -284,14 +288,47 @@ impl StreamRedactor {
         }
         self.pending.push_str(chunk);
 
-        let mut flush_end = self.compute_safe_flush_end();
+        let spans = self.redactor.find_all_spans(&self.pending);
+        let flush_end = self.flush_boundary(&spans, true);
         if flush_end == 0 {
             return String::new();
         }
+        let out = self.render(&spans, flush_end);
+        self.pending.drain(..flush_end);
+        self.emitted = self.emitted.saturating_sub(flush_end);
+        out
+    }
 
-        // Ensure we never split an already-matched span across the flush boundary.
+    /// Releases what can be shown while the stream is interrupted by something
+    /// else, without ending it. A trailing word that is only held because it could
+    /// be a URL scheme is emitted and remembered, so `://user:password@` arriving
+    /// later is still redacted. Anything that could be part of a secret stays.
+    pub fn pause(&mut self) -> String {
+        if self.pending.is_empty() {
+            return String::new();
+        }
         let spans = self.redactor.find_all_spans(&self.pending);
-        for &(start, end) in &spans {
+        let flush_end = self.flush_boundary(&spans, false);
+        if flush_end <= self.emitted {
+            return String::new();
+        }
+        let out = self.render(&spans, flush_end);
+        let keep_from = find_bare_scheme_tail(&self.pending[..flush_end], 0).unwrap_or(flush_end);
+        self.pending.drain(..keep_from);
+        self.emitted = flush_end - keep_from;
+        out
+    }
+
+    /// Flushes and redacts any remaining buffered tail at end-of-stream.
+    pub fn finish(self) -> String {
+        let spans = self.redactor.find_all_spans(&self.pending);
+        self.render(&spans, self.pending.len())
+    }
+
+    fn flush_boundary(&self, spans: &[(usize, usize)], hold_bare_scheme: bool) -> usize {
+        let mut flush_end = self.compute_safe_flush_end(hold_bare_scheme);
+        // Ensure we never split an already-matched span across the flush boundary.
+        for &(start, end) in spans {
             if start < flush_end && end > flush_end {
                 flush_end = start;
             }
@@ -301,27 +338,24 @@ impl StreamRedactor {
                 flush_end = start;
             }
         }
+        flush_end
+    }
 
-        if flush_end == 0 {
+    /// The not yet emitted part of `pending[..end]`, redacted.
+    fn render(&self, spans: &[(usize, usize)], end: usize) -> String {
+        if end <= self.emitted {
             return String::new();
         }
-
-        let head = &self.pending[..flush_end];
-        let head_spans: Vec<(usize, usize)> = spans
-            .into_iter()
-            .filter(|&(_, end)| end <= flush_end)
+        let from = self.emitted;
+        let visible: Vec<(usize, usize)> = spans
+            .iter()
+            .filter(|&&(start, stop)| stop <= end && stop > from && start < stop)
+            .map(|&(start, stop)| (start.saturating_sub(from), stop - from))
             .collect();
-        let emitted = apply_spans(head, &head_spans);
-        self.pending.drain(..flush_end);
-        emitted
+        apply_spans(&self.pending[from..end], &visible)
     }
 
-    /// Flushes and redacts any remaining buffered tail at end-of-stream.
-    pub fn finish(self) -> String {
-        self.redactor.redact(&self.pending)
-    }
-
-    fn compute_safe_flush_end(&self) -> usize {
+    fn compute_safe_flush_end(&self, hold_bare_scheme: bool) -> usize {
         let text = &self.pending;
         let len = text.len();
         let mut hold_from = len;
@@ -359,7 +393,7 @@ impl StreamRedactor {
 
         // 4. Hold back the active tail token if it could still become a pattern secret
         //    (GitHub token, AWS key, JWT, URL with password, or labeled AWS secret).
-        if let Some(pattern_hold) = find_potential_pattern_tail(text) {
+        if let Some(pattern_hold) = find_potential_pattern_tail(text, hold_bare_scheme) {
             hold_from = hold_from.min(pattern_hold);
         }
 
@@ -729,7 +763,7 @@ fn find_partial_pem_prefix_tail(text: &str) -> Option<usize> {
     None
 }
 
-fn find_potential_pattern_tail(text: &str) -> Option<usize> {
+fn find_potential_pattern_tail(text: &str, hold_bare_scheme: bool) -> Option<usize> {
     let bytes = text.as_bytes();
     let len = bytes.len();
     if len == 0 {
@@ -816,7 +850,7 @@ fn find_potential_pattern_tail(text: &str) -> Option<usize> {
 
     // 4. URLs with embedded password (`scheme://user:password@host`) before `@` arrives,
     //    including a trailing bare URI scheme right before `:` arrives in the next chunk.
-    if let Some(url_hold) = find_potential_url_tail(text, lower_bound) {
+    if let Some(url_hold) = find_potential_url_tail(text, lower_bound, hold_bare_scheme) {
         consider(url_hold);
     }
 
@@ -851,7 +885,11 @@ fn could_be_jwt_prefix(cand: &str) -> bool {
     parts.next().is_none()
 }
 
-fn find_potential_url_tail(text: &str, lower_bound: usize) -> Option<usize> {
+fn find_potential_url_tail(
+    text: &str,
+    lower_bound: usize,
+    hold_bare_scheme: bool,
+) -> Option<usize> {
     let bytes = text.as_bytes();
     let len = bytes.len();
 
@@ -877,6 +915,15 @@ fn find_potential_url_tail(text: &str, lower_bound: usize) -> Option<usize> {
     }
 
     // Case C: ends with a bare URI scheme candidate (e.g. `postgres`, `https`) right before `:`.
+    if hold_bare_scheme {
+        return find_bare_scheme_tail(text, lower_bound);
+    }
+    None
+}
+
+fn find_bare_scheme_tail(text: &str, lower_bound: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
     let scheme_floor = len.saturating_sub(MAX_URI_SCHEME_LEN).max(lower_bound);
     let mut s = len;
     while s > scheme_floor && is_scheme_char(bytes[s - 1]) {
@@ -909,6 +956,29 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_paused_stream_shows_plain_words_and_still_hides_what_comes_after() {
+        let password = ["Pw", "Split", "7788"].concat();
+        let mut builder = RedactorBuilder::new();
+        builder.add_secret(&["literal-", "value-9"].concat());
+        let redactor = builder.build();
+
+        let mut stream = redactor.stream();
+        let mut shown = stream.push("connect with postgres");
+        shown.push_str(&stream.pause());
+        assert_eq!(shown, "connect with postgres");
+        shown.push_str(&stream.push(&format!("://admin:{password}@db.local and literal-")));
+        shown.push_str(&stream.pause());
+        assert!(!shown.contains("literal-"), "{shown}");
+        shown.push_str(&stream.push("value-9 end"));
+        shown.push_str(&stream.finish());
+
+        assert_eq!(
+            shown,
+            format!("connect with postgres://admin:{REDACTED}@db.local and {REDACTED} end")
+        );
+    }
 
     // Construct every secret fixture at runtime by concatenating short parts so
     // no complete token literal ever appears in the repository source.

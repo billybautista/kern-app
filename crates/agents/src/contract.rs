@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -19,8 +21,9 @@ use crate::events::AgentEvent;
 /// Opaque session identifier assigned by a provider.
 pub type SessionId = String;
 
-/// Default timeout for a single agent turn.
-pub const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(300);
+/// Hard cap of a single agent turn. Silence is bounded by the idle timeout of
+/// [`crate::SupervisedTurn`]; a turn that keeps working may take much longer.
+pub const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Authentication state reported by [`AgentProvider::status`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,11 +184,21 @@ pub struct AgentRequestResponse {
 /// guaranteeing that no event exits `crates/agents` unredacted.
 pub struct TurnStream {
     rx: mpsc::Receiver<Result<AgentEvent, AgentError>>,
+    activity: Arc<AtomicU64>,
 }
 
 impl TurnStream {
-    pub(crate) fn from_receiver(rx: mpsc::Receiver<Result<AgentEvent, AgentError>>) -> Self {
-        Self { rx }
+    pub(crate) fn from_receiver(
+        rx: mpsc::Receiver<Result<AgentEvent, AgentError>>,
+        activity: Arc<AtomicU64>,
+    ) -> Self {
+        Self { rx, activity }
+    }
+
+    /// Grows each time the provider shows it is working, including output that is
+    /// still held back by the redactor.
+    pub(crate) fn activity(&self) -> u64 {
+        self.activity.load(Ordering::Relaxed)
     }
 
     /// Receives the next redacted event (or terminal stream error).

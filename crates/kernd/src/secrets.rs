@@ -245,6 +245,9 @@ pub fn redact_notification(
             ServerNotification::FeatureUpdated(params)
         }
         ServerNotification::ActivityChanged(params) => ServerNotification::ActivityChanged(params),
+        // Identifiers Kern made, timestamps and counters: no free-form text.
+        ServerNotification::TurnActivity(params) => ServerNotification::TurnActivity(params),
+        ServerNotification::TurnIdle(params) => ServerNotification::TurnIdle(params),
         ServerNotification::FeatureFinished(mut params) => {
             params.feature.title = secrets.redact(&params.feature.title);
             ServerNotification::FeatureFinished(params)
@@ -314,6 +317,27 @@ fn redact_agent_event_info(event: AgentEventInfo, secrets: &SecretRegistry) -> A
             payload: r.redact_json(&payload),
         },
         AgentEventInfo::Usage { .. } => event,
+        AgentEventInfo::ReasoningDelta { text } => AgentEventInfo::ReasoningDelta {
+            text: r.redact(&text),
+        },
+        AgentEventInfo::Reasoning { text } => AgentEventInfo::Reasoning {
+            text: r.redact(&text),
+        },
+        AgentEventInfo::CommandOutputDelta { call_id, text } => {
+            AgentEventInfo::CommandOutputDelta {
+                call_id: r.redact(&call_id),
+                text: r.redact(&text),
+            }
+        }
+        AgentEventInfo::PlanUpdated { entries } => AgentEventInfo::PlanUpdated {
+            entries: entries
+                .into_iter()
+                .map(|mut entry| {
+                    entry.text = r.redact(&entry.text);
+                    entry
+                })
+                .collect(),
+        },
         AgentEventInfo::TurnCompleted {
             session_id,
             final_text,

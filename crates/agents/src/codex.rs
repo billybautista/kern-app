@@ -28,7 +28,8 @@ use crate::contract::{
 };
 use crate::error::{AgentError, ErrorClass};
 use crate::events::{
-    AgentEvent, AgentRequestKind, FileChangeKind, MessageRole, RedactedEventSender,
+    AgentEvent, AgentRequestKind, FileChangeKind, MessageRole, PlanEntry, PlanStatus,
+    RedactedEventSender,
 };
 use crate::model_discovery::{ModelCatalog, discover_codex_models, fallback_model};
 use crate::provider_status_check::{classify_provider_error, run_passive_status};
@@ -151,6 +152,10 @@ struct ActiveCodexTurn {
     expected_schema: Option<Value>,
     session_started_emitted: bool,
     accumulated_text: String,
+    /// Text and summary streamed in parts that no completed item closed yet.
+    streamed_text: bool,
+    streamed_reasoning: bool,
+    last_message: Option<String>,
     final_text: Option<String>,
     done_tx: watch::Sender<bool>,
 }
@@ -387,9 +392,7 @@ impl AgentProvider for CodexProvider {
                 {
                     let mut turn_guard = state.active_turn.lock().await;
                     if turn_guard.is_some() {
-                        return Err(AgentError::InvalidRequest(
-                            "a turn is already active on this Codex session".to_owned(),
-                        ));
+                        return Err(AgentError::TurnAlreadyActive(session_id.clone()));
                     }
                     *turn_guard = Some(ActiveCodexTurn {
                         turn_seq,
@@ -398,6 +401,9 @@ impl AgentProvider for CodexProvider {
                         expected_schema: effective_schema.clone(),
                         session_started_emitted: false,
                         accumulated_text: String::new(),
+                        streamed_text: false,
+                        streamed_reasoning: false,
+                        last_message: None,
                         final_text: None,
                         done_tx,
                     });
@@ -1010,6 +1016,7 @@ async fn handle_codex_notification(
     let Some(turn) = turn_guard.as_mut() else {
         return;
     };
+    turn.sender.touch();
 
     match notif.method.as_str() {
         "turn/started" => {
@@ -1037,12 +1044,59 @@ async fn handle_codex_notification(
                 && !delta.is_empty()
             {
                 turn.accumulated_text.push_str(delta);
+                turn.streamed_text = true;
                 let _ = turn
                     .sender
                     .send(AgentEvent::MessageDelta {
                         text: delta.to_owned(),
                     })
                     .await;
+            }
+        }
+        // Only the summary: `item/reasoning/textDelta` is the raw reasoning.
+        "item/reasoning/summaryTextDelta" => {
+            ensure_codex_session_started(turn, thread_id, model_slot).await;
+            if let Some(delta) = params.get("delta").and_then(Value::as_str)
+                && !delta.is_empty()
+            {
+                turn.streamed_reasoning = true;
+                let _ = turn
+                    .sender
+                    .send(AgentEvent::ReasoningDelta {
+                        text: delta.to_owned(),
+                    })
+                    .await;
+            }
+        }
+        "item/reasoning/summaryPartAdded" => {
+            if turn.streamed_reasoning {
+                let _ = turn
+                    .sender
+                    .send(AgentEvent::ReasoningDelta {
+                        text: "\n\n".to_owned(),
+                    })
+                    .await;
+            }
+        }
+        "item/commandExecution/outputDelta" => {
+            ensure_codex_session_started(turn, thread_id, model_slot).await;
+            if let Some(delta) = params.get("delta").and_then(Value::as_str)
+                && let Some(call_id) = params.get("itemId").and_then(Value::as_str)
+                && !delta.is_empty()
+            {
+                let _ = turn
+                    .sender
+                    .send(AgentEvent::CommandOutputDelta {
+                        call_id: call_id.to_owned(),
+                        text: delta.to_owned(),
+                    })
+                    .await;
+            }
+        }
+        "turn/plan/updated" => {
+            ensure_codex_session_started(turn, thread_id, model_slot).await;
+            if let Some(entries) = parse_codex_plan(&params) {
+                let _ = turn.sender.send(AgentEvent::PlanUpdated { entries }).await;
             }
         }
         "item/started" => {
@@ -1196,14 +1250,47 @@ async fn handle_codex_item_completed(item: &Map<String, Value>, turn: &mut Activ
             if let Some(text) = extract_codex_message_text(item)
                 && !text.is_empty()
             {
-                if turn.accumulated_text.is_empty() {
+                let streamed = std::mem::take(&mut turn.streamed_text);
+                if !streamed && turn.last_message.as_deref() == Some(text.as_str()) {
+                    return;
+                }
+                if !streamed {
                     let _ = turn
                         .sender
                         .send(AgentEvent::MessageDelta { text: text.clone() })
                         .await;
                 }
-                turn.final_text = Some(text);
+                turn.final_text = Some(text.clone());
+                turn.last_message = Some(text.clone());
+                // A structured answer is only a message once it is validated.
+                if turn.expected_schema.is_none() {
+                    let _ = turn
+                        .sender
+                        .send(AgentEvent::Message {
+                            role: MessageRole::Assistant,
+                            text,
+                            structured_output: None,
+                        })
+                        .await;
+                }
             }
+        }
+        "reasoning" => {
+            let summary = codex_summary(item);
+            let streamed = std::mem::take(&mut turn.streamed_reasoning);
+            if !streamed && !summary.is_empty() {
+                let _ = turn
+                    .sender
+                    .send(AgentEvent::ReasoningDelta {
+                        text: summary.clone(),
+                    })
+                    .await;
+            }
+            // Without a summary in the item, the sender closes what it streamed.
+            let _ = turn
+                .sender
+                .send(AgentEvent::Reasoning { text: summary })
+                .await;
         }
         "commandExecution" | "command_execution" => {
             let exit_code = item.get("exitCode").and_then(Value::as_i64);
@@ -1280,6 +1367,41 @@ async fn handle_codex_item_completed(item: &Map<String, Value>, turn: &mut Activ
         }
         _ => {}
     }
+}
+
+fn codex_summary(item: &Map<String, Value>) -> String {
+    item.get("summary")
+        .and_then(Value::as_array)
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(|part| {
+                    part.as_str()
+                        .or_else(|| part.get("text").and_then(Value::as_str))
+                })
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+        .unwrap_or_default()
+}
+
+fn parse_codex_plan(params: &Value) -> Option<Vec<PlanEntry>> {
+    let steps = params.get("plan")?.as_array()?;
+    Some(
+        steps
+            .iter()
+            .filter_map(|step| {
+                let text = step.get("step").and_then(Value::as_str)?.to_owned();
+                let status = match step.get("status").and_then(Value::as_str) {
+                    Some("completed") => PlanStatus::Completed,
+                    Some("inProgress" | "in_progress") => PlanStatus::InProgress,
+                    _ => PlanStatus::Pending,
+                };
+                Some(PlanEntry { text, status })
+            })
+            .collect(),
+    )
 }
 
 fn parse_codex_change_kind(kind_val: Option<&Value>) -> FileChangeKind {
@@ -1441,7 +1563,7 @@ async fn handle_codex_turn_completed(params: &Value, thread_id: &str, turn: &mut
         return;
     }
 
-    if !final_text.is_empty() {
+    if !final_text.is_empty() && turn.last_message.as_deref() != Some(final_text.as_str()) {
         let _ = turn
             .sender
             .send(AgentEvent::Message {
