@@ -442,6 +442,36 @@ mod tests {
     }
 
     #[test]
+    fn an_exception_replaces_the_agent_and_model_of_its_step_only() {
+        let Ok(parsed) = parse_workflow_yaml(TEMPLATE_COMPLETO_YAML) else {
+            panic!("the built-in workflow parses");
+        };
+        let mut workflow = parsed.workflow;
+        let advice = [
+            StepAdvice {
+                step: "developer".to_owned(),
+                agent: "Developer".to_owned(),
+                provider: "codex".to_owned(),
+                model: Some("gpt".to_owned()),
+                note: String::new(),
+            },
+            StepAdvice {
+                step: "not-a-step".to_owned(),
+                agent: String::new(),
+                provider: "codex".to_owned(),
+                model: None,
+                note: String::new(),
+            },
+        ];
+        apply_advice(&mut workflow, &advice);
+        let developer = workflow.find_agent("developer");
+        assert_eq!(developer.map(|a| a.provider.as_str()), Some("codex"));
+        assert_eq!(developer.and_then(|a| a.model.as_deref()), Some("gpt"));
+        let reviewer = workflow.find_agent("reviewer");
+        assert_eq!(reviewer.map(|a| a.provider.as_str()), Some("claude"));
+    }
+
+    #[test]
     fn no_proposal_leaves_everything_to_the_project() {
         let (full, short) = routes();
         let checked = check_workflow(None, BacklogKind::Set, true, &full, &short, &usable());

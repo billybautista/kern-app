@@ -1140,6 +1140,7 @@ Objetivo: que el usuario vea una sola cosa, la **task**, y que un pedido grande 
 | 4 | F-16c · Planificador de ejecución de la sesión | F-16b, F-16d |
 | 5 | F-18i · Pedido clasificado y plan en el chat | F-18c, F-16b, F-18h |
 | 5 | F-18j · El chat clasifica y hace la task sola | F-18i |
+| 5 | F-18k · El plan crece con el pedido | F-18i, F-18j, F-18c |
 | 5 | F-16e · La fábrica en la app | F-16b, F-16c, F-16d |
 | 6 | F-18e · Review mientras se desarrolla | F-12f |
 | 6 | F-18c · Workflow por proyecto y tamaños de task | F-18a, F-16b |
@@ -1504,6 +1505,28 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 **Nota:** Reemplaza el "Una task, de una" de F-18i, que pasaba por el Setter y un worktree. El principio 4 de `AGENTS.md` tiene esta única excepción.
 
 **Depende de:** F-18i.
+
+### F-18k · El plan crece con el pedido
+
+**Toca:** `prompts/intake.md`, `prompts/orchestrator.md`, `crates/engine` (propuesta de workflow y su validación), `crates/protocol`, `docs/protocol.md` y el renderer de `apps/desktop` (chat, tarjeta y vista del plan).
+
+**Pedido para Kern:**
+> **Cuanto más chico el pedido, menos pantalla.** Una task sola no muestra plan ni confirmación (F-18j). Un feature chico (2 a 4 tasks) hace como mucho una pregunta corta en el chat, con opciones, y deja una tarjeta con las tasks y un solo botón "Aprobar y empezar". Un feature grande o por etapas abre el plan completo con una sola confirmación.
+>
+> **Las preguntas viven en el chat.** El agente pregunta como un mensaje más, con botones si hay pocas respuestas claras, y se contesta ahí. No existe tarjeta ni plan mientras no haya tasks.
+>
+> **El agente propone el workflow, Kern lo valida.** El plan trae la ruta (corta: Developer más review, sin Arquitecto salvo modelo de datos nuevo; completa para lo grande) con su motivo, y solo los pasos donde el agente o el modelo difieren del workflow del proyecto, editables en el lugar. Si nada difiere, no se muestra nada. Lo que no puede correr (paso desconocido, proveedor no instalado o sin sesión, modelo inexistente) se descarta y corre el workflow del proyecto.
+
+**Criterios de aceptación:**
+- AC-1 Una pregunta del agente aparece en el chat con sus opciones como botones y no deja tarjeta ni plan; responder con un botón sigue la conversación (tests de browser).
+- AC-2 Un feature chico se aprueba desde su tarjeta con un solo botón; abrir el plan es opcional (tests de browser).
+- AC-3 El plan muestra la ruta, su motivo y solo las excepciones al workflow del proyecto; no hay sección fija de consejo por rol (tests de browser).
+- AC-4 Kern descarta de la propuesta lo que no puede correr y nunca da la ruta corta a etapas ni a un proyecto con workflow propio (tests del engine).
+- AC-5 La ruta y las excepciones confirmadas se aplican al workflow con el que arranca cada task del plan (tests del engine).
+
+**Nota:** reemplaza el "consejo por paso" de F-18i, que mostraba los cuatro roles aunque no difirieran del proyecto y no cambiaba nada al correr. La cuota no se valida: los proveedores no la informan.
+
+**Depende de:** F-18i, F-18j, F-18c.
 
 ---
 

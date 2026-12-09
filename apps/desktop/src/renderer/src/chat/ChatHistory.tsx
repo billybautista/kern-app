@@ -7,14 +7,18 @@ import { useI18n } from "../i18n";
 import type { LiveTurn } from "./live-turn";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { scrollTopAfterPrepend } from "./message-merge";
+import { splitReplyOptions } from "./reply-options";
 import { EditedFilesCard, WorkedSummary } from "./TurnWork";
 
 const ChatMessageRow = memo(function ChatMessageRow({
   message,
   turn,
   changes,
+  onChoose,
 }: {
   message: ChatMessage;
+  /** Set on the last message while the user can answer it with one tap. */
+  onChoose: ((option: string) => void) | null;
   /** The work that ended in this answer, when it is the last one. */
   turn: LiveTurn | null;
   changes: ChatChangesResult | null;
@@ -28,6 +32,10 @@ const ChatMessageRow = memo(function ChatMessageRow({
         : "chat.role.user";
   const isUser = message.role === "user";
   const isSystem = message.role === "system";
+  const reply =
+    message.role === "assistant"
+      ? splitReplyOptions(message.text)
+      : { text: message.text, options: [] as string[] };
 
   return (
     <article
@@ -46,7 +54,25 @@ const ChatMessageRow = memo(function ChatMessageRow({
       ) : (
         <div className={isSystem ? "text-[var(--kern-color-text-muted)]" : ""}>
           {turn !== null ? <WorkedSummary turn={turn} /> : null}
-          <MarkdownMessage text={message.text} />
+          <MarkdownMessage text={reply.text} />
+          {onChoose !== null && reply.options.length > 0 ? (
+            <div
+              data-testid="chat-reply-options"
+              className="mt-[var(--kern-space-2)] flex flex-wrap gap-[var(--kern-space-2)]"
+            >
+              {reply.options.map((option) => (
+                <Button
+                  key={option}
+                  size="sm"
+                  variant="secondary"
+                  data-testid="chat-reply-option"
+                  onClick={() => onChoose(option)}
+                >
+                  {option}
+                </Button>
+              ))}
+            </div>
+          ) : null}
           {turn !== null ? (
             <EditedFilesCard files={turn.files} changes={changes} />
           ) : null}
@@ -74,6 +100,8 @@ export interface ChatHistoryProps {
   finishedTurn?: LiveTurn | null;
   /** What git says the chat changed, for the line counts. */
   changes?: ChatChangesResult | null;
+  /** Answers the question the last message asks with one of its options. */
+  onChoose?: ((option: string) => void) | null;
 }
 
 function ChatHistoryList({
@@ -84,6 +112,7 @@ function ChatHistoryList({
   loadOlder,
   finishedTurn = null,
   changes = null,
+  onChoose = null,
 }: ChatHistoryProps) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -291,6 +320,9 @@ function ChatHistoryList({
                   message={message}
                   turn={item.index === lastAssistantIndex ? finishedTurn : null}
                   changes={changes}
+                  onChoose={
+                    item.index === messages.length - 1 ? onChoose : null
+                  }
                 />
               </div>
             );

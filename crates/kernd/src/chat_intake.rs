@@ -54,6 +54,14 @@ mod tests {
     }
 
     #[test]
+    fn a_question_with_options_decides_nothing() {
+        assert_eq!(
+            intake_decision("¿Cómo agrupo?\n[[kern:options: Por día | Por semana]]"),
+            None
+        );
+    }
+
+    #[test]
     fn the_last_marker_wins() {
         assert_eq!(
             intake_decision("[[kern:task]]\nmejor:\n[[kern:tasks]]"),
