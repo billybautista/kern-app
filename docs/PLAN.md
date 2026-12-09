@@ -130,7 +130,7 @@ El usuario escribe en una sesión. El agente del chat decide si es una pregunta 
 
 | El pedido es | Qué pasa |
 |---|---|
-| **Una task** | La hace directo el agente del chat, en la branch actual: sin workflow, sin worktree, sin Orquestador y sin checks ni tests de Kern. Si el repo tiene cambios sin commitear, Kern avisa y pide confirmar antes de empezar. |
+| **Una task** | La hace directo el agente del chat, en la branch actual de los repos del proyecto (estar en la sesión es el permiso de escritura sobre todos): sin workflow, sin worktree, sin Orquestador y sin checks ni tests de Kern. Si algún repo del proyecto tiene cambios sin commitear, Kern avisa y pide confirmar antes de empezar. |
 | **Un conjunto de tasks** | Se arma un plan. En el chat queda una tarjeta compacta; al hacer clic se abre el plan completo en pantalla grande o en el panel derecho, y desde ahí se confirma o se piden cambios. Nada corre hasta confirmar. |
 | **Un conjunto de conjuntos** | Lo mismo, dividido en etapas. Se detalla solo la primera. |
 
@@ -1486,7 +1486,7 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 **Pedido para Kern:**
 > **El chat decide.** El agente de la sesión decide si es una pregunta o una acción. Si es una acción, la clasifica en task, conjunto de tasks o etapas. La instrucción vive en `prompts/intake.md` y la recibe el proveedor que el usuario tenga en la sesión; la respuesta trae un marcador por caso.
 >
-> **Una task, directo.** El mismo agente la hace en la branch actual del repo: sin workflow, sin worktree, sin Orquestador, sin tarjeta de plan y sin checks ni tests de Kern. El chat no pide permiso de escritura.
+> **Una task, directo.** El mismo agente la hace en la branch actual de los repos del proyecto: sin workflow, sin worktree, sin Orquestador, sin tarjeta de plan y sin checks ni tests de Kern. El chat no pide permiso de escritura.
 >
 > **Antes de escribir.** Si el repo tiene cambios sin commitear, Kern avisa y pide confirmar antes de empezar. Sin confirmar no escribe.
 >
