@@ -26,13 +26,31 @@ use crate::workflow_proposal::{
 /// In-progress work and the last failure for each session. After a restart the
 /// user can request it again.
 #[derive(Clone, Default)]
-pub(crate) struct SessionJobs(Arc<Mutex<HashMap<String, Option<String>>>>);
+pub(crate) struct SessionJobs {
+    states: Arc<Mutex<HashMap<String, Option<String>>>>,
+    running: Arc<Mutex<HashMap<String, tokio::task::AbortHandle>>>,
+}
 
 impl SessionJobs {
     fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<String>>> {
-        self.0
+        self.states
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn handles(&self) -> std::sync::MutexGuard<'_, HashMap<String, tokio::task::AbortHandle>> {
+        self.running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Stops the orchestrator of the session if it is working. Dropping its task
+    /// drops the agent session, which ends the agent process.
+    pub(crate) fn cancel(&self, thread_id: &str) {
+        if let Some(handle) = self.handles().remove(thread_id) {
+            handle.abort();
+        }
+        self.entries().remove(thread_id);
     }
 
     /// Whether one is running, and why the last one failed.
@@ -127,7 +145,9 @@ async fn prepare(
 }
 
 fn spawn_job(shared: EngineShared, job: Job) {
-    tokio::spawn(async move {
+    let jobs = shared.proposals.clone();
+    let key = job.thread_id.clone();
+    let task = tokio::spawn(async move {
         let thread_id = job.thread_id.clone();
         let proposed = propose(&shared, job).await;
         let chain = matches!(
@@ -161,6 +181,7 @@ fn spawn_job(shared: EngineShared, job: Job) {
             ),
         }
     });
+    jobs.handles().insert(key, task.abort_handle());
 }
 
 async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError> {

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use git::{
-    GhCli, GitCli, GitConfig, KeepReason, changed_paths, remove_build_outputs,
-    remove_merged_worktree, restore_snapshot, snapshot_worktree,
+    GhCli, GitCli, GitConfig, KeepReason, WorktreeInfo, changed_paths, discard_worktrees,
+    remove_build_outputs, remove_merged_worktree, restore_snapshot, snapshot_worktree,
 };
 use kern_core::EnvPolicy;
 
@@ -208,4 +208,76 @@ async fn restoring_a_snapshot_undoes_edits_new_files_deletions_and_commits() {
     assert_eq!(read(root, "src/b.rs"), "b\n");
     assert_eq!(read(root, "src/new.rs"), "untracked\n");
     assert!(!root.join("src/added.rs").exists());
+}
+
+fn info_of(env: &Env, branch: &str) -> WorktreeInfo {
+    WorktreeInfo {
+        repo_path: env.repo.clone(),
+        path: env.worktree.clone(),
+        branch: branch.to_owned(),
+        base_branch: "main".to_owned(),
+        base_sha: "unused".to_owned(),
+        manifest_fingerprint: String::new(),
+        installed: true,
+    }
+}
+
+fn branch_exists(env: &Env, branch: &str) -> bool {
+    !git_ok(&env.repo, &["branch", "--list", branch]).is_empty()
+}
+
+#[tokio::test]
+async fn discarding_a_worktree_removes_it_with_its_uncommitted_work() {
+    let env = env();
+    write(&env.worktree, "src/draft.rs", "not committed\n");
+    write(&env.worktree, "src/a.rs", "changed\n");
+
+    let removed = discard_worktrees(&GitCli::new(env.config.clone()), &[info_of(&env, BRANCH)])
+        .await
+        .unwrap();
+
+    assert_eq!(removed, vec![env.worktree.clone()]);
+    assert!(!env.worktree.exists());
+    // The branch was pushed: the remote copy is not ours to delete.
+    assert!(branch_exists(&env, BRANCH));
+}
+
+#[tokio::test]
+async fn discarding_deletes_the_branch_that_was_never_pushed() {
+    let env = env();
+    let local = env.dir.path().join("local-worktree");
+    git_ok(
+        &env.repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "kern/local",
+            local.to_str().unwrap(),
+        ],
+    );
+    write(&local, "src/wip.rs", "wip\n");
+    git_ok(&local, &["add", "."]);
+    git_ok(&local, &["commit", "-m", "unpushed work"]);
+    let info = WorktreeInfo {
+        path: local.clone(),
+        ..info_of(&env, "kern/local")
+    };
+
+    discard_worktrees(&GitCli::new(env.config.clone()), &[info])
+        .await
+        .unwrap();
+
+    assert!(!local.exists());
+    assert!(!branch_exists(&env, "kern/local"));
+}
+
+#[tokio::test]
+async fn discarding_a_worktree_that_is_already_gone_is_not_an_error() {
+    let env = env();
+    std::fs::remove_dir_all(&env.worktree).unwrap();
+
+    discard_worktrees(&GitCli::new(env.config.clone()), &[info_of(&env, BRANCH)])
+        .await
+        .unwrap();
 }

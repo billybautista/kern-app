@@ -536,6 +536,41 @@ async fn ac_2_rejecting_the_delivery_leaves_the_remote_alone() {
 }
 
 #[tokio::test]
+async fn deleting_a_session_with_work_cancels_its_tasks_and_removes_their_worktrees() {
+    let world = world(Roles::new(vec![brief("small", &[], json!([]))]), None).await;
+    let id = world.task().await;
+    world.engine.start_feature(&id).await.unwrap();
+    world.pending(&id, &["delivery_approval"]).await;
+    let worktrees: Vec<PathBuf> = world
+        .store
+        .list_feature_worktrees(&id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|record| PathBuf::from(record.path))
+        .collect();
+    assert!(!worktrees.is_empty() && worktrees.iter().all(|path| path.is_dir()));
+    // Without the user's go-ahead the store keeps refusing to delete it.
+    assert!(world.store.delete_thread(&world.thread_id).await.is_err());
+
+    world
+        .engine
+        .discard_thread_work(&world.thread_id)
+        .await
+        .unwrap();
+
+    assert!(worktrees.iter().all(|path| !path.exists()));
+    assert_eq!(
+        world.engine.get_feature(&id).await.unwrap().status,
+        FeatureStatus::Cancelled
+    );
+    assert_eq!(
+        world.store.delete_thread(&world.thread_id).await.unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn ac_3_a_risk_promotes_a_small_task_once_per_brief_revision() {
     let world = world(
         Roles::new(vec![brief("small", &["schema_change"], json!([]))]),

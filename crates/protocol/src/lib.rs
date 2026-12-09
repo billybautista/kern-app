@@ -115,8 +115,8 @@ pub use projects::{
     BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, PlanWaiting, ProjectCreateParams,
     ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult,
     ProjectUpdateParams, ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult,
-    ThreadDeleteResult, ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult,
-    ThreadMoveParams,
+    ThreadDeleteParams, ThreadDeleteResult, ThreadIdParams, ThreadInfo, ThreadListParams,
+    ThreadListResult, ThreadMoveParams,
 };
 pub use providers::{
     ProviderAuthState, ProviderCapabilitiesInfo, ProviderInfo, ProviderModelInfo,

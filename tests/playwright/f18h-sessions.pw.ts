@@ -185,6 +185,13 @@ test("a session with tasks can be deleted for good @AC-2", async ({ page }) => {
   await row.hover();
   await row.locator("xpath=..").getByTestId("sidebar-thread-delete").click();
   await expect(page.getByTestId("thread-delete-dialog")).toBeVisible();
+  // A session with work says the work is lost before it asks to go on.
+  await expect(page.getByTestId("thread-delete-dialog")).toContainText(
+    "se va a perder",
+  );
+  await expect(page.getByTestId("thread-delete-confirm")).toHaveText(
+    "Borrar todo",
+  );
   await page.getByTestId("thread-delete-confirm").click();
   await expect(page.getByTestId("thread-delete-dialog")).toHaveCount(0);
   await expect(row).toHaveCount(0);

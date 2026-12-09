@@ -5,6 +5,12 @@ import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { mapKerndErrorToI18nKey, notifyChatsChanged } from "../kernd-data";
 
+const FINISHED: ReadonlySet<string> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+]);
+
 export function DeleteThreadDialog({
   thread,
   open,
@@ -19,12 +25,23 @@ export function DeleteThreadDialog({
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<I18nKey | null>(null);
+  const unfinished = thread.features.filter(
+    (feature) => !FINISHED.has(feature.status),
+  ).length;
+  const hasWork =
+    thread.features.length > 0 ||
+    thread.planWaiting != null ||
+    thread.chatStatus === "running";
 
   async function remove(): Promise<void> {
     setBusy(true);
     setError(null);
     try {
-      await getKerndClient().request("thread.delete", { threadId: thread.id });
+      // Opening this dialog is the go-ahead: with work, it was spelled out.
+      await getKerndClient().request("thread.delete", {
+        threadId: thread.id,
+        force: true,
+      });
       notifyChatsChanged();
       onOpenChange(false);
       onDeleted();
@@ -49,8 +66,18 @@ export function DeleteThreadDialog({
           {t("thread.delete.title", { title: thread.title })}
         </Dialog.Title>
         <Dialog.Description>
-          {t("thread.delete.description")}
+          {t(
+            hasWork ? "thread.delete.workWarning" : "thread.delete.description",
+          )}
         </Dialog.Description>
+        {unfinished > 0 ? (
+          <p
+            data-testid="thread-delete-unfinished"
+            className="mt-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] font-medium"
+          >
+            {t("thread.delete.unfinished", { count: unfinished })}
+          </p>
+        ) : null}
         {error !== null ? (
           <p
             role="alert"
@@ -72,7 +99,7 @@ export function DeleteThreadDialog({
             disabled={busy}
             onClick={() => void remove()}
           >
-            {t("thread.delete.confirm")}
+            {t(hasWork ? "thread.delete.confirmWork" : "thread.delete.confirm")}
           </Button>
         </div>
       </Dialog.Content>

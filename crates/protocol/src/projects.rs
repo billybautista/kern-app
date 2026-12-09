@@ -82,6 +82,17 @@ pub struct ProjectDeleteResult {
     pub moved_threads: u32,
 }
 
+/// With `force`, what the session still runs is stopped and its worktrees are
+/// removed, uncommitted work included. Without it, a session with running tasks
+/// is not deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadDeleteParams {
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force: Option<bool>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadDeleteResult {

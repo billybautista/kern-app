@@ -31,8 +31,8 @@ use crate::features::{
 use crate::projects::{
     BoardResult, ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo,
     ProjectListParams, ProjectListResult, ProjectUpdateParams, ThreadCreateParams,
-    ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadDeleteResult, ThreadIdParams, ThreadInfo,
-    ThreadListParams, ThreadListResult, ThreadMoveParams,
+    ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadDeleteParams, ThreadDeleteResult,
+    ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
 };
 use crate::providers::{ProvidersListResult, ProvidersRefreshResult};
 use crate::tasks::{
@@ -903,7 +903,7 @@ impl Method for ThreadList {
 
 impl Method for ThreadDelete {
     const NAME: &'static str = THREAD_DELETE;
-    type Params = ThreadIdParams;
+    type Params = ThreadDeleteParams;
     type Result = ThreadDeleteResult;
 }
 

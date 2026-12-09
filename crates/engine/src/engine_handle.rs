@@ -1278,6 +1278,25 @@ impl EngineHandle {
         crate::worktree_cleanup::release(&self.shared, feature_id).await
     }
 
+    /// Deletes what a session of the user left running: stops the orchestrator
+    /// of its plan, cancels the tasks that were not finished (which ends their
+    /// agents) and removes every worktree, with what was not committed.
+    pub async fn discard_thread_work(&self, thread_id: &str) -> Result<(), EngineError> {
+        self.shared.proposals.cancel(thread_id);
+        for feature_id in self.shared.store.get_thread(thread_id).await?.feature_ids {
+            let feature = self.shared.store.get_feature(&feature_id).await?;
+            if !matches!(
+                feature.status.as_str(),
+                "completed" | "failed" | "cancelled"
+            ) {
+                self.cancel_feature(&feature_id, Some("sesión borrada".to_owned()))
+                    .await?;
+            }
+            crate::worktree_cleanup::discard(&self.shared, &feature_id).await?;
+        }
+        Ok(())
+    }
+
     /// Cleans the completed features of the workspace and lists what is left.
     pub async fn cleanup_worktrees(
         &self,
