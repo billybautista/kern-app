@@ -563,7 +563,7 @@ export const Composer = memo(function Composer({
         <div className="px-[var(--kern-space-4)]">
           <Textarea
             data-testid="composer-chat-textarea"
-            className="max-h-72 min-h-12! resize-none border-0! bg-transparent! p-0! text-[length:var(--kern-font-size-chat)]! outline-none! [field-sizing:content]"
+            className="font-[family-name:var(--kern-font-chat)] max-h-72 min-h-12! resize-none border-0! bg-transparent! p-0! text-[length:var(--kern-font-size-chat)]! outline-none! [field-sizing:content]"
             aria-label={t("composer.chat.inputAria")}
             value={draft}
             disabled={disabled}

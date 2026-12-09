@@ -40,7 +40,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
     >
       <span className="sr-only">{t(roleKey)}</span>
       {isUser ? (
-        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-[var(--kern-radius-md)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-chat)] leading-relaxed">
+        <div className="font-[family-name:var(--kern-font-chat)] max-w-[85%] whitespace-pre-wrap break-words rounded-[var(--kern-radius-md)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-chat)] leading-relaxed">
           {message.text}
         </div>
       ) : (

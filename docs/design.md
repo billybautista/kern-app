@@ -53,6 +53,7 @@ Todos los pares texto/fondo cumplen contraste mínimo WCAG 2.1 AA (>= 4.5:1 para
 Las fuentes van incluidas en la app (`@fontsource`, subconjunto latino, pesos 400 y 500): no se descarga nada en tiempo de ejecución.
 
 - `--kern-font-sans`: Roboto, con la pila del sistema como respaldo. Cuerpo, controles y filas.
+- `--kern-font-chat`: fuente del sistema (SF Pro en macOS) para el texto de los mensajes y del composer del chat.
 - `--kern-font-display`: DM Sans. Títulos (`h1` y `h2`).
 - `--kern-font-mono`: pila monoespaciada del sistema (`ui-monospace`, `"SF Mono"`, `"JetBrains Mono"`, `Menlo`, `Monaco`, `Consolas`, `monospace`) para comandos, rutas, puertos y atajos.
 - Escala de tamaños:
