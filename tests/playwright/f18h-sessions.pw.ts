@@ -188,6 +188,12 @@ test("a session with tasks can be deleted for good @AC-2", async ({ page }) => {
   await page.getByTestId("thread-delete-confirm").click();
   await expect(page.getByTestId("thread-delete-dialog")).toHaveCount(0);
   await expect(row).toHaveCount(0);
+  // The open session was the only one of the project: the user lands on a new
+  // session of that project, not on the deleted conversation.
+  await expect(
+    page.getByRole("combobox", { name: "Proyecto de la sesión" }),
+  ).toContainText("Tienda");
+  await expect(page.getByTestId("chat-message-row")).toHaveCount(0);
 });
 
 test("the board is there from the first task, also with only one @AC-2", async ({
