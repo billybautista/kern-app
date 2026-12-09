@@ -80,14 +80,14 @@ Escala modular en múltiplos de 4px:
 
 - `--kern-radius-sm`: `0.25rem` (4px) — controles: botones, inputs, selects e ítems.
 - `--kern-radius-md`: `0.5rem` (8px) — superficies contenidas: tarjetas, menús y diálogos.
-- `--kern-radius-lg`: `0.75rem` (12px) — casos especiales.
+- `--kern-radius-lg`: `0.75rem` (12px) — solo superficies de marca u onboarding; ningún contenedor del producto lo usa.
 - `--kern-radius-full`: `9999px` — puntos de estado e indicadores circulares.
 
 ### Sombras (`--kern-shadow-*`)
 
 Definidas por tema para respetar la profundidad visual tanto en oscuro como en claro:
 
-- `--kern-shadow-sm`: elevación mínima, de uso excepcional.
+- `--kern-shadow-sm`: elevación mínima. No se usa en superficies fijas (como el composer): solo paneles flotantes llevan sombra.
 - `--kern-shadow-md`: menús desplegables, selects y tooltips.
 - `--kern-shadow-lg`: diálogos modales y notificaciones toast.
 

@@ -176,7 +176,7 @@ export function EditedFilesCard({
     <section
       data-testid="edited-files"
       aria-label={t("chat.edited.heading")}
-      className="mt-[var(--kern-space-3)] overflow-hidden rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border)]"
+      className="mt-[var(--kern-space-3)] overflow-hidden rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)]"
     >
       <div className="flex items-center justify-between gap-[var(--kern-space-3)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]">
         <h3 className="text-[length:var(--kern-font-size-sm)] font-medium">
