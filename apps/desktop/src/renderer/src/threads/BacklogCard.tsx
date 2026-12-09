@@ -1,4 +1,4 @@
-import { Maximize2, PanelRight } from "lucide-react";
+import { ListChecks, Maximize2, PanelRight } from "lucide-react";
 import type { Backlog } from "protocol-ts";
 import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -174,10 +174,11 @@ export function BacklogCard({
         data-version={backlog.version}
         data-kind={backlog.kind}
         aria-label={t("backlog.title")}
-        className="my-[var(--kern-space-3)] flex w-full flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border)] p-[var(--kern-space-5)]"
+        className="my-[var(--kern-space-3)] flex w-full flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-xl)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-6)] shadow-sm"
       >
         <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
-          <h3 className="text-[length:var(--kern-font-size-lg)] font-semibold">
+          <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
+            <ListChecks aria-hidden size={16} strokeWidth={2} />
             {t("backlog.title")}
           </h3>
           <span className="flex items-center gap-[var(--kern-space-2)]">
