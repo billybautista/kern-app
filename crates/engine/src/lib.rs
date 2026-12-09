@@ -13,9 +13,9 @@ pub mod evidence;
 pub mod feature_runner;
 mod orchestrator;
 mod plan_gate;
-mod port_leases;
 pub mod plan_schema;
 pub(crate) mod plan_tasks;
+mod port_leases;
 mod pr_text;
 pub mod qa_session;
 mod queue_settings;
@@ -50,6 +50,7 @@ mod workflow_resolution;
 pub mod workflow_validate;
 pub(crate) mod workflow_yaml;
 mod worktree_cleanup;
+mod worktree_paths;
 pub mod yaml_parser;
 
 pub use brief_schema::{brief_json_schema, validate_brief_output};

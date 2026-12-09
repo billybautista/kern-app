@@ -1,7 +1,15 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown } from "lucide-react";
 import type { ChatChangesResult, ChatMessage } from "protocol-ts";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "ui";
 import { useI18n } from "../i18n";
 import { CopyMessageButton } from "./CopyMessageButton";
@@ -108,6 +116,11 @@ export interface ChatHistoryProps {
   changes?: ChatChangesResult | null;
   /** Answers the question the last message asks with one of its options. */
   onChoose?: ((option: string) => void) | null;
+  /**
+   * Content that belongs to the conversation after the last message, such as
+   * the plan of a session. It scrolls with the messages, it is not a box apart.
+   */
+  footer?: ReactNode;
 }
 
 function ChatHistoryList({
@@ -119,6 +132,7 @@ function ChatHistoryList({
   finishedTurn = null,
   changes = null,
   onChoose = null,
+  footer = null,
 }: ChatHistoryProps) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -193,6 +207,24 @@ function ChatHistoryList({
       current.scrollToIndex(messages.length - 1, { align: "end" });
     }
   }, [messages]);
+
+  // A footer that grows (the plan gets steps, tasks) keeps the end in view
+  // for a reader who was already at the end.
+  const footerRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const box = footerRef.current;
+    if (box === null) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      const element = scrollRef.current;
+      if (element !== null && pinnedRef.current) {
+        element.scrollTop = element.scrollHeight;
+      }
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
 
   function onScroll(): void {
     const element = scrollRef.current;
@@ -287,7 +319,7 @@ function ChatHistoryList({
             {t("chat.loading")}
           </p>
         ) : null}
-        {!loading && messages.length === 0 ? (
+        {!loading && messages.length === 0 && footer === null ? (
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-2)] px-[var(--kern-space-6)] py-[var(--kern-space-8)]">
             <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
               {t("chat.empty.title")}
@@ -334,6 +366,7 @@ function ChatHistoryList({
             );
           })}
         </div>
+        <div ref={footerRef}>{footer}</div>
       </section>
       {away ? (
         <button

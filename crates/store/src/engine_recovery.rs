@@ -966,7 +966,18 @@ impl Store {
             }
             let feature = load_feature_tx(&mut tx, feature_id).await?;
             let mut opened_workflow_task = None;
+            // A task of a session with a chat starts from the plan the user
+            // approves in the conversation; there is no workflow to pick by hand.
+            let from_chat_plan: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM thread_tasks
+                 JOIN threads ON threads.id = thread_tasks.thread_id
+                 WHERE thread_tasks.feature_id = ? AND threads.chat_id IS NOT NULL",
+            )
+            .bind(feature_id)
+            .fetch_one(&mut *tx)
+            .await?;
             if feature.workflow_started_at.is_none()
+                && from_chat_plan == 0
                 && pending_task_id_tx(&mut tx, feature_id, WORKFLOW_GATE_STEP)
                     .await?
                     .is_none()
@@ -979,7 +990,7 @@ impl Store {
                         kind: HumanTaskKind::Approval,
                         title: "Elegir workflow e iniciar ejecución".to_owned(),
                         instructions_md:
-                            "El brief fue aprobado. Iniciá la task con `feature.start`: usa el workflow del proyecto salvo que apliques otro con `feature.apply_workflow`."
+                            "El brief fue aprobado. Iniciá la task: usa el workflow del proyecto salvo que elijas otro."
                                 .to_owned(),
                         options: vec![HumanTaskOption {
                             id: "start".to_owned(),

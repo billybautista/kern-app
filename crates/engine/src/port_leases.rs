@@ -178,7 +178,10 @@ mod tests {
         assert_eq!(moved("pnpm dev --port 3000"), "pnpm dev --port 20000");
         assert_eq!(moved("vite --port=3000 --host"), "vite --port=20000 --host");
         assert_eq!(moved("http-server -p 3000"), "http-server -p 20000");
-        assert_eq!(moved("PORT=3000 node server.js"), "PORT=20000 node server.js");
+        assert_eq!(
+            moved("PORT=3000 node server.js"),
+            "PORT=20000 node server.js"
+        );
         assert_eq!(moved("serve -l {port}"), "serve -l 20000");
         assert_eq!(moved("next dev --port 30001"), "next dev --port 30001");
         assert_eq!(moved("run --report 3000"), "run --report 3000");

@@ -1,11 +1,11 @@
 import { Maximize2, PanelRight } from "lucide-react";
 import type { Backlog } from "protocol-ts";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
-import { useBacklog } from "../kernd-data";
+import { useBacklog, useBoard } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { boardOpenStore } from "../state/layout-store";
 import { PlanSummary } from "./PlanSummary";
@@ -73,6 +73,14 @@ export function BacklogCard({
   const { state, error, reload } = useBacklog(threadId, chatRunning);
   const [approving, setApproving] = useState(false);
   const [approveFailed, setApproveFailed] = useState<I18nKey | null>(null);
+  const board = useBoard(threadId);
+  const approvedNow = state?.versions.at(-1)?.approvedAt != null;
+  // Approving by saying so in the chat opens the board too, not only the button.
+  useEffect(() => {
+    if (approvedNow) {
+      boardOpenStore.set(true);
+    }
+  }, [approvedNow]);
 
   if (state === null) {
     return error === null ? null : (
@@ -166,7 +174,7 @@ export function BacklogCard({
         data-version={backlog.version}
         data-kind={backlog.kind}
         aria-label={t("backlog.title")}
-        className="my-[var(--kern-space-2)] flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
+        className="my-[var(--kern-space-2)] flex w-full flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
       >
         <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
           <h3 className="text-[length:var(--kern-font-size-sm)] font-medium">
@@ -178,11 +186,24 @@ export function BacklogCard({
             ) : null}
             <span className={MUTED}>
               {approved
-                ? t("backlog.confirmed")
+                ? null
                 : t("backlog.version", { version: backlog.version })}
             </span>
+            {approved ? (
+              <Badge tone="success" data-testid="backlog-approved">
+                {t("plan.approved")}
+              </Badge>
+            ) : null}
           </span>
         </div>
+        {approved && board.cards.length > 0 ? (
+          <p data-testid="backlog-progress" className={MUTED}>
+            {t("plan.progress", {
+              done: board.cards.filter((card) => card.column === "done").length,
+              total: board.cards.length,
+            })}
+          </p>
+        ) : null}
         <PlanSummary backlog={backlog} />
         {notices}
         {approveFailed !== null ? (

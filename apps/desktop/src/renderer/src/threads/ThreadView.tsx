@@ -196,8 +196,9 @@ export function ThreadView({
   const asksPermission = live.permissions.some(
     (permission) => permission.decision === null,
   );
-  const history = (
+  const renderHistory = (footer: ReactNode) => (
     <ChatHistory
+      footer={footer}
       messages={session.messages}
       loading={session.loading}
       loadingOlder={session.loadingOlder}
@@ -487,34 +488,33 @@ export function ThreadView({
             <StarterSuggestions />
           </div>
         ) : hasChat ? (
-          history
+          renderHistory(
+            <div className="mx-auto w-full max-w-3xl px-[var(--kern-space-6)] pb-[var(--kern-space-4)]">
+              {activity}
+              {threadId !== null && thread?.chatId != null ? (
+                <BacklogCard
+                  key={threadId}
+                  threadId={threadId}
+                  panelOpen={planOpen}
+                  panelSlot={planSlot}
+                  onOpenPanel={() => {
+                    setClosedTaskId(taskId);
+                    setPlanOpenFor(threadId);
+                  }}
+                  onClosePanel={() => setPlanOpenFor(null)}
+                  onOpenLarge={() => {
+                    setPlanOpenFor(null);
+                    setPlanPageFor(threadId);
+                  }}
+                  chatRunning={running}
+                />
+              ) : null}
+              <div ref={setInlineTask} />
+            </div>,
+          )
         ) : (
           task
         )}
-        {!isNew && hasChat ? (
-          <div className="mx-auto max-h-1/2 w-full max-w-3xl shrink-0 overflow-y-auto px-[var(--kern-space-6)]">
-            {activity}
-            {threadId !== null && thread?.chatId != null ? (
-              <BacklogCard
-                key={threadId}
-                threadId={threadId}
-                panelOpen={planOpen}
-                panelSlot={planSlot}
-                onOpenPanel={() => {
-                  setClosedTaskId(taskId);
-                  setPlanOpenFor(threadId);
-                }}
-                onClosePanel={() => setPlanOpenFor(null)}
-                onOpenLarge={() => {
-                  setPlanOpenFor(null);
-                  setPlanPageFor(threadId);
-                }}
-                chatRunning={running}
-              />
-            ) : null}
-            <div ref={setInlineTask} />
-          </div>
-        ) : null}
         <div data-testid="session-composer" className="shrink-0">
           {chatNotices}
           <Composer

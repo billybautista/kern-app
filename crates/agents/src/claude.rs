@@ -158,8 +158,14 @@ pub fn build_claude_launch_plan(
 /// and the writing roles of a task (the Developer and the review fixer), which
 /// only get write access inside their own worktree. The deny rules and the
 /// filesystem sandbox still hold. The debug agent keeps asking.
+///
+/// Auto-approving every shell command is only safe while the operating system
+/// confines what the process can write, so without a sandbox profile nothing is
+/// approved unasked: Claude's own edit rules only cover its tools, not `Bash`.
 fn lets_writer_work_unasked(request: &SessionRequest) -> bool {
-    request.permission_mode == PermissionMode::WorkspaceWrite && request.role != "debug-agent"
+    request.permission_mode == PermissionMode::WorkspaceWrite
+        && request.role != "debug-agent"
+        && request.sandbox_profile.is_some()
 }
 
 fn build_claude_settings(request: &SessionRequest) -> Value {
@@ -1770,7 +1776,27 @@ mod chat_permission_tests {
     fn plan_for(role: &str, mode: PermissionMode) -> super::ClaudeLaunchPlan {
         let mut request = SessionRequest::new(role, "/repo");
         request.permission_mode = mode;
+        request.sandbox_profile = Some("(version 1)".to_owned());
         build_claude_launch_plan(&request, Path::new("s"), Path::new("m"), None, None)
+    }
+
+    #[test]
+    fn a_writer_without_a_sandbox_is_never_approved_unasked() {
+        // Auto-approving `Bash` is only safe while the OS confines the writes.
+        for role in ["chat", "developer", "reviewer"] {
+            let mut request = SessionRequest::new(role, "/repo");
+            request.permission_mode = PermissionMode::WorkspaceWrite;
+            let plan =
+                build_claude_launch_plan(&request, Path::new("s"), Path::new("m"), None, None);
+            assert!(
+                !plan.args.iter().any(|arg| arg == "--permission-mode"),
+                "{role}"
+            );
+            assert!(
+                plan.settings["permissions"].get("allow").is_none(),
+                "{role}"
+            );
+        }
     }
 
     #[test]
