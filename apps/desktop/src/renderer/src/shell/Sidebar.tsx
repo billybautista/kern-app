@@ -9,6 +9,7 @@ import {
   type LucideIcon,
   Plus,
   Settings,
+  Trash2,
 } from "lucide-react";
 import type {
   HumanTaskItem,
@@ -31,6 +32,7 @@ import {
   setSidebarChatFilter,
   useSidebarChatFilter,
 } from "../state/active-chat-store";
+import { DeleteThreadDialog } from "../threads/DeleteThreadDialog";
 import {
   currentTask,
   threadIsFinished,
@@ -272,14 +274,17 @@ function SidebarThread({
   waits,
   onOpen,
   onArchive,
+  onDeleted,
 }: {
   thread: ThreadInfo;
   selected: boolean;
   waits: boolean;
   onOpen: () => void;
   onArchive: () => void;
+  onDeleted: () => void;
 }) {
   const { t } = useI18n();
+  const [deleting, setDeleting] = useState(false);
   const status = currentTask(thread)?.status ?? null;
   const canArchive = status === null && !thread.archived;
   return (
@@ -297,7 +302,9 @@ function SidebarThread({
         }
         onClick={onOpen}
         className={`${itemClass(selected)} pl-[calc(var(--kern-space-6)-2px)]! ${
-          canArchive ? "group-focus-within:pr-10 group-hover:pr-10" : ""
+          canArchive
+            ? "group-focus-within:pr-16 group-hover:pr-16"
+            : "group-focus-within:pr-10 group-hover:pr-10"
         }`}
       >
         <span
@@ -327,11 +334,27 @@ function SidebarThread({
           })}
           title={t("shell.sidebar.archiveChat")}
           onClick={onArchive}
-          className={`${ICON_BUTTON} absolute right-[var(--kern-space-2)] top-1 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100`}
+          className={`${ICON_BUTTON} absolute right-9 top-1 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100`}
         >
           <Archive aria-hidden size={14} strokeWidth={1.75} />
         </button>
       ) : null}
+      <button
+        type="button"
+        data-testid="sidebar-thread-delete"
+        aria-label={t("shell.sidebar.deleteChatAria", { title: thread.title })}
+        title={t("shell.sidebar.deleteChat")}
+        onClick={() => setDeleting(true)}
+        className={`${ICON_BUTTON} absolute right-[var(--kern-space-2)] top-1 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100`}
+      >
+        <Trash2 aria-hidden size={14} strokeWidth={1.75} />
+      </button>
+      <DeleteThreadDialog
+        thread={thread}
+        open={deleting}
+        onOpenChange={setDeleting}
+        onDeleted={onDeleted}
+      />
     </li>
   );
 }
@@ -457,6 +480,11 @@ function SidebarProject({
               waits={waits(thread)}
               onOpen={() => onOpenThread(thread)}
               onArchive={() => onArchiveThread(thread)}
+              onDeleted={() => {
+                if (thread.id === openThreadId) {
+                  onDeleted();
+                }
+              }}
             />
           ))}
         </ul>

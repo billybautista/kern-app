@@ -171,12 +171,28 @@ test("starts a session, edits and deletes a project from the sidebar @AC-1", asy
   await expect(page.getByTestId("composer-chat-textarea")).toBeVisible();
 });
 
-test("the board is there from the first task, also with only one", async ({
+test("a session with tasks can be deleted for good @AC-2", async ({ page }) => {
+  await startSession(page, "Borrar documentos");
+  await createTask(page, "Quitar la página");
+  const row = page
+    .getByTestId("sidebar-thread")
+    .filter({ hasText: "Borrar documentos" });
+  await expect(row).toBeVisible();
+  await row.hover();
+  await row.locator("xpath=..").getByTestId("sidebar-thread-delete").click();
+  await expect(page.getByTestId("thread-delete-dialog")).toBeVisible();
+  await page.getByTestId("thread-delete-confirm").click();
+  await expect(page.getByTestId("thread-delete-dialog")).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+});
+
+test("the board is there from the first task, also with only one @AC-2", async ({
   page,
 }) => {
   await startSession(page, "Borrar documentos");
   await createTask(page, "Quitar la página");
-  await page.getByTestId("session-back-to-chat").click();
+  await expect(page.getByTestId("session-board")).toHaveCount(0);
+  await page.getByRole("button", { name: "Cerrar detalle" }).click();
   await expect(page.getByTestId("session-board")).toBeVisible();
   await expect(page.getByTestId("board-card")).toHaveCount(1);
   await expect(column(page, "todo").getByTestId("board-card")).toContainText(

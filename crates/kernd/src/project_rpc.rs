@@ -2,10 +2,11 @@
 
 use engine::EngineError;
 use protocol::{
-    ChatCreateParams, FeatureCreateParams, ProjectCreateParams, ProjectDeleteResult,
-    ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult, ProjectUpdateParams,
-    RpcError, ThreadBacklogApproveParams, ThreadBacklogMessageParams, ThreadBacklogMessageResult,
-    ThreadBacklogSaveParams, ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult,
+    ChatArchiveParams, ChatCreateParams, FeatureCreateParams, ProjectCreateParams,
+    ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult,
+    ProjectUpdateParams, RpcError, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
+    ThreadBacklogMessageResult, ThreadBacklogSaveParams, ThreadCreateParams,
+    ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadDeleteResult,
     ThreadDeliveryApproveParams, ThreadDeliveryRejectParams, ThreadIdParams, ThreadInfo,
     ThreadListParams, ThreadListResult, ThreadMoveParams,
 };
@@ -147,6 +148,30 @@ pub async fn handle_delete(params: Option<Value>, ctx: &RpcContext) -> Result<Va
         .map_err(|err| store_error(err, ctx))?;
     to_value(&ProjectDeleteResult {
         moved_threads: u32::try_from(moved).unwrap_or(u32::MAX),
+    })
+}
+
+pub async fn handle_thread_delete(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadIdParams = parse_params(params)?;
+    let thread = ctx
+        .store
+        .get_thread(&params.thread_id)
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    // Stops the chat's own work first; if it cannot, the store still decides.
+    if let Some(chat_id) = thread.chat_id {
+        let _ = ctx.chats.archive(ChatArchiveParams { chat_id }).await;
+    }
+    let deleted = ctx
+        .store
+        .delete_thread(&params.thread_id)
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    to_value(&ThreadDeleteResult {
+        deleted_tasks: u32::try_from(deleted).unwrap_or(u32::MAX),
     })
 }
 

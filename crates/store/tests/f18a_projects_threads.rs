@@ -312,3 +312,37 @@ async fn a_thread_does_not_leave_its_workspace() {
         Err(StoreError::InvalidData(_))
     ));
 }
+
+#[tokio::test]
+async fn deleting_a_thread_removes_its_chat_and_tasks_unless_one_is_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, workspace) = open_with_workspace(dir.path()).await;
+    let thread = add_chat(&store, &workspace, None).await;
+    let task = add_task(&store, TaskTarget::Thread(&thread)).await.unwrap();
+    let chat = store.get_thread(&thread).await.unwrap().chat_id.unwrap();
+
+    mark_started(&store, &task).await;
+    assert!(matches!(
+        store.delete_thread(&thread).await,
+        Err(StoreError::InvalidState(_))
+    ));
+
+    sqlx::query("UPDATE features SET status = 'completed' WHERE id = ?")
+        .bind(&task)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(store.delete_thread(&thread).await.unwrap(), 1);
+    assert!(matches!(
+        store.get_thread(&thread).await,
+        Err(StoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        store.get_chat(&chat).await,
+        Err(StoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        store.get_feature(&task).await,
+        Err(StoreError::NotFound(_))
+    ));
+}
