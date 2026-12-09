@@ -344,7 +344,7 @@ function RemarkMessage({ text }: { text: string }) {
 }
 
 /** A line the agent writes for `kernd`, not for the reader. */
-const KERN_MARKERS = /^[ \t]*\[\[kern:tasks?\]\][ \t]*$/gm;
+const KERN_MARKERS = /^[ \t]*\[\[kern:(?:tasks?|remember:[^\n]*?)\]\][ \t]*$/gm;
 
 export function MarkdownMessage({ text: written }: { text: string }) {
   const text = written.replace(KERN_MARKERS, "").trimEnd();
