@@ -105,6 +105,59 @@ async fn projects_threads_and_board_over_rpc() {
     .await;
     assert_eq!(updated["name"], "Pagos");
     assert!(updated.get("goal").is_none());
+
+    // The project keeps its workflow until a valid one replaces it.
+    let yaml = include_str!("../../../templates/corto.yaml");
+    let configure = json!({ "projectId": project_id, "workflowYaml": yaml });
+    assert_eq!(
+        ok(conn, &ctx, "project.update", configure).await["workflowYaml"],
+        yaml
+    );
+    // Without the delivery approval a commit would need no one's permission.
+    let unsafe_yaml = yaml.replace("  - id: delivery_approval\n    approval: delivery\n", "");
+    assert_ne!(unsafe_yaml, yaml);
+    let rejected = call(
+        conn,
+        &ctx,
+        "project.update",
+        json!({ "projectId": project_id, "name": "No", "workflowYaml": unsafe_yaml }),
+    )
+    .await;
+    assert_eq!(
+        rejected["error"]["code"],
+        ErrorCode::WorkflowInvalid as i32,
+        "{rejected}"
+    );
+    assert!(rejected["error"]["data"]["errors"].is_array(), "{rejected}");
+    let kept = ok(
+        conn,
+        &ctx,
+        "project.update",
+        json!({ "projectId": project_id }),
+    )
+    .await;
+    assert_eq!(kept["name"], "Pagos");
+    assert_eq!(kept["workflowYaml"], yaml);
+    let cleared = ok(
+        conn,
+        &ctx,
+        "project.update",
+        json!({ "projectId": project_id, "workflowYaml": "" }),
+    )
+    .await;
+    assert!(cleared.get("workflowYaml").is_none());
+    let unknown = call(
+        conn,
+        &ctx,
+        "feature.set_size",
+        json!({ "featureId": "nope", "briefVersion": 1, "size": "small" }),
+    )
+    .await;
+    assert_eq!(
+        unknown["error"]["code"],
+        ErrorCode::NotFound as i32,
+        "{unknown}"
+    );
     let listed = ok(
         conn,
         &ctx,

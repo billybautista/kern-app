@@ -348,6 +348,29 @@ export function ThreadView({
               key={taskId}
               featureId={taskId}
               projectRepoIds={project?.repoIds ?? null}
+              onSplit={
+                thread?.chatId != null
+                  ? async () => {
+                      await getKerndClient().request("thread.backlog_message", {
+                        threadId: thread.id,
+                        splitFeatureId: taskId,
+                      });
+                      // With several tasks they are confirmed in the conversation;
+                      // with one the session stays on it and shows them below.
+                      onShowChat();
+                    }
+                  : undefined
+              }
+              splitProposal={
+                !several && threadId !== null && thread?.chatId != null ? (
+                  <BacklogCard
+                    key={threadId}
+                    threadId={threadId}
+                    chatRunning={running}
+                    canPropose={false}
+                  />
+                ) : null
+              }
               conversation={
                 !several &&
                 session.chat !== null &&

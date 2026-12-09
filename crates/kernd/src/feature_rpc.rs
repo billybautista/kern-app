@@ -187,6 +187,16 @@ pub async fn handle_start(params: Option<Value>, ctx: &RpcContext) -> Result<Val
     to_value(&detail)
 }
 
+pub async fn handle_set_size(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
+    let params: protocol::FeatureSetSizeParams = parse_params(params)?;
+    let detail = ctx
+        .engine
+        .set_task_size(params)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&detail)
+}
+
 pub async fn handle_pause(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
     let params: FeatureIdParams = parse_params(params)?;
     let detail = ctx

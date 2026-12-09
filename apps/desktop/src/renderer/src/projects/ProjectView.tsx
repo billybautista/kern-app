@@ -15,6 +15,7 @@ import {
 } from "../threads/thread-state";
 import { DeleteProjectDialog } from "./DeleteProjectDialog";
 import { ProjectDialog } from "./ProjectDialog";
+import { ProjectWorkflow } from "./ProjectWorkflow";
 
 const MUTED =
   "text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]";
@@ -183,6 +184,12 @@ export function ProjectView({
           <p className={MUTED}>{t("project.withoutRepos")}</p>
         ) : null}
       </section>
+
+      <ProjectWorkflow
+        key={project.id}
+        project={project}
+        repositories={repositories}
+      />
 
       <section
         aria-labelledby="project-sessions"

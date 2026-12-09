@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use store::{Feature, NewHumanTask, Repository};
 use tokio::sync::mpsc;
 
-use crate::brief_schema::{brief_json_schema, validate_brief_output};
+use crate::brief_schema::{setter_output_schema, validate_brief_output};
 use crate::builtin_templates::PROMPT_SETTER_MD;
 use crate::checkout_guard::{
     clear_persisted_baselines, ensure_persisted_baselines, format_outside_writes_reason,
@@ -96,7 +96,7 @@ pub(crate) async fn run_setter_turn(
         env_policy: EnvPolicy::minimal(),
         env_overrides: Default::default(),
         instructions: PROMPT_SETTER_MD.to_owned(),
-        output_schema: Some(brief_json_schema()),
+        output_schema: Some(setter_output_schema()),
         model: setter_model,
         effort: None,
         timeout: agents::DEFAULT_TURN_TIMEOUT,
@@ -330,6 +330,7 @@ pub(crate) async fn run_setter_turn(
             }));
     }
 
+    crate::task_size::record_promotion(shared, feature_id).await?;
     ensure_brief_review_task(shared, feature_id).await?;
     Ok(())
 }
@@ -355,6 +356,16 @@ pub(crate) async fn ensure_brief_review_task(
         return Ok(());
     }
     let parsed_brief: Brief = serde_json::from_str(&record.brief_json)?;
+    // Once started, the brief is approved with the plan; only questions are apart.
+    let started = shared
+        .store
+        .get_feature(feature_id)
+        .await?
+        .workflow_started_at
+        .is_some();
+    if started && parsed_brief.questions.is_empty() {
+        return Ok(());
+    }
     let (step, logical_key) = if parsed_brief.questions.is_empty() {
         (BRIEF_STEP, format!("approval:brief:{}", record.version))
     } else {
@@ -385,7 +396,37 @@ pub(crate) async fn ensure_brief_review_task(
         return Ok(());
     }
 
-    let task_input = if parsed_brief.questions.is_empty() {
+    let task_input = if parsed_brief.questions.is_empty() && parsed_brief.suggested_size.is_some() {
+        // A sized task is not approved here: starting it leads to its one approval.
+        NewHumanTask {
+            feature_id: feature_id.to_owned(),
+            step: step.to_owned(),
+            kind: HumanTaskKind::Approval,
+            title: format!("Brief listo (v{})", record.version),
+            instructions_md: format!(
+                "## Resumen\n\n{}\n\nTamaño propuesto: {}. {}",
+                parsed_brief.summary,
+                parsed_brief
+                    .suggested_size
+                    .map(crate::task_size::size_name)
+                    .unwrap_or_default(),
+                parsed_brief.size_reason.as_deref().unwrap_or_default()
+            ),
+            options: vec![
+                HumanTaskOption {
+                    id: "start".to_owned(),
+                    label: "Iniciar".to_owned(),
+                    description: None,
+                },
+                HumanTaskOption {
+                    id: "revise".to_owned(),
+                    label: "Pedir ajustes".to_owned(),
+                    description: None,
+                },
+            ],
+            expected_response: "Iniciá la task o pedí un ajuste.".to_owned(),
+        }
+    } else if parsed_brief.questions.is_empty() {
         NewHumanTask {
             feature_id: feature_id.to_owned(),
             step: step.to_owned(),
@@ -474,6 +515,23 @@ pub(crate) async fn approve_brief_version(
     feature_id: &str,
     version: u32,
 ) -> Result<BriefVersion, EngineError> {
+    let started = shared
+        .store
+        .get_feature(feature_id)
+        .await?
+        .workflow_started_at
+        .is_some();
+    let planning = started
+        && shared
+            .store
+            .get_feature_brief(feature_id, None)
+            .await?
+            .is_some_and(|brief| brief.approved_at.is_none());
+    if planning {
+        return Err(EngineError::InvalidState(
+            "en esta task el brief se aprueba junto con el plan".to_owned(),
+        ));
+    }
     let receipt = match shared
         .store
         .approve_brief_for_start(feature_id, version, Some(&shared.redactor))
@@ -593,7 +651,7 @@ async fn one_setter_turn(
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Option<SetterTurnOutcome> {
     let mut input = TurnInput::new(prompt);
-    input.output_schema = Some(brief_json_schema());
+    input.output_schema = Some(setter_output_schema());
 
     // The Setter takes an agent slot like any other role.
     let _slot = match crate::work_queue::acquire_slot(

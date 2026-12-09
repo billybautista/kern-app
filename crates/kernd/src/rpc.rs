@@ -859,6 +859,34 @@ impl Connection {
                         feature_status: detail.status,
                         remaining_pending_tasks,
                     })?
+                } else if existing.step == "brief"
+                    && existing.status == kern_core::HumanTaskStatus::Pending
+                    && params.selected_option.as_deref() == Some("start")
+                    && existing.options.iter().any(|option| option.id == "start")
+                {
+                    // Starting answers the question, in the same transaction.
+                    let detail = ctx
+                        .engine
+                        .start_feature(&existing.feature_id)
+                        .await
+                        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+                    let task = ctx
+                        .store
+                        .get_human_task(&params.id)
+                        .await
+                        .map_err(|err| map_store_error(err, &ctx.secrets))?;
+                    let remaining_pending_tasks = ctx
+                        .store
+                        .count_pending_human_tasks(&existing.feature_id)
+                        .await
+                        .map_err(|err| map_store_error(err, &ctx.secrets))?;
+                    let task_item = redact_task_item(task_item_from_store(task), &ctx.secrets);
+                    ctx.events.publish_activity_changed();
+                    to_value(&TaskRespondResult {
+                        task: task_item,
+                        feature_status: detail.status,
+                        remaining_pending_tasks,
+                    })?
                 } else {
                     let redactor = ctx.secrets.redactor();
                     let receipt = ctx
@@ -997,6 +1025,7 @@ impl Connection {
                 feature_rpc::handle_test_users_remove(params, ctx).await?
             }
             methods::FEATURE_START => feature_rpc::handle_start(params, ctx).await?,
+            methods::FEATURE_SET_SIZE => feature_rpc::handle_set_size(params, ctx).await?,
             methods::FEATURE_PAUSE => feature_rpc::handle_pause(params, ctx).await?,
             methods::FEATURE_RESUME => feature_rpc::handle_resume(params, ctx).await?,
             methods::FEATURE_CANCEL => feature_rpc::handle_cancel(params, ctx).await?,

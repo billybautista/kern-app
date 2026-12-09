@@ -651,8 +651,10 @@ pub(crate) async fn respond_human_task_tx(
     // persist the pending user revision atomically in the same transaction so daemon restarts
     // before the Setter turn begins never drop the user's answer (AC-6).
     let is_brief_question = record.step == "brief_questions";
-    let is_brief_revise =
-        record.step == "brief" && matches!(response.selected_option.as_deref(), Some("revise"));
+    let is_brief_revise = matches!(
+        (record.step.as_str(), response.selected_option.as_deref()),
+        ("brief", Some("revise")) | ("brief_plan", Some("revise_brief"))
+    );
     if is_brief_question || is_brief_revise {
         let feedback_text = response
             .text

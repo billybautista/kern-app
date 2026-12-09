@@ -154,7 +154,9 @@ async fn run_feature_loop_inner(
             .is_some_and(|b| b.approved_at.is_some());
         let workflow_started = feature.workflow_started_at.is_some();
 
-        if wf_record.is_none() || !brief_approved || !workflow_started {
+        // A started task whose brief is not approved yet is being planned: only
+        // agents that read run until the user approves both.
+        if wf_record.is_none() || !workflow_started {
             if feature.status == "running" {
                 // A durable adjustment is the source of truth, including after a restart
                 // that lost the in-memory command.
@@ -229,6 +231,14 @@ async fn run_feature_loop_inner(
         };
         let workflow: Workflow = serde_json::from_str(&wf_rec.model_json)?;
 
+        if !brief_approved
+            && feature.status == "running"
+            && let Some(pending) = shared.store.pending_brief_adjustment(feature_id).await?
+        {
+            run_setter_turn(shared, feature_id, Some(pending.text), cmd_rx).await?;
+            continue;
+        }
+
         if !crate::review_flow::resume_pr_reconciliations(shared, feature_id, cmd_rx).await? {
             return Ok(());
         }
@@ -273,6 +283,23 @@ async fn run_feature_loop_inner(
         } else {
             plan_next_step(&workflow, &steps_state, &cycles)
         };
+
+        if !brief_approved {
+            let reads = matches!(&decision, PlannerDecision::RunStep { step_index, .. }
+            if workflow.steps.get(*step_index).is_some_and(|step| {
+                crate::plan_gate::runs_before_approval(&workflow, step)
+            }));
+            let gated = matches!(
+                decision,
+                PlannerDecision::RunStep { .. } | PlannerDecision::Complete
+            );
+            if !reads && gated {
+                match crate::plan_gate::advance(shared, feature_id, &workflow, cmd_rx).await? {
+                    crate::plan_gate::Gate::Again => continue,
+                    crate::plan_gate::Gate::Stop => return Ok(()),
+                }
+            }
+        }
 
         match decision {
             PlannerDecision::Complete => {
@@ -1148,6 +1175,11 @@ pub(crate) async fn execute_agent_step(
             None
         };
         let repo_findings = filter_findings_for_repo(&latest_findings, &repo, &ws.repositories);
+        let plan_changes = if agent_def.deliverable == Deliverable::Plan {
+            plan_changes_text(shared, feature_id).await?
+        } else {
+            None
+        };
         let (repair_prompt, repair_ids) = match repair {
             Some(turn) => (Some(turn.prompt), turn.finding_ids),
             None => (None, Vec::new()),
@@ -1169,6 +1201,9 @@ pub(crate) async fn execute_agent_step(
                 plan_for_prompt.as_deref(),
             )
         });
+        if let Some(changes) = &plan_changes {
+            prompt.push_str(changes);
+        }
         if write
             && scope.delivery_revision > 0
             && let Some(revision_note) = crate::review_flow::delivery_revision_prompt_for_repo(
@@ -4136,6 +4171,29 @@ fn build_agent_turn_prompt(
     out
 }
 
+/// What the user asked to change in the plan, with the plan they were looking at.
+async fn plan_changes_text(
+    shared: &EngineShared,
+    feature_id: &str,
+) -> Result<Option<String>, EngineError> {
+    let comments = shared.store.plan_comments(feature_id).await?;
+    if comments.is_empty() {
+        return Ok(None);
+    }
+    let mut out = String::new();
+    if let Some(plan) = shared.store.latest_feature_plan(feature_id).await? {
+        out.push_str(&format!(
+            "\n\n# Previous plan\n```json\n{}\n```\n",
+            plan.plan_json
+        ));
+    }
+    out.push_str("\n# Changes the user asked for in the plan\n");
+    for comment in comments {
+        out.push_str(&format!("- {comment}\n"));
+    }
+    Ok(Some(out))
+}
+
 fn later_step_ids(workflow: &Workflow, step_index: i64) -> Vec<&str> {
     workflow
         .steps
@@ -4516,6 +4574,7 @@ pub(crate) async fn emit_feature_event(
         FeatureEventKind::Setup => "setup",
         FeatureEventKind::Escalation => "escalation",
         FeatureEventKind::ReviewFix => "review_fix",
+        FeatureEventKind::TaskSizePromoted => "task_size_promoted",
     };
     let rec = shared
         .store

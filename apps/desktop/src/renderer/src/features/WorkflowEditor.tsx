@@ -30,6 +30,7 @@ import {
   KERN_KINDS,
   type KernKindId,
   moveStep,
+  parseWorkflowYaml,
   removeStep,
   serializeWorkflow,
   TASK_SIZES,
@@ -103,6 +104,25 @@ function isUncertain(error: unknown): boolean {
   );
 }
 
+/** The editor changes the workflow of one task, or the one of a project. */
+type EditorTarget =
+  | {
+      feature: FeatureDetail;
+      suggestedTemplate: string | null;
+      onFeature: (detail: FeatureDetail) => void;
+      project?: undefined;
+    }
+  | {
+      feature?: undefined;
+      suggestedTemplate?: undefined;
+      onFeature?: undefined;
+      project: {
+        workspaceId: string;
+        yaml: string;
+        onSave: (yaml: string) => Promise<void>;
+      };
+    };
+
 export function WorkflowEditor({
   feature,
   briefRepos,
@@ -110,15 +130,15 @@ export function WorkflowEditor({
   suggestedTemplate,
   providers,
   onFeature,
+  project,
 }: {
-  feature: FeatureDetail;
   briefRepos: readonly string[];
   repositories: readonly { id: string; name: string }[];
-  suggestedTemplate: string | null;
   providers: readonly ProviderInfo[];
-  onFeature: (detail: FeatureDetail) => void;
-}) {
+} & EditorTarget) {
   const { t } = useI18n();
+  const workspaceId = feature?.workspaceId ?? project?.workspaceId ?? "";
+  const projectYaml = project?.yaml;
   const client = getKerndClient();
   const [templates, setTemplates] = useState<WorkflowTemplateInfo[]>([]);
   const [roles, setRoles] = useState<Record<string, RoleSetting>>({});
@@ -214,7 +234,7 @@ export function WorkflowEditor({
   }, [appliedYaml, runPhase, yaml]);
 
   useEffect(() => {
-    if (workflowExecutionStarted(feature)) {
+    if (feature !== undefined && workflowExecutionStarted(feature)) {
       setRunPhase("started");
     }
   }, [feature]);
@@ -226,7 +246,7 @@ export function WorkflowEditor({
       try {
         const [templateResult, settings, providerResult] = await Promise.all([
           client.request("workflow.templates", {}),
-          client.request("settings.get", { workspaceId: feature.workspaceId }),
+          client.request("settings.get", { workspaceId }),
           client.request("providers.list", {}),
         ]);
         if (stop) {
@@ -234,6 +254,14 @@ export function WorkflowEditor({
         }
         setTemplates(templateResult.templates);
         setRoles(settings.roles);
+        if (!autoLoadedRef.current && projectYaml !== undefined) {
+          autoLoadedRef.current = true;
+          const current = parseWorkflowYaml(projectYaml);
+          setParseFailed(current === null);
+          revisionRef.current = current?.revision ?? 0;
+          setDraft(current);
+          setSelectedStepId(current?.steps[0]?.clientId ?? null);
+        }
         if (!autoLoadedRef.current) {
           autoLoadedRef.current = true;
           const suggested = templateResult.templates.find(
@@ -270,7 +298,7 @@ export function WorkflowEditor({
     return () => {
       stop = true;
     };
-  }, [client, feature.workspaceId, suggestedTemplate]);
+  }, [client, workspaceId, suggestedTemplate, projectYaml]);
 
   function adoptTemplate(
     template: WorkflowTemplateInfo,
@@ -304,7 +332,7 @@ export function WorkflowEditor({
     const timer = window.setTimeout(() => {
       void client
         .request("workflow.validate", {
-          workspaceId: feature.workspaceId,
+          workspaceId,
           yaml: capturedYaml,
         })
         .then((result) => {
@@ -330,7 +358,7 @@ export function WorkflowEditor({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [client, draft, feature.workspaceId]);
+  }, [client, draft, workspaceId]);
 
   async function refreshRepoTemplates(repoId: string): Promise<void> {
     const result = await client.request("workflow.templates", { repoId });
@@ -349,6 +377,9 @@ export function WorkflowEditor({
   }
 
   async function recoverDetail(): Promise<FeatureDetail | null> {
+    if (feature === undefined) {
+      return null;
+    }
     const signal = abortRef.current?.signal;
     const connected = await waitForConnected(client, {
       ...(signal !== undefined ? { signal } : {}),
@@ -364,6 +395,9 @@ export function WorkflowEditor({
   }
 
   async function startFeature(yamlToKeep: string): Promise<void> {
+    if (feature === undefined) {
+      return;
+    }
     setRunPhase("applied");
     setAppliedYaml(yamlToKeep);
     try {
@@ -373,7 +407,7 @@ export function WorkflowEditor({
       if (abortRef.current?.signal.aborted) {
         return;
       }
-      onFeature(started);
+      onFeature?.(started);
       setRunPhase("started");
       setRunError(null);
     } catch (error) {
@@ -386,7 +420,7 @@ export function WorkflowEditor({
           return;
         }
         if (detail !== null) {
-          onFeature(detail);
+          onFeature?.(detail);
           if (workflowExecutionStarted(detail)) {
             setRunPhase("started");
             setRunError(null);
@@ -415,6 +449,10 @@ export function WorkflowEditor({
     setRunning(true);
     setRunError(null);
     try {
+      if (feature === undefined) {
+        await project?.onSave(yamlToRun);
+        return;
+      }
       if (runPhase === "applied" && appliedYaml === yamlToRun) {
         await startFeature(yamlToRun);
         return;
@@ -427,7 +465,7 @@ export function WorkflowEditor({
         if (abortRef.current?.signal.aborted) {
           return;
         }
-        onFeature(applied);
+        onFeature?.(applied);
       } catch (error) {
         if (abortRef.current?.signal.aborted) {
           return;
@@ -441,7 +479,7 @@ export function WorkflowEditor({
           return;
         }
         if (detail !== null) {
-          onFeature(detail);
+          onFeature?.(detail);
           if (workflowExecutionStarted(detail)) {
             setRunPhase("started");
             setRunError(null);
@@ -549,16 +587,18 @@ export function WorkflowEditor({
             disabled={executeBlocked && !canRetryStart}
             onClick={() => void execute()}
           >
-            {running
-              ? t("workflow.executing")
-              : canRetryStart
-                ? t("workflow.retryStart")
-                : t("workflow.execute")}
+            {project !== undefined
+              ? t("project.workflow.save")
+              : running
+                ? t("workflow.executing")
+                : canRetryStart
+                  ? t("workflow.retryStart")
+                  : t("workflow.execute")}
           </Button>
         </div>
       </header>
 
-      {runPhase === "started" ? (
+      {runPhase === "started" && feature !== undefined ? (
         <p
           data-testid="workflow-started"
           className="text-[length:var(--kern-font-size-sm)]"
@@ -830,7 +870,7 @@ export function WorkflowEditor({
               }
             />
           ) : null}
-          {feature.steps.length > 0 ? (
+          {feature !== undefined && feature.steps.length > 0 ? (
             <ul
               aria-label={t("workflow.runtimeSteps")}
               className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]"

@@ -100,7 +100,7 @@ El error común es `{code, message, data?}`. `code` es un entero, `message` es l
 | -32006 | `InvalidState` | La entidad está en un estado que rechaza la operación (p. ej. Human Task ya resuelta o cancelada) |
 | -32007 | `ChatBusy` | El chat ya tiene un turno en ejecución (usar `chat.steer` en lugar de `chat.send`) |
 | -32008 | `WorkflowInvalid` | El workflow YAML falló la validación de sintaxis, esquema o garantías (`data.errors` detalla cada error) |
-| -32009 | `FeatureNotReady` | La feature todavía no cumple las precondiciones para la transición (p. ej. `feature.start` sin brief aprobado o sin workflow aplicado) |
+| -32009 | `FeatureNotReady` | La feature todavía no cumple las precondiciones para la transición (p. ej. `feature.start` sin brief, o con preguntas pendientes) |
 | -32010 | `BriefVersionStale` | `feature.brief_approve` apuntó a una versión anterior a la última del brief |
 
 Los códigos propios de Kern van en el rango de servidor `-32000..-32099`.
@@ -150,6 +150,7 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `feature.create` | `{workspaceId, title, description, attachments?}` | `FeatureDetail` |
 | `feature.apply_workflow` | `{featureId, yaml?, templateId?}` (exactamente uno) | `FeatureDetail` |
 | `feature.start` | `{featureId}` | `FeatureDetail` |
+| `feature.set_size` | `{featureId, briefVersion, size: "small"\|"normal"\|"large"}` (solo antes de empezar; `BriefVersionStale` si el brief cambió) | `FeatureDetail` |
 | `feature.pause` | `{featureId}` | `FeatureDetail` |
 | `feature.resume` | `{featureId}` | `FeatureDetail` |
 | `feature.cancel` | `{featureId, reason?}` | `FeatureDetail` |
@@ -172,7 +173,7 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `settings.queue_limits.set` | `{agents?, heavy?, reset?}` | igual que `settings.queue_limits.get` |
 | `project.create` | `{workspaceId, name, goal?, repoIds?}` (sin `repoIds`, todos los repos del workspace) | `ProjectInfo` |
 | `project.list` | `{workspaceId}` | `{projects: ProjectInfo[]}` ("General" primero) |
-| `project.update` | `{projectId, name?, goal?, repoIds?}` (`goal` vacío lo borra; `repoIds` reemplaza la lista) | `ProjectInfo` |
+| `project.update` | `{projectId, name?, goal?, repoIds?, workflowYaml?}` (`goal` vacío lo borra; `repoIds` reemplaza la lista; `workflowYaml` vacío vuelve a "completo" y uno inválido es `WorkflowInvalid` sin cambiar nada) | `ProjectInfo` |
 | `project.delete` | `{projectId}` | `{movedThreads}` |
 | `thread.create` | `{projectId, repoId?, provider, model?, permission, title?}` | `ThreadInfo` |
 | `thread.list` | `{projectId, includeArchived?}` | `{threads: ThreadInfo[]}` (el usado más recientemente primero) |
@@ -180,7 +181,7 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `thread.backlog` | `{threadId}` | `{backlog?: Backlog}` (la última versión) |
 | `thread.backlog_save` | `{threadId, items}` | `Backlog` (versión nueva) |
 | `thread.waves` | `{threadId}` | `{waves: string[][], criticalPath, held}` |
-| `thread.backlog_message` | `{threadId, message?}` | `{started}` (el orquestador sigue en segundo plano) |
+| `thread.backlog_message` | `{threadId, message?, splitFeatureId?}` | `{started}` (el orquestador sigue en segundo plano) |
 | `thread.backlog_versions` | `{threadId}` | `{versions: Backlog[], running, error?}` |
 | `thread.backlog_approve` | `{threadId, version}` | `Backlog` (con el `featureId` de las tasks creadas) |
 | `thread.delivery_get` | `{threadId}` | `StageDelivery` |
@@ -221,10 +222,19 @@ El orquestador es un agente de solo lectura, con el proveedor de la sesión. Pro
 
 ### Ejecución e integración de una lista confirmada (F-16c y F-16d)
 
-- **Arranque:** `kernd` revisa cada 3 s las sesiones con backlog confirmado y arranca, con la plantilla "completo", las tasks sin dependencias pendientes y con zonas libres, hasta el límite de agentes. Con 3 tasks esperando al usuario no arranca más. `thread.waves` trae en `queued` por qué espera cada una.
-- **Aprobaciones:** el brief, el plan y la entrega de cada task se dan por hechos y el evento lleva `coveredByBacklog`. El plan o el diff que toca esquema de datos, permisos o pagos vuelve a pedir aprobación.
+- **Arranque:** `kernd` revisa cada 3 s las sesiones con backlog confirmado y arranca, con el workflow propio de cada task o el de su proyecto (o "completo"), las tasks sin dependencias pendientes y con zonas libres, hasta el límite de agentes. Con 3 tasks esperando al usuario no arranca más. `thread.waves` trae en `queued` por qué espera cada una.
+- **Aprobaciones:** el brief, el plan y la entrega de cada task se dan por hechos y el evento lleva `coveredByBacklog`. El plan o el diff que toca esquema de datos, permisos o pagos vuelve a pedir aprobación. Si el workflow no tiene `approval: plan`, el mismo control corre antes del primer agente que escribe (rechazar bloquea la task). Un workflow sin `kern: commit` no puede correr en un backlog.
 - **Integración:** la task se commitea sin push y se mergea de a una a `kern/session-<id>`. Archivos fuera de la zona piden permiso, las migraciones repetidas se renumeran, y después de cada merge corren los checks y los tests. Si algo falla, la task vuelve a desarrollo con el log.
 - **Entrega:** `thread.delivery_get` devuelve los commits integrados y marca la etapa lista cuando coinciden con la última corrida completa. `thread.delivery_verify` repite los checks sobre esos commits si falta una corrida vigente. `thread.delivery_approve` exige la verificación manual y publica los SHA verificados. `thread.delivery_reject` crea una task de corrección y conserva cualquier borrador pendiente.
+
+### Workflow del proyecto y tamaños de task (F-18c)
+
+- **Workflow.** `ProjectInfo.workflowYaml` es una copia del YAML elegido; falta si el proyecto usa "completo". Al empezar, una task usa el workflow propio (`feature.apply_workflow`), si no el del proyecto, si no "completo". En ese momento queda fijo con sus modelos: `feature.apply_workflow` con otro YAML responde `InvalidState`.
+- **Tamaño.** El brief del Setter trae `suggestedSize`, `sizeReason` y `scopeRisks`; los briefs anteriores no los traen y siguen el recorrido de siempre. `FeatureDetail.size` es `{suggested?, reason?, chosen?, effective, promotionReasons, splitRequested}` y falta en las tasks sin tamaño y en las de un backlog.
+- **Promoción.** Una task chica con `product_decision`, `schema_change`, `cross_repo_contract`, `permissions`, `payments`, `new_configuration`, o con criterios que necesitan la app (`services_required`) o prueba manual (`manual_criteria`), corre como `normal`. Publica un `feature.event` `taskSizePromoted` con `{from, to, reasonCodes, briefVersion}`, una vez por versión del brief.
+- **`feature.start` sin brief aprobado** (tasks con tamaño). La pregunta del brief ofrece `start` y `revise`. Una `small` sin workflow propio aprueba el brief y corre el workflow corto: desarrollo, checks, review y aprobación de la entrega. Las demás arrancan planificando, solo con agentes de lectura.
+- **Brief y plan juntos.** Kern abre una Human Task en el paso `brief_plan` con `approve`, `revise_brief` y `revise_plan` (los dos últimos con el cambio en `text`). `approve` cubre `approval: brief` y `approval: plan`. Un cambio en el plan conserva el brief; un cambio en el brief solo rehace el plan si cambian sus repos o criterios. Sin planner, el plan sale del brief. Una respuesta a una pareja vieja no autoriza a escribir.
+- **Dividir.** `thread.backlog_message` con `splitFeatureId` pide un backlog que reemplaza a esa task sin empezar. Confirmar una versión posterior cancela la original; empezarla antes descarta el pedido.
 
 ### Modelo según la task, límites de uso y cola (F-12e)
 

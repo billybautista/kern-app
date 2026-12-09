@@ -127,6 +127,14 @@ Un criterio rechazado, un cambio pedido o una reapertura abren una **revisión d
 3. Cuando el alcance real lo resuelve el Setter, Kern vuelve a comprobar ese acceso al iniciar la feature.
 4. Si en la ejecución no hay un agente elegible, Kern abre una Human Task para que el usuario asigne uno. El intento enfocado lo hace el mismo Developer, en una sesión nueva, antes del rescate.
 
+## Workflow del proyecto y recorrido corto
+
+Un proyecto guarda una copia de un workflow. Sus tasks la usan al empezar salvo que tengan uno propio; sin ninguno, "completo". Cambiarlo no afecta a las empezadas.
+
+Una task chica sin workflow propio ni backlog usa `templates/corto.yaml`: Setter, aprobación del brief (la da `feature.start`), desarrollo, checks, review, aprobación de entrega, commit y PR. No levanta la app. Si el proyecto tiene workflow, toma de él el provider y el modelo de cada tipo de agente.
+
+En una task `normal`, `approval: brief` y `approval: plan` se contestan en una sola decisión, antes de que corra ningún agente que escriba.
+
 ## Garantías no configurables
 
 Las garantías de seguridad e integridad de Kern **no se pueden apagar ni modificar** desde el YAML. La validación rechaza cualquier workflow que intente vulnerarlas:

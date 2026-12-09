@@ -10,7 +10,7 @@ use kern_core::{
     HumanTaskKind, HumanTaskOption, ScheduledTask, WorkState, files_outside_zone,
     renumber_migrations, risk_in_paths, risk_in_text,
 };
-use protocol::{BacklogItem, FeatureEventKind};
+use protocol::{BacklogItem, Brief, FeatureEventKind};
 use serde_json::json;
 use store::{NewHumanTask, Repository, WorktreeState};
 use tokio::sync::mpsc;
@@ -23,7 +23,9 @@ use crate::feature_runner::{
     wait_for_task_resolution,
 };
 use crate::setter::{feature_to_summary, task_record_to_protocol};
-use crate::workflow_model::{ApprovalKind, KernStepKind, Step, StepKind, Workflow};
+use crate::workflow_model::{
+    AgentPermission, ApprovalKind, KernStepKind, Step, StepKind, Workflow,
+};
 use crate::{stage_delivery, thread_backlog};
 
 /// The confirmed backlog a task belongs to.
@@ -94,14 +96,16 @@ pub(crate) async fn covered_step(
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<Option<InternalStepOutcome>, EngineError> {
     match &step.kind {
+        // A workflow without a plan approval still stops on risk, before writing.
+        StepKind::Agent { agent_id }
+            if writes(workflow, agent_id) && !plan_approval_before(workflow, step) =>
+        {
+            stop_on_risk(shared, feature_id, &step.id, cmd_rx).await
+        }
         StepKind::Approval { approval, .. } => {
             let risk = match approval {
                 ApprovalKind::Brief => None,
-                ApprovalKind::Plan => shared
-                    .store
-                    .latest_feature_plan(feature_id)
-                    .await?
-                    .and_then(|plan| risk_in_text(&plan.plan_json)),
+                ApprovalKind::Plan => planned_risk(shared, feature_id).await?,
                 // Checked again against what really changed.
                 ApprovalKind::Delivery => risk_in_paths(&changed_files(shared, feature_id).await?),
                 ApprovalKind::Custom => return Ok(None),
@@ -162,6 +166,115 @@ pub(crate) async fn covered_step(
         } => Ok(Some(covered(cover))),
         _ => Ok(None),
     }
+}
+
+/// A task of a backlog hands its work over with a commit.
+pub(crate) fn can_integrate(workflow: &Workflow) -> bool {
+    workflow.steps.iter().any(|step| {
+        matches!(
+            &step.kind,
+            StepKind::Kern {
+                kern: KernStepKind::Commit
+            }
+        )
+    })
+}
+
+fn writes(workflow: &Workflow, agent_id: &str) -> bool {
+    workflow
+        .find_agent(agent_id)
+        .is_some_and(|agent| agent.permissions == AgentPermission::Write)
+}
+
+fn plan_approval_before(workflow: &Workflow, step: &Step) -> bool {
+    workflow
+        .steps
+        .iter()
+        .take_while(|other| other.id != step.id)
+        .any(|other| {
+            matches!(
+                &other.kind,
+                StepKind::Approval {
+                    approval: ApprovalKind::Plan,
+                    ..
+                }
+            )
+        })
+}
+
+/// The risk of what is about to be built: the plan, or the brief without one.
+async fn planned_risk(
+    shared: &EngineShared,
+    feature_id: &str,
+) -> Result<Option<&'static str>, EngineError> {
+    if let Some(plan) = shared.store.latest_feature_plan(feature_id).await? {
+        return Ok(risk_in_text(&plan.plan_json));
+    }
+    let Some(record) = shared.store.get_feature_brief(feature_id, None).await? else {
+        return Ok(None);
+    };
+    let brief: Brief = serde_json::from_str(&record.brief_json)?;
+    Ok(risk_in_text(&brief_text(&brief)))
+}
+
+/// Everything a brief says it will build. The brief of a backlog task keeps the
+/// title in its use case and the folders of its zone in the changes.
+fn brief_text(brief: &Brief) -> String {
+    let use_cases = brief
+        .use_cases
+        .iter()
+        .flat_map(|case| [case.title.as_str(), case.description.as_str()]);
+    let repos = brief.affected_repos.iter().flat_map(|repo| {
+        std::iter::once(repo.reason.as_str()).chain(repo.changes.iter().map(String::as_str))
+    });
+    let criteria = brief
+        .acceptance_criteria
+        .iter()
+        .map(|criterion| criterion.statement.as_str());
+    std::iter::once(brief.summary.as_str())
+        .chain(use_cases)
+        .chain(repos)
+        .chain(criteria)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `None` lets the agent write.
+async fn stop_on_risk(
+    shared: &EngineShared,
+    feature_id: &str,
+    step_id: &str,
+    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+) -> Result<Option<InternalStepOutcome>, EngineError> {
+    let Some(risk) = planned_risk(shared, feature_id).await? else {
+        return Ok(None);
+    };
+    let waited = ask(
+        shared,
+        feature_id,
+        step_id,
+        &format!("risk:{risk}"),
+        "La task tiene un riesgo",
+        format!("Toca {risk}. La confirmación del backlog no lo cubre."),
+        vec![
+            option("approve", "Desarrollar igual"),
+            option("reject", "Frenar la task"),
+        ],
+        cmd_rx,
+    )
+    .await?;
+    Ok(match waited {
+        TaskWaitOutcome::Resolved(task) => {
+            let response = task.response.unwrap_or_default();
+            (response.selected_option.as_deref() != Some("approve")).then(|| {
+                InternalStepOutcome::Blocked {
+                    reason: format!("Se frenó la task por el riesgo: {risk}."),
+                }
+            })
+        }
+        TaskWaitOutcome::Paused => Some(InternalStepOutcome::Paused),
+        TaskWaitOutcome::Cancelled => Some(InternalStepOutcome::Cancelled),
+    })
 }
 
 fn covered(cover: &Cover) -> InternalStepOutcome {
@@ -447,10 +560,57 @@ async fn accept_outside(
     files: &[String],
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<Option<InternalStepOutcome>, EngineError> {
-    let key = zone_key(repo, files);
+    let listed = files
+        .iter()
+        .map(|file| format!("- `{file}`"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let waited = ask(
+        shared,
+        feature_id,
+        step_id,
+        &zone_key(repo, files),
+        "La task tocó archivos fuera de su zona",
+        format!("En `{repo}`:\n\n{listed}"),
+        vec![
+            option("approve", "Integrar igual"),
+            option("reject", "Devolver a desarrollo"),
+        ],
+        cmd_rx,
+    )
+    .await?;
+    Ok(match waited {
+        TaskWaitOutcome::Resolved(task) => {
+            let response = task.response.unwrap_or_default();
+            (response.selected_option.as_deref() != Some("approve")).then(|| {
+                InternalStepOutcome::Failed {
+                    findings: vec![format!(
+                        "No toques estos archivos de {repo}, están fuera de la zona: {}",
+                        files.join(", ")
+                    )],
+                }
+            })
+        }
+        TaskWaitOutcome::Paused => Some(InternalStepOutcome::Paused),
+        TaskWaitOutcome::Cancelled => Some(InternalStepOutcome::Cancelled),
+    })
+}
+
+/// Asks once per `key` and waits for the answer.
+#[allow(clippy::too_many_arguments)]
+async fn ask(
+    shared: &EngineShared,
+    feature_id: &str,
+    step_id: &str,
+    key: &str,
+    title: &str,
+    instructions_md: String,
+    options: Vec<HumanTaskOption>,
+    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
+) -> Result<TaskWaitOutcome, EngineError> {
     let task = match shared
         .store
-        .find_task_by_logical_key(feature_id, &key)
+        .find_task_by_logical_key(feature_id, key)
         .await?
     {
         Some(existing) => existing,
@@ -462,22 +622,12 @@ async fn accept_outside(
                         feature_id: feature_id.to_owned(),
                         step: step_id.to_owned(),
                         kind: HumanTaskKind::Approval,
-                        title: "La task tocó archivos fuera de su zona".to_owned(),
-                        instructions_md: format!(
-                            "En `{repo}`:\n\n{}",
-                            files
-                                .iter()
-                                .map(|file| format!("- `{file}`"))
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        ),
-                        options: vec![
-                            option("approve", "Integrar igual"),
-                            option("reject", "Devolver a desarrollo"),
-                        ],
+                        title: title.to_owned(),
+                        instructions_md,
+                        options,
                         expected_response: "approve o reject.".to_owned(),
                     },
-                    Some(&key),
+                    Some(key),
                     Some(&shared.redactor),
                 )
                 .await?;
@@ -494,23 +644,7 @@ async fn accept_outside(
             created.task
         }
     };
-    Ok(
-        match wait_for_task_resolution(shared, &task.id, cmd_rx).await? {
-            TaskWaitOutcome::Resolved(task) => {
-                let response = task.response.unwrap_or_default();
-                (response.selected_option.as_deref() != Some("approve")).then(|| {
-                    InternalStepOutcome::Failed {
-                        findings: vec![format!(
-                            "No toques estos archivos de {repo}, están fuera de la zona: {}",
-                            files.join(", ")
-                        )],
-                    }
-                })
-            }
-            TaskWaitOutcome::Paused => Some(InternalStepOutcome::Paused),
-            TaskWaitOutcome::Cancelled => Some(InternalStepOutcome::Cancelled),
-        },
-    )
+    wait_for_task_resolution(shared, &task.id, cmd_rx).await
 }
 
 fn option(id: &str, label: &str) -> HumanTaskOption {

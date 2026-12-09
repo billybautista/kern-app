@@ -19,6 +19,8 @@ pub struct Project {
     pub is_general: bool,
     /// The only repositories its chats and tasks see.
     pub repo_ids: Vec<String>,
+    /// Workflow the tasks of the project use unless they have their own.
+    pub workflow_yaml: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -31,6 +33,7 @@ struct ProjectRow {
     goal: Option<String>,
     is_general: bool,
     repo_ids_json: String,
+    workflow_yaml: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -46,6 +49,7 @@ impl TryFrom<ProjectRow> for Project {
             goal: row.goal,
             is_general: row.is_general,
             repo_ids: serde_json::from_str(&row.repo_ids_json)?,
+            workflow_yaml: row.workflow_yaml,
             created_at: row.created_at,
             updated_at: row.updated_at,
         })
@@ -60,7 +64,7 @@ macro_rules! select_projects {
                      FROM (SELECT r.id FROM project_repositories pr
                            JOIN repositories r ON r.id = pr.repo_id
                            WHERE pr.project_id = p.id ORDER BY r.name, r.id)) AS repo_ids_json,
-                    p.created_at, p.updated_at
+                    p.workflow_yaml, p.created_at, p.updated_at
              FROM projects p ",
             $tail
         )
@@ -74,6 +78,8 @@ pub struct ProjectUpdate {
     pub goal: Option<String>,
     /// Replaces the repositories of the project.
     pub repo_ids: Option<Vec<String>>,
+    /// An empty workflow goes back to the default.
+    pub workflow_yaml: Option<String>,
 }
 
 fn clean_name(name: &str) -> Result<String, StoreError> {
@@ -256,14 +262,21 @@ impl Store {
         if let Some(goal) = update.goal {
             project.goal = clean_goal(&goal);
         }
+        if let Some(yaml) = update.workflow_yaml {
+            project.workflow_yaml = (!yaml.trim().is_empty()).then_some(yaml);
+        }
         project.updated_at = now_rfc3339();
-        sqlx::query("UPDATE projects SET name = ?, goal = ?, updated_at = ? WHERE id = ?")
-            .bind(&project.name)
-            .bind(&project.goal)
-            .bind(&project.updated_at)
-            .bind(project_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE projects SET name = ?, goal = ?, workflow_yaml = ?, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(&project.name)
+        .bind(&project.goal)
+        .bind(&project.workflow_yaml)
+        .bind(&project.updated_at)
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
         if let Some(repo_ids) = update.repo_ids {
             set_project_repos_tx(&mut tx, project_id, &project.workspace_id, &repo_ids).await?;
             project = project_tx(&mut tx, project_id).await?;

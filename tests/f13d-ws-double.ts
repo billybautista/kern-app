@@ -14,6 +14,7 @@ import {
   type ChatSummary,
   ErrorCode,
   type FeatureDetail,
+  type FeatureSizeInfo,
   type FeatureStatus,
   type FeatureSummary,
   type FeatureTaskInfo,
@@ -25,6 +26,7 @@ import {
   type QueueLimitsResult,
   type RepositoryConfig,
   type ThreadInfo,
+  type WorkflowIssue,
   type WorkSlotInfo,
   type WorkspaceDetail,
 } from "protocol-ts";
@@ -187,8 +189,35 @@ export async function startFollowDouble(
   const messages = new Map<string, ChatMessage[]>();
   const backlogs = new Map<string, Backlog[]>();
   const sockets = new Set<WebSocket>();
+  let templates: unknown[] = [];
+  // F-18c: once set, the tasks the app creates have a sized brief to start.
+  let taskSize: FeatureSizeInfo | undefined;
+
+  /** The guarantee kernd keeps: nothing is committed without the approval. */
+  function workflowIssues(yaml: string): WorkflowIssue[] {
+    return yaml.includes("kern: commit") && !yaml.includes("approval: delivery")
+      ? [
+          {
+            field: "steps",
+            line: 1,
+            column: 1,
+            code: "missing_delivery_approval",
+            message: "Falta la aprobación de la entrega",
+          },
+        ]
+      : [];
+  }
+
+  function announceSize(featureId: string): void {
+    const feature = created
+      .flatMap((item) => item.features)
+      .find((item) => item.id === featureId);
+    broadcast("feature.updated", { feature });
+  }
 
   function reset(): void {
+    templates = [];
+    taskSize = undefined;
     requests = [];
     tasks = [];
     status = "running";
@@ -418,6 +447,22 @@ export async function startFollowDouble(
       .find((item) => item.id === id);
     if (feature == null) {
       throw { code: ErrorCode.NotFound, message: "missing feature" };
+    }
+    if (taskSize !== undefined) {
+      // Asking for brief and plan together means the task already started.
+      const planning = tasks.some(
+        (task) => task.featureId === id && task.step === "brief_plan",
+      );
+      return {
+        ...detail(),
+        ...feature,
+        steps: planning ? detail().steps : [],
+        workflow: planning ? detail().workflow : null,
+        tasks: [],
+        briefVersion: 1,
+        briefApprovedVersion: null,
+        size: taskSize,
+      };
     }
     if (feature.currentStep !== "setter") {
       return { ...detail(), ...feature };
@@ -675,13 +720,32 @@ export async function startFollowDouble(
         return project;
       }
       case "project.update": {
+        if (
+          typeof params.workflowYaml === "string" &&
+          workflowIssues(params.workflowYaml).length > 0
+        ) {
+          throw {
+            code: ErrorCode.WorkflowInvalid,
+            message: "workflow inválido",
+            data: { errors: workflowIssues(params.workflowYaml) },
+          };
+        }
         projects = projects.map((project) =>
           project.id === params.projectId
             ? {
                 ...project,
-                name: String(params.name),
-                goal: typeof params.goal === "string" ? params.goal : null,
-                repoIds: params.repoIds as string[],
+                // A partial update keeps what it does not send.
+                ...(typeof params.name === "string"
+                  ? {
+                      name: params.name,
+                      goal:
+                        typeof params.goal === "string" ? params.goal : null,
+                      repoIds: params.repoIds as string[],
+                    }
+                  : {}),
+                ...(typeof params.workflowYaml === "string"
+                  ? { workflowYaml: params.workflowYaml || null }
+                  : {}),
               }
             : project,
         );
@@ -727,6 +791,13 @@ export async function startFollowDouble(
             : []),
         ];
         addBacklog(threadId, items);
+        if (
+          typeof params.splitFeatureId === "string" &&
+          taskSize !== undefined
+        ) {
+          taskSize = { ...taskSize, splitRequested: true };
+          announceSize(params.splitFeatureId);
+        }
         return { started: true };
       }
       case "thread.backlog_save":
@@ -878,7 +949,20 @@ export async function startFollowDouble(
         }
         return { versions: [BRIEF_VERSION] };
       case "workflow.templates":
-        return { templates: [] };
+        return { templates };
+      case "workflow.validate": {
+        const errors = workflowIssues(String(params.yaml));
+        return { valid: errors.length === 0, errors };
+      }
+      case "feature.set_size": {
+        if (taskSize === undefined) {
+          throw { code: ErrorCode.InvalidState, message: "no size" };
+        }
+        const chosen = params.size as FeatureSizeInfo["effective"];
+        taskSize = { ...taskSize, chosen, effective: chosen };
+        announceSize(String(params.featureId));
+        return createdDetail(String(params.featureId));
+      }
       case "inbox.list":
         return { tasks: tasks.filter((task) => task.status === "pending") };
       case "task.respond": {
@@ -1054,6 +1138,17 @@ export async function startFollowDouble(
         providers?: ProviderInfo[];
       };
       providers = body.providers ?? [];
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/templates") {
+      const body = (await readJsonBody(req)) as { templates?: unknown[] };
+      templates = body.templates ?? [];
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/size") {
+      taskSize = (await readJsonBody(req)) as FeatureSizeInfo;
       sendJson(res, 200, { ok: true });
       return;
     }

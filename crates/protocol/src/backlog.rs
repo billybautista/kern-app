@@ -72,6 +72,9 @@ pub struct ThreadBacklogMessageParams {
     /// What to change. Without it the orchestrator works from the conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// A task of the session to split. Confirming the backlog cancels it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_feature_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

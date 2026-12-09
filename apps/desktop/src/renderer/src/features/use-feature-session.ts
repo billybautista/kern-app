@@ -87,6 +87,7 @@ const DETAIL_EVENT_KINDS = new Set([
   "worktree",
   "escalation",
   "review_fix",
+  "taskSizePromoted",
 ]);
 
 function sortVersions(versions: readonly BriefVersion[]): BriefVersion[] {

@@ -14,9 +14,9 @@ use protocol::methods::{
     FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel,
     FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate, FeatureFindings, FeatureGet,
     FeatureList, FeaturePause, FeaturePlannedTasks, FeatureRejectCriterion, FeatureReopen,
-    FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureSetTaskModel, FeatureStart,
-    FeatureSuggestWorkflow, FeatureUpdateWorkflowDraft, Handshake, InboxList, Method, Ping,
-    ProjectCreate, ProjectDelete, ProjectList, ProjectUpdate, ProtocolVersionMismatchData,
+    FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureSetSize, FeatureSetTaskModel,
+    FeatureStart, FeatureSuggestWorkflow, FeatureUpdateWorkflowDraft, Handshake, InboxList, Method,
+    Ping, ProjectCreate, ProjectDelete, ProjectList, ProjectUpdate, ProtocolVersionMismatchData,
     ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet, SettingsQueueLimitsGet,
     SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SystemActivity, SystemInfo, TaskGet,
     TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
@@ -140,6 +140,7 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(FeatureSuggestWorkflow);
     method!(FeatureUpdateWorkflowDraft);
     method!(FeatureStart);
+    method!(FeatureSetSize);
     method!(FeaturePause);
     method!(FeatureResume);
     method!(FeatureCancel);

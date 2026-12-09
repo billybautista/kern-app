@@ -6,6 +6,11 @@ export function optionNeedsReason(optionId: string): boolean {
   return optionId === "reject";
 }
 
+/** A change request without saying what to change cannot be sent either. */
+export function optionNeedsText(optionId: string): boolean {
+  return optionNeedsReason(optionId) || optionId.startsWith("revise");
+}
+
 export function AnswerField({
   id,
   value,

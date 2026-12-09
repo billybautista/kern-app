@@ -7,7 +7,7 @@ Reglas para cualquier agente (o persona) que trabaje en este repo. El plan compl
 App de escritorio para macOS que trata a la IA como un equipo con roles. El usuario describe una feature; Kern la lleva por un **workflow** configurable (Setter → plan → desarrollo → tests → review → PRs) y termina en **pull requests verificados**.
 
 Principios que no se negocian:
-1. **El usuario decide en los puntos importantes** (brief, plan, entrega). Al confirmar un backlog aprueba de una vez los briefs, planes y entregas de sus tasks; Kern vuelve a preguntar ante dudas, cambios de esquema, permisos o pagos, y pide una sola aprobación antes de subir lo integrado.
+1. **El usuario decide en los puntos importantes** (brief, plan, entrega). En una task normal el brief y el plan se aprueban juntos; en una chica, empezarla aprueba el brief y queda solo la entrega. Al confirmar un backlog aprueba de una vez los briefs, planes y entregas de sus tasks; Kern vuelve a preguntar ante dudas, cambios de esquema, permisos o pagos, y pide una sola aprobación antes de subir lo integrado.
 2. **Kern verifica, no le cree al agente:** corre checks y tests, y lee los cambios de `git diff`.
 3. **Los agentes nunca ven secretos.**
 4. **El checkout del usuario no se toca:** cada repo trabaja en su propio worktree.

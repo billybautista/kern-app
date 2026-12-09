@@ -5,6 +5,7 @@ import { useProviders, useWorkspace } from "../kernd-data";
 import { FeatureFollowPanel } from "./FeatureFollowPanel";
 import { featureStatusKey, featureStatusTone } from "./feature-status";
 import { SetterReview } from "./SetterReview";
+import { TaskSizePanel } from "./TaskSizePanel";
 import { useFeatureActions } from "./use-feature-actions";
 import { useFeatureSession } from "./use-feature-session";
 import { WorkflowEditor, workflowExecutionStarted } from "./WorkflowEditor";
@@ -44,8 +45,14 @@ export function FeatureFocusView({
   featureId,
   projectRepoIds = null,
   conversation = null,
+  onSplit,
+  splitProposal = null,
 }: {
   featureId: string;
+  /** Asks the session for a backlog that replaces this task. */
+  onSplit?: (() => Promise<void>) | undefined;
+  /** The tasks proposed to replace this one, for a session that only shows it. */
+  splitProposal?: ReactNode;
   /** The task can only choose among these. `null` until the project is known. */
   projectRepoIds?: readonly string[] | null;
   /** The conversation the task came from. */
@@ -90,8 +97,15 @@ export function FeatureFocusView({
   const feature = session.feature;
   const latest = session.versions.at(-1) ?? null;
   const approved = feature.briefApprovedVersion != null;
-  // Before the brief is approved the Setter still owns the screen.
-  const started = approved && workflowExecutionStarted(feature);
+  const size = feature.size ?? null;
+  // Before the brief is approved the Setter still owns the screen, except while a
+  // sized task is planning: its brief is approved with the plan.
+  const started =
+    (approved || size !== null) && workflowExecutionStarted(feature);
+  const waitingOnBrief =
+    session.reviewPending ||
+    session.mismatch !== null ||
+    (latest?.brief.questions.length ?? 0) > 0;
   const repositories = (workspace.data?.repositories ?? []).map((repo) => ({
     id: repo.id,
     name: repo.name,
@@ -118,6 +132,17 @@ export function FeatureFocusView({
         )}
       </header>
       {conversation}
+      {size !== null && latest !== null && !started && !approved ? (
+        <TaskSizePanel
+          featureId={feature.id}
+          size={size}
+          briefVersion={latest.version}
+          blocked={waitingOnBrief}
+          onFeature={session.replaceFeature}
+          onSplit={onSplit}
+        />
+      ) : null}
+      {size?.splitRequested === true && !started ? splitProposal : null}
       {started ? (
         <FeatureFollowPanel
           feature={feature}
@@ -134,6 +159,8 @@ export function FeatureFocusView({
       <CollapsibleBrief key={feature.id} initiallyOpen={!started}>
         <SetterReview
           approved={approved}
+          planning={started && !approved}
+          sized={size !== null}
           workspaceRepoNames={projectRepositories.map((repo) => repo.name)}
           versions={session.versions}
           tasks={session.tasks}

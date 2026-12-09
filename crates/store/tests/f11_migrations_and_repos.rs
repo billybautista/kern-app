@@ -535,7 +535,14 @@ async fn brief_adjustment_start_gate_and_logical_task_are_idempotent() {
         findings_json: None,
     };
     let started = store
-        .enable_workflow_execution(&feature_id, &[prelude], None)
+        .enable_workflow_execution(
+            &feature_id,
+            &store::StartWorkflow {
+                prelude_steps: vec![prelude],
+                ..store::StartWorkflow::default()
+            },
+            None,
+        )
         .await
         .unwrap();
     assert!(started.newly_started);
@@ -544,16 +551,19 @@ async fn brief_adjustment_start_gate_and_logical_task_are_idempotent() {
     let repeated = store
         .enable_workflow_execution(
             &feature_id,
-            &[UpsertFeatureStep {
-                feature_id: feature_id.clone(),
-                step_index: 0,
-                step_id: "setter".to_owned(),
-                cycle: 1,
-                execution_key: String::new(),
-                status: StepStatus::Done,
-                output_json: Some(r#"{"second":true}"#.to_owned()),
-                findings_json: None,
-            }],
+            &store::StartWorkflow {
+                prelude_steps: vec![UpsertFeatureStep {
+                    feature_id: feature_id.clone(),
+                    step_index: 0,
+                    step_id: "setter".to_owned(),
+                    cycle: 1,
+                    execution_key: String::new(),
+                    status: StepStatus::Done,
+                    output_json: Some(r#"{"second":true}"#.to_owned()),
+                    findings_json: None,
+                }],
+                ..store::StartWorkflow::default()
+            },
             None,
         )
         .await

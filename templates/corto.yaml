@@ -1,0 +1,56 @@
+name: Corto
+description: Recorrido de una task chica. Desarrollo, checks, review y aprobación de la entrega, sin levantar la app.
+repos: setter
+
+agents:
+  - id: setter
+    name: Setter
+    provider: claude
+    permissions: read
+    responsibility: Analizar los repositorios afectados y redactar un brief estructurado.
+    rules:
+      - Solo leer el código, nunca modificar archivos.
+    deliverable: brief
+
+  - id: developer
+    name: Developer
+    provider: claude
+    permissions: write
+    responsibility: Hacer el cambio pedido dentro del worktree, con un test que pruebe cada criterio.
+    rules:
+      - Trabajar únicamente dentro del worktree de la feature.
+      - No commitear ni ejecutar git push manualmente.
+    deliverable: code
+
+  - id: reviewer
+    name: Reviewer
+    provider: claude
+    permissions: read
+    responsibility: Revisar el diff completo contra el brief, reportando hallazgos bloqueantes si existen.
+    rules:
+      - Verificar ausencia de secretos, regresiones y cambios fuera de alcance.
+    deliverable: review
+
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: developer
+    agent: developer
+  - id: checks
+    kern: checks
+    on_failure:
+      go_to: developer
+      max_cycles: 3
+  - id: reviewer
+    agent: reviewer
+    on_failure:
+      go_to: developer
+      max_cycles: 2
+  - id: delivery_approval
+    approval: delivery
+  - id: commit
+    kern: commit
+  - id: pull_request
+    kern: pull_request

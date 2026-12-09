@@ -20,6 +20,9 @@ pub struct ProjectInfo {
     pub is_general: bool,
     /// The only repositories its chats and tasks see. One can be in several projects.
     pub repo_ids: Vec<String>,
+    /// The workflow of the project. Absent while it uses the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_yaml: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -60,6 +63,10 @@ pub struct ProjectUpdateParams {
     pub goal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_ids: Option<Vec<String>>,
+    /// Validated against the repositories the project ends up with. Empty goes
+    /// back to the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_yaml: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

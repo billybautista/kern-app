@@ -346,6 +346,10 @@ fn brief_of(item: &BacklogItem) -> Brief {
             .collect(),
         questions: Vec::new(),
         suggested_template: None,
+        // The confirmation covers them whatever their size.
+        suggested_size: None,
+        size_reason: None,
+        scope_risks: None,
     }
 }
 

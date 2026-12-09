@@ -30,6 +30,7 @@ const WORKFLOW_GATE_STEP: &str = "workflow";
 const WORKFLOW_GATE_KEY: &str = "approval:workflow:start";
 const BRIEF_STEP: &str = "brief";
 const BRIEF_QUESTIONS_STEP: &str = "brief_questions";
+const BRIEF_PLAN_STEP: &str = "brief_plan";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepoTurnStatus {
@@ -182,6 +183,29 @@ pub struct EnableWorkflowReceipt {
     pub feature: Feature,
     pub newly_started: bool,
     pub resolved_task: Option<crate::human_tasks::RespondHumanTaskReceipt>,
+    /// The brief task the start answered.
+    pub brief_task: Option<crate::human_tasks::RespondHumanTaskReceipt>,
+}
+
+/// Workflow and models fixed by the first start of a task that had none of its own.
+#[derive(Debug, Clone)]
+pub struct StartSnapshot {
+    pub name: String,
+    pub source: String,
+    pub yaml: String,
+    pub model_json: String,
+    pub assignments: Vec<crate::role_settings::FeatureRoleAssignment>,
+}
+
+/// Everything the first start of a task writes, in one transaction.
+#[derive(Debug, Clone, Default)]
+pub struct StartWorkflow {
+    pub prelude_steps: Vec<UpsertFeatureStep>,
+    pub snapshot: Option<StartSnapshot>,
+    /// Brief version a small task approves by starting.
+    pub approve_brief: Option<u32>,
+    /// The pending brief review ends with this start.
+    pub answer_brief_task: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -397,22 +421,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         let mut tx = self.begin_write().await?;
         let result = async {
-            for query in [
-                "UPDATE feature_steps
-                 SET status = 'pending', output_json = NULL, findings_json = NULL,
-                     started_at = NULL, finished_at = NULL
-                 WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ?",
-                "DELETE FROM feature_step_repo_turns
-                 WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ?",
-            ] {
-                sqlx::query(query)
-                    .bind(feature_id)
-                    .bind(step_id)
-                    .bind(i64::from(cycle))
-                    .bind(execution_key)
-                    .execute(&mut *tx)
-                    .await?;
-            }
+            reset_step_tx(&mut tx, feature_id, step_id, cycle, execution_key).await?;
             if let Some(key) = approval_key {
                 sqlx::query(
                     "UPDATE human_tasks SET logical_key = 'retired:' || id || ':' || logical_key
@@ -704,7 +713,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
             let mut cancelled = Vec::new();
-            for step in [BRIEF_STEP, BRIEF_QUESTIONS_STEP] {
+            for step in [BRIEF_STEP, BRIEF_QUESTIONS_STEP, BRIEF_PLAN_STEP] {
                 if let Some(task_id) = pending_task_id_tx(&mut tx, feature_id, step).await? {
                     cancelled.push(
                         cancel_human_task_tx(&mut tx, &task_id, &now, redactor).await?,
@@ -903,20 +912,34 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
                 if let Some(task_id) = pending_task_id_tx(&mut tx, feature_id, BRIEF_STEP).await? {
-                    resolved_task = Some(
-                        respond_human_task_tx(
-                            &mut tx,
-                            &task_id,
-                            HumanTaskResponse {
-                                selected_option: Some("approve".to_owned()),
-                                text: Some(format!("Brief v{version} aprobado")),
-                                data: None,
-                            },
-                            &now,
-                            redactor,
-                        )
-                        .await?,
-                    );
+                    // The question of a sized task offers to start, not to approve:
+                    // approving the brief on its own withdraws it.
+                    let offers_approval: bool = sqlx::query_scalar(
+                        "SELECT instr(options_json, '\"approve\"') > 0
+                         FROM human_tasks WHERE id = ?",
+                    )
+                    .bind(&task_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    if offers_approval {
+                        resolved_task = Some(
+                            respond_human_task_tx(
+                                &mut tx,
+                                &task_id,
+                                HumanTaskResponse {
+                                    selected_option: Some("approve".to_owned()),
+                                    text: Some(format!("Brief v{version} aprobado")),
+                                    data: None,
+                                },
+                                &now,
+                                redactor,
+                            )
+                            .await?,
+                        );
+                    } else {
+                        cancelled_task =
+                            Some(cancel_human_task_tx(&mut tx, &task_id, &now, redactor).await?);
+                    }
                 } else if let Some(task_id) =
                     pending_task_id_tx(&mut tx, feature_id, BRIEF_QUESTIONS_STEP).await?
                 {
@@ -956,7 +979,7 @@ impl Store {
                         kind: HumanTaskKind::Approval,
                         title: "Elegir workflow e iniciar ejecución".to_owned(),
                         instructions_md:
-                            "El brief fue aprobado. Aplicá un workflow con `feature.apply_workflow` e iniciá la feature con `feature.start`."
+                            "El brief fue aprobado. Iniciá la task con `feature.start`: usa el workflow del proyecto salvo que apliques otro con `feature.apply_workflow`."
                                 .to_owned(),
                         options: vec![HumanTaskOption {
                             id: "start".to_owned(),
@@ -986,12 +1009,55 @@ impl Store {
         finish_tx(tx, result).await
     }
 
-    /// Records that `feature.start` was accepted. Prelude steps are written only
-    /// the first time. A pending workflow gate is resolved in the same transaction.
+    /// The single approval of a normal task: the brief version shown and the steps it
+    /// satisfies are written together. A newer brief or a pending change refuses it.
+    pub async fn approve_brief_with_plan(
+        &self,
+        feature_id: &str,
+        brief_version: u32,
+        steps: &[UpsertFeatureStep],
+    ) -> Result<(), StoreError> {
+        let now = now_rfc3339_ms()?;
+        let mut tx = self.begin_write().await?;
+        let result = async {
+            let latest = load_latest_brief_tx(&mut tx, feature_id).await?;
+            let pending: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM feature_brief_messages
+                 WHERE feature_id = ? AND role = 'user' AND consumed_by_version IS NULL",
+            )
+            .bind(feature_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if pending > 0 || latest.is_none_or(|brief| brief.version != brief_version) {
+                return Err(StoreError::BriefVersionStale(format!(
+                    "brief version {brief_version} is stale"
+                )));
+            }
+            sqlx::query(
+                "UPDATE feature_briefs SET approved_at = ?
+                 WHERE feature_id = ? AND version = ? AND approved_at IS NULL",
+            )
+            .bind(&now)
+            .bind(feature_id)
+            .bind(i64::from(brief_version))
+            .execute(&mut *tx)
+            .await?;
+            for step in steps {
+                upsert_step_tx(&mut tx, step, &now).await?;
+            }
+            Ok(())
+        }
+        .await;
+        finish_tx(tx, result).await
+    }
+
+    /// Records that `feature.start` was accepted. The workflow snapshot, the prelude
+    /// steps and the brief are written only the first time. A pending workflow gate
+    /// is resolved in the same transaction.
     pub async fn enable_workflow_execution(
         &self,
         feature_id: &str,
-        prelude_steps: &[UpsertFeatureStep],
+        start: &StartWorkflow,
         redactor: Option<&Redactor>,
     ) -> Result<EnableWorkflowReceipt, StoreError> {
         let now_ms = now_epoch_ms();
@@ -1008,9 +1074,100 @@ impl Store {
             .execute(&mut *tx)
             .await?;
             let newly_started = marked.rows_affected() == 1;
+            let mut brief_task = None;
             if newly_started {
-                for step in prelude_steps {
+                if let Some(snapshot) = &start.snapshot {
+                    sqlx::query(
+                        "INSERT INTO feature_workflows
+                            (feature_id, name, source, yaml, model_json, applied_at)
+                         VALUES (?, ?, ?, ?, ?, ?)
+                         ON CONFLICT(feature_id) DO UPDATE SET
+                            name = excluded.name, source = excluded.source,
+                            yaml = excluded.yaml, model_json = excluded.model_json,
+                            applied_at = excluded.applied_at",
+                    )
+                    .bind(feature_id)
+                    .bind(&snapshot.name)
+                    .bind(&snapshot.source)
+                    .bind(&snapshot.yaml)
+                    .bind(&snapshot.model_json)
+                    .bind(&now)
+                    .execute(&mut *tx)
+                    .await?;
+                    for assignment in &snapshot.assignments {
+                        sqlx::query(
+                            "INSERT INTO feature_role_assignments (
+                                feature_id, role_id, provider_id, model_id, permissions
+                             ) VALUES (?, ?, ?, ?, ?)
+                             ON CONFLICT(feature_id, role_id) DO UPDATE SET
+                                provider_id = excluded.provider_id,
+                                model_id = excluded.model_id,
+                                permissions = excluded.permissions",
+                        )
+                        .bind(feature_id)
+                        .bind(&assignment.role_id)
+                        .bind(&assignment.provider_id)
+                        .bind(&assignment.model_id)
+                        .bind(&assignment.permissions)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+                }
+                for step in &start.prelude_steps {
                     upsert_step_tx(&mut tx, step, &now).await?;
+                }
+                if let Some(version) = start.approve_brief {
+                    let latest = load_latest_brief_tx(&mut tx, feature_id).await?;
+                    if latest.is_none_or(|brief| brief.version != version) {
+                        return Err(StoreError::BriefVersionStale(format!(
+                            "brief version {version} is stale"
+                        )));
+                    }
+                    sqlx::query(
+                        "UPDATE feature_briefs SET approved_at = ?
+                         WHERE feature_id = ? AND version = ? AND approved_at IS NULL",
+                    )
+                    .bind(&now)
+                    .bind(feature_id)
+                    .bind(i64::from(version))
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                // A start declines the split the user may have asked for.
+                sqlx::query(
+                    "UPDATE feature_sizes SET split_after_version = NULL WHERE feature_id = ?",
+                )
+                .bind(feature_id)
+                .execute(&mut *tx)
+                .await?;
+                if start.answer_brief_task
+                    && let Some(task_id) =
+                        pending_task_id_tx(&mut tx, feature_id, BRIEF_STEP).await?
+                {
+                    let offers_start: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM human_tasks, json_each(options_json)
+                         WHERE human_tasks.id = ?
+                           AND json_extract(json_each.value, '$.id') = 'start')",
+                    )
+                    .bind(&task_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    brief_task = Some(if offers_start {
+                        respond_human_task_tx(
+                            &mut tx,
+                            &task_id,
+                            HumanTaskResponse {
+                                selected_option: Some("start".to_owned()),
+                                text: None,
+                                data: None,
+                            },
+                            &now,
+                            redactor,
+                        )
+                        .await?
+                    } else {
+                        cancel_human_task_tx(&mut tx, &task_id, &now, redactor).await?
+                    });
                 }
             }
             let resolved_task = if let Some(task_id) =
@@ -1038,6 +1195,7 @@ impl Store {
                 feature,
                 newly_started,
                 resolved_task,
+                brief_task,
             })
         }
         .await;
@@ -1467,6 +1625,33 @@ async fn increment_cycle_once_tx(
     .execute(&mut **tx)
     .await?;
     Ok(updated.rows_affected() > 0)
+}
+
+/// Puts one execution of a step back to pending and forgets its repo turns.
+pub(crate) async fn reset_step_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    feature_id: &str,
+    step_id: &str,
+    cycle: u32,
+    execution_key: &str,
+) -> Result<(), StoreError> {
+    for query in [
+        "UPDATE feature_steps
+         SET status = 'pending', output_json = NULL, findings_json = NULL,
+             started_at = NULL, finished_at = NULL
+         WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ?",
+        "DELETE FROM feature_step_repo_turns
+         WHERE feature_id = ? AND step_id = ? AND cycle = ? AND execution_key = ?",
+    ] {
+        sqlx::query(query)
+            .bind(feature_id)
+            .bind(step_id)
+            .bind(i64::from(cycle))
+            .bind(execution_key)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn pending_task_id_tx(
