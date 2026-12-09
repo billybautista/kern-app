@@ -1,5 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
-import { controlPost, controlRequests } from "./double-control.ts";
+import {
+  controlPost,
+  controlRequests,
+  createTaskFromComposer,
+} from "./double-control.ts";
 
 const PROVIDER = {
   id: "codex",
@@ -53,7 +57,7 @@ async function startSession(page: Page, message: string): Promise<void> {
 
 async function createTask(page: Page, text: string): Promise<void> {
   await page.getByTestId("composer-chat-textarea").fill(text);
-  await page.getByTestId("composer-create-task").click();
+  await createTaskFromComposer(page);
   await expect(page.getByTestId("composer-chat-textarea")).toHaveValue("");
 }
 
@@ -304,8 +308,10 @@ test("answers a decision of a task opened from the board and goes back to the sa
 
 test("one task opens beside the existing chat @AC-2", async ({ page }) => {
   await startSession(page, "Cambiar el color del mail");
-  await page.getByTestId("composer-create-task").click();
-  await expect(page.getByTestId("feature-focus")).toBeVisible();
+  // The draft is empty: the task comes from the conversation.
+  await createTaskFromComposer(page, () =>
+    expect(page.getByTestId("feature-focus")).toBeVisible({ timeout: 800 }),
+  );
   const panel = page.getByRole("complementary", { name: "Detalle de la task" });
   await expect(panel.getByTestId("feature-focus")).toBeVisible();
   await expect(page.getByTestId("chat-message-row")).toHaveCount(1);

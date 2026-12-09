@@ -46,3 +46,24 @@ export async function openFeature(page: Page): Promise<void> {
 export async function openSteps(page: Page): Promise<void> {
   await page.getByTestId("feature-steps").locator("> summary").click();
 }
+
+/**
+ * Creates a task from the composer. With a chat the button is hidden, so this
+ * uses Ctrl+Enter, and retries until the composer accepts it (it ignores the
+ * shortcut while the session is still settling, as the disabled button did).
+ */
+export async function createTaskFromComposer(
+  page: Page,
+  /** What shows the task was created; by default, the draft is gone. */
+  done?: () => Promise<void>,
+): Promise<void> {
+  const composer = page.getByTestId("composer-chat-textarea");
+  await expect(async () => {
+    await composer.press("Control+Enter");
+    if (done !== undefined) {
+      await done();
+    } else {
+      await expect(composer).toHaveValue("", { timeout: 800 });
+    }
+  }).toPass({ timeout: 15_000 });
+}

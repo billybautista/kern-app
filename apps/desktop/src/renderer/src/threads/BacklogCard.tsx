@@ -3,10 +3,8 @@ import type { Backlog } from "protocol-ts";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button, Dialog } from "ui";
-import { type I18nKey, useI18n } from "../i18n";
-import { getKerndClient } from "../kernd-connection";
+import { useI18n } from "../i18n";
 import { useBacklog } from "../kernd-data";
-import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { PlanView } from "./PlanView";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
 
@@ -35,7 +33,6 @@ function kindLabel(backlog: Backlog, t: ReturnType<typeof useI18n>["t"]) {
 export function BacklogCard({
   threadId,
   chatRunning,
-  canPropose,
   panelOpen,
   panelSlot,
   onOpenPanel,
@@ -43,8 +40,6 @@ export function BacklogCard({
 }: {
   threadId: string;
   chatRunning: boolean;
-  /** There is something to build tasks from. */
-  canPropose: boolean;
   panelOpen: boolean;
   /** Where the plan goes when it opens beside the chat. */
   panelSlot: HTMLElement | null;
@@ -54,8 +49,6 @@ export function BacklogCard({
   const { t } = useI18n();
   const { state, error, reload } = useBacklog(threadId, chatRunning);
   const [large, setLarge] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<I18nKey | null>(null);
 
   if (state === null) {
     return error === null ? null : (
@@ -82,14 +75,6 @@ export function BacklogCard({
           {state.error}
         </p>
       ) : null}
-      {failed !== null ? (
-        <p
-          role="alert"
-          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
-        >
-          {t(failed)}
-        </p>
-      ) : null}
     </>
   );
 
@@ -97,27 +82,6 @@ export function BacklogCard({
     return (
       <div className="flex flex-col items-start gap-[var(--kern-space-2)] py-[var(--kern-space-2)]">
         {notices}
-        {canPropose && !state.running && !chatRunning ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            data-testid="backlog-propose"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              setFailed(null);
-              getKerndClient()
-                .request("thread.backlog_message", { threadId })
-                .catch((err: unknown) => setFailed(mapKerndErrorToI18nKey(err)))
-                .finally(() => {
-                  setBusy(false);
-                  void reload();
-                });
-            }}
-          >
-            {t("backlog.propose")}
-          </Button>
-        ) : null}
       </div>
     );
   }

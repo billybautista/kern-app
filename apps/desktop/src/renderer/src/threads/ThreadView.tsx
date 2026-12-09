@@ -473,12 +473,6 @@ export function ThreadView({
                 }}
                 onClosePanel={() => setPlanOpenFor(null)}
                 chatRunning={running}
-                canPropose={
-                  taskId === null &&
-                  !archived &&
-                  repositories.length > 0 &&
-                  session.messages.length > 0
-                }
               />
             ) : null}
             <div ref={setInlineTask} />

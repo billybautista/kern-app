@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { createTaskFromComposer } from "./double-control.ts";
 
 function controlUrl(): string {
   const url = process.env.CONTROL_URL;
@@ -46,7 +47,7 @@ async function createTask(
   await page
     .getByTestId("composer-chat-textarea")
     .fill(`${title}\n${description}`);
-  await page.getByTestId("composer-create-task").click();
+  await createTaskFromComposer(page);
 
   const focus = page.getByTestId("feature-focus");
   await expect(focus).toBeVisible({ timeout: 15_000 });
@@ -91,7 +92,7 @@ test("creates a task from the composer, approves the Setter brief, saves a templ
   ).toHaveCount(0);
 
   await description.fill("Buscador UI\nDetalle suficiente, ver @src/lib.ts");
-  await page.getByTestId("composer-create-task").click();
+  await createTaskFromComposer(page);
 
   const focus = page.getByTestId("feature-focus");
   await expect(focus).toBeVisible({ timeout: 15_000 });

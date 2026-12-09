@@ -755,7 +755,6 @@ export const messagesEs = {
   "backlog.version": "Versión {version}",
   "backlog.confirmed": "Confirmadas",
   "backlog.running": "Armando las tasks…",
-  "backlog.propose": "Armar las tasks",
   "backlog.confirm": "Confirmar",
   "backlog.change": "Pedir cambios",
   "backlog.answer": "Responder",
