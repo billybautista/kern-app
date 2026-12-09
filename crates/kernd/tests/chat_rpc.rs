@@ -1274,3 +1274,131 @@ async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
     assert_eq!(board["cards"].as_array().unwrap().len(), 2);
     assert_eq!(provider.inner.opened.lock().unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn one_task_starts_without_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let store = Store::open(&data_dir.join("kern.db")).await.unwrap();
+    let repo = init_temp_repo(dir.path(), "app");
+    let workspace = store
+        .create_workspace(NewWorkspace {
+            name: "WS".to_owned(),
+            root_path: None,
+            repositories: vec![NewRepository {
+                name: "app".to_owned(),
+                path: repo.to_string_lossy().into_owned(),
+                stack: RepoStack::Rust,
+                package_manager: None,
+                commands: RepoCommands::default(),
+                port: None,
+                env_files: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+    let provider = ControlledProvider::new(
+        "fake",
+        true,
+        vec![
+            ScriptedTurn::QuickReply {
+                reply_text: "Voy a quitar la página.\n[[kern:tasks]]".to_owned(),
+            },
+            ScriptedTurn::QuickReply {
+                reply_text: json!({
+                    "summary": "Quitar la página de documentos",
+                    "questions": [], "stages": [],
+                    "advice": [{ "step": "developer", "note": "Alcanza con el modelo actual" }],
+                    "tasks": [{ "key": "quitar", "title": "Quitar la página",
+                                "summary": "Borra la página y sus enlaces",
+                                "criteria": ["No quedan enlaces a la página"],
+                                "zones": [{ "repo": "app", "paths": ["docs"] }],
+                                "dependsOn": [], "size": "small", "stage": "" }],
+                })
+                .to_string(),
+            },
+        ],
+    );
+    let ctx = RpcContext::new(
+        ServerInfo {
+            data_dir: data_dir.clone(),
+            logs_dir: data_dir.join("logs"),
+        },
+        store.clone(),
+        EventBus::new(),
+        SecretRegistry::new(),
+        ProviderRegistry::new(vec![Arc::new(provider.clone())]),
+        git::GitConfig::new(dir.path().join("worktrees")),
+    );
+    let mut conn = handshaken(&ctx).await;
+    macro_rules! ok {
+        ($method:expr, $params:expr) => {{
+            let response = send_rpc(
+                &mut conn,
+                &ctx,
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": $method, "params": $params }),
+            )
+            .await;
+            assert!(response["error"].is_null(), "{}: {response}", $method);
+            response["result"].clone()
+        }};
+    }
+    macro_rules! version {
+        ($thread:expr, $count:expr) => {{
+            let started = std::time::Instant::now();
+            loop {
+                let state = ok!("thread.backlog_versions", json!({ "threadId": $thread }));
+                assert!(state["error"].is_null(), "{state}");
+                if state["versions"].as_array().unwrap().len() == $count
+                    && state["running"] == json!(false)
+                {
+                    break state["versions"][$count - 1].clone();
+                }
+                assert!(started.elapsed() < Duration::from_secs(20), "{state}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }};
+    }
+    let project = ok!(
+        "project.create",
+        json!({ "workspaceId": workspace.workspace.id, "name": "Tienda",
+                "repoIds": [workspace.repositories[0].id] })
+    );
+    let thread = ok!(
+        "thread.create",
+        json!({ "projectId": project["id"], "provider": "fake",
+                "permission": "read_only", "title": "Charla" })
+    );
+    let thread_id = thread["id"].clone();
+    let _ = ok!(
+        "chat.send",
+        json!({ "chatId": thread["chatId"], "text": "Quiero borrar documentos" })
+    );
+
+    let proposed = version!(thread_id, 1);
+    assert_eq!(proposed["kind"], json!("task"));
+    // Nobody confirmed it: one task starts by itself.
+    assert!(
+        proposed["approvedAt"].is_string() || {
+            let latest = ok!("thread.backlog", json!({ "threadId": thread_id }));
+            latest["backlog"]["approvedAt"].is_string()
+        }
+    );
+    let latest = ok!("thread.backlog", json!({ "threadId": thread_id }));
+    assert!(
+        latest["backlog"]["items"][0]["featureId"].is_string(),
+        "{latest}"
+    );
+    let board = ok!("thread.board", json!({ "threadId": thread_id }));
+    assert_eq!(board["cards"].as_array().unwrap().len(), 1);
+    // The advice names the steps of the workflow the task will use.
+    let advice = latest["backlog"]["advice"].as_array().unwrap();
+    assert!(
+        advice.iter().any(|step| {
+            step["step"] == json!("developer")
+                && step["note"] == json!("Alcanza con el modelo actual")
+        }),
+        "{advice:?}"
+    );
+}

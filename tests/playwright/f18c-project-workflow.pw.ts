@@ -177,7 +177,8 @@ test("splits a large task from the task, in the same session @AC-8", async ({
 }) => {
   await createSizedTask(page, "large");
   await page.getByTestId("task-split").click();
-  const card = page.getByTestId("backlog-card");
+  await page.getByTestId("plan-open").click();
+  const card = page.getByTestId("plan-view");
   await expect(card.getByTestId("backlog-item")).toHaveCount(2);
   await expect(card.getByTestId("backlog-confirm")).toBeVisible();
   const [request] = await sent("thread.backlog_message");

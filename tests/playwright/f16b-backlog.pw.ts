@@ -46,20 +46,35 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
   await composer.press("Enter");
 
   await page.getByTestId("backlog-propose").click();
-  const card = page.getByTestId("backlog-card");
-  await expect(card.getByTestId("backlog-item")).toHaveCount(2);
-  await expect(card).toContainText("después de API de reportes");
+  // In the chat there is only a short card; the plan opens beside it.
+  const summary = page.getByTestId("backlog-card");
+  await expect(summary).toContainText("2 tasks");
+  await expect(summary.getByTestId("backlog-item")).toHaveCount(0);
+  await expect(page.getByTestId("plan-panel")).toHaveCount(0);
 
-  await card.getByTestId("backlog-change").click();
-  await card.getByRole("textbox").fill("Exportar a CSV");
-  await card.getByTestId("backlog-change-send").click();
-  await expect(card).toHaveAttribute("data-version", "2");
-  await expect(card.getByTestId("backlog-item")).toHaveCount(3);
-  await expect(card.getByTestId("backlog-item").last()).toContainText("Nueva");
+  await summary.getByTestId("plan-open").click();
+  const plan = page.getByTestId("plan-panel").getByTestId("plan-view");
+  await expect(plan.getByTestId("backlog-item")).toHaveCount(2);
+  await expect(plan).toContainText("después de API de reportes");
+  await expect(plan.getByTestId("plan-criteria").first()).toBeVisible();
+
+  await plan.getByTestId("backlog-change").click();
+  await plan.getByRole("textbox").fill("Exportar a CSV");
+  await plan.getByTestId("backlog-change-send").click();
+  await expect(plan).toHaveAttribute("data-version", "2");
+  await expect(plan.getByTestId("backlog-item")).toHaveCount(3);
+  await expect(plan.getByTestId("backlog-item").last()).toContainText("Nueva");
   await expect(page.getByTestId("session-board")).toHaveCount(0);
 
-  await card.getByTestId("backlog-confirm").click();
+  // The same plan opens on a large screen.
+  await summary.getByTestId("plan-open-large").click();
+  const large = page.getByRole("dialog").getByTestId("plan-view");
+  await expect(large.getByTestId("backlog-item")).toHaveCount(3);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await plan.getByTestId("backlog-confirm").click();
   await expect(page.getByTestId("session-board")).toBeVisible();
   await expect(page.getByTestId("board-card")).toHaveCount(3);
-  await expect(card).toContainText("Confirmadas");
+  await expect(summary).toContainText("Confirmadas");
 });

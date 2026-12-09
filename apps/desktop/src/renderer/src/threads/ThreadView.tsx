@@ -219,13 +219,19 @@ export function ThreadView({
     </Button>
   ) : null;
 
-  const several = (thread?.features.length ?? 0) > 1;
+  const taskCount = thread?.features.length ?? 0;
+  const [planOpenFor, setPlanOpenFor] = useState<string | null>(null);
+  const [planSlot, setPlanSlot] = useState<HTMLDivElement | null>(null);
+  const planOpen = threadId !== null && planOpenFor === threadId;
   // A task that was just created has no known session for a moment.
   const sessionKnown = taskId === null || thread !== null;
   const hasChat =
     taskId === null ||
     thread?.chatId != null ||
     (thread === null && session.chat !== null);
+  // With a chat the board is there from the first task, also when there is
+  // only one. A task without a chat has nothing to show beside it.
+  const several = hasChat ? taskCount >= 1 : taskCount > 1;
   const boardOpen = usePersistedStore(boardOpenStore);
   const [inlineTask, setInlineTask] = useState<HTMLDivElement | null>(null);
   const [closedTaskId, setClosedTaskId] = useState<string | null>(null);
@@ -450,6 +456,13 @@ export function ThreadView({
               <BacklogCard
                 key={threadId}
                 threadId={threadId}
+                panelOpen={planOpen}
+                panelSlot={planSlot}
+                onOpenPanel={() => {
+                  setClosedTaskId(taskId);
+                  setPlanOpenFor(threadId);
+                }}
+                onClosePanel={() => setPlanOpenFor(null)}
                 chatRunning={running}
                 canPropose={
                   taskId === null &&
@@ -516,7 +529,33 @@ export function ThreadView({
         ) : null}
       </div>
       {hasChat ? task : null}
-      {!showTask || !hasChat ? board : null}
+      {planOpen && (!showTask || !hasChat) ? (
+        <aside
+          aria-label={t("backlog.title")}
+          data-testid="plan-panel"
+          className="flex h-full w-2/5 max-w-lg shrink-0 flex-col border-l border-[var(--kern-color-border)] bg-[var(--kern-color-bg)]"
+        >
+          <header className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-2)] border-b border-[var(--kern-color-border)] px-[var(--kern-space-4)]">
+            <h2 className="text-[length:var(--kern-font-size-sm)] font-medium">
+              {t("backlog.title")}
+            </h2>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={t("plan.close")}
+              onClick={() => setPlanOpenFor(null)}
+            >
+              <X aria-hidden size={16} strokeWidth={1.75} />
+            </Button>
+          </header>
+          <div
+            ref={setPlanSlot}
+            className="min-h-0 flex-1 overflow-y-auto p-[var(--kern-space-4)] [overflow-wrap:anywhere]"
+          />
+        </aside>
+      ) : !showTask || !hasChat ? (
+        board
+      ) : null}
     </div>
   );
 }

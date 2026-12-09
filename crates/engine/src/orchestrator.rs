@@ -59,6 +59,7 @@ impl SessionJobs {
 struct Job {
     thread_id: String,
     workspace_id: String,
+    project_id: String,
     repos: Vec<Repository>,
     provider: Arc<dyn AgentProvider>,
     model: Option<String>,
@@ -102,6 +103,7 @@ pub(crate) async fn start(
     let job = Job {
         thread_id: thread_id.to_owned(),
         workspace_id: project.workspace_id,
+        project_id: project.id,
         repos,
         provider,
         model,
@@ -131,12 +133,14 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
         .await?
         .map(|text| shared.redactor.redact(&text));
     let repo_names: Vec<String> = job.repos.iter().map(|repo| repo.name.clone()).collect();
+    let steps = workflow_steps(shared, &job.project_id).await;
     let prompt = build_prompt(
         &job.repos,
         max_criteria,
         conversation.as_deref(),
         current.as_ref(),
         job.message.as_deref(),
+        &steps,
     )?;
 
     let git_cli = GitCli::new(shared.git_config.clone());
@@ -210,12 +214,79 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
     split_large(&mut proposal.tasks, max_criteria);
     let items = keep_created(current.as_ref(), proposal.tasks);
     check_graph(&items).map_err(EngineError::InvalidState)?;
+    let advice = steps
+        .iter()
+        .map(|step| protocol::StepAdvice {
+            step: step.id.clone(),
+            agent: step.agent.clone(),
+            provider: step.provider.clone(),
+            model: step.model.clone(),
+            note: proposal
+                .advice
+                .iter()
+                .find(|note| note.step == step.id)
+                .map(|note| note.note.trim().to_owned())
+                .unwrap_or_default(),
+        })
+        .collect();
     let notes = Notes {
         summary: Some(proposal.summary).filter(|text| !text.trim().is_empty()),
         questions: proposal.questions,
         stages: proposal.stages,
+        advice,
     };
-    thread_backlog::store_version(shared, &job.thread_id, &items, &notes).await
+    let stored = thread_backlog::store_version(shared, &job.thread_id, &items, &notes).await?;
+    // One task is not worth a confirmation: it starts by itself. A change asked
+    // for afterwards, or a question to answer, still waits for the user.
+    if current.is_none()
+        && stored.kind == protocol::BacklogKind::Task
+        && stored.questions.is_empty()
+        && let Err(err) = thread_backlog::approve(shared, &job.thread_id, stored.version).await
+    {
+        tracing::warn!(
+            error = %shared.redactor.redact(&err.to_string()),
+            "could not start the single task of a session"
+        );
+    }
+    Ok(stored)
+}
+
+/// A step of the workflow the tasks of the project will use.
+struct WorkflowStep {
+    id: String,
+    agent: String,
+    provider: String,
+    model: Option<String>,
+}
+
+/// The agents of the workflow of the project, or of the default one.
+async fn workflow_steps(shared: &EngineShared, project_id: &str) -> Vec<WorkflowStep> {
+    let yaml = match shared.store.get_project(project_id).await {
+        Ok(project) => project.workflow_yaml,
+        Err(_) => None,
+    }
+    .or_else(|| crate::builtin_templates::find_builtin_template("completo").map(|t| t.yaml));
+    let Some(Ok(parsed)) = yaml.map(|yaml| crate::workflow_parse::parse_workflow_yaml(&yaml))
+    else {
+        return Vec::new();
+    };
+    parsed
+        .workflow
+        .steps
+        .iter()
+        .filter_map(|step| match &step.kind {
+            crate::workflow_model::StepKind::Agent { agent_id } => {
+                let agent = parsed.workflow.find_agent(agent_id)?;
+                Some(WorkflowStep {
+                    id: step.id.clone(),
+                    agent: agent.name.clone(),
+                    provider: agent.provider.clone(),
+                    model: agent.model.clone(),
+                })
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 async fn turn(
@@ -268,6 +339,7 @@ fn build_prompt(
     conversation: Option<&str>,
     current: Option<&Backlog>,
     message: Option<&str>,
+    steps: &[WorkflowStep],
 ) -> Result<String, EngineError> {
     let mut text = String::from("Repositories of the project:");
     for repo in repos {
@@ -279,6 +351,18 @@ fn build_prompt(
     text.push_str(&format!(
         "\n\nAt most {max_criteria} acceptance criteria per task."
     ));
+    if !steps.is_empty() {
+        text.push_str("\n\nSteps of the workflow the tasks will use:");
+        for step in steps {
+            text.push_str(&format!(
+                "\n- {}: {} ({}, {})",
+                step.id,
+                step.agent,
+                step.provider,
+                step.model.as_deref().unwrap_or("default model")
+            ));
+        }
+    }
     if let Some(conversation) = conversation {
         text.push_str(&format!("\n\nConversation of the session:\n{conversation}"));
     }
@@ -308,6 +392,14 @@ struct Proposal {
     questions: Vec<String>,
     stages: Vec<BacklogStage>,
     tasks: Vec<BacklogItem>,
+    #[serde(default)]
+    advice: Vec<RawAdvice>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawAdvice {
+    step: String,
+    note: String,
 }
 
 impl Proposal {
@@ -349,8 +441,10 @@ fn proposal_schema() -> Value {
         }),
     );
     object(
-        &["summary", "questions", "stages", "tasks"],
+        &["summary", "questions", "stages", "tasks", "advice"],
         json!({
+            "advice": { "type": "array",
+                        "items": object(&["step", "note"], json!({ "step": text, "note": text })) },
             "summary": { "type": "string" },
             "questions": { "type": "array", "maxItems": 3, "items": text },
             "stages": { "type": "array",
@@ -364,7 +458,11 @@ fn parse(
     (structured, text): &(Option<Value>, String),
     repo_names: &[String],
 ) -> Result<Proposal, Vec<String>> {
-    let schema = proposal_schema();
+    // Advice is welcome but a proposal without it is still a proposal.
+    let mut schema = proposal_schema();
+    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+        required.retain(|name| name != "advice");
+    }
     let value = match structured {
         Some(value) => {
             agents::validate_json_schema(&schema, value)?;

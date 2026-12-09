@@ -36,6 +36,33 @@ pub struct BacklogItem {
     pub feature_id: Option<String>,
 }
 
+/// How big the request behind a backlog is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum BacklogKind {
+    /// One task: it starts by itself.
+    Task,
+    /// Several tasks: the user confirms the plan.
+    #[default]
+    Set,
+    /// Stages of tasks: only the first is detailed.
+    Stages,
+}
+
+/// What the orchestrator thinks of one step of the workflow the tasks will use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StepAdvice {
+    /// Id of the step in the workflow.
+    pub step: String,
+    pub agent: String,
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Why this setup fits the request, or what to change.
+    pub note: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Backlog {
@@ -55,6 +82,11 @@ pub struct Backlog {
     pub questions: Vec<String>,
     #[serde(default)]
     pub stages: Vec<BacklogStage>,
+    /// One task, several or stages; Kern derives it from the proposal.
+    #[serde(default)]
+    pub kind: BacklogKind,
+    #[serde(default)]
+    pub advice: Vec<StepAdvice>,
 }
 
 /// A part of a very large request. Only one is detailed and built at a time.

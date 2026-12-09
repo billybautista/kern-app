@@ -58,6 +58,9 @@ export type Backlog = {
 	/**  Questions to answer before this version can be approved. */
 	questions?: string[],
 	stages?: BacklogStage[],
+	/**  One task, several or stages; Kern derives it from the proposal. */
+	kind?: BacklogKind,
+	advice?: StepAdvice[],
 };
 
 export type BacklogItem = {
@@ -74,6 +77,15 @@ export type BacklogItem = {
 	/**  The task of the session that does this item, once it exists. */
 	featureId?: string | null,
 };
+
+/**  How big the request behind a backlog is. */
+export type BacklogKind = 
+/**  One task: it starts by itself. */
+"task" | 
+/**  Several tasks: the user confirms the plan. */
+"set" | 
+/**  Stages of tasks: only the first is detailed. */
+"stages";
 
 /**  A part of a very large request. Only one is detailed and built at a time. */
 export type BacklogStage = {
@@ -1162,6 +1174,17 @@ export type StageTask = {
 	criteria: string[],
 	activeSeconds: number,
 	models: StageModelCost[],
+};
+
+/**  What the orchestrator thinks of one step of the workflow the tasks will use. */
+export type StepAdvice = {
+	/**  Id of the step in the workflow. */
+	step: string,
+	agent: string,
+	provider: string,
+	model?: string | null,
+	/**  Why this setup fits the request, or what to change. */
+	note: string,
 };
 
 export type StepExecutionStatus = "pending" | "running" | "done" | "failed" | "skipped";
