@@ -758,7 +758,6 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.kind.task": "One task",
   "plan.kind.set": "{count} tasks",
   "plan.kind.stages": "{count} tasks in {stages} stages",
-  "plan.autostarted": "It started by itself, without asking.",
   "plan.waitsAnswer": "Answer the questions to confirm.",
   "plan.wave": "Wave {n}",
   "plan.advice.title": "Workflow advice",

@@ -134,6 +134,16 @@ export function BacklogCard({
     />
   );
   const waiting = backlog.questions?.length ?? 0;
+  // A single task that Kern started by itself has nothing to confirm: the
+  // task panel already shows it, so the plan card would only be noise.
+  if (approved && backlog.kind === "task") {
+    return (
+      <>
+        {notices}
+        <StageDeliveryPanel threadId={threadId} />
+      </>
+    );
+  }
   return (
     <>
       <section
@@ -160,9 +170,6 @@ export function BacklogCard({
           <p className="line-clamp-2 text-[length:var(--kern-font-size-sm)]">
             {backlog.summary}
           </p>
-        ) : null}
-        {approved && backlog.kind === "task" ? (
-          <p className={MUTED}>{t("plan.autostarted")}</p>
         ) : null}
         {!approved && waiting > 0 ? (
           <p className={MUTED}>{t("plan.waitsAnswer")}</p>
