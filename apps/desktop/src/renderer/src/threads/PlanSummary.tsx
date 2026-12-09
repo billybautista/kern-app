@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import type { Backlog } from "protocol-ts";
 import { useI18n } from "../i18n";
 
@@ -73,27 +74,51 @@ export function PlanSummary({ backlog }: { backlog: Backlog }) {
         </ol>
       ) : null}
       {(backlog.workflowSteps ?? []).length > 0 ? (
-        <div data-testid="plan-summary-steps">
-          <p className={`${BODY} font-medium`}>{t("plan.steps.title")}</p>
-          <ol className={`list-inside list-decimal ${BODY}`}>
-            {(backlog.workflowSteps ?? []).map((step) => (
-              <li key={step.id} data-testid="plan-summary-step">
-                <span className="font-medium">{step.agent}</span>
-                {(step.rules ?? []).length > 0 ? (
-                  <ul className="ml-[var(--kern-space-4)] list-disc text-[var(--kern-color-text-muted)]">
-                    {(step.rules ?? []).map((rule) => (
-                      <li key={rule}>{rule}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <span className="text-[var(--kern-color-text-muted)]">
-                    {" "}
-                    — {t("plan.steps.noRules")}
-                  </span>
-                )}
+        <div data-testid="plan-summary-steps" className="flex flex-col gap-[var(--kern-space-1)]">
+          <ol
+            aria-label={t("plan.steps.title")}
+            className="flex flex-wrap items-center gap-[var(--kern-space-1)]"
+          >
+            {(backlog.workflowSteps ?? []).map((step, index) => (
+              <li
+                key={step.id}
+                data-testid="plan-summary-step"
+                className="flex items-center gap-[var(--kern-space-1)]"
+              >
+                {index > 0 ? (
+                  <ArrowRight
+                    aria-hidden
+                    size={14}
+                    strokeWidth={1.75}
+                    className="text-[var(--kern-color-text-muted)]"
+                  />
+                ) : null}
+                <span
+                  className={`rounded-[var(--kern-radius-full)] border border-[var(--kern-color-border)] px-[var(--kern-space-2)] py-[2px] ${BODY}`}
+                >
+                  {step.agent}
+                </span>
               </li>
             ))}
           </ol>
+          {(backlog.workflowSteps ?? []).some(
+            (step) => (step.rules ?? []).length > 0,
+          ) ? (
+            <details>
+              <summary className={`cursor-pointer ${MUTED}`}>
+                {t("plan.steps.rules")}
+              </summary>
+              <ul className={`list-inside list-disc ${BODY}`}>
+                {(backlog.workflowSteps ?? []).flatMap((step) =>
+                  (step.rules ?? []).map((rule) => (
+                    <li key={`${step.id}:${rule}`}>
+                      <span className="font-medium">{step.agent}</span>: {rule}
+                    </li>
+                  )),
+                )}
+              </ul>
+            </details>
+          ) : null}
         </div>
       ) : null}
       {showRoute || advice.length > 0 ? (
