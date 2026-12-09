@@ -23,6 +23,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "shell.rightPanel.empty":
     "Workspace surfaces (diff, files, browser and terminal) will appear in this panel.",
   "shell.rightPanel.resizeAria": "Resize the right panel",
+  "shell.sidebar.collapse": "Collapse sidebar",
+  "shell.sidebar.expand": "Expand sidebar",
   "shell.rightPanel.toggle": "Right panel",
   "shell.rightPanel.close": "Close the right panel",
   "shell.paletteButton": "Search or run",
@@ -441,6 +443,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "chat.role.user": "You",
   "chat.role.assistant": "Agent",
   "chat.role.system": "System",
+  "chat.message.copy": "Copy answer",
+  "chat.message.copied": "Copied",
   "chat.message.queued": "Queued",
   "chat.streaming.label": "Response in progress",
   "chat.activity.heading": "Turn activity",
@@ -783,6 +787,19 @@ export const messagesEn: Record<I18nKey, string> = {
   "shell.sidebar.projects": "Projects",
   "shell.sidebar.showMore": "Show more ({count})",
   "shell.sidebar.showLess": "Show less",
+  "composer.tip.send": "sends",
+  "composer.tip.newline": "adds a line",
+  "home.suggestion.explain": "Explain the project",
+  "home.suggestion.explain.prompt":
+    "Explain how this project is organized and where each part lives.",
+  "home.suggestion.bug": "Fix a bug",
+  "home.suggestion.bug.prompt": "Find and fix a bug in this project.",
+  "home.suggestion.tests": "Add tests",
+  "home.suggestion.tests.prompt":
+    "Add tests to the part of the code that needs them most.",
+  "home.suggestion.changes": "Review pending changes",
+  "home.suggestion.changes.prompt":
+    "Review the uncommitted changes and tell me if you see problems.",
   "home.heading": "What do you want to do?",
   "home.project": "Project of the session",
   "home.inProgress": "In progress",

@@ -24,6 +24,7 @@ import { Button, Select, Textarea } from "ui";
 import { useCommands } from "../commands/command-registry";
 import type { I18nKey } from "../i18n";
 import { useI18n } from "../i18n";
+import { useDraftSeed } from "../state/composer-draft-seed";
 import { modelChoiceStore } from "../state/model-choice-store";
 import { usePersistedStore } from "../state/persisted-store";
 import {
@@ -180,6 +181,12 @@ export const Composer = memo(function Composer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  const draftSeed = useDraftSeed();
+  const [takenSeed, setTakenSeed] = useState<number | null>(null);
+  if (draftSeed !== null && draftSeed.id !== takenSeed) {
+    setTakenSeed(draftSeed.id);
+    setDraft(draftSeed.text);
+  }
   const [creating, setCreating] = useState(false);
   const [taskError, setTaskError] = useState<I18nKey | null>(null);
   const [uncertainMatches, setUncertainMatches] = useState<
@@ -563,7 +570,7 @@ export const Composer = memo(function Composer({
         <div className="px-[var(--kern-space-4)]">
           <Textarea
             data-testid="composer-chat-textarea"
-            className="max-h-72 min-h-12! resize-none border-0! bg-transparent! p-0! text-[length:var(--kern-font-size-chat)]! outline-none! [field-sizing:content]"
+            className="font-[family-name:var(--kern-font-chat)] max-h-72 min-h-12! resize-none border-0! bg-transparent! p-0! text-[length:var(--kern-font-size-chat)]! outline-none! [field-sizing:content]"
             aria-label={t("composer.chat.inputAria")}
             value={draft}
             disabled={disabled}
@@ -851,6 +858,18 @@ export const Composer = memo(function Composer({
           )}
         </div>
       ) : null}
+      <p
+        data-testid="composer-key-tip"
+        className="mt-[var(--kern-space-2)] text-center text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+      >
+        <kbd className={KEY_CAP}>Enter</kbd> {t("composer.tip.send")}
+        {" · "}
+        <kbd className={KEY_CAP}>Shift</kbd>+
+        <kbd className={KEY_CAP}>Enter</kbd> {t("composer.tip.newline")}
+      </p>
     </div>
   );
 });
+
+const KEY_CAP =
+  "rounded-[var(--kern-radius-sm)] border border-[var(--kern-color-border)] px-[var(--kern-space-1)] font-[family-name:var(--kern-font-sans)]";

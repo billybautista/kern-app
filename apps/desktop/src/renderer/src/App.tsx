@@ -468,13 +468,6 @@ export function App() {
       data-app="Kern"
       className="flex h-full min-h-0 flex-col bg-[var(--kern-color-bg)] text-[var(--kern-color-text)]"
     >
-      <TopBar
-        activeWorkspaceName={activeWorkspace?.name ?? null}
-        view={currentView}
-        trail={trail}
-        onOpenPalette={() => setPaletteOpen(true)}
-      />
-
       <div className="flex min-h-0 flex-1">
         <Sidebar
           data-testid="sidebar"
@@ -496,16 +489,29 @@ export function App() {
           onOpenThread={openThread}
         />
 
-        <main
-          data-testid="center-panel"
-          className={`min-h-0 min-w-0 flex-1 bg-[var(--kern-color-bg)] ${
-            currentView === "thread" || currentView === "workspace-home"
-              ? "flex flex-col overflow-hidden"
-              : "overflow-y-auto"
+        <div
+          className={`mb-[var(--kern-space-2)] mt-[var(--kern-space-2)] flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg)] ${
+            rightPanelOpen ? "" : "mr-[var(--kern-space-2)]"
           }`}
         >
-          {renderCenterView()}
-        </main>
+          <TopBar
+            activeWorkspaceName={activeWorkspace?.name ?? null}
+            view={currentView}
+            trail={trail}
+            onOpenPalette={() => setPaletteOpen(true)}
+          />
+
+          <main
+            data-testid="center-panel"
+            className={`min-h-0 min-w-0 flex-1 bg-[var(--kern-color-bg)] ${
+              currentView === "thread" || currentView === "workspace-home"
+                ? "flex flex-col overflow-hidden"
+                : "overflow-y-auto"
+            }`}
+          >
+            {renderCenterView()}
+          </main>
+        </div>
 
         {rightPanelOpen ? <RightPanel data-testid="right-panel" /> : null}
       </div>
