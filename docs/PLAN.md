@@ -1724,9 +1724,9 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-18h Sesiones y su tablero en la app (fase 4b) | ✅ | #49 | | | |
 | F-16a Backlog y olas (fase 4b) | ✅ | #53, #55 | | |  |
 | F-16b Orquestador y aprobación de la división (fase 4b) | ✅ | #54, #55 | | | Falta probarlo con un agente real |
-| F-16d Integración de la sesión (fase 4b) | 🟡 | #56, #55 | | | Faltan PR por task, reglas para lockfiles y tipos generados, y reabrir la task con un problema |
-| F-16c Planificador de ejecución de la sesión (fase 4b) | 🟡 | #56, #55 | | | Faltan pruebas de reinicio y dependencia bloqueada, y un límite propio de tasks en paralelo |
-| F-18i Pedido clasificado y plan en el chat (fase 4b) | ⬜ | | | | |
+| F-16d Integración de la sesión (fase 4b) | 🟡 | #56, #55, #58 | | | #58 sumó la recuperación de merges interrumpidos, el rollback entre repos y la re-verificación de las suites. Faltan PR por task, reglas para lockfiles y tipos generados, y reabrir la task con un problema |
+| F-16c Planificador de ejecución de la sesión (fase 4b) | 🟡 | #56, #55, #58 | | | Faltan pruebas de reinicio y un límite propio de tasks en paralelo |
+| F-18i Pedido clasificado y plan en el chat (fase 4b) | 🟡 | #64, #65 | | | Faltan cambiar la clasificación y el consejo desde el plan, con su evento, y probarlo con un agente real |
 | F-16e La fábrica en la app (fase 4b) | ⬜ | | | | |
 | F-15a Catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
 | F-15b Asignador de modelos y reglas de gobierno (ola 6) | ⬜ | | | | |
