@@ -580,6 +580,7 @@ mod tests {
             size: protocol::TaskSizeInfo::Small,
             stage: None,
             feature_id: None,
+            developer_plan: Vec::new(),
         };
         let task = |key: &str, active_seconds: u32| StageTask {
             key: key.to_owned(),

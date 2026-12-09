@@ -169,7 +169,7 @@ export function ResizablePanel({
         data-testid={testId}
         style={{ width: `${effectiveWidth}px` }}
         className={joinClasses(
-          "flex h-full min-h-0 shrink-0 flex-col bg-[var(--kern-color-bg-elevated)]",
+          "flex h-full min-h-0 shrink-0 flex-col bg-[var(--kern-color-bg)]",
           className,
         )}
       >

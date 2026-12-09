@@ -340,6 +340,14 @@ impl Store {
         .bind(&now)
         .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "INSERT INTO chat_providers (chat_id, provider, first_used_at) VALUES (?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&input.provider)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
         add_chat_thread_tx(
             &mut tx,
             &id,
@@ -448,6 +456,56 @@ impl Store {
             return Err(StoreError::NotFound(format!("chat {chat_id}")));
         }
         self.get_chat(chat_id).await
+    }
+
+    /// Changes the agent of a chat. A different provider cannot resume the old
+    /// session, so `session_id` is cleared in the same statement.
+    pub async fn update_chat_agent(
+        &self,
+        chat_id: &str,
+        provider: &str,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<ChatRecord, StoreError> {
+        let now = now_rfc3339();
+        let mut tx = self.begin_write().await?;
+        sqlx::query(
+            "UPDATE chats SET
+                session_id = CASE WHEN provider = ? THEN session_id ELSE NULL END,
+                provider = ?, model = ?, effort = ?, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(provider)
+        .bind(provider)
+        .bind(model)
+        .bind(effort)
+        .bind(&now)
+        .bind(chat_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO chat_providers (chat_id, provider, first_used_at)
+             VALUES (?, ?, ?)",
+        )
+        .bind(chat_id)
+        .bind(provider)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.get_chat(chat_id).await
+    }
+
+    /// Providers a chat has run with, the first one used first.
+    pub async fn list_chat_providers(&self, chat_id: &str) -> Result<Vec<String>, StoreError> {
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT provider FROM chat_providers WHERE chat_id = ?
+             ORDER BY first_used_at, rowid",
+        )
+        .bind(chat_id)
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows.into_iter().map(|(provider,)| provider).collect())
     }
 
     pub async fn update_chat_session_id(

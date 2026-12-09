@@ -4,6 +4,7 @@ import type { ChatChangesResult, ChatMessage } from "protocol-ts";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "ui";
 import { useI18n } from "../i18n";
+import { CopyMessageButton } from "./CopyMessageButton";
 import type { LiveTurn } from "./live-turn";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { scrollTopAfterPrepend } from "./message-merge";
@@ -48,7 +49,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
     >
       <span className="sr-only">{t(roleKey)}</span>
       {isUser ? (
-        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-[var(--kern-radius-md)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] leading-relaxed">
+        <div className="font-[family-name:var(--kern-font-chat)] max-w-[85%] whitespace-pre-wrap break-words rounded-[var(--kern-radius-md)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-chat)] leading-relaxed">
           {message.text}
         </div>
       ) : (
@@ -75,6 +76,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
           ) : null}
           {turn !== null ? (
             <EditedFilesCard files={turn.files} changes={changes} />
+          ) : null}
+          {message.role === "assistant" && message.state === "final" ? (
+            <div className="mt-[var(--kern-space-2)] flex items-center">
+              <CopyMessageButton text={message.text} />
+            </div>
           ) : null}
         </div>
       )}

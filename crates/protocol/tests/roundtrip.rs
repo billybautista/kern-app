@@ -1351,8 +1351,21 @@ fn chat_workflow_and_feature_messages_roundtrip() {
         &ChatSendParams {
             chat_id: "c1".into(),
             text: "hi".into(),
+            provider: None,
+            model: None,
+            effort: None,
         },
         json!({"chatId": "c1", "text": "hi"}),
+    );
+    roundtrip(
+        &ChatSendParams {
+            chat_id: "c1".into(),
+            text: "hi".into(),
+            provider: Some("codex".into()),
+            model: Some("gpt-5".into()),
+            effort: None,
+        },
+        json!({"chatId": "c1", "text": "hi", "provider": "codex", "model": "gpt-5"}),
     );
     roundtrip(
         &ChatSendResult {

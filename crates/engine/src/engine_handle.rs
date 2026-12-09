@@ -1473,6 +1473,11 @@ impl EngineHandle {
         version: u32,
     ) -> Result<protocol::Backlog, EngineError> {
         let backlog = crate::thread_backlog::approve(&self.shared, thread_id, version).await?;
+        if backlog.version != version && backlog.approved_at.is_none() {
+            // A step was confirmed: the orchestrator goes on with the next one.
+            crate::orchestrator::start(&self.shared, thread_id, None).await?;
+            return Ok(backlog);
+        }
         // The tasks that this backlog replaces must not run as well.
         for feature_id in self.shared.store.get_thread(thread_id).await?.feature_ids {
             let split = self.shared.store.task_size(&feature_id).await?;

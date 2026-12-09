@@ -73,7 +73,7 @@ Workspace          agrupa proyectos: trabajo, personales
 | "Agregá la funcionalidad de mail" | Un conjunto de tasks | Sí, al lado del chat |
 | "Quiero crear una app de gastos personales" | Etapas, cada una con su conjunto de tasks | Sí, agrupado por etapa |
 
-El agente arma el backlog y el usuario lo confirma o pide cambios. Nada empieza antes. Con etapas, se confirman primero las etapas y después el detalle de cada una cuando le toca. Una vez confirmado, Kern lleva las tasks solo.
+El agente arma el plan en tres pasos y el usuario confirma cada uno antes del siguiente: primero **entender** qué hay que hacer (objetivo, alcance, lo que queda afuera, supuestos y preguntas), después el **workflow** (qué agente y modelo hace cada paso) y por último las **tasks**, cada una con el detalle de lo que hará el developer. Un pedido que es una sola task chica sin preguntas salta los dos primeros pasos. Nada empieza antes de confirmar las tasks. Con etapas, se confirman primero las etapas y después el detalle de cada una cuando le toca. Una vez confirmado, Kern lleva las tasks solo.
 
 ### Qué aprueba el usuario en un backlog
 

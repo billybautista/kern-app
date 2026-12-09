@@ -20,6 +20,12 @@ const MUTED =
 
 function kindLabel(backlog: Backlog, t: ReturnType<typeof useI18n>["t"]) {
   const count = backlog.items.length;
+  if (backlog.phase === "understanding") {
+    return t("plan.step.understanding");
+  }
+  if (backlog.phase === "workflow") {
+    return t("plan.step.workflow");
+  }
   switch (backlog.kind) {
     case "task":
       return t("plan.kind.task");
@@ -89,8 +95,11 @@ export function BacklogCard({
     </>
   );
 
-  // A plan without tasks has nothing to show: the card appears with the first task.
-  if (backlog === undefined || backlog.items.length === 0) {
+  // A plan has something to show once it has tasks or a step to confirm
+  // (what was understood, the workflow); an empty one shows nothing.
+  const earlyStep =
+    backlog !== undefined && (backlog.phase ?? "tasks") !== "tasks";
+  if (backlog === undefined || (backlog.items.length === 0 && !earlyStep)) {
     return (
       <div className="flex flex-col items-start gap-[var(--kern-space-2)] py-[var(--kern-space-2)]">
         {notices}
@@ -109,6 +118,7 @@ export function BacklogCard({
     />
   );
   const small =
+    !earlyStep &&
     backlog.kind === "set" &&
     backlog.items.length <= SMALL_FEATURE_TASKS &&
     (backlog.stages?.length ?? 0) === 0;
@@ -152,7 +162,9 @@ export function BacklogCard({
             {t("backlog.title")}
           </h3>
           <span className="flex items-center gap-[var(--kern-space-2)]">
-            <Badge tone="neutral">{kindLabel(backlog, t)}</Badge>
+            {backlog.items.length > 0 ? (
+              <Badge tone="neutral">{kindLabel(backlog, t)}</Badge>
+            ) : null}
             <span className={MUTED}>
               {approved
                 ? t("backlog.confirmed")

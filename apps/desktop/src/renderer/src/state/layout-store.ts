@@ -76,3 +76,18 @@ export const boardWidthStore = createPersistedStore<number>(
   parseBoardWidth,
   BOARD_DEFAULT_WIDTH,
 );
+
+/** The sidebar shrinks to a rail of icons. */
+export const sidebarCollapsedStore = createPersistedStore<boolean>(
+  "kern.sidebar.collapsed",
+  parseBoolean,
+  false,
+);
+
+export function useSidebarCollapsed(): boolean {
+  return usePersistedStore(sidebarCollapsedStore);
+}
+
+export function toggleSidebarCollapsed(): void {
+  sidebarCollapsedStore.update((collapsed) => !collapsed);
+}
