@@ -58,6 +58,7 @@ export function BacklogCard({
   onOpenPanel,
   onClosePanel,
   onOpenLarge,
+  onOpenFeature,
 }: {
   threadId: string;
   chatRunning: boolean;
@@ -68,6 +69,8 @@ export function BacklogCard({
   onClosePanel: () => void;
   /** Open the plan as a subpage of the session. */
   onOpenLarge: () => void;
+  /** Open one task of the session. */
+  onOpenFeature: (featureId: string) => void;
 }) {
   const { t } = useI18n();
   const { state, error, reload } = useBacklog(threadId, chatRunning);
@@ -89,14 +92,35 @@ export function BacklogCard({
       </p>
     );
   }
-  const backlog = state.versions.at(-1);
+  const latest = state.versions.at(-1);
+  // While a new version is being prepared (still empty), keep showing the last
+  // one that has something to read instead of making the plan vanish.
+  const backlog =
+    latest !== undefined &&
+    latest.items.length === 0 &&
+    (latest.phase ?? "tasks") === "tasks"
+      ? (state.versions.findLast(
+          (version) =>
+            version.items.length > 0 || (version.phase ?? "tasks") !== "tasks",
+        ) ?? latest)
+      : latest;
+  const stale = backlog !== latest;
   const approved = backlog?.approvedAt != null;
+  const runningKey: I18nKey =
+    backlog === undefined || backlog.phase === "understanding"
+      ? "backlog.running.understanding"
+      : backlog.phase === "workflow" &&
+          (backlog.workflowSteps ?? []).length === 0
+        ? "backlog.running.workflow"
+        : backlog.items.length > 0
+          ? "backlog.running.update"
+          : "backlog.running";
 
   const notices = (
     <>
       {state.running ? (
         <p data-testid="backlog-running" className={MUTED}>
-          {t("backlog.running")}
+          {t(runningKey)}
         </p>
       ) : null}
       {state.error != null ? (
@@ -139,8 +163,22 @@ export function BacklogCard({
     backlog.items.length > BIG_PLAN_TASKS;
   const confirmable =
     !approved &&
+    !stale &&
     (earlyStep || backlog.items.some((item) => item.featureId == null));
-  const previous = state.versions.slice(0, -1).reverse();
+  const previous = state.versions
+    .filter((version) => version.version < backlog.version)
+    .reverse();
+  const before = previous[0];
+  const beforeTitles = new Set(before?.items.map((item) => item.title) ?? []);
+  const nowTitles = new Set(backlog.items.map((item) => item.title));
+  const added = backlog.items
+    .filter((item) => !beforeTitles.has(item.title))
+    .map((item) => item.title);
+  const removed = [...beforeTitles].filter((title) => !nowTitles.has(title));
+  const changed =
+    before !== undefined &&
+    before.items.length > 0 &&
+    (added.length > 0 || removed.length > 0);
   const approve = async () => {
     setApproving(true);
     setApproveFailed(null);
@@ -198,12 +236,71 @@ export function BacklogCard({
           </span>
         </div>
         {approved && board.cards.length > 0 ? (
+          <ul
+            data-testid="backlog-tasks"
+            className="flex flex-col gap-[var(--kern-space-1)]"
+          >
+            {board.cards.map((card) => (
+              <li key={card.feature.id}>
+                <button
+                  type="button"
+                  data-testid="backlog-task"
+                  data-column={card.column}
+                  onClick={() => onOpenFeature(card.feature.id)}
+                  className="kern-focus-ring flex w-full cursor-pointer items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-left text-[length:var(--kern-font-size-sm)] hover:bg-[var(--kern-color-surface)]"
+                >
+                  <span className="min-w-0 truncate">{card.feature.title}</span>
+                  <span className="flex shrink-0 items-center gap-[var(--kern-space-2)]">
+                    {card.stepLabel != null && card.column !== "done" ? (
+                      <span className={MUTED}>{card.stepLabel}</span>
+                    ) : null}
+                    <Badge
+                      tone={
+                        card.waitingFor === "user"
+                          ? "warning"
+                          : card.column === "done"
+                            ? "success"
+                            : "info"
+                      }
+                    >
+                      {card.waitingFor === "user"
+                        ? t("board.wait.user")
+                        : t(
+                            card.column === "done"
+                              ? "board.column.done"
+                              : card.column === "review"
+                                ? "board.column.review"
+                                : card.column === "in_progress"
+                                  ? "board.column.inProgress"
+                                  : "board.column.todo",
+                          )}
+                    </Badge>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {approved && board.cards.length > 0 ? (
           <p data-testid="backlog-progress" className={MUTED}>
             {t("plan.progress", {
               done: board.cards.filter((card) => card.column === "done").length,
               total: board.cards.length,
             })}
           </p>
+        ) : null}
+        {changed ? (
+          <div data-testid="plan-changes" className={MUTED}>
+            <p className="font-medium">
+              {t("plan.changes", { version: before.version })}
+            </p>
+            {added.length > 0 ? (
+              <p>{t("plan.changes.added", { items: added.join("; ") })}</p>
+            ) : null}
+            {removed.length > 0 ? (
+              <p>{t("plan.changes.removed", { items: removed.join("; ") })}</p>
+            ) : null}
+          </div>
         ) : null}
         <PlanSummary backlog={backlog} />
         {notices}
