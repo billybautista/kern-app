@@ -516,4 +516,44 @@ mod tests {
         }
         assert_eq!(selected_xcode(&dir.path().join("missing")), None);
     }
+
+    /// A writer that is told to work in its worktree must not be able to write
+    /// to the user's checkout, not even through an absolute path in a shell
+    /// command that nothing asks about.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_shell_in_a_worktree_cannot_write_to_the_checkout() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let checkout = root.path().join("checkout");
+        let worktrees = root.path().join("worktrees");
+        let worktree = worktrees.join("ws/F-1/app");
+        for dir in [&data, &checkout, &worktree] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let profile = provider_profile(
+            &data,
+            std::slice::from_ref(&checkout),
+            std::slice::from_ref(&worktrees),
+            &[],
+            std::slice::from_ref(&worktree),
+            std::slice::from_ref(&worktree),
+        )
+        .unwrap();
+        let write = |target: &Path| {
+            std::process::Command::new(SANDBOX_EXEC)
+                .arg("-p")
+                .arg(&profile)
+                .arg("/bin/sh")
+                .arg("-c")
+                .arg(format!("echo x > '{}'", target.join("f.txt").display()))
+                .current_dir(&worktree)
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(write(&worktree), "the worktree must stay writable");
+        assert!(!write(&checkout), "the checkout must not be writable");
+        assert!(!checkout.join("f.txt").exists());
+    }
 }

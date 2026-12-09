@@ -72,6 +72,30 @@ export function PlanSummary({ backlog }: { backlog: Backlog }) {
           ))}
         </ol>
       ) : null}
+      {(backlog.workflowSteps ?? []).length > 0 ? (
+        <div data-testid="plan-summary-steps">
+          <p className={`${BODY} font-medium`}>{t("plan.steps.title")}</p>
+          <ol className={`list-inside list-decimal ${BODY}`}>
+            {(backlog.workflowSteps ?? []).map((step) => (
+              <li key={step.id} data-testid="plan-summary-step">
+                <span className="font-medium">{step.agent}</span>
+                {(step.rules ?? []).length > 0 ? (
+                  <ul className="ml-[var(--kern-space-4)] list-disc text-[var(--kern-color-text-muted)]">
+                    {(step.rules ?? []).map((rule) => (
+                      <li key={rule}>{rule}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="text-[var(--kern-color-text-muted)]">
+                    {" "}
+                    — {t("plan.steps.noRules")}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
       {showRoute || advice.length > 0 ? (
         <div data-testid="plan-summary-workflow">
           {showRoute ? (

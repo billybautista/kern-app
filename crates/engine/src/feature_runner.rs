@@ -1204,6 +1204,16 @@ pub(crate) async fn execute_agent_step(
         if let Some(changes) = &plan_changes {
             prompt.push_str(changes);
         }
+        if write {
+            // Nothing a writer reads may point it at the user's checkout.
+            let checkouts: Vec<&std::path::Path> = ws
+                .repositories
+                .iter()
+                .map(|item| std::path::Path::new(item.path.as_str()))
+                .collect();
+            prompt = crate::worktree_paths::keep_to_worktree(&prompt, &checkouts, &working_dir);
+            prompt.push_str(&crate::worktree_paths::worktree_notice(&working_dir));
+        }
         if write
             && scope.delivery_revision > 0
             && let Some(revision_note) = crate::review_flow::delivery_revision_prompt_for_repo(

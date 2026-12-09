@@ -271,11 +271,13 @@ impl TestSessions {
     pub(crate) fn of(&self, feature_id: &str) -> TestSession {
         self.lock()
             .entry(feature_id.to_owned())
-            .or_insert_with(|| TestSession::new(
+            .or_insert_with(|| {
+                TestSession::new(
                     self.idle_timeout,
                     self.processes.clone(),
                     self.leases.clone(),
-                ))
+                )
+            })
             .clone()
     }
 

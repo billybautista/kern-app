@@ -85,11 +85,13 @@ pub(crate) async fn draft(
     let (provider, model) = resolve_feature_setter(shared, input.feature_id)
         .await
         .ok()?;
+    // Without its sandbox profile the session does not run at all.
+    let sandbox_profile = shared
+        .agent_filesystem_profile(input.repos, input.working_dir, &[])
+        .ok()?;
     let request = SessionRequest {
         role: "pr-text".to_owned(),
-        sandbox_profile: shared
-            .agent_filesystem_profile(input.repos, input.working_dir, &[])
-            .ok(),
+        sandbox_profile: Some(sandbox_profile),
         working_dir: input.working_dir.to_path_buf(),
         writable_roots: Vec::new(),
         readable_roots: Vec::new(),
