@@ -850,6 +850,7 @@ export const messagesEs = {
   "plan.close": "Cerrar plan",
   "plan.large": "Pantalla grande",
   "plan.page": "Plan",
+  "plan.openPage": "Ver el plan",
   "plan.kind.task": "Una task",
   "plan.kind.set": "{count} tasks",
   "plan.kind.stages": "{count} tasks en {stages} etapas",

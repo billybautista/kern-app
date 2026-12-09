@@ -39,7 +39,7 @@ import { boardOpenStore } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
 import { BacklogCard } from "./BacklogCard";
 import { HomeWork } from "./HomeWork";
-import { PlanPage, SessionSubpage } from "./PlanPage";
+import { PlanPage, PlanPageButton, SessionSubpage } from "./PlanPage";
 import { SessionBoard } from "./SessionBoard";
 import { StarterSuggestions } from "./StarterSuggestions";
 
@@ -451,6 +451,16 @@ export function ThreadView({
               ) : null}
             </div>
             <div className="flex shrink-0 items-center gap-[var(--kern-space-2)]">
+              {threadId !== null && thread?.chatId != null ? (
+                <PlanPageButton
+                  threadId={threadId}
+                  chatRunning={running}
+                  onOpen={() => {
+                    setPlanOpenFor(null);
+                    setPlanPageFor(threadId);
+                  }}
+                />
+              ) : null}
               {changes !== null ? <ChangesChip changes={changes} /> : null}
               {interruptButton}
               {taskId !== null && !showTask ? (

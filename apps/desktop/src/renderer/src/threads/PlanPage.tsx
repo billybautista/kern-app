@@ -1,4 +1,6 @@
+import { ListChecks } from "lucide-react";
 import type { ReactNode } from "react";
+import { Toggle } from "ui";
 import { useI18n } from "../i18n";
 import { useBacklog } from "../kernd-data";
 import { PlanView } from "./PlanView";
@@ -108,5 +110,34 @@ export function PlanPage({
         onConfirmed={onConfirmed}
       />
     </div>
+  );
+}
+
+/** The icon of the chat header that opens the plan page. Absent until there is a plan. */
+export function PlanPageButton({
+  threadId,
+  chatRunning,
+  onOpen,
+}: {
+  threadId: string;
+  chatRunning: boolean;
+  onOpen: () => void;
+}) {
+  const { t } = useI18n();
+  const { state } = useBacklog(threadId, chatRunning);
+  if (state === null || state.versions.length === 0) {
+    return null;
+  }
+  return (
+    <Toggle
+      aria-label={t("plan.openPage")}
+      title={t("plan.openPage")}
+      data-testid="plan-page-open"
+      pressed={false}
+      onPressedChange={onOpen}
+      className="h-7 w-7 px-0!"
+    >
+      <ListChecks aria-hidden size={18} strokeWidth={1.75} />
+    </Toggle>
   );
 }
