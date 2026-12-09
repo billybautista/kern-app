@@ -812,7 +812,11 @@ export type FindingResponseInfo = {
  */
 export type GitDiffParams = {
 	workspaceId: string,
-	featureId: string,
+	/**
+	 *  Without a feature (a chat session writes in the checkout) only the
+	 *  uncommitted changes of the repo checkout can be shown.
+	 */
+	featureId?: string | null,
 	repoId: string,
 	source: DiffSource,
 	knownVersion?: string | null,

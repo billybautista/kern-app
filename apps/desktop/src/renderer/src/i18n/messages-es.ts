@@ -863,7 +863,6 @@ export const messagesEs = {
   "chat.activity.using": "Usando {tool}…",
   "chat.activity.summary":
     "Herramientas usadas: {tools} · Archivos tocados: {files}",
-} as const;
   "shell.surface.diff": "Diff",
   "shell.surface.files": "Archivos",
   "shell.surface.browser": "Navegador",
@@ -871,7 +870,7 @@ export const messagesEs = {
   "repoView.repoLabel": "Repo",
   "repoView.loading": "Leyendo el worktree…",
   "diff.sourceLabel": "Fuente del diff",
-  "diff.source.feature": "Feature",
+  "diff.source.feature": "Task",
   "diff.source.lastStep": "Último paso",
   "diff.source.uncommitted": "Sin commitear",
   "diff.search": "Buscar archivo o texto",
@@ -889,14 +888,18 @@ export const messagesEs = {
   "diff.send": "Pedir cambio al Developer",
   "diff.sending": "Enviando…",
   "diff.sent": "Pedido de cambio enviado: {repo}.",
-  "diff.needsDelivery": "Los comentarios se pueden enviar cuando la feature está en la entrega.",
+  "diff.needsDelivery":
+    "Los comentarios se pueden enviar cuando la task está en la entrega.",
   "files.search": "Buscar archivo",
   "files.empty": "Este repo no tiene archivos.",
   "files.pickFile": "Elegí un archivo para verlo.",
-  "files.unsupported": "Este archivo no se puede mostrar (binario o demasiado grande).",
+  "files.unsupported":
+    "Este archivo no se puede mostrar (binario o demasiado grande).",
   "files.truncatedTree": "Hay demasiados archivos: se muestran los primeros.",
-  "browser.webOnly": "El navegador integrado solo funciona en la app de escritorio.",
-  "browser.empty": "Escribí una dirección o elegí un servicio para abrir la página.",
+  "browser.webOnly":
+    "El navegador integrado solo funciona en la app de escritorio.",
+  "browser.empty":
+    "Escribí una dirección o elegí un servicio para abrir la página.",
   "browser.url": "Dirección",
   "browser.back": "Atrás",
   "browser.forward": "Adelante",
@@ -921,6 +924,8 @@ export const messagesEs = {
   "browser.discardPick": "Descartar",
   "browser.sentChange": "Pedido de cambio enviado con el elemento.",
   "browser.sentReject": "Criterio rechazado con el elemento.",
-  "browser.needsDelivery": "Se puede adjuntar cuando la feature está en la entrega.",
+  "browser.needsDelivery":
+    "Se puede adjuntar cuando la task está en la entrega.",
   "browser.invalidUrl": "Esa dirección no es válida (solo http y https).",
   "browser.loadFailed": "No se pudo cargar la página: {reason}",
+} as const;

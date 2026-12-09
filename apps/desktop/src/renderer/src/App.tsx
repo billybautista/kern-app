@@ -135,6 +135,10 @@ export function App() {
     (openedThread?.features.length === 1
       ? (openedThread.features[0]?.id ?? null)
       : null);
+  // A session without a task works in its project's checkouts: those are the repos to look at.
+  const sessionRepoIds =
+    work.projects.find((project) => project.id === openedThread?.projectId)
+      ?.repoIds ?? null;
   const focusedProject =
     work.projects.find((project) => project.id === focusedProjectId) ?? null;
   const newThreadProject =
@@ -211,6 +215,7 @@ export function App() {
           <RepoDiffSurface
             workspaceId={effectiveWorkspaceId}
             featureId={featureId}
+            repoIds={sessionRepoIds}
           />
         ),
       }),
@@ -221,6 +226,7 @@ export function App() {
           <FilesSurface
             workspaceId={effectiveWorkspaceId}
             featureId={featureId}
+            repoIds={sessionRepoIds}
           />
         ),
       }),
@@ -240,7 +246,7 @@ export function App() {
         cleanup();
       }
     };
-  }, [currentView, effectiveWorkspaceId, taskId]);
+  }, [currentView, effectiveWorkspaceId, taskId, sessionRepoIds]);
 
   useEffect(() => {
     return registerSurface({

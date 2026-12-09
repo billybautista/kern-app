@@ -25,19 +25,25 @@ pub async fn handle_diff(params: Option<Value>, ctx: &RpcContext) -> Result<Valu
         ctx,
         &params.workspace_id,
         &params.repo_id,
-        Some(&params.feature_id),
+        params.feature_id.as_deref(),
     )
     .await?;
-    let base_sha = target
-        .base_sha
-        .ok_or_else(|| RpcError::invalid_state("feature worktree has no base commit"))?;
     let cli = GitCli::new(ctx.git_config.clone());
 
-    let (from_ref, since) = match params.source {
-        DiffSource::Feature => (base_sha, None),
-        DiffSource::Uncommitted => ("HEAD".to_owned(), None),
-        DiffSource::LastStep => (base_sha, last_step_start(ctx, &params.feature_id).await?),
+    // A checkout has no base commit or steps: what is not committed is all there is.
+    let (source, from_ref, since) = match (&params.feature_id, target.base_sha) {
+        (Some(feature_id), Some(base_sha)) => match params.source {
+            DiffSource::Feature => (params.source, base_sha, None),
+            DiffSource::Uncommitted => (params.source, "HEAD".to_owned(), None),
+            DiffSource::LastStep => (
+                params.source,
+                base_sha,
+                last_step_start(ctx, feature_id).await?,
+            ),
+        },
+        _ => (DiffSource::Uncommitted, "HEAD".to_owned(), None),
     };
+    let params = GitDiffParams { source, ..params };
     let tree = git::content_version(&cli, &target.path)
         .await
         .map_err(|err| map_git_error(&err, ctx))?;

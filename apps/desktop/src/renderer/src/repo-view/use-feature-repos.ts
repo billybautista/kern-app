@@ -24,6 +24,8 @@ export interface FeatureRepos {
 export function useFeatureRepos(
   workspaceId: string | null,
   featureId: string | null,
+  /** With no feature: only these repos (the ones of the project). */
+  onlyRepoIds: readonly string[] | null = null,
 ): FeatureRepos {
   const workspace = useWorkspace(workspaceId);
   const [worktrees, setWorktrees] = useState<FeatureWorktreeInfo[]>([]);
@@ -75,7 +77,14 @@ export function useFeatureRepos(
   const active = worktrees.filter((tree) => tree.state === "active");
   const repos: RepoOption[] =
     featureId === null
-      ? allRepos.map((repo) => ({ id: repo.id, name: repo.name }))
+      ? allRepos
+          .filter(
+            (repo) =>
+              onlyRepoIds === null ||
+              onlyRepoIds.length === 0 ||
+              onlyRepoIds.includes(repo.id),
+          )
+          .map((repo) => ({ id: repo.id, name: repo.name }))
       : active.map((tree) => ({
           id: tree.repoId,
           name:

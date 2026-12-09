@@ -831,7 +831,6 @@ export const messagesEn: Record<I18nKey, string> = {
   "composer.task.uncertainMatch": "Open {title}",
   "chat.activity.using": "Using {tool}…",
   "chat.activity.summary": "Tools used: {tools} · Files touched: {files}",
-};
   "shell.surface.diff": "Diff",
   "shell.surface.files": "Files",
   "shell.surface.browser": "Browser",
@@ -839,7 +838,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "repoView.repoLabel": "Repo",
   "repoView.loading": "Reading the worktree…",
   "diff.sourceLabel": "Diff source",
-  "diff.source.feature": "Feature",
+  "diff.source.feature": "Task",
   "diff.source.lastStep": "Last step",
   "diff.source.uncommitted": "Uncommitted",
   "diff.search": "Search file or text",
@@ -857,7 +856,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "diff.send": "Request change from the Developer",
   "diff.sending": "Sending…",
   "diff.sent": "Change request sent: {repo}.",
-  "diff.needsDelivery": "Comments can be sent once the feature is at delivery.",
+  "diff.needsDelivery": "Comments can be sent once the task is at delivery.",
   "files.search": "Search file",
   "files.empty": "This repo has no files.",
   "files.pickFile": "Pick a file to view it.",
@@ -889,6 +888,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "browser.discardPick": "Discard",
   "browser.sentChange": "Change request sent with the element.",
   "browser.sentReject": "Criterion rejected with the element.",
-  "browser.needsDelivery": "It can be attached once the feature is at delivery.",
+  "browser.needsDelivery":
+    "It can be attached once the task is at delivery.",
   "browser.invalidUrl": "That address is not valid (http and https only).",
   "browser.loadFailed": "The page could not be loaded: {reason}",
+};

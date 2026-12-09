@@ -67,11 +67,16 @@ function TreeNodes({
 export interface FilesSurfaceProps {
   workspaceId: string | null;
   featureId: string | null;
+  repoIds?: readonly string[] | null;
 }
 
-export function FilesSurface({ workspaceId, featureId }: FilesSurfaceProps) {
+export function FilesSurface({
+  workspaceId,
+  featureId,
+  repoIds = null,
+}: FilesSurfaceProps) {
   const { t } = useI18n();
-  const { repos } = useFeatureRepos(workspaceId, featureId);
+  const { repos } = useFeatureRepos(workspaceId, featureId, repoIds);
   const [chosenRepo, setChosenRepo] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());

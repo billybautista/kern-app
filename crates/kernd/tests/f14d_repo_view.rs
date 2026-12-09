@@ -353,3 +353,27 @@ async fn tree_skips_ignored_files_and_read_refuses_what_it_should() {
     let missing = rpc(&mut client, 5, "files.read", read("nope.txt")).await;
     assert!(missing["error"].is_object());
 }
+
+#[tokio::test]
+async fn without_a_feature_the_diff_is_the_uncommitted_changes_of_the_checkout() {
+    let f = fixture().await;
+    let mut client = connect(&f.server).await;
+    handshake(&mut client).await;
+    // Whatever source is asked, a checkout can only show what is not committed.
+    let reply = rpc(
+        &mut client,
+        1,
+        "git.diff",
+        json!({
+            "workspaceId": f.workspace_id,
+            "repoId": f.repo_id,
+            "source": "feature",
+        }),
+    )
+    .await;
+    assert_eq!(reply["result"]["source"], "uncommitted");
+    let files = reply["result"]["files"].as_array().unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert!(paths.contains(&"keep.txt") && paths.contains(&"new.txt"));
+    assert!(!paths.contains(&".env"));
+}

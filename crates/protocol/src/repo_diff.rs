@@ -31,7 +31,10 @@ pub enum DiffFileStatus {
 #[serde(rename_all = "camelCase")]
 pub struct GitDiffParams {
     pub workspace_id: String,
-    pub feature_id: String,
+    /// Without a feature (a chat session writes in the checkout) only the
+    /// uncommitted changes of the repo checkout can be shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature_id: Option<String>,
     pub repo_id: String,
     pub source: DiffSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]

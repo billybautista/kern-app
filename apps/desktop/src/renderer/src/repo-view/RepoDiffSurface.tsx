@@ -30,14 +30,21 @@ const SOURCES: Array<{
 export interface RepoDiffSurfaceProps {
   workspaceId: string | null;
   featureId: string | null;
+  /** Repos of the open project; used when there is no feature. */
+  repoIds?: readonly string[] | null;
 }
 
 export function RepoDiffSurface({
   workspaceId,
   featureId,
+  repoIds = null,
 }: RepoDiffSurfaceProps) {
   const { t } = useI18n();
-  const { repos, deliveryRevision } = useFeatureRepos(workspaceId, featureId);
+  const { repos, deliveryRevision } = useFeatureRepos(
+    workspaceId,
+    featureId,
+    repoIds,
+  );
   const [chosenRepo, setChosenRepo] = useState<string | null>(null);
   const [source, setSource] = useState<DiffSource>("feature");
   const [query, setQuery] = useState("");
@@ -61,27 +68,19 @@ export function RepoDiffSurface({
 
   const view = usePolledView(
     (knownVersion) => {
-      if (workspaceId === null || featureId === null || repoId === null) {
+      if (workspaceId === null || repoId === null) {
         return Promise.reject(new Error("no feature"));
       }
       return getKerndClient().request("git.diff", {
         workspaceId,
-        featureId,
+        ...(featureId !== null ? { featureId } : {}),
         repoId,
-        source,
+        source: featureId === null ? "uncommitted" : source,
         ...(knownVersion !== null ? { knownVersion } : {}),
       });
     },
     [workspaceId, featureId, repoId, source],
   );
-
-  if (featureId === null) {
-    return (
-      <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-        {t("repoView.noFeature")}
-      </p>
-    );
-  }
 
   const files = view.data?.files ?? [];
   const visible = filterDiffFiles(files, query);
@@ -160,25 +159,27 @@ export function RepoDiffSurface({
         onChange={setChosenRepo}
         label={t("repoView.repoLabel")}
       />
-      <fieldset
-        aria-label={t("diff.sourceLabel")}
-        className="m-0 flex min-w-0 flex-wrap gap-[var(--kern-space-1)] border-0 p-0"
-      >
-        {SOURCES.map((entry) => (
-          <Button
-            key={entry.id}
-            size="sm"
-            variant={entry.id === source ? "secondary" : "ghost"}
-            aria-pressed={entry.id === source}
-            onClick={() => {
-              setSource(entry.id);
-              setSelectedPath(null);
-            }}
-          >
-            {t(entry.labelKey)}
-          </Button>
-        ))}
-      </fieldset>
+      {featureId !== null ? (
+        <fieldset
+          aria-label={t("diff.sourceLabel")}
+          className="m-0 flex min-w-0 flex-wrap gap-[var(--kern-space-1)] border-0 p-0"
+        >
+          {SOURCES.map((entry) => (
+            <Button
+              key={entry.id}
+              size="sm"
+              variant={entry.id === source ? "secondary" : "ghost"}
+              aria-pressed={entry.id === source}
+              onClick={() => {
+                setSource(entry.id);
+                setSelectedPath(null);
+              }}
+            >
+              {t(entry.labelKey)}
+            </Button>
+          ))}
+        </fieldset>
+      ) : null}
       <Input
         aria-label={t("diff.search")}
         placeholder={t("diff.search")}
@@ -238,8 +239,10 @@ export function RepoDiffSurface({
           <DiffEditor
             original={current.original}
             modified={current.modified}
-            onLineClick={(line) =>
-              setDraft({ path: current.path, line, text: "" })
+            onLineClick={
+              featureId === null
+                ? undefined
+                : (line) => setDraft({ path: current.path, line, text: "" })
             }
           />
         )

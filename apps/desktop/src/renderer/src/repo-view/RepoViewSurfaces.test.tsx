@@ -17,9 +17,11 @@ vi.mock("./DiffEditor", () => ({
   }) => (
     <div>
       <pre>{modified}</pre>
-      <button type="button" onClick={() => onLineClick?.(2)}>
-        line 2
-      </button>
+      {onLineClick === undefined ? null : (
+        <button type="button" onClick={() => onLineClick(2)}>
+          line 2
+        </button>
+      )}
     </div>
   ),
 }));
@@ -219,12 +221,25 @@ describe("diff surface", () => {
     );
   });
 
-  it("asks to open a task when there is none", () => {
-    createClient();
+  it("without a task shows the uncommitted changes of the project's repos and offers no comments", async () => {
+    const calls = createClient();
     renderWithProviders(
-      <RepoDiffSurface workspaceId="ws-1" featureId={null} />,
+      <RepoDiffSurface
+        workspaceId="ws-1"
+        featureId={null}
+        repoIds={["repo-web"]}
+      />,
     );
-    expect(screen.getByText(/Abrí una task/)).toBeTruthy();
+    expect(await screen.findByText("src/web.ts")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "api" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Fuente del diff" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "line 2" })).toBeNull();
+    const diff = calls.find((call) => call.method === "git.diff");
+    expect(diff?.params).toMatchObject({
+      repoId: "repo-web",
+      source: "uncommitted",
+    });
+    expect("featureId" in (diff?.params ?? {})).toBe(false);
   });
 });
 
