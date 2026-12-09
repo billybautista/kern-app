@@ -11,9 +11,10 @@ use crate::backlog::{
     ThreadWavesResult,
 };
 use crate::chat::{
-    ChatAckResult, ChatArchiveParams, ChatCreateParams, ChatGetParams, ChatGetResult,
-    ChatInterruptParams, ChatListParams, ChatListResult, ChatRespondParams, ChatSendParams,
-    ChatSendResult, ChatSteerParams, ChatSteerResult, ChatSummary,
+    ChatAckResult, ChatArchiveParams, ChatChangesParams, ChatChangesResult, ChatCreateParams,
+    ChatGetParams, ChatGetResult, ChatInterruptParams, ChatListParams, ChatListResult,
+    ChatRespondParams, ChatSendParams, ChatSendResult, ChatSteerParams, ChatSteerResult,
+    ChatSummary,
 };
 use crate::diagnostics::{DiagnosticsExportResult, DiagnosticsParams, DiagnosticsReport};
 use crate::features::{
@@ -74,6 +75,7 @@ pub const CHAT_RESPOND: &str = "chat.respond";
 pub const CHAT_LIST: &str = "chat.list";
 pub const CHAT_GET: &str = "chat.get";
 pub const CHAT_ARCHIVE: &str = "chat.archive";
+pub const CHAT_CHANGES: &str = "chat.changes";
 pub const WORKFLOW_TEMPLATES: &str = "workflow.templates";
 pub const WORKFLOW_VALIDATE: &str = "workflow.validate";
 pub const WORKFLOW_SAVE_TEMPLATE: &str = "workflow.save_template";
@@ -145,7 +147,7 @@ pub const FILES_TREE: &str = "files.tree";
 pub const FILES_READ: &str = "files.read";
 
 /// Every request method name.
-pub const ALL: [&str; 94] = [
+pub const ALL: [&str; 95] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -171,6 +173,7 @@ pub const ALL: [&str; 94] = [
     CHAT_LIST,
     CHAT_GET,
     CHAT_ARCHIVE,
+    CHAT_CHANGES,
     WORKFLOW_TEMPLATES,
     WORKFLOW_VALIDATE,
     WORKFLOW_SAVE_TEMPLATE,
@@ -274,6 +277,7 @@ pub struct ChatRespond;
 pub struct ChatList;
 pub struct ChatGet;
 pub struct ChatArchive;
+pub struct ChatChanges;
 pub struct WorkflowTemplates;
 pub struct WorkflowValidate;
 pub struct WorkflowSaveTemplate;
@@ -492,6 +496,12 @@ impl Method for ChatArchive {
     const NAME: &'static str = CHAT_ARCHIVE;
     type Params = ChatArchiveParams;
     type Result = ChatSummary;
+}
+
+impl Method for ChatChanges {
+    const NAME: &'static str = CHAT_CHANGES;
+    type Params = ChatChangesParams;
+    type Result = ChatChangesResult;
 }
 
 impl Method for WorkflowTemplates {

@@ -15,7 +15,9 @@ pub mod worktree;
 pub mod worktree_disk;
 pub mod worktree_snapshot;
 
-pub use changes::{ChangeSet, FileChange, FileChangeStatus, diff_for_review};
+pub use changes::{
+    ChangeSet, FileChange, FileChangeStatus, collect_checkout_changes, diff_for_review,
+};
 pub use checkout_guard::CheckoutSnapshot;
 pub use cleanup::CleanupResult;
 pub use content_version::content_version;

@@ -955,6 +955,14 @@ export function createFakeKerndClient(
           return finish({}) as MethodMap[M]["result"];
         }
 
+        case "chat.changes":
+          return {
+            branch: "main",
+            additions: 0,
+            deletions: 0,
+            files: [],
+          };
+
         case "chat.archive": {
           const archiveParams = params as { chatId: string };
           const found = chats.get(archiveParams.chatId);

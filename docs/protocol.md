@@ -144,6 +144,7 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `chat.list` | `{workspaceId?, includeArchived?}` | `{chats: ChatSummary[]}` |
 | `chat.get` | `{chatId, beforeSeq?, limit?}` | `{chat: ChatSummary, messages: ChatMessage[], nextBeforeSeq?}` |
 | `chat.archive` | `{chatId}` | `ChatSummary` |
+| `chat.changes` | `{chatId}` | `{branch?, additions, deletions, files: [{path, additions, deletions}]}`: lo que difiere de `HEAD` en el checkout del chat, leído de `git`. Vacío si el chat no tiene repo |
 | `workflow.templates` | `{repoId?}` | `{templates: WorkflowTemplateInfo[]}` |
 | `workflow.validate` | `{yaml, workspaceId?}` | `{valid, errors: WorkflowIssue[], summary?: WorkflowSummary}` |
 | `workflow.save_template` | `{repoId, name, yaml, overwrite?}` | `WorkflowTemplateInfo` |

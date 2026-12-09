@@ -46,27 +46,36 @@ impl ChangeSet {
 /// Inspects `worktree.path` using `git status --porcelain=v2 -z` and
 /// `git diff --numstat <base_sha>` (plus committed diff vs `base_sha`).
 pub async fn collect_changes(cli: &GitCli, info: &WorktreeInfo) -> Result<ChangeSet, GitError> {
+    collect_changes_against(cli, &info.path, &info.base_sha).await
+}
+
+/// The changes of a checkout that has no worktree: what differs from `HEAD`.
+pub async fn collect_checkout_changes(cli: &GitCli, path: &Path) -> Result<ChangeSet, GitError> {
+    collect_changes_against(cli, path, "HEAD").await
+}
+
+async fn collect_changes_against(
+    cli: &GitCli,
+    root: &Path,
+    base: &str,
+) -> Result<ChangeSet, GitError> {
     let mut statuses: BTreeMap<String, FileChangeStatus> = BTreeMap::new();
 
     // 1. Committed + working-tree diff against base_sha for tracked files.
-    let name_status = cli
-        .run(&info.path, ["diff", "--name-status", "-z", &info.base_sha])
-        .await?;
+    let name_status = cli.run(root, ["diff", "--name-status", "-z", base]).await?;
     parse_diff_name_status_z(&name_status.stdout_bytes, &mut statuses);
 
     // 2. Live working tree status (catches untracked, staged-only, renamed, etc.).
     let status_out = cli
         .run(
-            &info.path,
+            root,
             ["status", "--porcelain=v2", "-z", "--untracked-files=all"],
         )
         .await?;
     parse_porcelain_v2_z(&status_out.stdout_bytes, &mut statuses);
 
     // 3. Line counts from `git diff --numstat -z <base_sha>`.
-    let numstat_out = cli
-        .run(&info.path, ["diff", "--numstat", "-z", &info.base_sha])
-        .await?;
+    let numstat_out = cli.run(root, ["diff", "--numstat", "-z", base]).await?;
     let line_counts = parse_numstat_z(&numstat_out.stdout_bytes);
 
     let mut files = Vec::with_capacity(statuses.len());
@@ -74,7 +83,7 @@ pub async fn collect_changes(cli: &GitCli, info: &WorktreeInfo) -> Result<Change
         let (additions, deletions) = if let Some(&(add, del)) = line_counts.get(&path) {
             (add, del)
         } else if status == FileChangeStatus::Untracked {
-            (count_untracked_lines(&info.path, &path), 0)
+            (count_untracked_lines(root, &path), 0)
         } else {
             (0, 0)
         };

@@ -1000,6 +1000,7 @@ impl Connection {
             methods::CHAT_LIST => chat_rpc::handle_list(params, ctx).await?,
             methods::CHAT_GET => chat_rpc::handle_get(params, ctx).await?,
             methods::CHAT_ARCHIVE => chat_rpc::handle_archive(params, ctx).await?,
+            methods::CHAT_CHANGES => chat_rpc::handle_changes(params, ctx).await?,
             methods::WORKFLOW_TEMPLATES => workflow_rpc::handle_templates(params, ctx).await?,
             methods::WORKFLOW_VALIDATE => workflow_rpc::handle_validate(params, ctx).await?,
             methods::WORKFLOW_SAVE_TEMPLATE => {

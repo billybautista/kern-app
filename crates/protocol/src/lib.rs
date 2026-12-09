@@ -40,11 +40,12 @@ pub use backlog::{
 };
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
-    ChatArchiveParams, ChatCreateParams, ChatEventParams, ChatGetParams, ChatGetResult,
-    ChatInterruptParams, ChatListParams, ChatListResult, ChatMessage, ChatMessageRole,
-    ChatMessageState, ChatPermission, ChatRespondDecision, ChatRespondParams, ChatSendParams,
-    ChatSendResult, ChatStatus, ChatSteerDelivery, ChatSteerParams, ChatSteerResult, ChatSummary,
-    ChatUpdatedParams, PlanEntryInfo, PlanStatusInfo,
+    ChatArchiveParams, ChatChangesParams, ChatChangesResult, ChatCreateParams, ChatEventParams,
+    ChatFileChange, ChatGetParams, ChatGetResult, ChatInterruptParams, ChatListParams,
+    ChatListResult, ChatMessage, ChatMessageRole, ChatMessageState, ChatPermission,
+    ChatRespondDecision, ChatRespondParams, ChatSendParams, ChatSendResult, ChatStatus,
+    ChatSteerDelivery, ChatSteerParams, ChatSteerResult, ChatSummary, ChatUpdatedParams,
+    PlanEntryInfo, PlanStatusInfo,
 };
 pub use diagnostics::{
     DiagnosticsExportResult, DiagnosticsFeatureCount, DiagnosticsParams, DiagnosticsProvider,
@@ -75,8 +76,8 @@ pub use features::{
 };
 pub use incoming::{Incoming, classify};
 pub use methods::{
-    BrowserInstall, ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond,
-    ChatSend, ChatSteer, ClientInfo, DiagnosticsExport, DiagnosticsGet, EmptyParams,
+    BrowserInstall, ChatArchive, ChatChanges, ChatCreate, ChatGet, ChatInterrupt, ChatList,
+    ChatRespond, ChatSend, ChatSteer, ClientInfo, DiagnosticsExport, DiagnosticsGet, EmptyParams,
     FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove, FeatureBriefMessage,
     FeatureBriefVersions, FeatureCancel, FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate,
     FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeaturePlannedTasks,

@@ -15,6 +15,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button, Select } from "ui";
+import { ChangesChip } from "../chat/ChangesChip";
 import { ChatActivity } from "../chat/ChatActivity";
 import { ChatHistory } from "../chat/ChatHistory";
 import {
@@ -33,6 +34,7 @@ import { FeatureFocusView } from "../features/FeatureFocusView";
 import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { useProviders, useWorkspace } from "../kernd-data";
+import { useChatChanges } from "../kernd-data/use-chat-changes";
 import { boardOpenStore } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
 import { BacklogCard } from "./BacklogCard";
@@ -178,6 +180,10 @@ export function ThreadView({
       message.role === "assistant" && message.text === session.live.draftText,
   );
   const live = draftStored ? { ...session.live, draftText: "" } : session.live;
+  const changes = useChatChanges(
+    session.chat?.id ?? null,
+    `${live.turnId ?? ""}:${live.clock?.state ?? ""}:${live.files.length}`,
+  );
   const showInterrupt =
     session.chat !== null &&
     !archived &&
@@ -195,6 +201,8 @@ export function ThreadView({
       loadingOlder={session.loadingOlder}
       nextBeforeSeq={session.nextBeforeSeq}
       loadOlder={session.loadOlder}
+      finishedTurn={live.clock?.state === "finished" ? live : null}
+      changes={changes}
     />
   );
   const activity = (
@@ -404,6 +412,7 @@ export function ThreadView({
               ) : null}
             </div>
             <div className="flex shrink-0 items-center gap-[var(--kern-space-2)]">
+              {changes !== null ? <ChangesChip changes={changes} /> : null}
               {interruptButton}
               {taskId !== null && !showTask ? (
                 <Button

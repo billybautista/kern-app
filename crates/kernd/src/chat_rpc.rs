@@ -1,8 +1,8 @@
 //! JSON-RPC handlers for `chat.*` methods, delegating to [`crate::chat::ChatService`].
 
 use protocol::{
-    ChatArchiveParams, ChatCreateParams, ChatGetParams, ChatInterruptParams, ChatListParams,
-    ChatRespondParams, ChatSendParams, ChatSteerParams, RpcError,
+    ChatArchiveParams, ChatChangesParams, ChatCreateParams, ChatGetParams, ChatInterruptParams,
+    ChatListParams, ChatRespondParams, ChatSendParams, ChatSteerParams, RpcError,
 };
 use serde_json::Value;
 
@@ -47,6 +47,12 @@ pub async fn handle_list(params: Option<Value>, ctx: &RpcContext) -> Result<Valu
 pub async fn handle_get(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
     let params: ChatGetParams = parse_params(params)?;
     let res = ctx.chats.get(params).await?;
+    to_value(&res)
+}
+
+pub async fn handle_changes(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
+    let params: ChatChangesParams = parse_params(params)?;
+    let res = ctx.chats.changes(params).await?;
     to_value(&res)
 }
 
