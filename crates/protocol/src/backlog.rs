@@ -52,7 +52,19 @@ pub enum BacklogKind {
     Stages,
 }
 
-/// What the orchestrator thinks of one step of the workflow the tasks will use.
+/// The route the tasks of a plan follow through the workflow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowRoute {
+    /// Developer, checks and review, with no architecture step.
+    Short,
+    /// The workflow of the project as it is.
+    Full,
+}
+
+/// A step where the proposal differs from the workflow of the project: another
+/// agent or model than the project default, with the reason. A step that runs
+/// as the project says has no entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StepAdvice {
@@ -112,8 +124,16 @@ pub struct Backlog {
     /// One task, several or stages; Kern derives it from the proposal.
     #[serde(default)]
     pub kind: BacklogKind,
+    /// Steps whose agent or model differ from the project workflow. Empty when
+    /// the project workflow runs as it is.
     #[serde(default)]
     pub advice: Vec<StepAdvice>,
+    /// The route the proposal takes; absent in plans made before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<WorkflowRoute>,
+    /// Why that route fits the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_reason: Option<String>,
     /// The step the plan is in. Confirming it moves to the next one.
     #[serde(default)]
     pub phase: BacklogPhase,

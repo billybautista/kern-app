@@ -205,6 +205,19 @@ export function ThreadView({
       loadOlder={session.loadOlder}
       finishedTurn={live.clock?.state === "finished" ? live : null}
       changes={changes}
+      onChoose={
+        running || archived
+          ? null
+          : (option) =>
+              void session.submit({
+                text: option,
+                provider: chatProvider,
+                model: chatModel,
+                effort: chatEffort,
+                repoId: chatRepoId,
+                permission: chatPermission ?? "read_only",
+              })
+      }
     />
   );
   const activity = (

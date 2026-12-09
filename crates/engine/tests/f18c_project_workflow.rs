@@ -109,7 +109,7 @@ impl Roles {
         };
         let plan = json!({ "repos": [{ "repo": "app", "steps": ["write the file"] }] });
         let backlog = json!({
-            "summary": "Split", "questions": [], "stages": [],
+            "summary": "Split", "stages": [],
             "tasks": [{
                 "key": "one", "title": "First half", "summary": "Add a file",
                 "criteria": ["The file passes `stub-test`"],
@@ -931,16 +931,17 @@ async fn wait_for_version(world: &World, version: i64) -> store::BacklogRecord {
 #[tokio::test]
 async fn a_plan_goes_from_understanding_to_workflow_to_detailed_tasks() {
     let understanding = json!({
-        "summary": "Hours report", "questions": [], "stages": [], "tasks": [],
+        "summary": "Hours report", "stages": [], "tasks": [],
         "understanding": { "goal": "Report hours", "scope": ["a screen"],
                            "outOfScope": ["export"], "assumptions": [] }
     });
     let workflow = json!({
-        "summary": "", "questions": [], "stages": [], "tasks": [],
-        "advice": [{ "step": "developer", "note": "default is fine" }]
+        "summary": "", "stages": [], "tasks": [],
+        "workflow": { "route": "full", "reason": "The project workflow fits",
+                      "steps": [] }
     });
     let tasks = json!({
-        "summary": "One task", "questions": [], "stages": [],
+        "summary": "One task", "stages": [],
         "tasks": [{
             "key": "one", "title": "Report screen", "summary": "Add a file",
             "criteria": ["The file passes `stub-test`"],

@@ -38,7 +38,7 @@ pub use backlog::{
     ThreadBacklogApproveParams, ThreadBacklogMessageParams, ThreadBacklogMessageResult,
     ThreadBacklogResult, ThreadBacklogSaveParams, ThreadBacklogVersionsResult,
     ThreadDeliveryApproveParams, ThreadDeliveryRejectParams, ThreadPlanAdviseParams,
-    ThreadPlanClassifyParams, ThreadWavesResult, Understanding,
+    ThreadPlanClassifyParams, ThreadWavesResult, Understanding, WorkflowRoute,
 };
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,

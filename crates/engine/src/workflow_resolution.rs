@@ -36,6 +36,12 @@ pub(crate) async fn resolve(
     let feature = shared.store.get_feature(feature_id).await?;
     let thread = shared.store.thread_of_feature(feature_id).await?;
     let project = shared.store.get_project(&thread.project_id).await?;
+    // What the user confirmed with the plan: the route and the exceptions to
+    // the workflow of the project. A project with its own workflow keeps it.
+    let plan = crate::thread_backlog::latest_confirmed(shared, &thread.id).await?;
+    let short = short
+        || (project.workflow_yaml.is_none()
+            && plan.as_ref().and_then(|plan| plan.route) == Some(protocol::WorkflowRoute::Short));
     let known: BTreeSet<String> = shared
         .store
         .feature_workspace(feature_id)
@@ -81,6 +87,10 @@ pub(crate) async fn resolve(
         (workflow, yaml, source)
     };
 
+    let mut workflow = workflow;
+    if let Some(plan) = &plan {
+        crate::workflow_proposal::apply_advice(&mut workflow, &plan.advice);
+    }
     let assignments = workflow
         .agents
         .iter()

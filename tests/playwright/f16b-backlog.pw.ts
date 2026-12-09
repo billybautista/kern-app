@@ -111,7 +111,7 @@ test("changes the classification and the advice of a step before confirming @AC-
   await page.getByRole("option", { name: "GPT" }).click();
   await expect(plan).toHaveAttribute("data-version", "2");
   await expect(plan.getByTestId("plan-edit")).toContainText(
-    "Cambiaste el consejo del paso developer: codex · gpt",
+    "Cambiaste el agente del paso developer: codex · gpt",
   );
 
   // Turning the set into one task merges it, and that is recorded too.
