@@ -25,6 +25,7 @@ export const TOKENS = {
     "--kern-font-size-xs",
     "--kern-font-size-sm",
     "--kern-font-size-md",
+    "--kern-font-size-chat",
     "--kern-font-size-lg",
     "--kern-font-size-xl",
     "--kern-font-size-2xl",
