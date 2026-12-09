@@ -4,6 +4,7 @@ import type { ChatChangesResult, ChatMessage } from "protocol-ts";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "ui";
 import { useI18n } from "../i18n";
+import { CopyMessageButton } from "./CopyMessageButton";
 import type { LiveTurn } from "./live-turn";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { scrollTopAfterPrepend } from "./message-merge";
@@ -49,6 +50,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
           <MarkdownMessage text={message.text} />
           {turn !== null ? (
             <EditedFilesCard files={turn.files} changes={changes} />
+          ) : null}
+          {message.role === "assistant" && message.state === "final" ? (
+            <div className="mt-[var(--kern-space-2)] flex items-center">
+              <CopyMessageButton text={message.text} />
+            </div>
           ) : null}
         </div>
       )}

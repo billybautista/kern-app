@@ -441,6 +441,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "chat.role.user": "You",
   "chat.role.assistant": "Agent",
   "chat.role.system": "System",
+  "chat.message.copy": "Copy answer",
+  "chat.message.copied": "Copied",
   "chat.message.queued": "Queued",
   "chat.streaming.label": "Response in progress",
   "chat.activity.heading": "Turn activity",

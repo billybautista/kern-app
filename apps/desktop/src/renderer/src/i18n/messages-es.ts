@@ -273,6 +273,8 @@ export const messagesEs = {
   "chat.role.user": "Vos",
   "chat.role.assistant": "Agente",
   "chat.role.system": "Sistema",
+  "chat.message.copy": "Copiar respuesta",
+  "chat.message.copied": "Copiado",
   "chat.message.queued": "En cola",
   "chat.streaming.label": "Respuesta en curso",
   "chat.activity.heading": "Actividad del turno",
