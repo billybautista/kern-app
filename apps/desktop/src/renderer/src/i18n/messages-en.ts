@@ -754,6 +754,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.open": "View plan",
   "plan.close": "Close plan",
   "plan.large": "Full screen",
+  "plan.page": "Plan",
   "plan.kind.task": "One task",
   "plan.kind.set": "{count} tasks",
   "plan.kind.stages": "{count} tasks in {stages} stages",

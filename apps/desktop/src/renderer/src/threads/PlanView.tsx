@@ -16,7 +16,7 @@ import { useProviders } from "../kernd-data/use-providers";
 import { boardOpenStore } from "../state/layout-store";
 
 const MUTED =
-  "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
+  "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
 
 function changeOf(
   item: BacklogItem,
@@ -163,16 +163,14 @@ export function PlanView({
     <div
       data-testid="plan-view"
       data-version={backlog.version}
-      className="flex flex-col gap-[var(--kern-space-4)]"
+      className="flex flex-col gap-[var(--kern-space-4)] font-[family-name:var(--kern-font-plan)] text-[length:var(--kern-font-size-lg)] leading-6"
     >
       <div
         data-testid="plan-classify"
         className="flex flex-col gap-[var(--kern-space-1)]"
       >
         <div className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
-          <span className="text-[length:var(--kern-font-size-sm)] font-medium">
-            {t("plan.classify.label")}
-          </span>
+          <span className="font-semibold">{t("plan.classify.label")}</span>
           {approved ? (
             <Badge tone="neutral">{t(KIND_KEYS[kind])}</Badge>
           ) : (
@@ -203,11 +201,7 @@ export function PlanView({
           {describeEdit(backlog.edit, t)}
         </p>
       ) : null}
-      {backlog.summary != null ? (
-        <p className="text-[length:var(--kern-font-size-sm)]">
-          {backlog.summary}
-        </p>
-      ) : null}
+      {backlog.summary != null ? <p>{backlog.summary}</p> : null}
       {stages.length > 0 ? (
         <ol className={`list-inside list-decimal ${MUTED}`}>
           {stages.map((stage) => (
@@ -218,10 +212,7 @@ export function PlanView({
         </ol>
       ) : null}
       {questions.length > 0 ? (
-        <ul
-          data-testid="backlog-questions"
-          className="list-inside list-disc text-[length:var(--kern-font-size-sm)]"
-        >
+        <ul data-testid="backlog-questions" className="list-inside list-disc">
           {questions.map((question) => (
             <li key={question}>{question}</li>
           ))}
@@ -238,7 +229,7 @@ export function PlanView({
               className="flex flex-col gap-[var(--kern-space-1)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-2)]"
             >
               <div className="flex items-start justify-between gap-[var(--kern-space-2)]">
-                <span className="min-w-0 text-[length:var(--kern-font-size-sm)] font-medium">
+                <span className="min-w-0 font-semibold">
                   {index + 1}. {item.title}{" "}
                   {changed !== null ? (
                     <Badge tone="info">{t(changed)}</Badge>
@@ -328,16 +319,13 @@ export function PlanView({
           aria-label={t("plan.advice.title")}
           className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-2)]"
         >
-          <h4 className="text-[length:var(--kern-font-size-sm)] font-medium">
+          <h4 className="text-[length:var(--kern-font-size-xl)] font-semibold leading-7">
             {t("plan.advice.title")}
           </h4>
           <ul className="flex flex-col gap-[var(--kern-space-1)]">
             {advice.map((step) => (
-              <li
-                key={step.step}
-                className="text-[length:var(--kern-font-size-sm)]"
-              >
-                <span className="font-medium">{step.agent}</span>{" "}
+              <li key={step.step}>
+                <span className="font-semibold">{step.agent}</span>{" "}
                 <span className={MUTED}>
                   {[step.provider, step.model].filter(Boolean).join(" · ")}
                 </span>
