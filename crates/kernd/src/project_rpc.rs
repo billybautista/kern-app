@@ -2,7 +2,7 @@
 
 use engine::EngineError;
 use protocol::{
-    ChatArchiveParams, ChatCreateParams, FeatureCreateParams, ProjectCreateParams,
+    ChatArchiveParams, ChatCreateParams, ChatPermission, FeatureCreateParams, ProjectCreateParams,
     ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult,
     ProjectUpdateParams, RpcError, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
     ThreadBacklogMessageResult, ThreadBacklogSaveParams, ThreadCreateParams,
@@ -210,16 +210,29 @@ pub async fn handle_thread_create(
             "el repositorio no es de este proyecto",
         ));
     }
+    // A session does not ask for permission to write: with one repository that
+    // is where it works, and the chat can write there.
+    let repo_id = params
+        .repo_id
+        .or_else(|| match project.repo_ids.as_slice() {
+            [only] => Some(only.clone()),
+            _ => None,
+        });
+    let permission = if repo_id.is_some() && params.permission == ChatPermission::ReadOnly {
+        ChatPermission::WriteCheckout
+    } else {
+        params.permission
+    };
     let chat = ctx
         .chats
         .create_in_project(
             ChatCreateParams {
                 workspace_id: Some(project.workspace_id),
-                repo_id: params.repo_id,
+                repo_id,
                 provider: params.provider,
                 model: params.model,
                 effort: params.effort,
-                permission: params.permission,
+                permission,
                 title: params.title,
             },
             Some(&project.id),

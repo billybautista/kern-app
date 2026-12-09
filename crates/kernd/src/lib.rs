@@ -5,6 +5,7 @@
 pub mod activity;
 pub mod auth;
 pub mod chat;
+pub mod chat_intake;
 pub mod chat_rpc;
 pub mod cli;
 pub mod config;

@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { ChatMessage } from "protocol-ts";
 import { ChevronDown } from "lucide-react";
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import type { ChatMessage } from "protocol-ts";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "ui";
 import { useI18n } from "../i18n";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -61,7 +61,7 @@ export interface ChatHistoryProps {
   loadOlder: () => Promise<boolean>;
 }
 
-export function ChatHistory({
+function ChatHistoryList({
   messages,
   loading,
   loadingOlder,
@@ -286,4 +286,20 @@ export function ChatHistory({
       ) : null}
     </div>
   );
+}
+
+/** The line Kern sends the agent to start a solo task is not for the reader. */
+const KERN_PROCEED = "[kern:proceed]";
+
+export function ChatHistory(props: ChatHistoryProps) {
+  const { messages } = props;
+  const visible = useMemo(
+    () =>
+      messages.filter(
+        (message) =>
+          !(message.role === "user" && message.text.startsWith(KERN_PROCEED)),
+      ),
+    [messages],
+  );
+  return <ChatHistoryList {...props} messages={visible} />;
 }

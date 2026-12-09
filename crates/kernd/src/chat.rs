@@ -2,7 +2,7 @@
 //! handling streaming turns, steering (or queued fallback), interruption,
 //! interactive permission responses, secret redaction and persistence.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -33,6 +33,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use ulid::Ulid;
 
+use crate::chat_intake::{INTAKE_INSTRUCTIONS, IntakeDecision, intake_decision};
 use crate::events::EventBus;
 use crate::secrets::SecretRegistry;
 
@@ -69,9 +70,6 @@ enum ChatCommand {
     },
 }
 
-/// A reply with this line asks Kern to propose the tasks of the session.
-const PROPOSE_MARKER: &str = "[[kern:tasks]]";
-
 #[derive(Clone)]
 struct ChatShared {
     store: Store,
@@ -81,6 +79,8 @@ struct ChatShared {
     git_config: GitConfig,
     data_dir: PathBuf,
     engine: Option<engine::EngineHandle>,
+    /// Chats where Kern asked about uncommitted changes and waits for the answer.
+    awaiting_confirmation: Arc<Mutex<HashSet<String>>>,
 }
 
 /// Manages active live chat sessions, isolating each chat in its own tokio task.
@@ -120,6 +120,7 @@ impl ChatService {
                 git_config,
                 data_dir,
                 engine: None,
+                awaiting_confirmation: Arc::new(Mutex::new(HashSet::new())),
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -787,13 +788,8 @@ fn chat_instructions(chat: &ChatRecord, project: Option<&(Project, Vec<Repositor
             };
             text.push_str(&format!("\n- {} ({}{note}): {path}", repo.name, repo.stack));
         }
-        text.push_str(&format!(
-            "\n\nWhen the user asks for work on the product (a feature, a fix, a refactor), \
-             do not build it here and do not write a task list: say in two or three sentences \
-             what you understood, tell them Kern is preparing the work (one task starts by itself, several \
-             come as a plan to confirm), and end your reply with a line that says only {PROPOSE_MARKER}. Never write that \
-             line when they only ask a question, or when they tell you to do it yourself here."
-        ));
+        text.push_str("\n\n");
+        text.push_str(INTAKE_INSTRUCTIONS);
     }
     text
 }
@@ -900,25 +896,38 @@ async fn handle_send(
         chat_summary_from_store(updated_chat, &shared.secrets),
     );
 
-    let state =
-        match start_chat_turn(shared, &chat, provider, &handle, turn_id.clone(), safe_text).await {
-            Ok(state) => state,
-            Err(err) => {
-                if let Ok(idle_chat) = shared
-                    .store
-                    .update_chat_status(chat_id, StoreChatStatus::Idle)
-                    .await
-                {
-                    publish_chat_updated(
-                        &shared.events,
-                        chat_summary_from_store(idle_chat, &shared.secrets),
-                    );
-                }
-                return Err(RpcError::internal_error(
-                    shared.secrets.redact(&err.to_string()),
-                ));
+    let agent_text = if take_confirmation(shared, chat_id) {
+        format!("{UNCOMMITTED_PREFIX}{safe_text}{UNCOMMITTED_SUFFIX}")
+    } else {
+        safe_text
+    };
+    let state = match start_chat_turn(
+        shared,
+        &chat,
+        provider,
+        &handle,
+        turn_id.clone(),
+        agent_text,
+    )
+    .await
+    {
+        Ok(state) => state,
+        Err(err) => {
+            if let Ok(idle_chat) = shared
+                .store
+                .update_chat_status(chat_id, StoreChatStatus::Idle)
+                .await
+            {
+                publish_chat_updated(
+                    &shared.events,
+                    chat_summary_from_store(idle_chat, &shared.secrets),
+                );
             }
-        };
+            return Err(RpcError::internal_error(
+                shared.secrets.redact(&err.to_string()),
+            ));
+        }
+    };
 
     Ok((
         ChatSendResult {
@@ -1157,11 +1166,31 @@ async fn handle_stream_event(
     }
 }
 
+/// Told to the agent once Kern checked the repository and a solo task can start.
+const PROCEED_MESSAGE: &str =
+    "[kern:proceed] Do the task you just described now, working directly in the repository.";
+const UNCOMMITTED_PREFIX: &str =
+    "[kern:uncommitted] The repository has uncommitted changes. The user answered: ";
+const UNCOMMITTED_SUFFIX: &str =
+    "\nIf that answer confirms, do the task now. If not, do not change any file.";
+const UNCOMMITTED_NOTICE: &str = "El repositorio tiene cambios sin commitear. Si querés que haga la task igual, respondé que sigamos; si no, decime qué preferís.";
+
+fn take_confirmation(shared: &ChatShared, chat_id: &str) -> bool {
+    match shared.awaiting_confirmation.lock() {
+        Ok(mut waiting) => waiting.remove(chat_id),
+        Err(poisoned) => poisoned.into_inner().remove(chat_id),
+    }
+}
+
+fn wait_for_confirmation(shared: &ChatShared, chat_id: &str) {
+    match shared.awaiting_confirmation.lock() {
+        Ok(mut waiting) => waiting.insert(chat_id.to_owned()),
+        Err(poisoned) => poisoned.into_inner().insert(chat_id.to_owned()),
+    };
+}
+
 /// The agent says a message asked for work; Kern decides what happens with it.
 async fn propose_if_asked(shared: &ChatShared, chat_id: &str) {
-    let Some(engine) = &shared.engine else {
-        return;
-    };
     let Ok(page) = shared
         .store
         .list_chat_messages_page(chat_id, None, 10)
@@ -1169,15 +1198,27 @@ async fn propose_if_asked(shared: &ChatShared, chat_id: &str) {
     else {
         return;
     };
-    let asked = page
+    let decision = page
         .messages
         .iter()
         .rev()
         .find(|message| message.role == StoreMessageRole::Assistant)
-        .is_some_and(|reply| reply.text.lines().any(|line| line.trim() == PROPOSE_MARKER));
-    if !asked {
-        return;
+        .and_then(|reply| intake_decision(&reply.text));
+    match decision {
+        None => {}
+        Some(IntakeDecision::Tasks) => propose_backlog(shared, chat_id).await,
+        Some(IntakeDecision::Task) => {
+            if !start_solo_task(shared, chat_id).await {
+                propose_backlog(shared, chat_id).await;
+            }
+        }
     }
+}
+
+async fn propose_backlog(shared: &ChatShared, chat_id: &str) {
+    let Some(engine) = &shared.engine else {
+        return;
+    };
     let Ok(thread) = shared.store.thread_of_chat(chat_id).await else {
         return;
     };
@@ -1187,6 +1228,61 @@ async fn propose_if_asked(shared: &ChatShared, chat_id: &str) {
             "could not start the orchestrator"
         );
     }
+}
+
+/// A solo task is done by the chat itself, in the checkout, with no workflow.
+/// Returns false when the chat has nowhere to write, so the caller falls back
+/// to the orchestrator. With uncommitted changes it asks the user first.
+async fn start_solo_task(shared: &ChatShared, chat_id: &str) -> bool {
+    let Ok(chat) = shared.store.get_chat(chat_id).await else {
+        return false;
+    };
+    if chat.repo_id.is_none() || chat.permission == StoreChatPermission::ReadOnly {
+        return false;
+    }
+    let cli = git::GitCli::new(shared.git_config.clone());
+    let dirty = match git::has_uncommitted_changes(&cli, Path::new(&chat.working_dir)).await {
+        Ok(dirty) => dirty,
+        Err(err) => {
+            tracing::warn!(
+                error = %shared.secrets.redact(&err.to_string()),
+                "could not read the state of the repository"
+            );
+            // Not knowing is not a reason to write over the user's work.
+            true
+        }
+    };
+    let appended = if dirty {
+        wait_for_confirmation(shared, chat_id);
+        shared
+            .store
+            .append_chat_message(
+                chat_id,
+                StoreMessageRole::System,
+                UNCOMMITTED_NOTICE,
+                StoreMessageState::Final,
+                None,
+            )
+            .await
+    } else {
+        shared
+            .store
+            .append_chat_message(
+                chat_id,
+                StoreMessageRole::User,
+                PROCEED_MESSAGE,
+                StoreMessageState::Queued,
+                None,
+            )
+            .await
+    };
+    if let Err(err) = appended {
+        tracing::warn!(
+            error = %shared.secrets.redact(&err.to_string()),
+            "could not start the solo task"
+        );
+    }
+    true
 }
 
 async fn finish_turn_or_start_queued(
