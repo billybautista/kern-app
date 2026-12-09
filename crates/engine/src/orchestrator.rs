@@ -234,6 +234,8 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
         questions: proposal.questions,
         stages: proposal.stages,
         advice,
+        kind: None,
+        edit: None,
     };
     let stored = thread_backlog::store_version(shared, &job.thread_id, &items, &notes).await?;
     // One task is not worth a confirmation: it starts by itself. A change asked

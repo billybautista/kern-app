@@ -78,3 +78,50 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
   await expect(page.getByTestId("board-card")).toHaveCount(3);
   await expect(summary).toContainText("Confirmadas");
 });
+
+test("changes the classification and the advice of a step before confirming @AC-5", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByText("Conectado")).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId("sidebar-new-project").click();
+  const dialog = page.getByTestId("project-dialog");
+  await dialog.getByRole("textbox", { name: "Nombre" }).fill("Tienda");
+  await dialog.getByTestId("project-add-folder").click();
+  const folder = page.getByRole("dialog", { name: "Elegir una carpeta" });
+  await folder.getByRole("textbox").fill("/tmp/api");
+  await folder.getByRole("button", { name: "Usar carpeta" }).click();
+  await dialog.getByTestId("project-save").click();
+  await page.getByTestId("project-new-thread").click();
+  const composer = page.getByTestId("composer-chat-textarea");
+  await composer.fill("Quiero varias tasks de reportes");
+  await composer.press("Enter");
+
+  const summary = page.getByTestId("backlog-card");
+  await expect(summary).toContainText("2 tasks");
+  await summary.getByTestId("plan-open").click();
+  const plan = page.getByTestId("plan-panel").getByTestId("plan-view");
+  await expect(plan.getByTestId("backlog-item")).toHaveCount(2);
+
+  // The agent and the model of a step change, and the change is recorded.
+  await plan
+    .getByRole("combobox", { name: "Modelo del paso developer" })
+    .click();
+  await page.getByRole("option", { name: "GPT" }).click();
+  await expect(plan).toHaveAttribute("data-version", "2");
+  await expect(plan.getByTestId("plan-edit")).toContainText(
+    "Cambiaste el consejo del paso developer: codex · gpt",
+  );
+
+  // Turning the set into one task merges it, and that is recorded too.
+  await plan
+    .getByRole("combobox", { name: "Clasificación del pedido" })
+    .click();
+  await page.getByRole("option", { name: "Una task" }).click();
+  await expect(plan).toHaveAttribute("data-version", "3");
+  await expect(plan.getByTestId("backlog-item")).toHaveCount(1);
+  await expect(plan.getByTestId("plan-edit")).toContainText(
+    "Cambiaste la clasificación: Un conjunto de tasks → Una task",
+  );
+  await expect(summary).toContainText("Una task");
+});

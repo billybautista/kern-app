@@ -61,6 +61,8 @@ export type Backlog = {
 	/**  One task, several or stages; Kern derives it from the proposal. */
 	kind?: BacklogKind,
 	advice?: StepAdvice[],
+	/**  The change of the user that produced this version, if one did. */
+	edit?: PlanEdit | null,
 };
 
 export type BacklogItem = {
@@ -911,6 +913,13 @@ export type Notification<P> = {
 
 export type PackageManager = "pnpm" | "npm" | "yarn" | "bun" | "cargo" | "uv" | "poetry" | "pipenv" | "pip" | "go";
 
+/**  A change the user made to the plan itself, recorded in the version it creates. */
+export type PlanEdit = 
+/**  The request was reclassified. */
+{ type: "classified"; from: BacklogKind; to: BacklogKind } | 
+/**  The agent and model suggested for one step were replaced. */
+{ type: "advised"; step: string; provider: string; model?: string | null };
+
 export type PlanEntryInfo = {
 	text: string,
 	status: PlanStatusInfo,
@@ -1629,6 +1638,24 @@ export type ThreadMoveParams = {
 	projectId: string,
 };
 
+export type ThreadPlanAdviseParams = {
+	threadId: string,
+	/**  The version the user was looking at; it must still be the latest. */
+	version: number,
+	/**  Id of the workflow step whose advice changes. */
+	step: string,
+	provider: string,
+	/**  None means the default model of the provider. */
+	model?: string | null,
+};
+
+export type ThreadPlanClassifyParams = {
+	threadId: string,
+	/**  The version the user was looking at; it must still be the latest. */
+	version: number,
+	kind: BacklogKind,
+};
+
 /**  Computed from the latest backlog and the current state of its tasks. */
 export type ThreadWavesResult = {
 	waves: string[][],
@@ -1957,6 +1984,8 @@ export const METHODS = {
 	"thread.backlog_message": "thread.backlog_message",
 	"thread.backlog_versions": "thread.backlog_versions",
 	"thread.backlog_approve": "thread.backlog_approve",
+	"thread.plan_classify": "thread.plan_classify",
+	"thread.plan_advise": "thread.plan_advise",
 	"thread.move": "thread.move",
 	"thread.create_task": "thread.create_task",
 	"worktrees.list": "worktrees.list",
@@ -2056,6 +2085,8 @@ export type MethodMap = {
 	"thread.backlog_message": { params: ThreadBacklogMessageParams; result: ThreadBacklogMessageResult };
 	"thread.backlog_versions": { params: ThreadIdParams; result: ThreadBacklogVersionsResult };
 	"thread.backlog_approve": { params: ThreadBacklogApproveParams; result: Backlog };
+	"thread.plan_classify": { params: ThreadPlanClassifyParams; result: Backlog };
+	"thread.plan_advise": { params: ThreadPlanAdviseParams; result: Backlog };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
 	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };
 	"worktrees.list": { params: WorktreesParams; result: WorktreesResult };

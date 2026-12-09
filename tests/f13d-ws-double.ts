@@ -359,7 +359,11 @@ export async function startFollowDouble(
     ];
   }
 
-  function addBacklog(threadId: string, items: BacklogItem[]): Backlog {
+  function addBacklog(
+    threadId: string,
+    items: BacklogItem[],
+    extra: Partial<Backlog> = {},
+  ): Backlog {
     const versions = backlogs.get(threadId) ?? [];
     const backlog: Backlog = {
       threadId,
@@ -368,9 +372,24 @@ export async function startFollowDouble(
       createdAt: NOW,
       questions: [],
       stages: [],
+      kind: items.length === 1 ? "task" : "set",
+      advice: versions.at(-1)?.advice ?? [],
+      ...extra,
     };
     backlogs.set(threadId, [...versions, backlog]);
     return backlog;
+  }
+
+  /** The latest version, when it is the one the user saw and is not confirmed. */
+  function editablePlan(params: Record<string, unknown>): Backlog {
+    const latest = backlogs.get(String(params.threadId))?.at(-1);
+    if (latest === undefined) {
+      throw { code: ErrorCode.NotFound, message: "missing backlog" };
+    }
+    if (latest.version !== params.version || latest.approvedAt != null) {
+      throw { code: ErrorCode.InvalidParams, message: "stale or confirmed" };
+    }
+    return latest;
   }
 
   function boardCard(thread: ThreadInfo, feature: FeatureSummary): BoardCard {
@@ -567,7 +586,17 @@ export async function startFollowDouble(
         ? [item("csv", params.message, ["web"])]
         : []),
     ];
-    addBacklog(threadId, items);
+    addBacklog(threadId, items, {
+      advice: [
+        {
+          step: "developer",
+          agent: "Desarrollador",
+          provider: "codex",
+          model: null,
+          note: "Alcanza con el modelo actual",
+        },
+      ],
+    });
     if (typeof params.splitFeatureId === "string" && taskSize !== undefined) {
       taskSize = { ...taskSize, splitRequested: true };
       announceSize(params.splitFeatureId);
@@ -823,6 +852,48 @@ export async function startFollowDouble(
           String(params.threadId),
           params.items as BacklogItem[],
         );
+      case "thread.plan_classify": {
+        const latest = editablePlan(params);
+        const kind = params.kind as Backlog["kind"];
+        const first = latest.items[0];
+        if (first === undefined || kind === "stages") {
+          throw { code: ErrorCode.InvalidParams, message: "invalid kind" };
+        }
+        // One task merges the set into its first task, as kernd does.
+        const items =
+          kind === "task"
+            ? [
+                {
+                  ...first,
+                  summary: latest.items.map((item) => item.summary).join(" "),
+                  dependsOn: [],
+                },
+              ]
+            : latest.items;
+        return addBacklog(String(params.threadId), items, {
+          kind,
+          edit: { type: "classified", from: latest.kind ?? "set", to: kind },
+        });
+      }
+      case "thread.plan_advise": {
+        const latest = editablePlan(params);
+        const model = typeof params.model === "string" ? params.model : null;
+        const advice = (latest.advice ?? []).map((step) =>
+          step.step === params.step
+            ? { ...step, provider: String(params.provider), model }
+            : step,
+        );
+        return addBacklog(String(params.threadId), latest.items, {
+          advice,
+          kind: latest.kind,
+          edit: {
+            type: "advised",
+            step: String(params.step),
+            provider: String(params.provider),
+            model,
+          },
+        });
+      }
       case "thread.backlog_approve": {
         const threadId = String(params.threadId);
         const versions = backlogs.get(threadId) ?? [];

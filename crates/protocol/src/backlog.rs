@@ -87,6 +87,24 @@ pub struct Backlog {
     pub kind: BacklogKind,
     #[serde(default)]
     pub advice: Vec<StepAdvice>,
+    /// The change of the user that produced this version, if one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<PlanEdit>,
+}
+
+/// A change the user made to the plan itself, recorded in the version it creates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PlanEdit {
+    /// The request was reclassified.
+    Classified { from: BacklogKind, to: BacklogKind },
+    /// The agent and model suggested for one step were replaced.
+    Advised {
+        step: String,
+        provider: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
 }
 
 /// A part of a very large request. Only one is detailed and built at a time.
@@ -147,6 +165,29 @@ pub struct ThreadBacklogResult {
 pub struct ThreadBacklogSaveParams {
     pub thread_id: String,
     pub items: Vec<BacklogItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPlanClassifyParams {
+    pub thread_id: String,
+    /// The version the user was looking at; it must still be the latest.
+    pub version: u32,
+    pub kind: BacklogKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPlanAdviseParams {
+    pub thread_id: String,
+    /// The version the user was looking at; it must still be the latest.
+    pub version: u32,
+    /// Id of the workflow step whose advice changes.
+    pub step: String,
+    pub provider: String,
+    /// None means the default model of the provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// Computed from the latest backlog and the current state of its tasks.

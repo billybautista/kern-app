@@ -1753,7 +1753,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-16b Orquestador y aprobación de la división (fase 4b) | ✅ | #54, #55 | | | Falta probarlo con un agente real |
 | F-16d Integración de la sesión (fase 4b) | 🟡 | #56, #55, #58 | | | #58 sumó la recuperación de merges interrumpidos, el rollback entre repos y la re-verificación de las suites. Faltan PR por task, reglas para lockfiles y tipos generados, y reabrir la task con un problema |
 | F-16c Planificador de ejecución de la sesión (fase 4b) | 🟡 | #56, #55, #58 | | | Faltan pruebas de reinicio y un límite propio de tasks en paralelo |
-| F-18i Pedido clasificado y plan en el chat (fase 4b) | 🟡 | #64, #65 | | | Faltan cambiar la clasificación y el consejo desde el plan, con su evento, y probarlo con un agente real |
+| F-18i Pedido clasificado y plan en el chat (fase 4b) | 🟡 | #64, #65 | | | Se puede cambiar la clasificación y el consejo desde el plan, con su evento (`thread.plan_classify`, `thread.plan_advise`); falta probarlo con un agente real |
 | F-18j El chat clasifica y hace la task sola (fase 4b) | 🟡 | #70, #74, #73 | | | Hecho: `prompts/intake.md` con marcadores, la task sola se hace en la branch actual sin worktree ni tarjeta de plan, aviso de cambios sin commitear, y la sesión de un proyecto escribe en todos sus repos (#74). #73 suma las filas de trabajo y los archivos editados en el chat. Faltan: los tests con provider falso de los AC (hoy solo los 4 del parser), que la respuesta sobre cambios sin commitear la lee el agente y la espera vive en memoria, y probarlo con un agente real |
 | F-16e La fábrica en la app (fase 4b) | ⬜ | | | | |
 | F-15a Catálogo de modelos y cuota (ola 5) | ⬜ | | | | |

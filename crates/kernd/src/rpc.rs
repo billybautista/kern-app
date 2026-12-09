@@ -966,6 +966,12 @@ impl Connection {
             methods::THREAD_BACKLOG_SAVE => {
                 project_rpc::handle_thread_backlog_save(params, ctx).await?
             }
+            methods::THREAD_PLAN_CLASSIFY => {
+                project_rpc::handle_thread_plan_classify(params, ctx).await?
+            }
+            methods::THREAD_PLAN_ADVISE => {
+                project_rpc::handle_thread_plan_advise(params, ctx).await?
+            }
             methods::THREAD_WAVES => project_rpc::handle_thread_waves(params, ctx).await?,
             methods::THREAD_DELIVERY_GET => {
                 project_rpc::handle_thread_delivery_get(params, ctx).await?
