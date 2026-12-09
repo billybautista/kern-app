@@ -442,6 +442,38 @@ async fn claude_fixtures_resume_structured_output_and_rate_limit() {
 }
 
 #[tokio::test]
+async fn resuming_an_opened_session_gives_the_cli_its_own_conversation_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let log_dir = dir.path().join("logs");
+    let provider = ClaudeProvider::with_binary(fake_claude_binary());
+    let request = req_with_log_dir(dir.path(), &log_dir);
+
+    let opened = provider.open_session(request.clone()).await.unwrap();
+    provider
+        .start_turn(&opened, TurnInput::new("First"))
+        .await
+        .unwrap()
+        .collect_all()
+        .await
+        .unwrap();
+    let resumed = provider
+        .resume_session(opened.id.clone(), request)
+        .await
+        .unwrap();
+    provider
+        .start_turn(&resumed, TurnInput::new("Second"))
+        .await
+        .unwrap()
+        .collect_all()
+        .await
+        .unwrap();
+
+    let argv = std::fs::read_to_string(log_dir.join("call_2.argv")).unwrap();
+    assert!(argv.contains("--resume\nclaude-sess-001\n"), "{argv}");
+    provider.close(resumed).await.unwrap();
+}
+
+#[tokio::test]
 async fn claude_redaction_strips_secrets_across_split_deltas_tools_and_permissions() {
     let dir = tempfile::tempdir().unwrap();
     let part_a = "cld_sec_partA_";

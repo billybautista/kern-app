@@ -427,7 +427,58 @@ fn render_report(readable: &str, title: &str, report: &FeatureReport) -> String 
             ));
         }
     }
+    if !report.usage_by_agent.is_empty() {
+        out.push_str("Uso por rol:\n");
+        for usage in &report.usage_by_agent {
+            out.push_str(&format!(
+                "  - {}: {}\n",
+                clean_line(&usage.role),
+                usage_text(
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.cost_usd,
+                    usage.execution_ms,
+                    usage.cycles,
+                )
+            ));
+        }
+    }
+    if !report.usage_by_task.is_empty() {
+        out.push_str("Uso por task:\n");
+        for usage in &report.usage_by_task {
+            out.push_str(&format!(
+                "  - {} {}: {}\n",
+                clean_line(&usage.task_id),
+                clean_line(&usage.title),
+                usage_text(
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.cost_usd,
+                    usage.execution_ms,
+                    usage.cycles,
+                )
+            ));
+        }
+    }
     clean(&out)
+}
+
+/// A measure the provider did not report is shown as unknown, never as zero.
+fn usage_text(
+    input: Option<u64>,
+    output: Option<u64>,
+    cost: Option<f64>,
+    execution_ms: Option<i64>,
+    cycles: u32,
+) -> String {
+    let tokens = |value: Option<u64>| value.map_or_else(|| "?".to_owned(), |n| n.to_string());
+    let cost = cost.map_or_else(|| "?".to_owned(), |value| format!("{value:.4}"));
+    let time = execution_ms.map_or_else(|| "?".to_owned(), duration_text);
+    format!(
+        "tokens {} de entrada y {} de salida, USD {cost}, tiempo {time}, ciclos {cycles}",
+        tokens(input),
+        tokens(output)
+    )
 }
 
 pub async fn feature_report(session: &mut Session, wanted: &str) -> Result<ExitCode, CliError> {

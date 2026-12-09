@@ -152,7 +152,8 @@ impl Store {
         let mut tx = self.begin_write().await?;
         let result = async {
             let current: Option<String> = sqlx::query_scalar(
-                "SELECT plan_key FROM feature_tasks WHERE feature_id = ? AND repo_id = ? LIMIT 1",
+                "SELECT plan_key FROM feature_tasks
+                 WHERE feature_id = ? AND repo_id = ? AND finding_id IS NULL LIMIT 1",
             )
             .bind(feature_id)
             .bind(repo_id)

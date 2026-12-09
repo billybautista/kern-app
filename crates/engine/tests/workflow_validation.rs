@@ -15,14 +15,15 @@ fn fixture_yaml(name: &str) -> String {
 }
 
 #[test]
-fn workflow_all_five_builtin_templates_validate() {
+fn workflow_all_builtin_templates_validate() {
     let templates = builtin_templates();
-    assert_eq!(templates.len(), 5);
+    assert_eq!(templates.len(), 6);
     let ids: Vec<&str> = templates.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(
         ids,
         vec![
             "completo",
+            "rapido",
             "solo-back",
             "solo-front",
             "hotfix",

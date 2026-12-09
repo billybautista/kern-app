@@ -150,6 +150,13 @@ fn token_never_reaches_stdout_or_log_files() {
     let mut cmd = command(dir.path());
     cmd.args(["--token", token]).env("RUST_LOG", "debug");
     let mut running = start(cmd);
+    // Read while it runs: debug logging fills the pipe and would block kernd.
+    let mut piped = running.child.stderr.take().unwrap();
+    let draining = std::thread::spawn(move || {
+        let mut text = String::new();
+        piped.read_to_string(&mut text).unwrap();
+        text
+    });
 
     // Touch the server with the token in the query string and with a bad one.
     let port = running.port;
@@ -164,15 +171,7 @@ fn token_never_reaches_stdout_or_log_files() {
     running.stdout.read_to_string(&mut rest).unwrap();
     assert!(!rest.contains(token));
 
-    let mut stderr = String::new();
-    running
-        .child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut stderr)
-        .unwrap();
-    assert!(!stderr.contains(token));
+    assert!(!draining.join().unwrap().contains(token));
 
     let mut log_files = 0;
     for entry in std::fs::read_dir(dir.path().join("logs")).unwrap() {

@@ -10,7 +10,9 @@ pub const TEMPLATE_SOLO_BACK_YAML: &str = include_str!("../../../templates/solo-
 pub const TEMPLATE_SOLO_FRONT_YAML: &str = include_str!("../../../templates/solo-front.yaml");
 pub const TEMPLATE_HOTFIX_YAML: &str = include_str!("../../../templates/hotfix.yaml");
 pub const TEMPLATE_INVESTIGAR_YAML: &str = include_str!("../../../templates/investigar.yaml");
+pub const TEMPLATE_RAPIDO_YAML: &str = include_str!("../../../templates/rapido.yaml");
 
+pub const PROMPT_ORCHESTRATOR_MD: &str = include_str!("../../../prompts/orchestrator.md");
 pub const PROMPT_SETTER_MD: &str = include_str!("../../../prompts/setter.md");
 pub const PROMPT_DEFAULT_MD: &str = include_str!("../../../prompts/default.md");
 pub const PROMPT_ARCHITECT_MD: &str = include_str!("../../../prompts/architect.md");
@@ -18,15 +20,16 @@ pub const PROMPT_DEVELOPER_MD: &str = include_str!("../../../prompts/developer.m
 pub const PROMPT_QA_MD: &str = include_str!("../../../prompts/qa.md");
 pub const PROMPT_REVIEWER_MD: &str = include_str!("../../../prompts/reviewer.md");
 
-const BUILTIN_SPECS: [(&str, &str); 5] = [
+const BUILTIN_SPECS: [(&str, &str); 6] = [
     ("completo", TEMPLATE_COMPLETO_YAML),
+    ("rapido", TEMPLATE_RAPIDO_YAML),
     ("solo-back", TEMPLATE_SOLO_BACK_YAML),
     ("solo-front", TEMPLATE_SOLO_FRONT_YAML),
     ("hotfix", TEMPLATE_HOTFIX_YAML),
     ("investigar", TEMPLATE_INVESTIGAR_YAML),
 ];
 
-/// Returns all five built-in workflow templates bundled with Kern.
+/// Returns all the built-in workflow templates bundled with Kern.
 pub fn builtin_templates() -> Vec<WorkflowTemplateInfo> {
     BUILTIN_SPECS
         .iter()

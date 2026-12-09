@@ -648,6 +648,7 @@ async fn execute_and_validate_setter_turn(
             model: model.map(str::to_owned),
             role: "setter".to_owned(),
             repo_id: None,
+            task_id: None,
             change_kind: None,
             cycles: setter_cycle,
             execution_ms: Some(elapsed_ms),

@@ -4,6 +4,12 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
+use crate::backlog::{
+    Backlog, StageDelivery, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
+    ThreadBacklogMessageResult, ThreadBacklogResult, ThreadBacklogSaveParams,
+    ThreadBacklogVersionsResult, ThreadDeliveryApproveParams, ThreadDeliveryRejectParams,
+    ThreadWavesResult,
+};
 use crate::chat::{
     ChatAckResult, ChatArchiveParams, ChatCreateParams, ChatGetParams, ChatGetResult,
     ChatInterruptParams, ChatListParams, ChatListResult, ChatRespondParams, ChatSendParams,
@@ -118,11 +124,22 @@ pub const PROJECT_DELETE: &str = "project.delete";
 pub const THREAD_CREATE: &str = "thread.create";
 pub const THREAD_LIST: &str = "thread.list";
 pub const THREAD_BOARD: &str = "thread.board";
+pub const THREAD_BACKLOG: &str = "thread.backlog";
+pub const THREAD_BACKLOG_SAVE: &str = "thread.backlog_save";
+pub const THREAD_WAVES: &str = "thread.waves";
+pub const THREAD_DELIVERY_GET: &str = "thread.delivery_get";
+pub const THREAD_DELIVERY_APPROVE: &str = "thread.delivery_approve";
+pub const THREAD_DELIVERY_REJECT: &str = "thread.delivery_reject";
+pub const THREAD_BACKLOG_MESSAGE: &str = "thread.backlog_message";
+pub const THREAD_BACKLOG_VERSIONS: &str = "thread.backlog_versions";
+pub const THREAD_BACKLOG_APPROVE: &str = "thread.backlog_approve";
 pub const THREAD_MOVE: &str = "thread.move";
 pub const THREAD_CREATE_TASK: &str = "thread.create_task";
+pub const WORKTREES_LIST: &str = "worktrees.list";
+pub const WORKTREES_CLEANUP: &str = "worktrees.cleanup";
 
 /// Every request method name.
-pub const ALL: [&str; 77] = [
+pub const ALL: [&str; 88] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -198,8 +215,19 @@ pub const ALL: [&str; 77] = [
     THREAD_CREATE,
     THREAD_LIST,
     THREAD_BOARD,
+    THREAD_BACKLOG,
+    THREAD_BACKLOG_SAVE,
+    THREAD_WAVES,
+    THREAD_DELIVERY_GET,
+    THREAD_DELIVERY_APPROVE,
+    THREAD_DELIVERY_REJECT,
+    THREAD_BACKLOG_MESSAGE,
+    THREAD_BACKLOG_VERSIONS,
+    THREAD_BACKLOG_APPROVE,
     THREAD_MOVE,
     THREAD_CREATE_TASK,
+    WORKTREES_LIST,
+    WORKTREES_CLEANUP,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -284,8 +312,19 @@ pub struct ProjectDelete;
 pub struct ThreadCreate;
 pub struct ThreadList;
 pub struct ThreadBoard;
+pub struct ThreadBacklog;
+pub struct ThreadBacklogSave;
+pub struct ThreadWaves;
+pub struct ThreadDeliveryGet;
+pub struct ThreadDeliveryApprove;
+pub struct ThreadDeliveryReject;
+pub struct ThreadBacklogMessage;
+pub struct ThreadBacklogVersions;
+pub struct ThreadBacklogApprove;
 pub struct ThreadMove;
 pub struct ThreadCreateTask;
+pub struct WorktreesList;
+pub struct WorktreesCleanup;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -683,6 +722,18 @@ impl Method for SettingsQueueLimitsSet {
     type Result = crate::settings::QueueLimitsResult;
 }
 
+impl Method for WorktreesList {
+    const NAME: &'static str = WORKTREES_LIST;
+    type Params = crate::worktrees::WorktreesParams;
+    type Result = crate::worktrees::WorktreesResult;
+}
+
+impl Method for WorktreesCleanup {
+    const NAME: &'static str = WORKTREES_CLEANUP;
+    type Params = crate::worktrees::WorktreesParams;
+    type Result = crate::worktrees::WorktreesResult;
+}
+
 impl Method for DiagnosticsGet {
     const NAME: &'static str = DIAGNOSTICS_GET;
     type Params = DiagnosticsParams;
@@ -735,6 +786,60 @@ impl Method for ThreadBoard {
     const NAME: &'static str = THREAD_BOARD;
     type Params = ThreadIdParams;
     type Result = BoardResult;
+}
+
+impl Method for ThreadBacklog {
+    const NAME: &'static str = THREAD_BACKLOG;
+    type Params = ThreadIdParams;
+    type Result = ThreadBacklogResult;
+}
+
+impl Method for ThreadBacklogSave {
+    const NAME: &'static str = THREAD_BACKLOG_SAVE;
+    type Params = ThreadBacklogSaveParams;
+    type Result = Backlog;
+}
+
+impl Method for ThreadWaves {
+    const NAME: &'static str = THREAD_WAVES;
+    type Params = ThreadIdParams;
+    type Result = ThreadWavesResult;
+}
+
+impl Method for ThreadBacklogMessage {
+    const NAME: &'static str = THREAD_BACKLOG_MESSAGE;
+    type Params = ThreadBacklogMessageParams;
+    type Result = ThreadBacklogMessageResult;
+}
+
+impl Method for ThreadBacklogVersions {
+    const NAME: &'static str = THREAD_BACKLOG_VERSIONS;
+    type Params = ThreadIdParams;
+    type Result = ThreadBacklogVersionsResult;
+}
+
+impl Method for ThreadBacklogApprove {
+    const NAME: &'static str = THREAD_BACKLOG_APPROVE;
+    type Params = ThreadBacklogApproveParams;
+    type Result = Backlog;
+}
+
+impl Method for ThreadDeliveryGet {
+    const NAME: &'static str = THREAD_DELIVERY_GET;
+    type Params = ThreadIdParams;
+    type Result = StageDelivery;
+}
+
+impl Method for ThreadDeliveryApprove {
+    const NAME: &'static str = THREAD_DELIVERY_APPROVE;
+    type Params = ThreadDeliveryApproveParams;
+    type Result = StageDelivery;
+}
+
+impl Method for ThreadDeliveryReject {
+    const NAME: &'static str = THREAD_DELIVERY_REJECT;
+    type Params = ThreadDeliveryRejectParams;
+    type Result = StageDelivery;
 }
 
 impl Method for ThreadMove {

@@ -96,6 +96,9 @@ pub fn render_workflow_yaml(workflow: &Workflow) -> String {
                 out.push_str(&format!("      escalate_to: {}\n", scalar(agent)));
             }
         }
+        if step.fixes.is_some() {
+            out.push_str("    fixes: small\n");
+        }
         if let Some(severities) = &step.blocking_severities {
             out.push_str("    blocking_severities:\n");
             for severity in severities {
@@ -213,7 +216,11 @@ steps:
 
     #[test]
     fn ac_1_workflows_without_models_render_and_store_exactly_as_before() {
-        for template in crate::builtin_templates() {
+        // The quick template is the one that picks a model per task size.
+        for template in crate::builtin_templates()
+            .into_iter()
+            .filter(|template| template.id != "rapido")
+        {
             let workflow = crate::parse_and_validate_workflow(&template.yaml, None).unwrap();
             assert!(workflow.agents.iter().all(|agent| agent.models.is_none()));
             assert!(!render_workflow_yaml(&workflow).contains("models"));

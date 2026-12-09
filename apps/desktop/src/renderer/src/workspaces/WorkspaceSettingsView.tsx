@@ -19,6 +19,7 @@ import {
   validatePort,
 } from "./repo-form";
 import { WorkspacePreferences } from "./WorkspacePreferences";
+import { WorktreesSection } from "./WorktreesSection";
 
 export interface WorkspaceSettingsViewProps {
   workspaceId: string;
@@ -207,6 +208,7 @@ export function WorkspaceSettingsView({
         workspaceId={workspace.id}
         onOpenShortcuts={onOpenShortcuts}
       />
+      <WorktreesSection workspaceId={workspace.id} />
       <QueueLimitsSection />
       <DiagnosticsSection />
       <CliInstallSection />

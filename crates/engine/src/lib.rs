@@ -1,6 +1,7 @@
 //! Workflow YAML parsing/validation, step planning, feature execution engine
 //! and built-in read-only Setter.
 
+mod backlog_run;
 pub mod brief_schema;
 pub mod builtin_templates;
 mod checkout_guard;
@@ -10,17 +11,20 @@ pub mod error;
 pub mod events;
 pub mod evidence;
 pub mod feature_runner;
+mod orchestrator;
 pub mod plan_schema;
 pub(crate) mod plan_tasks;
 pub mod qa_session;
 mod queue_settings;
 mod review_evidence;
+mod review_fix;
 pub mod review_flow;
 pub mod review_model;
 pub mod role_assignments;
 mod session_services;
 pub mod setter;
 pub mod setup_flow;
+mod stage_delivery;
 pub mod step_planner;
 pub(crate) mod suggestion;
 pub(crate) mod task_attempts;
@@ -28,6 +32,7 @@ pub(crate) mod task_flow;
 pub(crate) mod task_models;
 mod test_reruns;
 pub mod test_session;
+mod thread_backlog;
 mod thread_board;
 pub(crate) mod turn_recovery;
 pub(crate) mod usage_limits;
@@ -37,6 +42,7 @@ pub mod workflow_model;
 pub mod workflow_parse;
 pub mod workflow_validate;
 pub(crate) mod workflow_yaml;
+mod worktree_cleanup;
 pub mod yaml_parser;
 
 pub use brief_schema::{brief_json_schema, validate_brief_output};

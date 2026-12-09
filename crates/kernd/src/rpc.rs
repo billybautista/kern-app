@@ -31,6 +31,7 @@ use crate::terminal::TerminalService;
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
 use crate::{
     chat_rpc, diagnostics_rpc, feature_rpc, project_rpc, settings_rpc, terminal_rpc, workflow_rpc,
+    worktrees_rpc,
 };
 
 /// Used when serializing a response fails, so the client still gets valid JSON.
@@ -112,6 +113,7 @@ impl RpcContext {
         );
         engine_cfg.qa_runner = engine::PlaywrightQaRunner::new(store.clone(), secrets.redactor());
         let engine = engine::EngineHandle::new(engine_cfg);
+        let chats = chats.with_engine(engine.clone());
 
         Self {
             info,
@@ -929,6 +931,29 @@ impl Connection {
             methods::THREAD_CREATE => project_rpc::handle_thread_create(params, ctx).await?,
             methods::THREAD_LIST => project_rpc::handle_thread_list(params, ctx).await?,
             methods::THREAD_BOARD => project_rpc::handle_thread_board(params, ctx).await?,
+            methods::THREAD_BACKLOG => project_rpc::handle_thread_backlog(params, ctx).await?,
+            methods::THREAD_BACKLOG_SAVE => {
+                project_rpc::handle_thread_backlog_save(params, ctx).await?
+            }
+            methods::THREAD_WAVES => project_rpc::handle_thread_waves(params, ctx).await?,
+            methods::THREAD_DELIVERY_GET => {
+                project_rpc::handle_thread_delivery_get(params, ctx).await?
+            }
+            methods::THREAD_DELIVERY_APPROVE => {
+                project_rpc::handle_thread_delivery_approve(params, ctx).await?
+            }
+            methods::THREAD_DELIVERY_REJECT => {
+                project_rpc::handle_thread_delivery_reject(params, ctx).await?
+            }
+            methods::THREAD_BACKLOG_MESSAGE => {
+                project_rpc::handle_thread_backlog_message(params, ctx).await?
+            }
+            methods::THREAD_BACKLOG_VERSIONS => {
+                project_rpc::handle_thread_backlog_versions(params, ctx).await?
+            }
+            methods::THREAD_BACKLOG_APPROVE => {
+                project_rpc::handle_thread_backlog_approve(params, ctx).await?
+            }
             methods::THREAD_MOVE => project_rpc::handle_thread_move(params, ctx).await?,
             methods::THREAD_CREATE_TASK => {
                 project_rpc::handle_thread_create_task(params, ctx).await?
@@ -1021,6 +1046,8 @@ impl Connection {
             methods::SETTINGS_QUEUE_LIMITS_SET => {
                 settings_rpc::handle_queue_limits_set(params, ctx).await?
             }
+            methods::WORKTREES_LIST => worktrees_rpc::handle_list(params, ctx).await?,
+            methods::WORKTREES_CLEANUP => worktrees_rpc::handle_cleanup(params, ctx).await?,
             methods::DIAGNOSTICS_GET => diagnostics_rpc::handle_get(params, ctx).await?,
             methods::DIAGNOSTICS_EXPORT => diagnostics_rpc::handle_export(params, ctx).await?,
             other => return Err(RpcError::method_not_found(other)),

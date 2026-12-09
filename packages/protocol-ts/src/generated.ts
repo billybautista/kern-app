@@ -30,9 +30,55 @@ export type AgentUsageInfo = {
 	cacheReadTokens?: number | null,
 	cacheWriteTokens?: number | null,
 	costUsd?: number | null,
+	/**  Time of its turns. Absent when one of them has no measure. */
+	executionMs?: number | null,
+	/**  Runs of its steps, repairs included. */
+	cycles: number,
 };
 
 export type AttachmentKindInfo = "image" | "link" | "file";
+
+export type Backlog = {
+	threadId: string,
+	version: number,
+	items: BacklogItem[],
+	createdAt: string,
+	approvedAt?: string | null,
+	integrationBranch?: string | null,
+	/**  What the orchestrator proposes, in one paragraph. */
+	summary?: string | null,
+	/**  Questions to answer before this version can be approved. */
+	questions?: string[],
+	stages?: BacklogStage[],
+};
+
+export type BacklogItem = {
+	/**  Identifies the item inside its backlog; `dependsOn` refers to it. */
+	key: string,
+	title: string,
+	summary: string,
+	criteria?: string[],
+	zones: BacklogZone[],
+	dependsOn?: string[],
+	size: TaskSizeInfo,
+	/**  For very large requests, the stage the task belongs to. */
+	stage?: string | null,
+	/**  The task of the session that does this item, once it exists. */
+	featureId?: string | null,
+};
+
+/**  A part of a very large request. Only one is detailed and built at a time. */
+export type BacklogStage = {
+	name: string,
+	summary: string,
+};
+
+export type BacklogZone = {
+	/**  Name of a repository of the project. */
+	repo: string,
+	/**  Folders or files inside it. None means the whole repository. */
+	paths?: string[],
+};
 
 export type BoardCard = {
 	threadId: string,
@@ -398,7 +444,9 @@ export type FeatureDurationsInfo = {
 	totalMs: number,
 };
 
-export type FeatureEventKind = "step_started" | "step_finished" | "step_failed" | "agent_event" | "brief_version" | "delivery" | "worktree" | "setup" | "escalation";
+export type FeatureEventKind = "step_started" | "step_finished" | "step_failed" | "agent_event" | "brief_version" | "delivery" | "worktree" | "setup" | "escalation" | 
+/**  A Reviewer corrected small findings, or its correction was discarded. */
+"review_fix";
 
 /**  Params of `feature.event` (published on `feature:<id>`). */
 export type FeatureEventParams = {
@@ -459,6 +507,7 @@ export type FeatureReport = {
 	cycles: number,
 	attempts: RepairAttemptInfo[],
 	usageByAgent: AgentUsageInfo[],
+	usageByTask: TaskUsageInfo[],
 	pullRequests: ReportPullRequest[],
 	criteria: ReportCriterion[],
 	waiverReason?: string | null,
@@ -856,6 +905,13 @@ export type QueueLimitsSetParams = {
 	reset?: boolean | null,
 };
 
+/**  Why a task of a confirmed backlog has not started. */
+export type QueuedTask = {
+	key: string,
+	/**  `dependencies`, `blocked`, `zone`, `concurrency` or `pending_decisions`. */
+	reason: string,
+};
+
 export type RepairAttemptInfo = {
 	executionKey: string,
 	repoId: string,
@@ -1006,6 +1062,43 @@ export type SettingsUpdateParams = {
 	roles: { [key in string]: RoleSetting },
 };
 
+export type StageDelivery = {
+	/**  Every task is integrated and verified. */
+	ready: boolean,
+	tasks: StageTask[],
+	waveSeconds: number[],
+	heads: StageHead[],
+	/**  Set while the approval matches the current commits. */
+	approvedAt?: string | null,
+	prs: StagePr[],
+};
+
+/**  The commit of the session branch in one repository. */
+export type StageHead = {
+	repo: string,
+	sha: string,
+};
+
+export type StageModelCost = {
+	model: string,
+	costUsd: number | null,
+};
+
+export type StagePr = {
+	repo: string,
+	url: string,
+};
+
+export type StageTask = {
+	key: string,
+	title: string,
+	featureId: string,
+	status: string,
+	criteria: string[],
+	activeSeconds: number,
+	models: StageModelCost[],
+};
+
 export type StepExecutionStatus = "pending" | "running" | "done" | "failed" | "skipped";
 
 export type StepTimeInfo = {
@@ -1099,6 +1192,24 @@ export type TaskSizeInfo = "small" | "normal" | "delicate";
 
 /**  A finished task is work done, not work verified: Kern verifies afterwards. */
 export type TaskStatusInfo = "pending" | "running" | "done" | "failed";
+
+/**  What one task of the plan, or one fix task, took. */
+export type TaskUsageInfo = {
+	repoId: string,
+	taskId: string,
+	title: string,
+	agentId: string,
+	provider: string,
+	model?: string | null,
+	inputTokens?: number | null,
+	outputTokens?: number | null,
+	cacheReadTokens?: number | null,
+	cacheWriteTokens?: number | null,
+	costUsd?: number | null,
+	executionMs?: number | null,
+	/**  Turns it needed. */
+	cycles: number,
+};
 
 /**  One ordered, already-redacted output fragment in a terminal session. */
 export type TerminalChunk = {
@@ -1200,6 +1311,40 @@ export type TestUserVariable = {
 	value: string,
 };
 
+export type ThreadBacklogApproveParams = {
+	threadId: string,
+	version: number,
+};
+
+export type ThreadBacklogMessageParams = {
+	threadId: string,
+	/**  What to change. Without it the orchestrator works from the conversation. */
+	message?: string | null,
+};
+
+export type ThreadBacklogMessageResult = {
+	/**  The orchestrator works in the background; see `thread.backlog_versions`. */
+	started: boolean,
+};
+
+export type ThreadBacklogResult = {
+	/**  The latest version, if the session has a backlog. */
+	backlog?: Backlog | null,
+};
+
+export type ThreadBacklogSaveParams = {
+	threadId: string,
+	items: BacklogItem[],
+};
+
+export type ThreadBacklogVersionsResult = {
+	/**  Oldest first. */
+	versions: Backlog[],
+	/**  The orchestrator is preparing a new version. */
+	running: boolean,
+	error?: string | null,
+};
+
 /**  Opens a conversation in a project. Its messages go through `chat.*`. */
 export type ThreadCreateParams = {
 	projectId: string,
@@ -1227,6 +1372,21 @@ export type ThreadCreateTaskResult = {
 	thread: ThreadInfo,
 	/**  The new task, among those of the thread. */
 	featureId: string,
+};
+
+export type ThreadDeliveryApproveParams = {
+	threadId: string,
+	/**  The commits the user looked at, from `thread.delivery_get`. */
+	heads: StageHead[],
+	/**  The user tried what was integrated. */
+	verified: boolean,
+};
+
+export type ThreadDeliveryRejectParams = {
+	threadId: string,
+	/**  The task the problem is about. */
+	key: string,
+	note: string,
 };
 
 export type ThreadIdParams = {
@@ -1260,6 +1420,15 @@ export type ThreadListResult = {
 export type ThreadMoveParams = {
 	threadId: string,
 	projectId: string,
+};
+
+/**  Computed from the latest backlog and the current state of its tasks. */
+export type ThreadWavesResult = {
+	waves: string[][],
+	criticalPath: string[],
+	/**  Blocked items and everything that waits for them. */
+	held: string[],
+	queued?: QueuedTask[],
 };
 
 /**
@@ -1408,6 +1577,33 @@ export type WorkspaceUpdateParams = {
 
 export type WorktreeStateInfo = "active" | "removed" | "kept";
 
+export type WorktreeUsageInfo = {
+	featureId: string,
+	readableId: string,
+	title: string,
+	status: FeatureStatus,
+	repoId: string,
+	repoName: string,
+	path: string,
+	branch: string,
+	state: WorktreeStateInfo,
+	/**  Bytes the folder takes on disk. */
+	sizeBytes: number,
+};
+
+/**  Params of `worktrees.list` and `worktrees.cleanup`. */
+export type WorktreesParams = {
+	workspaceId: string,
+};
+
+export type WorktreesResult = {
+	/**  Worktrees still on disk, biggest first. */
+	worktrees: WorktreeUsageInfo[],
+	totalBytes: number,
+	/**  Worktrees removed by this call. Always zero for `worktrees.list`. */
+	removed: number,
+};
+
 export const PROTOCOL_VERSION = 1 as const;
 
 export const ErrorCode = {
@@ -1506,8 +1702,19 @@ export const METHODS = {
 	"thread.create": "thread.create",
 	"thread.list": "thread.list",
 	"thread.board": "thread.board",
+	"thread.backlog": "thread.backlog",
+	"thread.backlog_save": "thread.backlog_save",
+	"thread.waves": "thread.waves",
+	"thread.delivery_get": "thread.delivery_get",
+	"thread.delivery_approve": "thread.delivery_approve",
+	"thread.delivery_reject": "thread.delivery_reject",
+	"thread.backlog_message": "thread.backlog_message",
+	"thread.backlog_versions": "thread.backlog_versions",
+	"thread.backlog_approve": "thread.backlog_approve",
 	"thread.move": "thread.move",
 	"thread.create_task": "thread.create_task",
+	"worktrees.list": "worktrees.list",
+	"worktrees.cleanup": "worktrees.cleanup",
 } as const;
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 
@@ -1587,8 +1794,19 @@ export type MethodMap = {
 	"thread.create": { params: ThreadCreateParams; result: ThreadInfo };
 	"thread.list": { params: ThreadListParams; result: ThreadListResult };
 	"thread.board": { params: ThreadIdParams; result: BoardResult };
+	"thread.backlog": { params: ThreadIdParams; result: ThreadBacklogResult };
+	"thread.backlog_save": { params: ThreadBacklogSaveParams; result: Backlog };
+	"thread.waves": { params: ThreadIdParams; result: ThreadWavesResult };
+	"thread.delivery_get": { params: ThreadIdParams; result: StageDelivery };
+	"thread.delivery_approve": { params: ThreadDeliveryApproveParams; result: StageDelivery };
+	"thread.delivery_reject": { params: ThreadDeliveryRejectParams; result: StageDelivery };
+	"thread.backlog_message": { params: ThreadBacklogMessageParams; result: ThreadBacklogMessageResult };
+	"thread.backlog_versions": { params: ThreadIdParams; result: ThreadBacklogVersionsResult };
+	"thread.backlog_approve": { params: ThreadBacklogApproveParams; result: Backlog };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
 	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };
+	"worktrees.list": { params: WorktreesParams; result: WorktreesResult };
+	"worktrees.cleanup": { params: WorktreesParams; result: WorktreesResult };
 };
 
 export const NOTIFICATIONS = {

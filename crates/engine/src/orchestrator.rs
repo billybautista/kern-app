@@ -1,0 +1,522 @@
+//! The read-only agent that proposes the backlog of a session. It only proposes
+//! content: Kern checks it, splits what is too big and keeps what already exists.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use agents::{AgentEvent, AgentProvider, PermissionMode, SessionRequest, TurnInput};
+use git::{CheckoutSnapshot, GitCli};
+use kern_core::{EnvPolicy, WorkState, validate_backlog};
+use protocol::{Backlog, BacklogItem, BacklogStage};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use store::Repository;
+
+use crate::builtin_templates::PROMPT_ORCHESTRATOR_MD;
+use crate::engine_handle::EngineShared;
+use crate::error::EngineError;
+use crate::thread_backlog::{self, Notes};
+
+/// The proposals in progress and the last failure of each session. Kept in memory:
+/// after a restart the user asks again.
+#[derive(Clone, Default)]
+pub(crate) struct Proposals(Arc<Mutex<HashMap<String, Option<String>>>>);
+
+impl Proposals {
+    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<String>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Whether one is running, and why the last one failed.
+    pub(crate) fn state(&self, thread_id: &str) -> (bool, Option<String>) {
+        match self.entries().get(thread_id) {
+            Some(None) => (true, None),
+            Some(Some(error)) => (false, Some(error.clone())),
+            None => (false, None),
+        }
+    }
+
+    fn begin(&self, thread_id: &str) -> bool {
+        let mut entries = self.entries();
+        if matches!(entries.get(thread_id), Some(None)) {
+            return false;
+        }
+        entries.insert(thread_id.to_owned(), None);
+        true
+    }
+
+    fn end(&self, thread_id: &str, error: Option<String>) {
+        match error {
+            Some(error) => self.entries().insert(thread_id.to_owned(), Some(error)),
+            None => self.entries().remove(thread_id),
+        };
+    }
+}
+
+struct Job {
+    thread_id: String,
+    workspace_id: String,
+    repos: Vec<Repository>,
+    provider: Arc<dyn AgentProvider>,
+    model: Option<String>,
+    message: Option<String>,
+}
+
+pub(crate) async fn start(
+    shared: &EngineShared,
+    thread_id: &str,
+    message: Option<String>,
+) -> Result<(), EngineError> {
+    let thread = shared.store.get_thread(thread_id).await?;
+    let project = shared.store.get_project(&thread.project_id).await?;
+    let repos: Vec<Repository> = shared
+        .store
+        .list_repositories(&project.workspace_id)
+        .await?
+        .into_iter()
+        .filter(|repo| project.repo_ids.contains(&repo.id))
+        .collect();
+    if repos.is_empty() {
+        return Err(EngineError::InvalidInput(
+            "agregá un repositorio al proyecto para armar las tasks".to_owned(),
+        ));
+    }
+    // The agent of the session, so the user chooses who splits the work.
+    let chat = match &thread.chat_id {
+        Some(id) => Some(shared.store.get_chat(id).await?),
+        None => None,
+    };
+    let (provider, model) =
+        match chat.and_then(|chat| Some((shared.providers.get(&chat.provider)?, chat.model))) {
+            Some(found) => found,
+            None => (shared.resolve_setter_provider()?, None),
+        };
+    if !shared.proposals.begin(thread_id) {
+        return Err(EngineError::InvalidState(
+            "ya se están armando las tasks de esta sesión".to_owned(),
+        ));
+    }
+    let job = Job {
+        thread_id: thread_id.to_owned(),
+        workspace_id: project.workspace_id,
+        repos,
+        provider,
+        model,
+        message: message.map(|text| shared.redactor.redact(&text)),
+    };
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        let thread_id = job.thread_id.clone();
+        let error = propose(&shared, job)
+            .await
+            .err()
+            .map(|err| shared.redactor.redact(&err.to_string()));
+        shared.proposals.end(&thread_id, error);
+    });
+    Ok(())
+}
+
+async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError> {
+    let max_criteria = shared
+        .store
+        .workspace_max_task_criteria(&job.workspace_id)
+        .await?;
+    let current = thread_backlog::get(shared, &job.thread_id).await?.backlog;
+    let conversation = shared
+        .store
+        .thread_conversation(&job.thread_id)
+        .await?
+        .map(|text| shared.redactor.redact(&text));
+    let repo_names: Vec<String> = job.repos.iter().map(|repo| repo.name.clone()).collect();
+    let prompt = build_prompt(
+        &job.repos,
+        max_criteria,
+        conversation.as_deref(),
+        current.as_ref(),
+        job.message.as_deref(),
+    )?;
+
+    let git_cli = GitCli::new(shared.git_config.clone());
+    let mut before = Vec::new();
+    for repo in &job.repos {
+        let path = PathBuf::from(&repo.path);
+        if let Ok(snapshot) = CheckoutSnapshot::capture(&git_cli, &path).await {
+            before.push((repo.name.clone(), path, snapshot));
+        }
+    }
+
+    let working_dir = PathBuf::from(&job.repos[0].path);
+    let request = SessionRequest {
+        role: "orchestrator".to_owned(),
+        sandbox_profile: Some(shared.agent_filesystem_profile(&job.repos, &working_dir, &[])?),
+        working_dir,
+        writable_roots: Vec::new(),
+        readable_roots: job.repos.iter().map(|r| PathBuf::from(&r.path)).collect(),
+        permission_mode: PermissionMode::ReadOnly,
+        env_policy: EnvPolicy::minimal(),
+        env_overrides: Default::default(),
+        instructions: PROMPT_ORCHESTRATOR_MD.to_owned(),
+        output_schema: Some(proposal_schema()),
+        model: job.model.clone(),
+        effort: None,
+        timeout: agents::DEFAULT_TURN_TIMEOUT,
+        redactor: shared.redactor.clone(),
+    };
+    let session = job.provider.open_session(request).await?;
+    let answered = async {
+        let first = turn(job.provider.as_ref(), &session, prompt).await?;
+        match parse(&first, &repo_names) {
+            Ok(proposal) if proposal.fits(max_criteria) => Ok(proposal),
+            outcome => {
+                let problems = match &outcome {
+                    Ok(_) => vec![format!(
+                        "a task has more than {max_criteria} acceptance criteria: split it"
+                    )],
+                    Err(errors) => errors.clone(),
+                };
+                let repair = format!(
+                    "Fix your answer and return the whole JSON again:\n- {}",
+                    problems.join("\n- ")
+                );
+                let second = turn(job.provider.as_ref(), &session, repair).await?;
+                // A task that is still too big is split below.
+                parse(&second, &repo_names).or(outcome).map_err(|errors| {
+                    EngineError::InvalidState(format!(
+                        "el orquestador no devolvió un backlog válido: {}",
+                        errors.join("; ")
+                    ))
+                })
+            }
+        }
+    }
+    .await;
+    let _ = job.provider.close(session).await;
+
+    for (name, path, snapshot) in &before {
+        if let Ok(after) = CheckoutSnapshot::capture(&git_cli, path).await
+            && !CheckoutSnapshot::diff(snapshot, &after).is_empty()
+        {
+            return Err(EngineError::InvalidState(format!(
+                "'{name}' cambió mientras trabajaba el orquestador, que es de solo lectura"
+            )));
+        }
+    }
+
+    let mut proposal = answered?;
+    split_large(&mut proposal.tasks, max_criteria);
+    let items = keep_created(current.as_ref(), proposal.tasks);
+    check_graph(&items).map_err(EngineError::InvalidState)?;
+    let notes = Notes {
+        summary: Some(proposal.summary).filter(|text| !text.trim().is_empty()),
+        questions: proposal.questions,
+        stages: proposal.stages,
+    };
+    thread_backlog::store_version(shared, &job.thread_id, &items, &notes).await
+}
+
+async fn turn(
+    provider: &dyn AgentProvider,
+    session: &agents::SessionHandle,
+    prompt: String,
+) -> Result<(Option<Value>, String), EngineError> {
+    let mut input = TurnInput::new(prompt);
+    input.output_schema = Some(proposal_schema());
+    let mut stream = provider.start_turn(session, input).await?;
+    let mut text = String::new();
+    let mut structured = None;
+    while let Some(item) = stream.next().await {
+        match item? {
+            AgentEvent::Message {
+                text: said,
+                structured_output,
+                ..
+            } => {
+                if !said.is_empty() {
+                    text = said;
+                }
+                structured = structured_output.or(structured);
+            }
+            AgentEvent::TurnCompleted {
+                final_text,
+                structured_output,
+                ..
+            } => {
+                if !final_text.is_empty() {
+                    text = final_text;
+                }
+                structured = structured_output.or(structured);
+                break;
+            }
+            AgentEvent::TurnFailed { message, .. } => {
+                return Err(EngineError::InvalidState(message));
+            }
+            _ => {}
+        }
+    }
+    Ok((structured, text))
+}
+
+fn build_prompt(
+    repos: &[Repository],
+    max_criteria: usize,
+    conversation: Option<&str>,
+    current: Option<&Backlog>,
+    message: Option<&str>,
+) -> Result<String, EngineError> {
+    let mut text = String::from("Repositories of the project:");
+    for repo in repos {
+        text.push_str(&format!(
+            "\n- {} ({}): {}",
+            repo.name, repo.stack, repo.path
+        ));
+    }
+    text.push_str(&format!(
+        "\n\nAt most {max_criteria} acceptance criteria per task."
+    ));
+    if let Some(conversation) = conversation {
+        text.push_str(&format!("\n\nConversation of the session:\n{conversation}"));
+    }
+    if let Some(current) = current {
+        let created: Vec<&str> = current
+            .items
+            .iter()
+            .filter(|item| item.feature_id.is_some())
+            .map(|item| item.key.as_str())
+            .collect();
+        text.push_str(&format!(
+            "\n\nCurrent backlog:\n{}\nStages: {}\nAlready created: {}",
+            serde_json::to_string(&current.items)?,
+            serde_json::to_string(&current.stages)?,
+            created.join(", ")
+        ));
+    }
+    if let Some(message) = message {
+        text.push_str(&format!("\n\nThe user asks for this change:\n{message}"));
+    }
+    Ok(text)
+}
+
+#[derive(Debug, Deserialize)]
+struct Proposal {
+    summary: String,
+    questions: Vec<String>,
+    stages: Vec<BacklogStage>,
+    tasks: Vec<BacklogItem>,
+}
+
+impl Proposal {
+    fn fits(&self, max_criteria: usize) -> bool {
+        self.tasks
+            .iter()
+            .all(|task| task.criteria.len() <= max_criteria)
+    }
+}
+
+fn proposal_schema() -> Value {
+    let text = json!({ "type": "string", "minLength": 1 });
+    let object = |required: &[&str], properties: Value| {
+        json!({ "type": "object", "additionalProperties": false,
+                "required": required, "properties": properties })
+    };
+    let zone = object(
+        &["repo", "paths"],
+        json!({ "repo": text, "paths": { "type": "array", "items": text } }),
+    );
+    let task = object(
+        &[
+            "key",
+            "title",
+            "summary",
+            "criteria",
+            "zones",
+            "dependsOn",
+            "size",
+            "stage",
+        ],
+        json!({
+            "key": text, "title": text, "summary": text,
+            "criteria": { "type": "array", "minItems": 1, "items": text },
+            "zones": { "type": "array", "minItems": 1, "items": zone },
+            "dependsOn": { "type": "array", "items": text },
+            "size": { "type": "string", "enum": ["small", "normal", "delicate"] },
+            "stage": { "type": "string" },
+        }),
+    );
+    object(
+        &["summary", "questions", "stages", "tasks"],
+        json!({
+            "summary": { "type": "string" },
+            "questions": { "type": "array", "maxItems": 3, "items": text },
+            "stages": { "type": "array",
+                        "items": object(&["name", "summary"], json!({ "name": text, "summary": text })) },
+            "tasks": { "type": "array", "items": task },
+        }),
+    )
+}
+
+fn parse(
+    (structured, text): &(Option<Value>, String),
+    repo_names: &[String],
+) -> Result<Proposal, Vec<String>> {
+    let schema = proposal_schema();
+    let value = match structured {
+        Some(value) => {
+            agents::validate_json_schema(&schema, value)?;
+            value.clone()
+        }
+        None => agents::extract_and_validate(text, &schema)?,
+    };
+    let mut proposal: Proposal =
+        serde_json::from_value(value).map_err(|err| vec![err.to_string()])?;
+    for task in &mut proposal.tasks {
+        task.stage = task.stage.take().filter(|stage| !stage.trim().is_empty());
+        task.feature_id = None;
+    }
+    if proposal.tasks.is_empty() && proposal.questions.is_empty() {
+        return Err(vec!["return at least one task or a question".to_owned()]);
+    }
+    let unknown: BTreeSet<&str> = proposal
+        .tasks
+        .iter()
+        .flat_map(|task| &task.zones)
+        .map(|zone| zone.repo.as_str())
+        .filter(|repo| !repo_names.iter().any(|name| name == repo))
+        .collect();
+    if !unknown.is_empty() {
+        return Err(vec![format!(
+            "unknown repositories: {}",
+            unknown.into_iter().collect::<Vec<_>>().join(", ")
+        )]);
+    }
+    Ok(proposal)
+}
+
+fn check_graph(items: &[BacklogItem]) -> Result<(), String> {
+    let entries: Vec<_> = items
+        .iter()
+        .map(|item| thread_backlog::entry(item, WorkState::Pending))
+        .collect();
+    validate_backlog(&entries)
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
+/// Cuts a task with too many criteria into a chain of parts. What depended on it
+/// waits for the last one.
+fn split_large(tasks: &mut Vec<BacklogItem>, max_criteria: usize) {
+    let mut last_part = HashMap::new();
+    let mut split = Vec::new();
+    for task in tasks.drain(..) {
+        if task.criteria.len() <= max_criteria {
+            split.push(task);
+            continue;
+        }
+        let parts: Vec<Vec<String>> = task
+            .criteria
+            .chunks(max_criteria)
+            .map(<[String]>::to_vec)
+            .collect();
+        let total = parts.len();
+        let mut previous: Option<String> = None;
+        for (index, criteria) in parts.into_iter().enumerate() {
+            let mut part = task.clone();
+            part.criteria = criteria;
+            part.title = format!("{} ({}/{total})", task.title, index + 1);
+            if let Some(previous) = previous {
+                part.key = format!("{}-{}", task.key, index + 1);
+                part.depends_on = vec![previous];
+            }
+            previous = Some(part.key.clone());
+            split.push(part);
+        }
+        if let Some(last) = previous {
+            last_part.insert(task.key, last);
+        }
+    }
+    for task in &mut split {
+        // The parts of one task already depend on each other.
+        let own = task.key.clone();
+        for dependency in &mut task.depends_on {
+            if let Some(last) = last_part.get(dependency.as_str())
+                && !own.starts_with(dependency.as_str())
+            {
+                dependency.clone_from(last);
+            }
+        }
+    }
+    *tasks = split;
+}
+
+/// A task that was already created stays as it is, whatever the new version says.
+fn keep_created(current: Option<&Backlog>, proposed: Vec<BacklogItem>) -> Vec<BacklogItem> {
+    let created: Vec<&BacklogItem> = current
+        .into_iter()
+        .flat_map(|backlog| &backlog.items)
+        .filter(|item| item.feature_id.is_some())
+        .collect();
+    let mut items: Vec<BacklogItem> = created.iter().map(|item| (*item).clone()).collect();
+    items.extend(
+        proposed
+            .into_iter()
+            .filter(|task| !created.iter().any(|item| item.key == task.key)),
+    );
+    items
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn task(key: &str, criteria: usize, depends_on: &[&str]) -> Value {
+        json!({ "key": key, "title": key, "summary": "s", "size": "normal", "stage": "",
+                "criteria": (0..criteria).map(|n| format!("c{n}")).collect::<Vec<_>>(),
+                "zones": [{ "repo": "app", "paths": [key] }], "dependsOn": depends_on })
+    }
+
+    fn answer(tasks: Vec<Value>) -> (Option<Value>, String) {
+        (
+            Some(json!({ "summary": "s", "questions": [], "stages": [], "tasks": tasks })),
+            String::new(),
+        )
+    }
+
+    #[test]
+    fn a_task_over_the_limit_is_cut_into_a_chain() {
+        let repos = ["app".to_owned()];
+        let mut proposal = parse(
+            &answer(vec![task("big", 5, &[]), task("after", 1, &["big"])]),
+            &repos,
+        )
+        .unwrap();
+        split_large(&mut proposal.tasks, 2);
+        let shape: Vec<_> = proposal
+            .tasks
+            .iter()
+            .map(|t| (t.key.as_str(), t.criteria.len(), t.depends_on.join(",")))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("big", 2, String::new()),
+                ("big-2", 2, "big".to_owned()),
+                ("big-3", 1, "big-2".to_owned()),
+                ("after", 1, "big-3".to_owned()),
+            ]
+        );
+        assert!(check_graph(&proposal.tasks).is_ok());
+    }
+
+    #[test]
+    fn a_task_without_a_zone_or_with_another_repo_is_refused() {
+        let repos = ["app".to_owned()];
+        let mut nowhere = task("a", 1, &[]);
+        nowhere["zones"] = json!([]);
+        assert!(parse(&answer(vec![nowhere]), &repos).is_err());
+        assert!(parse(&answer(vec![task("a", 1, &[])]), &["otro".to_owned()]).is_err());
+        assert!(parse(&answer(vec![]), &repos).is_err());
+    }
+}

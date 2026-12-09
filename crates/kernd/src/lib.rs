@@ -27,6 +27,7 @@ pub mod terminal;
 pub mod terminal_rpc;
 pub mod workflow_rpc;
 pub mod workspace_detect;
+pub mod worktrees_rpc;
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -109,6 +110,29 @@ pub fn spawn_heartbeat_task(
             }
         }
     })
+}
+
+const WORKTREE_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+fn spawn_worktree_sweeps(engine: engine::EngineHandle, store: store::Store) {
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(WORKTREE_SWEEP_EVERY);
+        loop {
+            ticks.tick().await;
+            let workspaces = match store.list_workspaces().await {
+                Ok(workspaces) => workspaces,
+                Err(err) => {
+                    tracing::warn!(error = %err, "could not list workspaces to sweep");
+                    continue;
+                }
+            };
+            for workspace in workspaces {
+                if let Err(err) = engine.cleanup_worktrees(&workspace.id).await {
+                    tracing::warn!(error = %err, "worktree sweep failed");
+                }
+            }
+        }
+    });
 }
 
 /// Open the SQLite store, recover orphaned intervals, bind on loopback, announce
@@ -209,6 +233,8 @@ pub async fn run_with_runtime(
             "recovered running chats back to idle on startup"
         );
     }
+    // A pull request is merged outside Kern, so finished worktrees are looked at again.
+    spawn_worktree_sweeps(rpc.engine.clone(), rpc.store.clone());
     if let Err(err) = rpc.engine.load_saved_queue_limits().await {
         tracing::warn!(error = %err, "could not read the saved queue limits");
     }
@@ -224,6 +250,8 @@ pub async fn run_with_runtime(
             tracing::warn!(error = %err, "failed to resume features on startup");
         }
     }
+    // After the resume, so a task that was running is not started again.
+    rpc.engine.start_scheduler();
 
     let rpc_for_shutdown = Arc::clone(&rpc);
     let idle_timeout = config.idle_timeout;

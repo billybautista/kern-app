@@ -20,10 +20,12 @@ use protocol::methods::{
     ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet, SettingsQueueLimitsGet,
     SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SystemActivity, SystemInfo, TaskGet,
     TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
-    TerminalWrite, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadList, ThreadMove,
-    Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate,
-    WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
-    WorkspaceTestUsersSet, WorkspaceUpdate,
+    TerminalWrite, ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave,
+    ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadDeliveryApprove,
+    ThreadDeliveryGet, ThreadDeliveryReject, ThreadList, ThreadMove, ThreadWaves, Unsubscribe,
+    WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect,
+    WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
+    WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -178,8 +180,19 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ThreadCreate);
     method!(ThreadList);
     method!(ThreadBoard);
+    method!(ThreadBacklog);
+    method!(ThreadBacklogSave);
+    method!(ThreadWaves);
+    method!(ThreadDeliveryGet);
+    method!(ThreadDeliveryApprove);
+    method!(ThreadDeliveryReject);
+    method!(ThreadBacklogMessage);
+    method!(ThreadBacklogVersions);
+    method!(ThreadBacklogApprove);
     method!(ThreadMove);
     method!(ThreadCreateTask);
+    method!(WorktreesList);
+    method!(WorktreesCleanup);
 
     let mut notifications = Vec::new();
     macro_rules! notification {

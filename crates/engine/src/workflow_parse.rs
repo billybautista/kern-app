@@ -7,7 +7,8 @@ use protocol::WorkflowIssue;
 
 use crate::workflow_model::{
     AgentDef, AgentModels, AgentPermission, ApprovalKind, Deliverable, FindingSeverity,
-    KernStepKind, OnFailure, SizeModel, Step, StepKind, Workflow, WorkflowRepos, issue,
+    KernStepKind, OnFailure, ReviewFixes, SizeModel, Step, StepKind, Workflow, WorkflowRepos,
+    issue,
 };
 use crate::yaml_parser::{MarkedYaml, Span, YamlScalar, YamlValue, parse_yaml};
 
@@ -659,6 +660,7 @@ fn parse_steps(
         let mut instructions: Option<String> = None;
         let mut on_failure: Option<OnFailure> = None;
         let mut blocking_severities: Option<Vec<FindingSeverity>> = None;
+        let mut fixes: Option<ReviewFixes> = None;
         let mut kind_count = 0u32;
 
         for (k_node, v_node) in entries {
@@ -745,6 +747,20 @@ fn parse_steps(
                 "blocking_severities" => {
                     blocking_severities = parse_blocking_severities(v_node, &field, errors);
                 }
+                "fixes" => {
+                    if let Some(s) = expect_string(v_node, &field, errors) {
+                        match s.as_str() {
+                            "small" => fixes = Some(ReviewFixes::Small),
+                            other => errors.push(issue(
+                                "invalid_value",
+                                field,
+                                v_node.span.line,
+                                v_node.span.column,
+                                format!("fixes inválido '{other}': el único valor es small"),
+                            )),
+                        }
+                    }
+                }
                 unknown => {
                     errors.push(issue(
                         "unknown_field",
@@ -817,6 +833,7 @@ fn parse_steps(
             kind,
             blocking_severities,
             on_failure,
+            fixes,
         });
         explicit_ids.push(is_explicit);
     }

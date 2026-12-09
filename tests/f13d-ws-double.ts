@@ -6,6 +6,8 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
+  type Backlog,
+  type BacklogItem,
   type BoardCard,
   type BriefVersion,
   type ChatMessage,
@@ -182,6 +184,7 @@ export async function startFollowDouble(
   let created: ThreadInfo[] = [];
   const chats = new Map<string, ChatSummary>();
   const messages = new Map<string, ChatMessage[]>();
+  const backlogs = new Map<string, Backlog[]>();
   const sockets = new Set<WebSocket>();
 
   function reset(): void {
@@ -210,6 +213,7 @@ export async function startFollowDouble(
     created = [];
     chats.clear();
     messages.clear();
+    backlogs.clear();
   }
 
   function remember(list: FeatureTaskInfo[]): FeatureTaskInfo[] {
@@ -307,6 +311,20 @@ export async function startFollowDouble(
       },
       ...created,
     ];
+  }
+
+  function addBacklog(threadId: string, items: BacklogItem[]): Backlog {
+    const versions = backlogs.get(threadId) ?? [];
+    const backlog: Backlog = {
+      threadId,
+      version: versions.length + 1,
+      items,
+      createdAt: NOW,
+      questions: [],
+      stages: [],
+    };
+    backlogs.set(threadId, [...versions, backlog]);
+    return backlog;
   }
 
   function boardCard(thread: ThreadInfo, feature: FeatureSummary): BoardCard {
@@ -673,6 +691,79 @@ export async function startFollowDouble(
           (project) => project.id !== params.projectId,
         );
         return { movedThreads: 0 };
+      case "thread.waves":
+        return { waves: [], criticalPath: [], held: [], queued: [] };
+      case "thread.delivery_get":
+        return {
+          ready: false,
+          tasks: [],
+          waveSeconds: [],
+          heads: [],
+          prs: [],
+        };
+      case "thread.backlog_versions":
+        return {
+          versions: backlogs.get(String(params.threadId)) ?? [],
+          running: false,
+        };
+      case "thread.backlog_message": {
+        const threadId = String(params.threadId);
+        const item = (key: string, title: string, dependsOn: string[]) => ({
+          key,
+          title,
+          summary: `Resumen de ${title}`,
+          criteria: ["Funciona"],
+          zones: [{ repo: "api", paths: [key] }],
+          dependsOn,
+          size: "normal" as const,
+        });
+        const items = [
+          item("api", "API de reportes", []),
+          item("web", "Pantalla de reportes", ["api"]),
+          // The change the user asks for adds a task.
+          ...(typeof params.message === "string"
+            ? [item("csv", params.message, ["web"])]
+            : []),
+        ];
+        addBacklog(threadId, items);
+        return { started: true };
+      }
+      case "thread.backlog_save":
+        return addBacklog(
+          String(params.threadId),
+          params.items as BacklogItem[],
+        );
+      case "thread.backlog_approve": {
+        const threadId = String(params.threadId);
+        const versions = backlogs.get(threadId) ?? [];
+        const latest = versions.at(-1);
+        const source = created.find((thread) => thread.id === threadId);
+        if (latest === undefined || source === undefined) {
+          throw { code: ErrorCode.NotFound, message: "missing backlog" };
+        }
+        const features: FeatureSummary[] = latest.items.map((item, index) => ({
+          ...summary(),
+          id: `feat-${threadId}-${index + 1}`,
+          readableId: `F-${index + 2}`,
+          title: item.title,
+          status: "waiting_for_user",
+          currentStep: "setter",
+        }));
+        created = created.map((thread) =>
+          thread === source ? { ...thread, features } : thread,
+        );
+        const approved: Backlog = {
+          ...latest,
+          approvedAt: NOW,
+          items: latest.items.map((item, index) => ({
+            ...item,
+            featureId: features[index]?.id ?? null,
+          })),
+        };
+        backlogs.set(threadId, [...versions.slice(0, -1), approved]);
+        announceFeature();
+        return approved;
+      }
       case "thread.board":
         return {
           cards: threads()

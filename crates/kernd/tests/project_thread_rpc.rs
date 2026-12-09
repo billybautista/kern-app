@@ -344,3 +344,118 @@ async fn a_project_only_offers_its_own_repositories() {
     assert_eq!(updated["repoIds"], json!([api]));
     assert_eq!(updated["name"], "Panel");
 }
+
+#[tokio::test]
+async fn a_session_keeps_versions_of_its_backlog_and_its_waves() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("app");
+    std::fs::create_dir_all(&repo).unwrap();
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let workspace = store
+        .create_workspace(NewWorkspace {
+            name: "WS".to_owned(),
+            root_path: None,
+            repositories: vec![NewRepository {
+                name: "app".to_owned(),
+                path: repo.to_string_lossy().into_owned(),
+                stack: RepoStack::Rust,
+                package_manager: None,
+                commands: RepoCommands::default(),
+                port: None,
+                env_files: vec![],
+            }],
+        })
+        .await
+        .unwrap()
+        .workspace
+        .id;
+    let ctx = RpcContext::new(
+        ServerInfo {
+            data_dir: dir.path().to_path_buf(),
+            logs_dir: dir.path().join("logs"),
+        },
+        store.clone(),
+        EventBus::new(),
+        SecretRegistry::new(),
+        ProviderRegistry::new(vec![Arc::new(
+            FakeProvider::from_jsonl_turns(Vec::<String>::new()).with_id("fake"),
+        )]),
+        git::GitConfig::new(dir.path().join("worktrees")),
+    );
+    let conn = &mut Connection::default();
+    ok(
+        conn,
+        &ctx,
+        "handshake",
+        json!({ "protocolVersion": PROTOCOL_VERSION }),
+    )
+    .await;
+    let project = ok(
+        conn,
+        &ctx,
+        "project.create",
+        json!({ "workspaceId": workspace, "name": "Tienda" }),
+    )
+    .await;
+    let thread = ok(
+        conn,
+        &ctx,
+        "thread.create",
+        json!({ "projectId": project["id"], "provider": "fake",
+                "permission": "read_only", "title": "Charla" }),
+    )
+    .await["id"]
+        .clone();
+    let item = |key: &str, depends_on: &[&str], path: &str, repo: &str| {
+        json!({ "key": key, "title": key, "summary": "s", "size": "normal",
+                "dependsOn": depends_on, "zones": [{ "repo": repo, "paths": [path] }] })
+    };
+
+    let empty = ok(conn, &ctx, "thread.backlog", json!({ "threadId": thread })).await;
+    assert!(empty["backlog"].is_null());
+
+    for broken in [
+        vec![item("a", &["b"], "a", "app"), item("b", &["a"], "b", "app")],
+        vec![item("a", &["nada"], "a", "app")],
+        vec![item("a", &[], "a", "otro")],
+    ] {
+        let refused = call(
+            conn,
+            &ctx,
+            "thread.backlog_save",
+            json!({ "threadId": thread, "items": broken }),
+        )
+        .await;
+        assert_eq!(
+            refused["error"]["code"],
+            json!(ErrorCode::InvalidParams.code()),
+            "{refused}"
+        );
+    }
+
+    let items = vec![
+        item("api", &[], "api", "app"),
+        item("web", &[], "web", "app"),
+        item("e2e", &["api", "web"], "e2e", "app"),
+    ];
+    for version in [1, 2] {
+        let saved = ok(
+            conn,
+            &ctx,
+            "thread.backlog_save",
+            json!({ "threadId": thread, "items": items }),
+        )
+        .await;
+        assert_eq!(saved["version"], json!(version));
+    }
+    let read = ok(conn, &ctx, "thread.backlog", json!({ "threadId": thread })).await;
+    assert_eq!(read["backlog"]["version"], json!(2));
+    assert_eq!(
+        read["backlog"]["items"][2]["dependsOn"],
+        json!(["api", "web"])
+    );
+
+    let waves = ok(conn, &ctx, "thread.waves", json!({ "threadId": thread })).await;
+    assert_eq!(waves["waves"], json!([["api", "web"], ["e2e"]]));
+    assert_eq!(waves["criticalPath"], json!(["api", "e2e"]));
+}

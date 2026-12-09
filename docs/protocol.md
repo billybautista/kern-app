@@ -160,7 +160,7 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `feature.brief_message` | `{featureId, text}` | `{accepted: true}` |
 | `feature.brief_approve` | `{featureId, version}` | `BriefVersion` |
 | `feature.findings` | `{featureId}` | `{featureId, findings}` |
-| `feature.report` | `{featureId}` | reporte de ejecución |
+| `feature.report` | `{featureId}` | reporte de ejecución, con uso por rol (`usageByAgent`) y por task (`usageByTask`) |
 | `feature.confirm_manual` | `{featureId, revision}` | `FeatureDetail` |
 | `feature.reject_criterion` | `{featureId, revision, criterionId, reason}` | `FeatureDetail` |
 | `feature.request_change` | `{featureId, revision, description, repoId?}` | `FeatureDetail` |
@@ -177,8 +177,19 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `thread.create` | `{projectId, repoId?, provider, model?, permission, title?}` | `ThreadInfo` |
 | `thread.list` | `{projectId, includeArchived?}` | `{threads: ThreadInfo[]}` (el usado más recientemente primero) |
 | `thread.board` | `{threadId}` | `{cards: BoardCard[]}` (las tasks del thread, en orden) |
+| `thread.backlog` | `{threadId}` | `{backlog?: Backlog}` (la última versión) |
+| `thread.backlog_save` | `{threadId, items}` | `Backlog` (versión nueva) |
+| `thread.waves` | `{threadId}` | `{waves: string[][], criticalPath, held}` |
+| `thread.backlog_message` | `{threadId, message?}` | `{started}` (el orquestador sigue en segundo plano) |
+| `thread.backlog_versions` | `{threadId}` | `{versions: Backlog[], running, error?}` |
+| `thread.backlog_approve` | `{threadId, version}` | `Backlog` (con el `featureId` de las tasks creadas) |
+| `thread.delivery_get` | `{threadId}` | `StageDelivery` |
+| `thread.delivery_approve` | `{threadId, heads, verified}` | `StageDelivery` (con los `prs`) |
+| `thread.delivery_reject` | `{threadId, key, note}` | `StageDelivery` (con la task de corrección) |
 | `thread.move` | `{threadId, projectId}` | `ThreadInfo` |
 | `thread.create_task` | `{threadId?, projectId?, title, description, attachments?}` (exactamente uno de los dos ids) | `{thread: ThreadInfo, featureId}` |
+| `worktrees.list` | `{workspaceId}` | `{worktrees: WorktreeUsageInfo[], totalBytes, removed}` (los que siguen en disco, el más pesado primero) |
+| `worktrees.cleanup` | `{workspaceId}` | igual; antes borra lo ya entregado y `removed` dice cuántos fueron |
 
 Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 
@@ -192,6 +203,28 @@ En la API una task sigue siendo una `feature` y una sesión es un `thread`.
 - **`thread.create_task`.** Con `threadId`, la task queda en ese thread, después de las otras, y el Setter recibe la conversación hasta ese momento, redactada y con los mensajes más nuevos si es muy larga. Con `projectId`, crea un thread nuevo.
 - **`thread.board`.** Cada `BoardCard` trae `column` (`todo`, `in_progress`, `review`, `done`) y `waitingFor?` (`user`, `agent_slot`, `heavy_slot`, `usage_limit`, `paused`, `blocked`, `interrupted`, `failed`), que salen de lo que `kernd` registró. Una task está en `todo` hasta que la toma un agente después del brief, en `review` después del último paso que escribe código y en `done` al completarse. Las canceladas no aparecen. No hay avisos nuevos: el tablero se vuelve a pedir con `feature.updated` y `system.activity_changed`.
 
+### Backlog y olas (F-16a)
+
+Cada sesión puede tener un backlog versionado. Cada `BacklogItem` trae `key`, `title`, `summary`, `criteria`, `zones` (`{repo, paths}`, sin rutas es todo el repo), `dependsOn`, `size`, `stage?` y `featureId?` (la task de la sesión que lo hace).
+
+- **`thread.backlog_save`** rechaza con `-32602`: identificadores vacíos o repetidos, dependencias inexistentes o en círculo, tasks sin zona o con un repo que no es del proyecto, y un `featureId` de otra sesión.
+- **`thread.waves`** se calcula al pedirlo con el estado de las tasks. Una ola reúne tasks sin dependencias pendientes y con zonas que no se pisan. Las completadas salen; las bloqueadas, fallidas o canceladas van en `held` junto con lo que depende de ellas.
+
+### Orquestador y confirmación (F-16b)
+
+El orquestador es un agente de solo lectura, con el proveedor de la sesión. Propone una versión del backlog con `summary`, `questions` y `stages`.
+
+- Arranca con `thread.backlog_message`, o solo cuando la respuesta del chat trae la línea `[[kern:tasks]]` (el agente de la sesión la escribe si el usuario pidió trabajo). El renderer la oculta.
+- Kern valida la propuesta, parte las tasks que pasan el máximo de criterios del workspace (6) y no cambia las ya creadas.
+- **`thread.backlog_approve`** exige la última versión y sin preguntas abiertas. Crea las tasks de la etapa que toca, con su brief aprobado, en "Por hacer". Nada empieza a correr.
+
+### Ejecución e integración de una lista confirmada (F-16c y F-16d)
+
+- **Arranque:** `kernd` revisa cada 3 s las sesiones con backlog confirmado y arranca, con la plantilla "completo", las tasks sin dependencias pendientes y con zonas libres, hasta el límite de agentes. Con 3 tasks esperando al usuario no arranca más. `thread.waves` trae en `queued` por qué espera cada una.
+- **Aprobaciones:** el brief, el plan y la entrega de cada task se dan por hechos y el evento lleva `coveredByBacklog`. El plan o el diff que toca esquema de datos, permisos o pagos vuelve a pedir aprobación.
+- **Integración:** la task se commitea sin push y se mergea de a una a `kern/session-<id>`. Archivos fuera de la zona piden permiso, las migraciones repetidas se renumeran, y después de cada merge corren los checks y los tests. Si algo falla, la task vuelve a desarrollo con el log.
+- **Entrega:** con todo integrado, `thread.delivery_approve` exige `verified` y los mismos `heads`; sube la rama y abre un PR por repo. `thread.delivery_reject` crea una task de corrección.
+
 ### Modelo según la task, límites de uso y cola (F-12e)
 
 - **`feature.planned_tasks`** lista las tasks del último plan en orden de ejecución, con lo que usará cada una. Sirve en la aprobación del plan, cuando todavía no existen las filas de tasks (se crean al empezar el Developer). Cada `FeatureTaskInfo` trae `provider`, `model?` (el efectivo para el próximo intento), `modelChosen` (lo eligió el usuario), `attempts` (turnos fallidos de la corrida actual), `escalated` (el próximo intento sube un tamaño) y `status` (`pending` si no empezó). `FeatureDetail.tasks` trae los mismos campos una vez que el Developer empezó.
@@ -200,6 +233,12 @@ En la API una task sigue siendo una `feature` y una sesión es un `thread`.
 - **Reintento y subir de tamaño.** Un fallo común (`transient` o `agent`) reintenta la task en una sesión nueva con el error en el prompt. Tras dos fallos el tercer intento usa el modelo del tamaño de arriba, una sola vez, y deja un `feature.event` de tipo `escalation` con `payload: {stage: "task_model", repoId, stepId, taskId, from, to, size, attempts, reason}`. Si falla también, no hay tamaño de arriba o da el mismo modelo, el paso falla como antes. Una task con modelo elegido por el usuario no sube. No se reintenta una escritura fuera del área permitida, ni `environment`, `fatal` o `auth`.
 - **Límite de uso.** Un fallo `rate_limit` no gasta intento ni ciclo. `kernd` recuerda en memoria hasta cuándo está limitado cada provider (`reset_at`; sin hora válida, 5 minutos que se duplican hasta 1 hora mientras se repite). El turno espera sin ocupar un lugar de la cola y la feature sigue `running`, como cuando espera en la cola. `FeatureDetail.limitWait` es `{provider, resetAt}` mientras espera, y `feature.updated` se publica al empezar y al terminar la espera. Pausar, cancelar o cambiar el modelo de la task cortan la espera. Vale también para los turnos sin tasks (Arquitecto, reviewers, Developer sin tasks).
 - **`settings.queue_limits.get`/`set`** leen y cambian cuántos agentes (1 a 8) y cuántos trabajos pesados (1 a 4) corren a la vez, para todo `kernd`. `recommended` es lo que sale de la RAM del equipo; `customized` es `true` mientras haya valores guardados. `set` con `reset: true` vuelve a lo recomendado e ignora lo demás; un valor ausente conserva el actual; fuera de rango es `-32602`. Se aplica sin reiniciar: subir reparte lugares al instante y bajar nunca interrumpe lo que corre. Se guarda y se lee al arrancar.
+
+### Review que corrige, uso por task y limpieza (F-12f)
+
+- **`fixes: small`** en un paso de review deja un `feature.event` de tipo `review_fix` por repo, con lo que se corrigió o por qué se descartó.
+- **Uso.** Cada fila de `usageByAgent` y de `usageByTask` trae tokens, costo, `executionMs` y `cycles`. Una task que no reporta un número lo omite.
+- **Limpieza.** Un worktree se borra solo si su feature está completada, no tiene cambios sin commitear y un PR mergeado de su rama contiene su commit. La rama se conserva. `kernd` lo intenta al arrancar, cada 30 minutos y con `worktrees.cleanup`.
 
 `system.info`: `version` es la versión de `kernd`; `dataDir` y `logsDir` son rutas absolutas y `logsDir` es `<dataDir>/logs`. Solo se sirve tras el token y el handshake.
 

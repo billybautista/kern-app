@@ -523,7 +523,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 77);
+    assert_eq!(methods::ALL.len(), 88);
     assert_eq!(methods::ProjectCreate::NAME, "project.create");
     assert_eq!(methods::ProjectList::NAME, "project.list");
     assert_eq!(methods::ProjectUpdate::NAME, "project.update");
@@ -531,6 +531,30 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::ThreadCreate::NAME, "thread.create");
     assert_eq!(methods::ThreadList::NAME, "thread.list");
     assert_eq!(methods::ThreadBoard::NAME, "thread.board");
+    assert_eq!(methods::ThreadBacklog::NAME, "thread.backlog");
+    assert_eq!(methods::ThreadBacklogSave::NAME, "thread.backlog_save");
+    assert_eq!(methods::ThreadWaves::NAME, "thread.waves");
+    assert_eq!(methods::ThreadDeliveryGet::NAME, "thread.delivery_get");
+    assert_eq!(
+        methods::ThreadDeliveryApprove::NAME,
+        "thread.delivery_approve"
+    );
+    assert_eq!(
+        methods::ThreadDeliveryReject::NAME,
+        "thread.delivery_reject"
+    );
+    assert_eq!(
+        methods::ThreadBacklogMessage::NAME,
+        "thread.backlog_message"
+    );
+    assert_eq!(
+        methods::ThreadBacklogVersions::NAME,
+        "thread.backlog_versions"
+    );
+    assert_eq!(
+        methods::ThreadBacklogApprove::NAME,
+        "thread.backlog_approve"
+    );
     assert_eq!(methods::ThreadMove::NAME, "thread.move");
     assert_eq!(methods::ThreadCreateTask::NAME, "thread.create_task");
 

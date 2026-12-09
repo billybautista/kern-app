@@ -7,6 +7,7 @@
 //!
 //! It is a pure library: no IO and no runtime dependencies.
 
+pub mod backlog;
 pub mod chat;
 pub mod diagnostics;
 pub mod endpoint;
@@ -25,7 +26,15 @@ pub mod terminal;
 pub mod topic;
 pub mod workflows;
 pub mod workspaces;
+pub mod worktrees;
 
+pub use backlog::{
+    Backlog, BacklogItem, BacklogStage, BacklogZone, QueuedTask, StageDelivery, StageHead,
+    StageModelCost, StagePr, StageTask, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
+    ThreadBacklogMessageResult, ThreadBacklogResult, ThreadBacklogSaveParams,
+    ThreadBacklogVersionsResult, ThreadDeliveryApproveParams, ThreadDeliveryRejectParams,
+    ThreadWavesResult,
+};
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
     ChatArchiveParams, ChatCreateParams, ChatEventParams, ChatGetParams, ChatGetResult,
@@ -57,8 +66,8 @@ pub use features::{
     FeatureTaskInfo, FeatureUpdateWorkflowDraftParams, FeatureUpdateWorkflowDraftResult,
     FeatureUpdatedParams, FeatureWorktreeInfo, FindingInfo, FindingObservationInfo,
     FindingResponseInfo, LimitWaitInfo, RepairAttemptInfo, ReportCriterion, ReportPullRequest,
-    StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, VerificationMethod,
-    WorkSlotInfo, WorkflowAssignmentInfo, WorktreeStateInfo,
+    StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, TaskUsageInfo,
+    VerificationMethod, WorkSlotInfo, WorkflowAssignmentInfo, WorktreeStateInfo,
 };
 pub use incoming::{Incoming, classify};
 pub use methods::{
@@ -75,10 +84,12 @@ pub use methods::{
     SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SubscriptionParams,
     SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet, TaskRespond,
     TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite,
-    ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadList, ThreadMove, Unsubscribe,
+    ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave,
+    ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadDeliveryApprove,
+    ThreadDeliveryGet, ThreadDeliveryReject, ThreadList, ThreadMove, ThreadWaves, Unsubscribe,
     WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect,
     WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
-    WorkspaceTestUsersSet, WorkspaceUpdate,
+    WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
@@ -128,6 +139,7 @@ pub use workspaces::{
     WorkspaceTestUserNamesResult, WorkspaceTestUsersListParams, WorkspaceTestUsersRemoveParams,
     WorkspaceTestUsersSetParams, WorkspaceUpdateParams,
 };
+pub use worktrees::{WorktreeUsageInfo, WorktreesParams, WorktreesResult};
 
 /// Version of the wire protocol. Client and server must match exactly.
 /// Bump it on any incompatible change.

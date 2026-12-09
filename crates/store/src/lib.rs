@@ -1,6 +1,7 @@
 //! SQLite persistence layer for Kern.
 
 pub mod activity;
+pub mod backlogs;
 pub mod chats;
 pub mod db;
 pub mod deliveries;
@@ -10,6 +11,7 @@ pub mod error;
 pub mod f12b;
 pub mod f12d;
 pub mod f12e;
+pub mod f12f;
 pub mod f14c;
 pub mod features;
 pub mod human_tasks;
@@ -25,6 +27,7 @@ pub mod workspaces;
 pub mod worktrees;
 
 pub use activity::ActivityFeatureRecord;
+pub use backlogs::BacklogRecord;
 pub use chats::{
     ChatEventRecord, ChatMessagePage, ChatMessageRecord, ChatMessageRole, ChatMessageState,
     ChatPermission, ChatRecord, ChatStatus, NewChat,
@@ -48,6 +51,7 @@ pub use f12b::{
 };
 pub use f12d::{FeatureTaskRecord, FeatureTaskStatus, FeatureTaskUpdate, NewFeatureTask};
 pub use f12e::{TaskModelChoice, TaskModelChoiceRecord};
+pub use f12f::{NewFixTask, ReviewFixRecord, ReviewFixRef, ReviewFixStatus};
 pub use f14c::{BlockedResumePlan, BlockedResumeReceipt, RepoTurnRef, TurnRecovery};
 pub use human_tasks::{
     CreateHumanTaskReceipt, HumanTaskRecord, InboxFilter, NewHumanTask, RespondHumanTaskReceipt,
