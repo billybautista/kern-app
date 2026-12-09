@@ -1454,22 +1454,7 @@ async fn handle_claude_control_request(obj: &Map<String, Value>, turn: &mut Acti
             .and_then(Value::as_str)
             .unwrap_or("tool");
         let input = req_body.get("input").cloned().unwrap_or_else(|| json!({}));
-        let details = req_body
-            .get("description")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .or_else(|| {
-                input
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .or_else(|| {
-                input
-                    .get("file_path")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            });
+        let details = permission_details(&req_body, &input);
 
         turn.pending_requests.insert(request_id.clone(), input);
 
@@ -1484,6 +1469,17 @@ async fn handle_claude_control_request(obj: &Map<String, Value>, turn: &mut Acti
             })
             .await;
     }
+}
+
+/// What the person reads before approving a tool call. The exact command or path
+/// comes first: Claude's `description` is a display summary it may cut short, which
+/// hides the part of a path that says which repository is touched.
+fn permission_details(req_body: &Value, input: &Value) -> Option<String> {
+    ["command", "file_path"]
+        .iter()
+        .find_map(|key| input.get(*key).and_then(Value::as_str))
+        .or_else(|| req_body.get("description").and_then(Value::as_str))
+        .map(str::to_owned)
 }
 
 async fn handle_claude_result(
@@ -1709,4 +1705,38 @@ fn set_opt(slot: &Arc<Mutex<Option<String>>>, value: String) {
         Err(poisoned) => poisoned.into_inner(),
     };
     *guard = Some(value);
+}
+
+#[cfg(test)]
+mod permission_details_tests {
+    use super::permission_details;
+    use serde_json::json;
+
+    #[test]
+    fn prefers_the_full_command_over_a_cut_description() {
+        let input = json!({ "command": "cd /wt/abrazo/FEAT-004/tripwise; ls" });
+        let req = json!({
+            "description": "cd /wt/abrazo/FE\u{2026}",
+            "input": input.clone(),
+        });
+        assert_eq!(
+            permission_details(&req, &input).as_deref(),
+            Some("cd /wt/abrazo/FEAT-004/tripwise; ls")
+        );
+    }
+
+    #[test]
+    fn uses_the_file_path_then_the_description() {
+        let input = json!({ "file_path": "/wt/repo/src/a.ts" });
+        let req = json!({ "description": "Edit a.ts" });
+        assert_eq!(
+            permission_details(&req, &input).as_deref(),
+            Some("/wt/repo/src/a.ts")
+        );
+        let req = json!({ "description": "Fetch a page" });
+        assert_eq!(
+            permission_details(&req, &json!({})).as_deref(),
+            Some("Fetch a page")
+        );
+    }
 }
