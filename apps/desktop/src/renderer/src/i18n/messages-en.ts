@@ -785,6 +785,19 @@ export const messagesEn: Record<I18nKey, string> = {
   "shell.sidebar.projects": "Projects",
   "shell.sidebar.showMore": "Show more ({count})",
   "shell.sidebar.showLess": "Show less",
+  "composer.tip.send": "sends",
+  "composer.tip.newline": "adds a line",
+  "home.suggestion.explain": "Explain the project",
+  "home.suggestion.explain.prompt":
+    "Explain how this project is organized and where each part lives.",
+  "home.suggestion.bug": "Fix a bug",
+  "home.suggestion.bug.prompt": "Find and fix a bug in this project.",
+  "home.suggestion.tests": "Add tests",
+  "home.suggestion.tests.prompt":
+    "Add tests to the part of the code that needs them most.",
+  "home.suggestion.changes": "Review pending changes",
+  "home.suggestion.changes.prompt":
+    "Review the uncommitted changes and tell me if you see problems.",
   "home.heading": "What do you want to do?",
   "home.project": "Project of the session",
   "home.inProgress": "In progress",

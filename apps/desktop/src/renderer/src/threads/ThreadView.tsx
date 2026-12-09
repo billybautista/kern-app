@@ -40,6 +40,7 @@ import { usePersistedStore } from "../state/persisted-store";
 import { BacklogCard } from "./BacklogCard";
 import { HomeWork } from "./HomeWork";
 import { SessionBoard } from "./SessionBoard";
+import { StarterSuggestions } from "./StarterSuggestions";
 
 export interface ThreadViewProps {
   workspace: WorkspaceSummary;
@@ -452,6 +453,7 @@ export function ThreadView({
             <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
               {t("home.heading")}
             </h2>
+            <StarterSuggestions />
           </div>
         ) : hasChat ? (
           history

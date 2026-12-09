@@ -816,6 +816,19 @@ export const messagesEs = {
   "shell.sidebar.projects": "Proyectos",
   "shell.sidebar.showMore": "Ver más ({count})",
   "shell.sidebar.showLess": "Ver menos",
+  "composer.tip.send": "envía",
+  "composer.tip.newline": "agrega línea",
+  "home.suggestion.explain": "Explicar el proyecto",
+  "home.suggestion.explain.prompt":
+    "Explicame cómo está organizado este proyecto y dónde vive cada parte.",
+  "home.suggestion.bug": "Corregir un bug",
+  "home.suggestion.bug.prompt": "Encontrá y corregí un bug en este proyecto.",
+  "home.suggestion.tests": "Agregar tests",
+  "home.suggestion.tests.prompt":
+    "Agregá tests a la parte del código que más lo necesite.",
+  "home.suggestion.changes": "Revisar cambios pendientes",
+  "home.suggestion.changes.prompt":
+    "Revisá los cambios sin commitear y decime si ves problemas.",
   "home.heading": "¿Qué querés hacer?",
   "home.project": "Proyecto de la sesión",
   "home.inProgress": "En curso",
