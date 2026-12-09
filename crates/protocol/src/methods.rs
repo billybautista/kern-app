@@ -140,7 +140,7 @@ pub const WORKTREES_LIST: &str = "worktrees.list";
 pub const WORKTREES_CLEANUP: &str = "worktrees.cleanup";
 
 /// Every request method name.
-pub const ALL: [&str; 88] = [
+pub const ALL: [&str; 89] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
