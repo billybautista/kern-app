@@ -116,7 +116,7 @@ pub fn plan_waves(entries: &[BacklogEntry]) -> Result<WavePlan, BacklogError> {
     })
 }
 
-fn overlap(left: &[Zone], right: &[Zone]) -> bool {
+pub(crate) fn overlap(left: &[Zone], right: &[Zone]) -> bool {
     left.iter().any(|a| {
         right.iter().any(|b| {
             a.repo == b.repo

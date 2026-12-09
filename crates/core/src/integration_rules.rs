@@ -45,6 +45,47 @@ pub fn renumber_migrations(existing: &[String], incoming: &[String]) -> Vec<(Str
     renames
 }
 
+/// What makes a change worth stopping for even inside a confirmed backlog.
+const RISKS: [(&str, &[&str]); 3] = [
+    (
+        "esquema de datos",
+        &[
+            "migration",
+            "migración",
+            "schema.prisma",
+            ".sql",
+            "alter table",
+            "drop table",
+        ],
+    ),
+    (
+        "permisos",
+        &[
+            "auth",
+            "permission",
+            "permiso",
+            "sandbox",
+            "credential",
+            "secret",
+        ],
+    ),
+    ("pagos", &["payment", "billing", "stripe", "pago", "cobro"]),
+];
+
+/// The kind of risk of a plan, from the words it uses.
+pub fn risk_in_text(text: &str) -> Option<&'static str> {
+    let text = text.to_lowercase();
+    RISKS
+        .iter()
+        .find(|(_, words)| words.iter().any(|word| text.contains(word)))
+        .map(|(risk, _)| *risk)
+}
+
+/// The kind of risk of a change, from the files it touches.
+pub fn risk_in_paths(paths: &[String]) -> Option<&'static str> {
+    paths.iter().find_map(|path| risk_in_text(path))
+}
+
 fn split_number(name: &str) -> Option<(u64, &str)> {
     let digits = name.find(|c: char| !c.is_ascii_digit())?;
     Some((name[..digits].parse().ok()?, &name[digits..]))
@@ -56,6 +97,18 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn schema_permission_and_payment_changes_are_risks() {
+        for path in [
+            "db/migrations/0002_x.sql",
+            "src/auth/session.rs",
+            "web/billing.ts",
+        ] {
+            assert!(risk_in_paths(&names(&[path])).is_some(), "{path}");
+        }
+        assert!(risk_in_paths(&names(&["src/reports/csv.rs"])).is_none());
     }
 
     #[test]

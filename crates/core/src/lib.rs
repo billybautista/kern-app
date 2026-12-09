@@ -10,6 +10,7 @@ pub mod env_policy;
 pub mod human_task;
 pub mod integration_rules;
 pub mod redactor;
+pub mod scheduler;
 pub mod state_machine;
 pub mod waves;
 
@@ -35,7 +36,8 @@ pub use state_machine::{
 };
 
 /// Version of the Kern core crate.
-pub use integration_rules::{files_outside_zone, renumber_migrations};
+pub use integration_rules::{files_outside_zone, renumber_migrations, risk_in_paths, risk_in_text};
+pub use scheduler::{MAX_PENDING_DECISIONS, QueueReason, Schedule, ScheduledTask, schedule};
 pub use waves::{WavePlan, plan_waves};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

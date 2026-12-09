@@ -935,6 +935,15 @@ impl Connection {
                 project_rpc::handle_thread_backlog_save(params, ctx).await?
             }
             methods::THREAD_WAVES => project_rpc::handle_thread_waves(params, ctx).await?,
+            methods::THREAD_DELIVERY_GET => {
+                project_rpc::handle_thread_delivery_get(params, ctx).await?
+            }
+            methods::THREAD_DELIVERY_APPROVE => {
+                project_rpc::handle_thread_delivery_approve(params, ctx).await?
+            }
+            methods::THREAD_DELIVERY_REJECT => {
+                project_rpc::handle_thread_delivery_reject(params, ctx).await?
+            }
             methods::THREAD_BACKLOG_MESSAGE => {
                 project_rpc::handle_thread_backlog_message(params, ctx).await?
             }

@@ -122,4 +122,82 @@ pub struct ThreadWavesResult {
     pub critical_path: Vec<String>,
     /// Blocked items and everything that waits for them.
     pub held: Vec<String>,
+    #[serde(default)]
+    pub queued: Vec<QueuedTask>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StageModelCost {
+    pub model: String,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StageTask {
+    pub key: String,
+    pub title: String,
+    pub feature_id: String,
+    pub status: String,
+    pub criteria: Vec<String>,
+    pub active_seconds: u32,
+    pub models: Vec<StageModelCost>,
+}
+
+/// The commit of the session branch in one repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StageHead {
+    pub repo: String,
+    pub sha: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StagePr {
+    pub repo: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StageDelivery {
+    /// Every task is integrated and verified.
+    pub ready: bool,
+    pub tasks: Vec<StageTask>,
+    pub wave_seconds: Vec<u32>,
+    pub heads: Vec<StageHead>,
+    /// Set while the approval matches the current commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_at: Option<String>,
+    pub prs: Vec<StagePr>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadDeliveryApproveParams {
+    pub thread_id: String,
+    /// The commits the user looked at, from `thread.delivery_get`.
+    pub heads: Vec<StageHead>,
+    /// The user tried what was integrated.
+    pub verified: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadDeliveryRejectParams {
+    pub thread_id: String,
+    /// The task the problem is about.
+    pub key: String,
+    pub note: String,
+}
+
+/// Why a task of a confirmed backlog has not started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedTask {
+    pub key: String,
+    /// `dependencies`, `blocked`, `zone`, `concurrency` or `pending_decisions`.
+    pub reason: String,
 }

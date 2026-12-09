@@ -183,6 +183,9 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `thread.backlog_message` | `{threadId, message?}` | `{started}` (el orquestador sigue en segundo plano) |
 | `thread.backlog_versions` | `{threadId}` | `{versions: Backlog[], running, error?}` |
 | `thread.backlog_approve` | `{threadId, version}` | `Backlog` (con el `featureId` de las tasks creadas) |
+| `thread.delivery_get` | `{threadId}` | `StageDelivery` |
+| `thread.delivery_approve` | `{threadId, heads, verified}` | `StageDelivery` (con los `prs`) |
+| `thread.delivery_reject` | `{threadId, key, note}` | `StageDelivery` (con la task de corrección) |
 | `thread.move` | `{threadId, projectId}` | `ThreadInfo` |
 | `thread.create_task` | `{threadId?, projectId?, title, description, attachments?}` (exactamente uno de los dos ids) | `{thread: ThreadInfo, featureId}` |
 
@@ -212,6 +215,13 @@ El orquestador es un agente de solo lectura, con el proveedor de la sesión. Pro
 - Arranca con `thread.backlog_message`, o solo cuando la respuesta del chat trae la línea `[[kern:tasks]]` (el agente de la sesión la escribe si el usuario pidió trabajo). El renderer la oculta.
 - Kern valida la propuesta, parte las tasks que pasan el máximo de criterios del workspace (6) y no cambia las ya creadas.
 - **`thread.backlog_approve`** exige la última versión y sin preguntas abiertas. Crea las tasks de la etapa que toca, con su brief aprobado, en "Por hacer". Nada empieza a correr.
+
+### Ejecución e integración de una lista confirmada (F-16c y F-16d)
+
+- **Arranque:** `kernd` revisa cada 3 s las sesiones con backlog confirmado y arranca, con la plantilla "completo", las tasks sin dependencias pendientes y con zonas libres, hasta el límite de agentes. Con 3 tasks esperando al usuario no arranca más. `thread.waves` trae en `queued` por qué espera cada una.
+- **Aprobaciones:** el brief, el plan y la entrega de cada task se dan por hechos y el evento lleva `coveredByBacklog`. El plan o el diff que toca esquema de datos, permisos o pagos vuelve a pedir aprobación.
+- **Integración:** la task se commitea sin push y se mergea de a una a `kern/session-<id>`. Archivos fuera de la zona piden permiso, las migraciones repetidas se renumeran, y después de cada merge corren los checks y los tests. Si algo falla, la task vuelve a desarrollo con el log.
+- **Entrega:** con todo integrado, `thread.delivery_approve` exige `verified` y los mismos `heads`; sube la rama y abre un PR por repo. `thread.delivery_reject` crea una task de corrección.
 
 ### Modelo según la task, límites de uso y cola (F-12e)
 
