@@ -790,6 +790,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.changes": "Changed since version {version}",
   "plan.changes.added": "New: {items}",
   "plan.changes.removed": "Removed: {items}",
+  "plan.steps.rules": "Step rules",
   "backlog.title": "Plan",
   "backlog.version": "Version {version}",
   "backlog.confirmed": "Confirmed",

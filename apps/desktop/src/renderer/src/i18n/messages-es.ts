@@ -822,6 +822,7 @@ export const messagesEs = {
   "plan.changes": "Cambió desde la versión {version}",
   "plan.changes.added": "Nuevas: {items}",
   "plan.changes.removed": "Quitadas: {items}",
+  "plan.steps.rules": "Reglas de los pasos",
   "backlog.title": "Plan",
   "backlog.version": "Versión {version}",
   "backlog.confirmed": "Confirmadas",
