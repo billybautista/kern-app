@@ -1,6 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatMessage } from "protocol-ts";
-import { memo, useLayoutEffect, useRef } from "react";
+import { ChevronDown } from "lucide-react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "ui";
 import { useI18n } from "../i18n";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -18,22 +19,36 @@ const ChatMessageRow = memo(function ChatMessageRow({
       : message.role === "system"
         ? "chat.role.system"
         : "chat.role.user";
+  const isUser = message.role === "user";
+  const isSystem = message.role === "system";
 
   return (
     <article
       data-testid="chat-message-row"
       data-message-seq={message.seq}
-      className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-6)] py-[var(--kern-space-3)]"
+      data-role={message.role}
+      className={`mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-6)] py-[var(--kern-space-3)] ${
+        isUser ? "items-end" : "items-stretch"
+      }`}
     >
-      <div className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-        <span className="font-medium">{t(roleKey)}</span>
-        {message.state === "queued" ? (
-          <span data-testid="chat-message-queued">
-            {t("chat.message.queued")}
-          </span>
-        ) : null}
-      </div>
-      <MarkdownMessage text={message.text} />
+      <span className="sr-only">{t(roleKey)}</span>
+      {isUser ? (
+        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-[var(--kern-radius-lg)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] leading-relaxed">
+          {message.text}
+        </div>
+      ) : (
+        <div className={isSystem ? "text-[var(--kern-color-text-muted)]" : ""}>
+          <MarkdownMessage text={message.text} />
+        </div>
+      )}
+      {message.state === "queued" ? (
+        <span
+          data-testid="chat-message-queued"
+          className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+        >
+          {t("chat.message.queued")}
+        </span>
+      ) : null}
     </article>
   );
 });
@@ -56,6 +71,7 @@ export function ChatHistory({
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedRef = useRef(true);
+  const [away, setAway] = useState(false);
   const anchorRef = useRef<{ height: number; top: number } | null>(null);
   const loadingOlderRef = useRef(false);
   const loadingLockRef = useRef(false);
@@ -134,6 +150,7 @@ export function ChatHistory({
     const distance =
       element.scrollHeight - element.scrollTop - element.clientHeight;
     pinnedRef.current = distance < 64;
+    setAway(distance > 240);
     if (
       element.scrollTop < 48 &&
       nextBeforeSeq !== null &&
@@ -170,11 +187,21 @@ export function ChatHistory({
     }
   }
 
+  function scrollToEnd(): void {
+    pinnedRef.current = true;
+    setAway(false);
+    if (messages.length > 0) {
+      virtualizerRef.current?.scrollToIndex(messages.length - 1, {
+        align: "end",
+      });
+    }
+  }
+
   const first = messages[0];
   const last = messages[messages.length - 1];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col">
       {nextBeforeSeq !== null ? (
         <div className="flex justify-center px-[var(--kern-space-4)] py-[var(--kern-space-2)]">
           <Button
@@ -246,6 +273,17 @@ export function ChatHistory({
           })}
         </div>
       </section>
+      {away ? (
+        <button
+          type="button"
+          data-testid="chat-scroll-to-end"
+          onClick={scrollToEnd}
+          className="kern-focus-ring absolute bottom-[var(--kern-space-3)] left-1/2 flex -translate-x-1/2 items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-full)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg-elevated)] px-[var(--kern-space-3)] py-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)] shadow-[var(--kern-shadow-md)] hover:bg-[var(--kern-color-surface)]"
+        >
+          <ChevronDown aria-hidden size={14} strokeWidth={1.75} />
+          {t("chat.history.scrollToEnd")}
+        </button>
+      ) : null}
     </div>
   );
 }

@@ -423,6 +423,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "chat.empty.title": "Start a conversation",
   "chat.empty.subtitle": "This session has no messages yet.",
   "chat.loading": "Loading conversation…",
+  "chat.history.scrollToEnd": "Scroll to end",
   "chat.history.aria": "Message history",
   "chat.history.loadOlder": "Load earlier messages",
   "chat.history.loadingOlder": "Loading earlier messages…",
