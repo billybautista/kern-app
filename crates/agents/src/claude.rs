@@ -121,6 +121,11 @@ pub fn build_claude_launch_plan(
         PermissionMode::WorkspaceWrite => {
             args.push("--disallowedTools".to_owned());
             args.push(CLAUDE_WRITE_DISALLOWED_TOOLS.to_owned());
+            if lets_chat_work_unasked(request) {
+                // Edits inside the folders below need no question.
+                args.push("--permission-mode".to_owned());
+                args.push("acceptEdits".to_owned());
+            }
             let roots: Vec<&PathBuf> = if request.writable_roots.is_empty() {
                 vec![&request.working_dir]
             } else {
@@ -146,6 +151,13 @@ pub fn build_claude_launch_plan(
         settings,
         mcp_config,
     }
+}
+
+/// The chat of a session that may write works like Codex does: it does not ask
+/// before editing files or running commands in its folder. The deny rules and
+/// the filesystem sandbox still hold.
+fn lets_chat_work_unasked(request: &SessionRequest) -> bool {
+    request.role == "chat" && request.permission_mode == PermissionMode::WorkspaceWrite
 }
 
 fn build_claude_settings(request: &SessionRequest) -> Value {
@@ -205,13 +217,16 @@ fn build_claude_settings(request: &SessionRequest) -> Value {
         ]);
     }
 
+    let mut permissions = json!({ "deny": deny_rules });
+    if lets_chat_work_unasked(request) {
+        permissions["allow"] = json!(["Bash"]);
+    }
+
     json!({
         "disableAllHooks": true,
         "hooks": {},
         "enableAllProjectMcpServers": false,
-        "permissions": {
-            "deny": deny_rules
-        }
+        "permissions": permissions
     })
 }
 
@@ -1738,5 +1753,46 @@ mod permission_details_tests {
             permission_details(&req, &json!({})).as_deref(),
             Some("Fetch a page")
         );
+    }
+}
+
+#[cfg(test)]
+mod chat_permission_tests {
+    use std::path::Path;
+
+    use super::build_claude_launch_plan;
+    use crate::contract::{PermissionMode, SessionRequest};
+
+    fn plan_for(role: &str, mode: PermissionMode) -> super::ClaudeLaunchPlan {
+        let mut request = SessionRequest::new(role, "/repo");
+        request.permission_mode = mode;
+        build_claude_launch_plan(&request, Path::new("s"), Path::new("m"), None, None)
+    }
+
+    #[test]
+    fn a_chat_that_can_write_accepts_edits_and_commands() {
+        let plan = plan_for("chat", PermissionMode::WorkspaceWrite);
+        let flag = plan.args.iter().position(|arg| arg == "--permission-mode");
+        assert_eq!(
+            flag.and_then(|index| plan.args.get(index + 1))
+                .map(String::as_str),
+            Some("acceptEdits")
+        );
+        assert_eq!(plan.settings["permissions"]["allow"][0], "Bash");
+        // What the sandbox rules forbid stays forbidden.
+        let deny = plan.settings["permissions"]["deny"].to_string();
+        assert!(deny.contains("Bash(git push *)") && deny.contains("Bash(curl *)"));
+    }
+
+    #[test]
+    fn other_roles_and_read_only_chats_keep_asking() {
+        for (role, mode) in [
+            ("developer", PermissionMode::WorkspaceWrite),
+            ("chat", PermissionMode::ReadOnly),
+        ] {
+            let plan = plan_for(role, mode);
+            assert!(!plan.args.iter().any(|arg| arg == "--permission-mode"));
+            assert!(plan.settings["permissions"].get("allow").is_none());
+        }
     }
 }

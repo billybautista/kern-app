@@ -420,31 +420,44 @@ impl ChatService {
                 files: Vec::new(),
             });
         }
-        let path = Path::new(&chat.working_dir);
+        let project = chat_project(&chat, &self.shared)
+            .await
+            .map_err(|err| map_store_err(err, &self.shared.secrets))?;
+        let roots: Vec<PathBuf> = match project_roots_of(&chat, project.as_ref()) {
+            roots if roots.is_empty() => vec![PathBuf::from(&chat.working_dir)],
+            roots => roots,
+        };
         let cli = git::GitCli::new(self.shared.git_config.clone());
         let internal = |err: git::GitError| {
             RpcError::internal_error(self.shared.secrets.redact(&err.to_string()))
         };
-        let set = git::collect_checkout_changes(&cli, path)
-            .await
-            .map_err(internal)?;
+        let mut files: Vec<ChatFileChange> = Vec::new();
+        for root in &roots {
+            let set = git::collect_checkout_changes(&cli, root)
+                .await
+                .map_err(internal)?;
+            // With several repositories the folder says which one a path is in.
+            let prefix = match (roots.len() > 1, root.file_name()) {
+                (true, Some(name)) => format!("{}/", name.to_string_lossy()),
+                _ => String::new(),
+            };
+            files.extend(set.files.into_iter().map(|file| ChatFileChange {
+                path: format!("{prefix}{}", file.path),
+                additions: u32::try_from(file.additions).unwrap_or(u32::MAX),
+                deletions: u32::try_from(file.deletions).unwrap_or(u32::MAX),
+            }));
+        }
         let head = cli
-            .run_raw(path, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .run_raw(
+                Path::new(&chat.working_dir),
+                ["symbolic-ref", "--quiet", "--short", "HEAD"],
+            )
             .await
             .map_err(internal)?;
         let branch = head
             .success
             .then(|| head.stdout_lossy().trim().to_owned())
             .filter(|name| !name.is_empty());
-        let files: Vec<ChatFileChange> = set
-            .files
-            .into_iter()
-            .map(|file| ChatFileChange {
-                path: file.path,
-                additions: u32::try_from(file.additions).unwrap_or(u32::MAX),
-                deletions: u32::try_from(file.deletions).unwrap_or(u32::MAX),
-            })
-            .collect();
         Ok(ChatChangesResult {
             branch,
             additions: files.iter().map(|file| file.additions).sum(),
@@ -828,11 +841,14 @@ fn chat_instructions(chat: &ChatRecord, project: Option<&(Project, Vec<Repositor
         text.push_str(&format!("\nGoal of the project: {goal}"));
     }
     if !repos.is_empty() {
-        text.push_str("\n\nRepositories of the project. Read them to answer about the code:");
+        text.push_str("\n\nRepositories of the project. Read them to answer about the code. When this session can write, it can edit all of them:");
         for repo in repos {
             let own = chat.repo_id.as_deref() == Some(repo.id.as_str());
+            let writes = chat.permission == StoreChatPermission::WriteCheckout;
             let (path, note) = if own {
-                (&chat.working_dir, ", the one this session works on")
+                (&chat.working_dir, ", the one this session starts in")
+            } else if writes {
+                (&repo.path, "")
             } else {
                 (&repo.path, ", read only")
             };
@@ -842,6 +858,20 @@ fn chat_instructions(chat: &ChatRecord, project: Option<&(Project, Vec<Repositor
         text.push_str(INTAKE_INSTRUCTIONS);
     }
     text
+}
+
+/// A session of a project may write in every repository of the project, not
+/// only in the one it started in.
+fn project_roots_of(
+    chat: &ChatRecord,
+    project: Option<&(Project, Vec<Repository>)>,
+) -> Vec<PathBuf> {
+    match project {
+        Some((_, repos)) if chat.permission == StoreChatPermission::WriteCheckout => {
+            repos.iter().map(|repo| PathBuf::from(&repo.path)).collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 async fn build_session_request(
@@ -859,16 +889,24 @@ async fn build_session_request(
             repo.env_files.iter().map(|name| root.join(name))
         })
         .collect();
+    let working_dir = PathBuf::from(&chat.working_dir);
+    let project_roots = project_roots_of(chat, project.as_ref());
     let readable_roots: Vec<PathBuf> = repos
         .iter()
         .filter(|repo| chat.repo_id.as_deref() != Some(repo.id.as_str()))
         .map(|repo| PathBuf::from(&repo.path))
+        .filter(|path| !project_roots.contains(path))
         .collect();
-    let working_dir = PathBuf::from(&chat.working_dir);
     let (permission_mode, writable_roots) = match chat.permission {
         StoreChatPermission::ReadOnly => (PermissionMode::ReadOnly, Vec::new()),
         StoreChatPermission::WriteCheckout | StoreChatPermission::WriteWorktree => {
-            (PermissionMode::WorkspaceWrite, vec![working_dir.clone()])
+            let mut roots = vec![working_dir.clone()];
+            for root in project_roots {
+                if !roots.contains(&root) {
+                    roots.push(root);
+                }
+            }
+            (PermissionMode::WorkspaceWrite, roots)
         }
     };
     let profile = agents::filesystem_sandbox::provider_profile(
@@ -1291,17 +1329,27 @@ async fn start_solo_task(shared: &ChatShared, chat_id: &str) -> bool {
         return false;
     }
     let cli = git::GitCli::new(shared.git_config.clone());
-    let dirty = match git::has_uncommitted_changes(&cli, Path::new(&chat.working_dir)).await {
-        Ok(dirty) => dirty,
-        Err(err) => {
-            tracing::warn!(
-                error = %shared.secrets.redact(&err.to_string()),
-                "could not read the state of the repository"
-            );
-            // Not knowing is not a reason to write over the user's work.
-            true
-        }
+    let roots = match chat_project(&chat, shared).await {
+        Ok(Some((_, repos))) if !repos.is_empty() => repos
+            .iter()
+            .map(|repo| PathBuf::from(&repo.path))
+            .collect::<Vec<_>>(),
+        _ => vec![PathBuf::from(&chat.working_dir)],
     };
+    let mut dirty = false;
+    for root in &roots {
+        match git::has_uncommitted_changes(&cli, root).await {
+            Ok(changed) => dirty |= changed,
+            Err(err) => {
+                tracing::warn!(
+                    error = %shared.secrets.redact(&err.to_string()),
+                    "could not read the state of the repository"
+                );
+                // Not knowing is not a reason to write over the user's work.
+                dirty = true;
+            }
+        }
+    }
     let appended = if dirty {
         wait_for_confirmation(shared, chat_id);
         shared

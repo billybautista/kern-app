@@ -252,9 +252,9 @@ export function ChatActivity({
             </h3>
             <p>{permission.title}</p>
             {permission.details !== null ? (
-              <p className="whitespace-pre-wrap text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+              <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-[var(--kern-radius-md)] bg-[var(--kern-color-bg-sunken)] p-[var(--kern-space-2)] font-[family-name:var(--kern-font-mono)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
                 {permission.details}
-              </p>
+              </pre>
             ) : null}
             {permission.decision === "allow" ? (
               <p>{t("chat.permission.allowed")}</p>

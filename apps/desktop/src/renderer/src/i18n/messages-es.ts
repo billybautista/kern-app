@@ -789,7 +789,6 @@ export const messagesEs = {
   "plan.kind.task": "Una task",
   "plan.kind.set": "{count} tasks",
   "plan.kind.stages": "{count} tasks en {stages} etapas",
-  "plan.autostarted": "Arrancó sola, sin pedir confirmación.",
   "plan.waitsAnswer": "Responde las preguntas para confirmar.",
   "plan.wave": "Ola {n}",
   "plan.advice.title": "Consejo para el workflow",

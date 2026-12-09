@@ -126,17 +126,17 @@ El orden, los pasos y las aprobaciones se pueden cambiar. Las garantías de Kern
 
 ### Un solo lugar para pedir
 
-El usuario escribe en una sesión. Si es una pregunta, un agente responde. Si hay que construir algo, un agente de solo lectura primero **clasifica el pedido**, y las aprobaciones, el avance y los PRs aparecen en esa sesión. Esto reemplaza los modos **Chat** y **Builder**.
+El usuario escribe en una sesión. El agente del chat decide si es una pregunta (responde) o una acción. Si es una acción, **clasifica el pedido** con una instrucción compartida que recibe cualquier proveedor, y las aprobaciones, el avance y los PRs aparecen en esa sesión. Esto reemplaza los modos **Chat** y **Builder**. El chat puede escribir en el repo en cualquier etapa: no pide permiso de escritura.
 
 | El pedido es | Qué pasa |
 |---|---|
-| **Una task** | Se crea y arranca sin pedir confirmar nada antes. El usuario aprueba la entrega. Si cumple una condición de [Tamaños de task](#tamaños-de-task), pasa a normal y avisa. |
+| **Una task** | La hace directo el agente del chat, en la branch actual de los repos del proyecto (estar en la sesión es el permiso de escritura sobre todos): sin workflow, sin worktree, sin Orquestador y sin checks ni tests de Kern. Si algún repo del proyecto tiene cambios sin commitear, Kern avisa y pide confirmar antes de empezar. |
 | **Un conjunto de tasks** | Se arma un plan. En el chat queda una tarjeta compacta; al hacer clic se abre el plan completo en pantalla grande o en el panel derecho, y desde ahí se confirma o se piden cambios. Nada corre hasta confirmar. |
 | **Un conjunto de conjuntos** | Lo mismo, dividido en etapas. Se detalla solo la primera. |
 
 Para un conjunto, el plan incluye un **consejo por paso**: qué agente, qué modelo y por qué. El usuario cambia cualquiera antes de confirmar. Hasta que exista el asignador de la [Fase 5](#fase-5-gobierno-de-modelos) es una sugerencia del agente, no una elección automática.
 
-El agente propone la clasificación, con su motivo, y el usuario la puede cambiar. El tablero de la sesión se ve siempre, también con una sola task.
+El agente propone la clasificación, con su motivo, y el usuario la puede cambiar en un conjunto o en etapas. El tablero de la sesión se ve con varias tasks.
 
 ### El recorrido de una task
 
@@ -1139,6 +1139,7 @@ Objetivo: que el usuario vea una sola cosa, la **task**, y que un pedido grande 
 | 3 | F-16d · Integración de la sesión | F-16a, F-12b |
 | 4 | F-16c · Planificador de ejecución de la sesión | F-16b, F-16d |
 | 5 | F-18i · Pedido clasificado y plan en el chat | F-18c, F-16b, F-18h |
+| 5 | F-18j · El chat clasifica y hace la task sola | F-18i |
 | 5 | F-16e · La fábrica en la app | F-16b, F-16c, F-16d |
 | 6 | F-18e · Review mientras se desarrolla | F-12f |
 | 6 | F-18c · Workflow por proyecto y tamaños de task | F-18a, F-16b |
@@ -1478,6 +1479,32 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 
 **Depende de:** F-18c, F-16b, F-18h.
 
+### F-18j · El chat clasifica y hace la task sola
+
+**Toca:** `prompts/intake.md` (nuevo), `crates/kernd` (chat de la sesión y marcadores), `crates/engine` (llamar al Orquestador solo para conjuntos y etapas), `crates/protocol`, `AGENTS.md`, `docs/protocol.md` y el renderer de `apps/desktop` (tarjeta y aviso de cambios sin commitear).
+
+**Pedido para Kern:**
+> **El chat decide.** El agente de la sesión decide si es una pregunta o una acción. Si es una acción, la clasifica en task, conjunto de tasks o etapas. La instrucción vive en `prompts/intake.md` y la recibe el proveedor que el usuario tenga en la sesión; la respuesta trae un marcador por caso.
+>
+> **Una task, directo.** El mismo agente la hace en la branch actual de los repos del proyecto: sin workflow, sin worktree, sin Orquestador, sin tarjeta de plan y sin checks ni tests de Kern. El chat no pide permiso de escritura.
+>
+> **Antes de escribir.** Si el repo tiene cambios sin commitear, Kern avisa y pide confirmar antes de empezar. Sin confirmar no escribe.
+>
+> **Conjunto y etapas.** Siguen como en F-18i: Orquestador, plan, workflow y worktree.
+
+**Criterios de aceptación:**
+- AC-1 Una pregunta recibe respuesta y no crea tasks (tests con el provider falso).
+- AC-2 "Eliminar la sección de documentos" se hace directo en la branch actual, sin worktree, sin Orquestador y sin tarjeta de plan (tests con el provider falso).
+- AC-3 Con cambios sin commitear, el pedido de una task sola queda esperando confirmación y no toca archivos hasta que el usuario confirma (tests de `git` y del engine).
+- AC-4 Un pedido de varias cosas llama al Orquestador y deja la tarjeta compacta; nada corre hasta confirmar (tests del engine).
+- AC-5 Un pedido del tamaño de una aplicación deja etapas y detalla solo la primera (tests del engine).
+- AC-6 El mismo pedido se clasifica igual con cualquier proveedor que lea `prompts/intake.md` (tests con provider falso por proveedor).
+- AC-7 Un marcador mal escrito o ausente deja el pedido como chat y no crea nada (tests de parser).
+
+**Nota:** Reemplaza el "Una task, de una" de F-18i, que pasaba por el Setter y un worktree. El principio 4 de `AGENTS.md` tiene esta única excepción.
+
+**Depende de:** F-18i.
+
 ---
 
 ## Fase 5: gobierno de modelos
@@ -1727,6 +1754,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-16d Integración de la sesión (fase 4b) | 🟡 | #56, #55, #58 | | | #58 sumó la recuperación de merges interrumpidos, el rollback entre repos y la re-verificación de las suites. Faltan PR por task, reglas para lockfiles y tipos generados, y reabrir la task con un problema |
 | F-16c Planificador de ejecución de la sesión (fase 4b) | 🟡 | #56, #55, #58 | | | Faltan pruebas de reinicio y un límite propio de tasks en paralelo |
 | F-18i Pedido clasificado y plan en el chat (fase 4b) | 🟡 | #64, #65 | | | Faltan cambiar la clasificación y el consejo desde el plan, con su evento, y probarlo con un agente real |
+| F-18j El chat clasifica y hace la task sola (fase 4b) | ⬜ | | | | |
 | F-16e La fábrica en la app (fase 4b) | ⬜ | | | | |
 | F-15a Catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
 | F-15b Asignador de modelos y reglas de gobierno (ola 6) | ⬜ | | | | |

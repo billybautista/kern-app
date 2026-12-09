@@ -7,10 +7,10 @@ Reglas para cualquier agente (o persona) que trabaje en este repo. El plan compl
 App de escritorio para macOS que trata a la IA como un equipo con roles. El usuario describe una feature; Kern la lleva por un **workflow** configurable (Setter → plan → desarrollo → tests → review → PRs) y termina en **pull requests verificados**.
 
 Principios que no se negocian:
-1. **El usuario decide en los puntos importantes** (brief, plan, entrega). En una task normal el brief y el plan se aprueban juntos; en una chica, empezarla aprueba el brief y queda solo la entrega. Un pedido que es una sola task arranca sin confirmar nada antes. Al confirmar un backlog aprueba de una vez los briefs, planes y entregas de sus tasks; Kern vuelve a preguntar ante dudas, cambios de esquema, permisos o pagos, y pide una sola aprobación antes de subir lo integrado.
-2. **Kern verifica, no le cree al agente:** corre checks y tests, y lee los cambios de `git diff`.
+1. **El usuario decide en los puntos importantes** (brief, plan, entrega). En una task normal el brief y el plan se aprueban juntos; en una chica, empezarla aprueba el brief y queda solo la entrega. Un pedido que es una sola task la hace directo el agente del chat, sin confirmar nada antes, salvo que el repo tenga cambios sin commitear (ver 4). Al confirmar un backlog aprueba de una vez los briefs, planes y entregas de sus tasks; Kern vuelve a preguntar ante dudas, cambios de esquema, permisos o pagos, y pide una sola aprobación antes de subir lo integrado.
+2. **Kern verifica, no le cree al agente:** corre checks y tests, y lee los cambios de `git diff`. No aplica a una task sola hecha desde el chat: no corre checks ni tests.
 3. **Los agentes nunca ven secretos.**
-4. **El checkout del usuario no se toca:** cada repo trabaja en su propio worktree.
+4. **El checkout del usuario no se toca:** cada repo trabaja en su propio worktree. La única excepción es una task sola pedida en el chat: el agente escribe en la branch actual de los repos del proyecto, sin workflow ni worktree. Estar en una sesión de un proyecto es el permiso de escritura sobre todos sus repos. Si algún repo tiene cambios sin commitear, Kern avisa y pide confirmar antes de empezar.
 5. **Rápido:** la lógica vive en Rust; la UI solo dibuja.
 
 ## Arquitectura
