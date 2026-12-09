@@ -810,6 +810,14 @@ export const messagesEs = {
   "project.form.cancel": "Cancelar",
   "project.form.create": "Crear proyecto",
   "project.form.save": "Guardar",
+  "shell.sidebar.deleteChat": "Borrar sesión",
+  "shell.sidebar.deleteChatAria": "Borrar {title}",
+  "thread.delete.title": "¿Borrar “{title}”?",
+  "thread.delete.description":
+    "Se borran para siempre la conversación y sus tasks. Las ramas y los PR que ya subió no se tocan.",
+  "thread.delete.confirm": "Borrar",
+  "thread.delete.busy":
+    "La sesión tiene tasks en curso. Esperá a que terminen o cancelalas.",
   "project.delete": "Borrar proyecto",
   "project.delete.title": "¿Borrar {name}?",
   "project.delete.description":

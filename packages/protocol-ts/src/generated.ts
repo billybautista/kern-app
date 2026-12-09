@@ -1464,6 +1464,11 @@ export type ThreadCreateTaskResult = {
 	featureId: string,
 };
 
+export type ThreadDeleteResult = {
+	/**  Tasks that went with the thread. */
+	deletedTasks: number,
+};
+
 export type ThreadDeliveryApproveParams = {
 	threadId: string,
 	/**  The commits the user looked at, from `thread.delivery_get`. */
@@ -1827,6 +1832,7 @@ export const METHODS = {
 	"project.delete": "project.delete",
 	"thread.create": "thread.create",
 	"thread.list": "thread.list",
+	"thread.delete": "thread.delete",
 	"thread.board": "thread.board",
 	"thread.backlog": "thread.backlog",
 	"thread.backlog_save": "thread.backlog_save",
@@ -1921,6 +1927,7 @@ export type MethodMap = {
 	"project.delete": { params: ProjectIdParams; result: ProjectDeleteResult };
 	"thread.create": { params: ThreadCreateParams; result: ThreadInfo };
 	"thread.list": { params: ThreadListParams; result: ThreadListResult };
+	"thread.delete": { params: ThreadIdParams; result: ThreadDeleteResult };
 	"thread.board": { params: ThreadIdParams; result: BoardResult };
 	"thread.backlog": { params: ThreadIdParams; result: ThreadBacklogResult };
 	"thread.backlog_save": { params: ThreadBacklogSaveParams; result: Backlog };

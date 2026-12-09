@@ -523,7 +523,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 90);
+    assert_eq!(methods::ALL.len(), 91);
     assert_eq!(methods::FeatureSetSize::NAME, "feature.set_size");
     assert_eq!(methods::ProjectCreate::NAME, "project.create");
     assert_eq!(methods::ProjectList::NAME, "project.list");
@@ -531,6 +531,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::ProjectDelete::NAME, "project.delete");
     assert_eq!(methods::ThreadCreate::NAME, "thread.create");
     assert_eq!(methods::ThreadList::NAME, "thread.list");
+    assert_eq!(methods::ThreadDelete::NAME, "thread.delete");
     assert_eq!(methods::ThreadBoard::NAME, "thread.board");
     assert_eq!(methods::ThreadBacklog::NAME, "thread.backlog");
     assert_eq!(methods::ThreadBacklogSave::NAME, "thread.backlog_save");

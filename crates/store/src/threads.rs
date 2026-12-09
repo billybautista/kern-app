@@ -365,6 +365,49 @@ impl Store {
         Ok(moved)
     }
 
+    /// Deletes a thread for good with its conversation and its tasks. Refuses
+    /// while a task is running. Returns how many tasks went with it.
+    pub async fn delete_thread(&self, thread_id: &str) -> Result<u64, StoreError> {
+        let mut tx = self.begin_write().await?;
+        let thread = thread_tx(&mut tx, thread_id).await?;
+        let running: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM thread_tasks tt JOIN features f ON f.id = tt.feature_id
+             WHERE tt.thread_id = ? AND f.workflow_started_at IS NOT NULL
+               AND f.status NOT IN ('completed', 'failed', 'cancelled')",
+        )
+        .bind(thread_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if running > 0 {
+            return Err(StoreError::InvalidState(
+                "la sesión tiene tasks en curso: cancelalas o esperá a que terminen".to_owned(),
+            ));
+        }
+        let features: Vec<String> =
+            sqlx::query_scalar("SELECT feature_id FROM thread_tasks WHERE thread_id = ?")
+                .bind(thread_id)
+                .fetch_all(&mut *tx)
+                .await?;
+        for feature_id in &features {
+            sqlx::query("DELETE FROM features WHERE id = ?")
+                .bind(feature_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("DELETE FROM threads WHERE id = ?")
+            .bind(thread_id)
+            .execute(&mut *tx)
+            .await?;
+        if let Some(chat_id) = &thread.chat_id {
+            sqlx::query("DELETE FROM chats WHERE id = ?")
+                .bind(chat_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(features.len() as u64)
+    }
+
     /// The conversation the task was created from, if it came from one.
     pub async fn task_conversation(&self, feature_id: &str) -> Result<Option<String>, StoreError> {
         let context: Option<Option<String>> =

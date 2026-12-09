@@ -959,6 +959,7 @@ impl Connection {
             methods::PROJECT_UPDATE => project_rpc::handle_update(params, ctx).await?,
             methods::PROJECT_DELETE => project_rpc::handle_delete(params, ctx).await?,
             methods::THREAD_CREATE => project_rpc::handle_thread_create(params, ctx).await?,
+            methods::THREAD_DELETE => project_rpc::handle_thread_delete(params, ctx).await?,
             methods::THREAD_LIST => project_rpc::handle_thread_list(params, ctx).await?,
             methods::THREAD_BOARD => project_rpc::handle_thread_board(params, ctx).await?,
             methods::THREAD_BACKLOG => project_rpc::handle_thread_backlog(params, ctx).await?,

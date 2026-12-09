@@ -844,6 +844,11 @@ export async function startFollowDouble(
               thread.features.map((feature) => boardCard(thread, feature)),
             ),
         };
+      case "thread.delete": {
+        const gone = created.find((thread) => thread.id === params.threadId);
+        created = created.filter((thread) => thread.id !== params.threadId);
+        return { deletedTasks: gone?.features.length ?? 0 };
+      }
       case "thread.list":
         return {
           threads: threads().filter(

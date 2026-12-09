@@ -87,12 +87,12 @@ pub use methods::{
     SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet, TaskRespond,
     TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite,
     ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave,
-    ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadDeliveryApprove,
-    ThreadDeliveryGet, ThreadDeliveryReject, ThreadDeliveryVerify, ThreadList, ThreadMove,
-    ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
-    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
-    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup,
-    WorktreesList,
+    ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadDelete,
+    ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject, ThreadDeliveryVerify,
+    ThreadList, ThreadMove, ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates,
+    WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList,
+    WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
+    WorktreesCleanup, WorktreesList,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
@@ -103,7 +103,8 @@ pub use projects::{
     BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, ProjectCreateParams,
     ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult,
     ProjectUpdateParams, ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult,
-    ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
+    ThreadDeleteResult, ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult,
+    ThreadMoveParams,
 };
 pub use providers::{
     ProviderAuthState, ProviderCapabilitiesInfo, ProviderInfo, ProviderModelInfo,

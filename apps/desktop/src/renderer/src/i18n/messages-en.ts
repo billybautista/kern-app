@@ -779,6 +779,14 @@ export const messagesEn: Record<I18nKey, string> = {
   "project.form.cancel": "Cancel",
   "project.form.create": "Create project",
   "project.form.save": "Save",
+  "shell.sidebar.deleteChat": "Delete session",
+  "shell.sidebar.deleteChatAria": "Delete {title}",
+  "thread.delete.title": "Delete “{title}”?",
+  "thread.delete.description":
+    "The conversation and its tasks are deleted for good. Branches and pull requests already pushed are not touched.",
+  "thread.delete.confirm": "Delete",
+  "thread.delete.busy":
+    "The session has tasks running. Wait for them to finish or cancel them.",
   "project.delete": "Delete project",
   "project.delete.title": "Delete {name}?",
   "project.delete.description":

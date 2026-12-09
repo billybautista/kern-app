@@ -82,6 +82,13 @@ pub struct ProjectDeleteResult {
     pub moved_threads: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadDeleteResult {
+    /// Tasks that went with the thread.
+    pub deleted_tasks: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum BoardColumnInfo {

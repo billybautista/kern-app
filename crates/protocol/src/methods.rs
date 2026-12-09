@@ -29,8 +29,8 @@ use crate::features::{
 use crate::projects::{
     BoardResult, ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo,
     ProjectListParams, ProjectListResult, ProjectUpdateParams, ThreadCreateParams,
-    ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadIdParams, ThreadInfo, ThreadListParams,
-    ThreadListResult, ThreadMoveParams,
+    ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadDeleteResult, ThreadIdParams, ThreadInfo,
+    ThreadListParams, ThreadListResult, ThreadMoveParams,
 };
 use crate::providers::{ProvidersListResult, ProvidersRefreshResult};
 use crate::tasks::{
@@ -124,6 +124,7 @@ pub const PROJECT_UPDATE: &str = "project.update";
 pub const PROJECT_DELETE: &str = "project.delete";
 pub const THREAD_CREATE: &str = "thread.create";
 pub const THREAD_LIST: &str = "thread.list";
+pub const THREAD_DELETE: &str = "thread.delete";
 pub const THREAD_BOARD: &str = "thread.board";
 pub const THREAD_BACKLOG: &str = "thread.backlog";
 pub const THREAD_BACKLOG_SAVE: &str = "thread.backlog_save";
@@ -141,7 +142,7 @@ pub const WORKTREES_LIST: &str = "worktrees.list";
 pub const WORKTREES_CLEANUP: &str = "worktrees.cleanup";
 
 /// Every request method name.
-pub const ALL: [&str; 90] = [
+pub const ALL: [&str; 91] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -217,6 +218,7 @@ pub const ALL: [&str; 90] = [
     PROJECT_DELETE,
     THREAD_CREATE,
     THREAD_LIST,
+    THREAD_DELETE,
     THREAD_BOARD,
     THREAD_BACKLOG,
     THREAD_BACKLOG_SAVE,
@@ -316,6 +318,7 @@ pub struct ProjectUpdate;
 pub struct ProjectDelete;
 pub struct ThreadCreate;
 pub struct ThreadList;
+pub struct ThreadDelete;
 pub struct ThreadBoard;
 pub struct ThreadBacklog;
 pub struct ThreadBacklogSave;
@@ -792,6 +795,12 @@ impl Method for ThreadList {
     const NAME: &'static str = THREAD_LIST;
     type Params = ThreadListParams;
     type Result = ThreadListResult;
+}
+
+impl Method for ThreadDelete {
+    const NAME: &'static str = THREAD_DELETE;
+    type Params = ThreadIdParams;
+    type Result = ThreadDeleteResult;
 }
 
 impl Method for ThreadBoard {
