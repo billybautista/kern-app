@@ -1,9 +1,10 @@
 import type { DiffFileInfo, DiffSource } from "protocol-ts";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Input, Textarea } from "ui";
 import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { mapKerndErrorToI18nKey } from "../kernd-data";
+import { usePanelFocus } from "../state/right-panel-focus";
 import { DiffEditor } from "./DiffEditor";
 import {
   buildChangeRequests,
@@ -40,6 +41,7 @@ export function RepoDiffSurface({
   repoIds = null,
 }: RepoDiffSurfaceProps) {
   const { t } = useI18n();
+  const panelFocus = usePanelFocus();
   const { repos, deliveryRevision } = useFeatureRepos(
     workspaceId,
     featureId,
@@ -49,6 +51,10 @@ export function RepoDiffSurface({
   const [source, setSource] = useState<DiffSource>("feature");
   const [query, setQuery] = useState("");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const focusPath = panelFocus.diffPath;
+  // A file picked in the chat wins over the one chosen before.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `focusPath` is the trigger
+  useEffect(() => setSelectedPath(null), [focusPath]);
   const [comments, setComments] = useState<LineComment[]>([]);
   const [draft, setDraft] = useState<{
     path: string;
@@ -85,7 +91,17 @@ export function RepoDiffSurface({
   const files = view.data?.files ?? [];
   const visible = filterDiffFiles(files, query);
   const current: DiffFileInfo | null =
-    visible.find((file) => file.path === selectedPath) ?? visible[0] ?? null;
+    visible.find((file) => file.path === selectedPath) ??
+    (focusPath === null
+      ? undefined
+      : visible.find(
+          (file) =>
+            file.path === focusPath ||
+            focusPath.endsWith(`/${file.path}`) ||
+            file.path.endsWith(`/${focusPath}`),
+        )) ??
+    visible[0] ??
+    null;
   const repoComments = comments.filter((comment) => comment.repoId === repoId);
   const canSend = deliveryRevision !== null;
 

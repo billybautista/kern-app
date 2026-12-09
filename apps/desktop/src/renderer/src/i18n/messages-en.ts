@@ -891,4 +891,5 @@ export const messagesEn: Record<I18nKey, string> = {
     "It can be attached once the task is at delivery.",
   "browser.invalidUrl": "That address is not valid (http and https only).",
   "browser.loadFailed": "The page could not be loaded: {reason}",
+  "chat.changes.open": "View the changes",
 };

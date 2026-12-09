@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, FilePen, Terminal } from "lucide-react";
 import type { ChatChangesResult } from "protocol-ts";
 import { useState } from "react";
 import { useI18n } from "../i18n";
+import { openDiffPanel } from "../state/right-panel-focus";
 import { type FileEntry, type LiveTurn, reasoningOf } from "./live-turn";
 import { MetricsBlock, ToolBlock } from "./turn-detail-blocks";
 
@@ -189,26 +190,29 @@ export function EditedFilesCard({
         {shown.map(({ file, stats }) => {
           const { dir, name } = splitPath(stats?.path ?? file.path);
           return (
-            <li
-              key={file.path}
-              className="flex items-center justify-between gap-[var(--kern-space-3)] px-[var(--kern-space-4)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
-            >
-              <span className="min-w-0 truncate">
-                <span className="text-[var(--kern-color-text-muted)]">
-                  {dir}
+            <li key={file.path}>
+              <button
+                type="button"
+                onClick={() => openDiffPanel(stats?.path ?? file.path)}
+                className="kern-focus-ring flex w-full cursor-pointer items-center justify-between gap-[var(--kern-space-3)] px-[var(--kern-space-4)] py-[var(--kern-space-2)] text-left text-[length:var(--kern-font-size-sm)] hover:bg-[var(--kern-color-surface)]"
+              >
+                <span className="min-w-0 truncate">
+                  <span className="text-[var(--kern-color-text-muted)]">
+                    {dir}
+                  </span>
+                  {name}
                 </span>
-                {name}
-              </span>
-              {stats !== null ? (
-                <LineCounts
-                  additions={stats.additions}
-                  deletions={stats.deletions}
-                />
-              ) : (
-                <span className="shrink-0 text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-                  {t(`chat.files.${file.kind}`)}
-                </span>
-              )}
+                {stats !== null ? (
+                  <LineCounts
+                    additions={stats.additions}
+                    deletions={stats.deletions}
+                  />
+                ) : (
+                  <span className="shrink-0 text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+                    {t(`chat.files.${file.kind}`)}
+                  </span>
+                )}
+              </button>
             </li>
           );
         })}

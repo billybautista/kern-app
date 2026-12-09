@@ -68,14 +68,14 @@ describe("Shell layout, theme, and right panel @AC-2", () => {
     ).toBe("360");
     invalidMount.unmount();
 
-    // Out-of-range value clamps to max (720)
+    // Out-of-range value clamps to max (1100)
     window.localStorage.setItem("kern.rightPanel.width", JSON.stringify(9999));
     renderWithProviders(<App />);
     expect(
       screen
         .getByRole("separator", { name: "Redimensionar panel derecho" })
         .getAttribute("aria-valuenow"),
-    ).toBe("720");
+    ).toBe("1100");
   });
 
   it("changes theme without reload and persists preference across remounts @AC-2", async () => {
