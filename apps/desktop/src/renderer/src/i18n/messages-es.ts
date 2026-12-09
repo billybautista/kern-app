@@ -701,6 +701,8 @@ export const messagesEs = {
   "delivery.queued.zone": "toca lo mismo que otra en curso",
   "delivery.queued.concurrency": "espera un lugar",
   "delivery.queued.decisions": "primero respondé lo pendiente",
+  "delivery.verify": "Volver a verificar lo integrado",
+  "delivery.verifying": "Verificando lo integrado…",
   "delivery.try": "Probá lo integrado: {branches}",
   "delivery.verified": "Ya probé lo integrado",
   "delivery.approve": "Aprobar y abrir PRs",

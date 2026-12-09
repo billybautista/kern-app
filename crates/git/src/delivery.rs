@@ -168,6 +168,16 @@ impl Delivery {
             .trim()
             .to_owned();
 
+        self.push_commit_ff_only(worktree, branch, &local_sha).await
+    }
+
+    /// Pushes exactly the supplied commit, even if the local branch has moved.
+    pub async fn push_commit_ff_only(
+        &self,
+        worktree: &WorktreeInfo,
+        branch: &str,
+        local_sha: &str,
+    ) -> Result<PushOutcome, DeliveryError> {
         let remote_ref = format!("refs/heads/{branch}");
         let ls_out = self
             .cli
@@ -203,7 +213,7 @@ impl Delivery {
                 .cli
                 .run_raw(
                     &worktree.path,
-                    ["merge-base", "--is-ancestor", &r_sha, "HEAD"],
+                    ["merge-base", "--is-ancestor", &r_sha, local_sha],
                 )
                 .await?;
             if !ancestor_check.success {
@@ -216,7 +226,7 @@ impl Delivery {
             }
         }
 
-        let push_spec = format!("refs/heads/{branch}:refs/heads/{branch}");
+        let push_spec = format!("{local_sha}:{remote_ref}");
         let push_out = self
             .cli
             .run_raw(&worktree.path, ["push", "origin", &push_spec])

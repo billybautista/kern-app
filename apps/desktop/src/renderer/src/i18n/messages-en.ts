@@ -671,6 +671,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "delivery.queued.zone": "touches the same files as a running one",
   "delivery.queued.concurrency": "waits for a free place",
   "delivery.queued.decisions": "answer what is pending first",
+  "delivery.verify": "Verify the integrated code again",
+  "delivery.verifying": "Verifying the integrated code…",
   "delivery.try": "Try what was integrated: {branches}",
   "delivery.verified": "I tried what was integrated",
   "delivery.approve": "Approve and open PRs",

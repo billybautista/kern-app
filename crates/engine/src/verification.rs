@@ -119,7 +119,11 @@ impl ProductionKernStepRunner {
         kind: KernStepKind,
     ) -> Result<StepResult, EngineError> {
         let feature = self.store.get_feature(&ctx.feature_id).await?;
-        let workspace = self.store.feature_workspace(&feature.id).await?;
+        let workspace = if ctx.step_id.starts_with("integration:") {
+            self.store.get_workspace(&feature.workspace_id).await?
+        } else {
+            self.store.feature_workspace(&feature.id).await?
+        };
         let plan = match self.store.latest_feature_plan(&ctx.feature_id).await? {
             Some(record) => plan_from_json(&record.plan_json),
             None => None,
