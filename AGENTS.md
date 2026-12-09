@@ -76,13 +76,24 @@ Los crates y paquetes se crean recién en la feature del plan que los necesita.
 
 ## Verificación
 
-Antes de dar una tarea por terminada, todo esto tiene que pasar:
+Antes de dar una tarea por terminada, corré una sola vez:
 
 ```bash
-pnpm lint && pnpm typecheck && pnpm test && pnpm build
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+pnpm check:changed
+```
+
+Corre solo lo que tocan tus cambios (los crates afectados y sus dependientes, los paquetes de TypeScript afectados y los tests relacionados), con prioridad baja y un tope de CPU. Si ya pasó con exactamente los mismos archivos, lo informa sin volver a correr; no lo repitas "por las dudas". Usá `--dry-run` para ver el plan.
+
+Mientras iterás, corré solo lo que tocaste: `cargo test -p <crate>`, `pnpm --filter <paquete> typecheck`.
+
+**No corras la suite completa en local** salvo que te lo pidan o toques algo transversal (`Cargo.toml`, `Cargo.lock`, `package.json`, `rust-toolchain.toml`): el CI la corre entera con `scripts/check.sh`. Tampoco lances dos `cargo` a la vez sobre el mismo checkout (por ejemplo `test` y `build --release`): se pisan y saturan la máquina.
+
+Los tests de Playwright (`tests/playwright`) y los de aceptación (`tests/*.test.ts`, que compilan y empaquetan la app) no los corre `check:changed`: ejecutalos cuando el cambio toque la interfaz o el empaquetado.
+
+Para la suite completa de todos modos:
+
+```bash
+scripts/check.sh
 ```
 
 ## No hacer

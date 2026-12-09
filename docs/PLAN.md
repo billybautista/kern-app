@@ -1716,7 +1716,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-12f Review que corrige, plantilla Rápido y limpieza (ola 4) | ✅ | #55 | | | |
 | F-18a Proyectos y threads (fase 4b) | ✅ | #45 | | | Modelo corregido en F-18g |
 | F-18b Threads y tablero en la app (fase 4b) | ✅ | #45 | | | Pantallas corregidas en F-18h |
-| F-18c Workflow por proyecto y tamaños de task (fase 4b) | 🟡 | | | | Tests de engine, store, RPC, UI y browser en verde, y `pnpm test:acceptance` (169 tests; F-13b pasa solo, falla con la máquina cargada). Falta probarla con un agente real |
+| F-18c Workflow por proyecto y tamaños de task (fase 4b) | ✅ | #60 | | | Falta probarla con un agente real |
 | F-18d Una sola instancia para probar (fase 4b) | ✅ | #46 | | | |
 | F-18e Review mientras se desarrolla (fase 4b) | ⬜ | | | | |
 | F-18f Varios developers con un líder (fase 4b) | ⬜ | | | | |
