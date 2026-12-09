@@ -1476,8 +1476,14 @@ impl EngineHandle {
         if backlog.version != version && backlog.approved_at.is_none() {
             // A step was confirmed: the orchestrator goes on with the next one.
             crate::orchestrator::start(&self.shared, thread_id, None).await?;
+            self.shared
+                .events
+                .publish(FeatureNotification::ThreadPlanChanged);
             return Ok(backlog);
         }
+        self.shared
+            .events
+            .publish(FeatureNotification::ThreadPlanChanged);
         // The tasks that this backlog replaces must not run as well.
         for feature_id in self.shared.store.get_thread(thread_id).await?.feature_ids {
             let split = self.shared.store.task_size(&feature_id).await?;

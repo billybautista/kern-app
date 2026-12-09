@@ -16,6 +16,7 @@ use store::Repository;
 use crate::builtin_templates::PROMPT_ORCHESTRATOR_MD;
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
+use crate::events::FeatureNotification;
 use crate::thread_backlog::{self, Notes};
 use crate::workflow_proposal::{
     CheckedWorkflow, RawWorkflow, UsableProviders, WorkflowStep, check_workflow, project_routes,
@@ -121,6 +122,9 @@ pub(crate) async fn start(
             .err()
             .map(|err| shared.redactor.redact(&err.to_string()));
         shared.proposals.end(&thread_id, error);
+        shared
+            .events
+            .publish(FeatureNotification::ThreadPlanChanged);
     });
     Ok(())
 }

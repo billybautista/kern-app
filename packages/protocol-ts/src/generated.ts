@@ -953,6 +953,13 @@ export type PlanEntryInfo = {
 
 export type PlanStatusInfo = "pending" | "in_progress" | "completed";
 
+/**  What the plan of a session waits for from the user. */
+export type PlanWaiting = 
+/**  The planner asked questions before it can propose tasks. */
+"questions" | 
+/**  The plan is proposed and waits to be confirmed. */
+"approval";
+
 /**  Result of `ping`: the literal `"pong"`. */
 export type Pong = "pong";
 
@@ -1706,6 +1713,8 @@ export type ThreadInfo = {
 	chatStatus?: ChatStatus | null,
 	/**  What the agent of the conversation waits for the user to answer, if anything. */
 	chatWaiting?: AgentRequestKindInfo | null,
+	/**  What the latest plan of the session waits for, if it is not confirmed yet. */
+	planWaiting?: PlanWaiting | null,
 	/**  Providers the conversation has run with, the first one used first. */
 	providers?: string[],
 	/**  In the order they were created. Empty while the conversation is only questions. */

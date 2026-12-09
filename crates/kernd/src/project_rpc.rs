@@ -2,11 +2,11 @@
 
 use engine::EngineError;
 use protocol::{
-    ChatArchiveParams, ChatCreateParams, ChatPermission, FeatureCreateParams, ProjectCreateParams,
-    ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult,
-    ProjectUpdateParams, RpcError, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
-    ThreadBacklogMessageResult, ThreadBacklogSaveParams, ThreadCreateParams,
-    ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadDeleteResult,
+    ChatArchiveParams, ChatCreateParams, ChatPermission, FeatureCreateParams, PlanWaiting,
+    ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams,
+    ProjectListResult, ProjectUpdateParams, RpcError, ThreadBacklogApproveParams,
+    ThreadBacklogMessageParams, ThreadBacklogMessageResult, ThreadBacklogSaveParams,
+    ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadDeleteResult,
     ThreadDeliveryApproveParams, ThreadDeliveryRejectParams, ThreadIdParams, ThreadInfo,
     ThreadListParams, ThreadListResult, ThreadMoveParams,
 };
@@ -30,6 +30,34 @@ fn project_info(project: Project, ctx: &RpcContext) -> ProjectInfo {
     }
 }
 
+/// A plan that is not confirmed yet waits for the user, with or without questions.
+async fn plan_waiting(thread_id: &str, ctx: &RpcContext) -> Result<Option<PlanWaiting>, RpcError> {
+    let latest = ctx
+        .store
+        .latest_thread_backlog(thread_id)
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    Ok(latest.and_then(|record| {
+        if record.approved_at.is_some() {
+            return None;
+        }
+        let has_questions = serde_json::from_str::<Value>(&record.notes_json)
+            .ok()
+            .and_then(|notes| {
+                notes
+                    .get("questions")
+                    .and_then(Value::as_array)
+                    .map(|list| !list.is_empty())
+            })
+            .unwrap_or(false);
+        Some(if has_questions {
+            PlanWaiting::Questions
+        } else {
+            PlanWaiting::Approval
+        })
+    }))
+}
+
 async fn thread_info(thread: Thread, ctx: &RpcContext) -> Result<ThreadInfo, RpcError> {
     let mut features = Vec::with_capacity(thread.feature_ids.len());
     for id in &thread.feature_ids {
@@ -49,6 +77,7 @@ async fn thread_info(thread: Thread, ctx: &RpcContext) -> Result<ThreadInfo, Rpc
         .chat_id
         .as_deref()
         .and_then(|chat_id| ctx.chats.waiting(chat_id));
+    let plan_waiting = plan_waiting(&thread.id, ctx).await?;
     let providers = match &thread.chat_id {
         Some(chat_id) => ctx
             .store
@@ -65,6 +94,7 @@ async fn thread_info(thread: Thread, ctx: &RpcContext) -> Result<ThreadInfo, Rpc
         chat_id: thread.chat_id,
         chat_status,
         chat_waiting,
+        plan_waiting,
         providers,
         features,
         archived: thread.archived,
