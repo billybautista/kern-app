@@ -2,7 +2,7 @@
 //! handling streaming turns, steering (or queued fallback), interruption,
 //! interactive permission responses, secret redaction and persistence.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -80,8 +80,6 @@ struct ChatShared {
     git_config: GitConfig,
     data_dir: PathBuf,
     engine: Option<engine::EngineHandle>,
-    /// Chats where Kern asked about uncommitted changes and waits for the answer.
-    awaiting_confirmation: Arc<Mutex<HashSet<String>>>,
 }
 
 /// Manages active live chat sessions, isolating each chat in its own tokio task.
@@ -121,7 +119,6 @@ impl ChatService {
                 git_config,
                 data_dir,
                 engine: None,
-                awaiting_confirmation: Arc::new(Mutex::new(HashSet::new())),
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -962,11 +959,10 @@ async fn handle_send(
     let turn_id = Ulid::generate().to_string();
     let safe_text = shared.secrets.redact(&text);
 
-    let msg = shared
+    let (msg, was_waiting) = shared
         .store
-        .append_chat_message(
+        .append_user_message_answering_wait(
             chat_id,
-            StoreMessageRole::User,
             &safe_text,
             StoreMessageState::Sent,
             Some(&turn_id),
@@ -984,7 +980,7 @@ async fn handle_send(
         chat_summary_from_store(updated_chat, &shared.secrets),
     );
 
-    let agent_text = if take_confirmation(shared, chat_id) {
+    let agent_text = if was_waiting {
         format!("{UNCOMMITTED_PREFIX}{safe_text}{UNCOMMITTED_SUFFIX}")
     } else {
         safe_text
@@ -1263,20 +1259,6 @@ const UNCOMMITTED_SUFFIX: &str =
     "\nIf that answer confirms, do the task now. If not, do not change any file.";
 const UNCOMMITTED_NOTICE: &str = "El repositorio tiene cambios sin commitear. Si querés que haga la task igual, respondé que sigamos; si no, decime qué preferís.";
 
-fn take_confirmation(shared: &ChatShared, chat_id: &str) -> bool {
-    match shared.awaiting_confirmation.lock() {
-        Ok(mut waiting) => waiting.remove(chat_id),
-        Err(poisoned) => poisoned.into_inner().remove(chat_id),
-    }
-}
-
-fn wait_for_confirmation(shared: &ChatShared, chat_id: &str) {
-    match shared.awaiting_confirmation.lock() {
-        Ok(mut waiting) => waiting.insert(chat_id.to_owned()),
-        Err(poisoned) => poisoned.into_inner().insert(chat_id.to_owned()),
-    };
-}
-
 /// The agent says a message asked for work; Kern decides what happens with it.
 async fn propose_if_asked(shared: &ChatShared, chat_id: &str) {
     let Ok(page) = shared
@@ -1351,16 +1333,9 @@ async fn start_solo_task(shared: &ChatShared, chat_id: &str) -> bool {
         }
     }
     let appended = if dirty {
-        wait_for_confirmation(shared, chat_id);
         shared
             .store
-            .append_chat_message(
-                chat_id,
-                StoreMessageRole::System,
-                UNCOMMITTED_NOTICE,
-                StoreMessageState::Final,
-                None,
-            )
+            .begin_chat_confirmation_wait(chat_id, UNCOMMITTED_NOTICE)
             .await
     } else {
         shared
