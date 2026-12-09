@@ -19,6 +19,9 @@ pub enum FeatureNotification {
     TurnActivity(TurnActivityParams),
     TurnIdle(TurnIdleParams),
     FeatureUpdated(FeatureSummary),
+    /// The plan of a session was proposed, changed or confirmed. Carries no data:
+    /// whoever lists the sessions asks again.
+    ThreadPlanChanged,
     TaskCreated(HumanTaskItem),
     TaskResolved {
         task: HumanTaskItem,

@@ -1,12 +1,19 @@
 import { Maximize2, PanelRight } from "lucide-react";
 import type { Backlog } from "protocol-ts";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button } from "ui";
-import { useI18n } from "../i18n";
+import { type I18nKey, useI18n } from "../i18n";
+import { getKerndClient } from "../kernd-connection";
 import { useBacklog } from "../kernd-data";
+import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
+import { boardOpenStore } from "../state/layout-store";
 import { PlanView } from "./PlanView";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
+
+/** A request this small is approved from the card: opening the plan is optional. */
+const SMALL_FEATURE_TASKS = 4;
+const CARD_TASKS_SHOWN = 4;
 
 const MUTED =
   "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
@@ -57,6 +64,8 @@ export function BacklogCard({
 }) {
   const { t } = useI18n();
   const { state, error, reload } = useBacklog(threadId, chatRunning);
+  const [approving, setApproving] = useState(false);
+  const [approveFailed, setApproveFailed] = useState<I18nKey | null>(null);
 
   if (state === null) {
     return error === null ? null : (
@@ -86,7 +95,11 @@ export function BacklogCard({
     </>
   );
 
-  if (backlog === undefined) {
+  // A plan has something to show once it has tasks or a step to confirm
+  // (what was understood, the workflow); an empty one shows nothing.
+  const earlyStep =
+    backlog !== undefined && (backlog.phase ?? "tasks") !== "tasks";
+  if (backlog === undefined || (backlog.items.length === 0 && !earlyStep)) {
     return (
       <div className="flex flex-col items-start gap-[var(--kern-space-2)] py-[var(--kern-space-2)]">
         {notices}
@@ -104,7 +117,27 @@ export function BacklogCard({
       }}
     />
   );
-  const waiting = backlog.questions?.length ?? 0;
+  const small =
+    !earlyStep &&
+    backlog.kind === "set" &&
+    backlog.items.length <= SMALL_FEATURE_TASKS &&
+    (backlog.stages?.length ?? 0) === 0;
+  const approve = async () => {
+    setApproving(true);
+    setApproveFailed(null);
+    try {
+      await getKerndClient().request("thread.backlog_approve", {
+        threadId,
+        version: backlog.version,
+      });
+      boardOpenStore.set(true);
+      onClosePanel();
+    } catch (err: unknown) {
+      setApproveFailed(mapKerndErrorToI18nKey(err));
+    }
+    await reload();
+    setApproving(false);
+  };
   // A single task that Kern started by itself has nothing to confirm: the
   // task panel already shows it, so the plan card would only be noise.
   if (approved && backlog.kind === "task") {
@@ -129,7 +162,9 @@ export function BacklogCard({
             {t("backlog.title")}
           </h3>
           <span className="flex items-center gap-[var(--kern-space-2)]">
-            <Badge tone="neutral">{kindLabel(backlog, t)}</Badge>
+            {backlog.items.length > 0 ? (
+              <Badge tone="neutral">{kindLabel(backlog, t)}</Badge>
+            ) : null}
             <span className={MUTED}>
               {approved
                 ? t("backlog.confirmed")
@@ -142,15 +177,40 @@ export function BacklogCard({
             {backlog.summary}
           </p>
         ) : null}
-        {!approved && waiting > 0 ? (
-          <p className={MUTED}>{t("plan.waitsAnswer")}</p>
+        {small && !approved ? (
+          <ul
+            data-testid="backlog-card-tasks"
+            className="list-inside list-disc text-[length:var(--kern-font-size-sm)]"
+          >
+            {backlog.items.slice(0, CARD_TASKS_SHOWN).map((item) => (
+              <li key={item.key}>{item.title}</li>
+            ))}
+          </ul>
         ) : null}
         {notices}
+        {approveFailed !== null ? (
+          <p
+            role="alert"
+            className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
+          >
+            {t(approveFailed)}
+          </p>
+        ) : null}
         {approved ? <StageDeliveryPanel threadId={threadId} /> : null}
         <div className="flex flex-wrap gap-[var(--kern-space-2)]">
+          {small && !approved ? (
+            <Button
+              size="sm"
+              data-testid="backlog-card-approve"
+              disabled={approving || state.running}
+              onClick={() => void approve()}
+            >
+              {t("backlog.confirm")}
+            </Button>
+          ) : null}
           <Button
             size="sm"
-            variant={approved ? "ghost" : "primary"}
+            variant={approved || small ? "ghost" : "primary"}
             data-testid="plan-open"
             onClick={() => (panelOpen ? onClosePanel() : onOpenPanel())}
           >

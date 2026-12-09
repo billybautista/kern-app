@@ -28,8 +28,13 @@ pub(crate) struct Notes {
     pub questions: Vec<String>,
     #[serde(default)]
     pub stages: Vec<BacklogStage>,
+    /// Only the steps that differ from the workflow of the project.
     #[serde(default)]
     pub advice: Vec<protocol::StepAdvice>,
+    #[serde(default)]
+    pub route: Option<protocol::WorkflowRoute>,
+    #[serde(default)]
+    pub route_reason: Option<String>,
     /// Missing in versions saved before the plan had steps: those are about tasks.
     #[serde(default)]
     pub phase: protocol::BacklogPhase,
@@ -253,7 +258,8 @@ pub(crate) async fn classify(
     store_version_locked(shared, thread_id, &items, &notes).await
 }
 
-/// Replaces the agent and model suggested for one step of the workflow.
+/// Replaces the agent and model of one step of the workflow for this plan.
+/// Choosing what the project workflow already has removes the exception.
 pub(crate) async fn advise(
     shared: &EngineShared,
     params: ThreadPlanAdviseParams,
@@ -268,18 +274,32 @@ pub(crate) async fn advise(
         )));
     }
     let model = params.model.filter(|model| !model.trim().is_empty());
-    let Some(step) = notes
-        .advice
-        .iter_mut()
-        .find(|advice| advice.step == params.step)
-    else {
+    let thread = shared.store.get_thread(thread_id).await?;
+    let route = notes.route.unwrap_or(protocol::WorkflowRoute::Full);
+    let steps = crate::workflow_proposal::runnable_steps(shared, &thread.project_id, route).await;
+    let Some(step) = steps.iter().find(|step| step.id == params.step) else {
         return Err(EngineError::InvalidInput(format!(
             "el workflow no tiene el paso '{}'",
             params.step
         )));
     };
-    step.provider = params.provider.clone();
-    step.model = model.clone();
+    let same_as_project = step.provider == params.provider && step.model == model;
+    let note = notes
+        .advice
+        .iter()
+        .find(|advice| advice.step == params.step)
+        .map(|advice| advice.note.clone())
+        .unwrap_or_default();
+    notes.advice.retain(|advice| advice.step != params.step);
+    if !same_as_project {
+        notes.advice.push(protocol::StepAdvice {
+            step: params.step.clone(),
+            agent: step.agent.clone(),
+            provider: params.provider.clone(),
+            model: model.clone(),
+            note,
+        });
+    }
     notes.edit = Some(protocol::PlanEdit::Advised {
         step: params.step,
         provider: params.provider,
@@ -458,6 +478,8 @@ async fn advance(
         questions: Vec::new(),
         stages: Vec::new(),
         advice: current.advice,
+        route: current.route,
+        route_reason: current.route_reason,
         phase: next,
         understanding: current.understanding,
         kind: None,
@@ -655,6 +677,8 @@ fn backlog(record: BacklogRecord, branch: Option<String>) -> Result<Backlog, Eng
     Ok(Backlog {
         kind: kind_of(&items, &notes.stages, notes.kind),
         advice: notes.advice,
+        route: notes.route,
+        route_reason: notes.route_reason,
         phase: notes.phase,
         understanding: notes.understanding,
         edit: notes.edit,

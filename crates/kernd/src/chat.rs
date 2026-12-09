@@ -1381,7 +1381,8 @@ async fn propose_if_asked(shared: &ChatShared, chat_id: &str) {
         None => {}
         Some(IntakeDecision::Tasks) => propose_backlog(shared, chat_id).await,
         Some(IntakeDecision::Task) => {
-            if !start_solo_task(shared, chat_id).await {
+            let started_solo = start_solo_task(shared, chat_id).await;
+            if !started_solo {
                 propose_backlog(shared, chat_id).await;
             }
         }

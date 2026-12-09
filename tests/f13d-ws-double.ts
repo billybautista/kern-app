@@ -587,6 +587,8 @@ export async function startFollowDouble(
         : []),
     ];
     addBacklog(threadId, items, {
+      route: "short",
+      routeReason: "Es un cambio chico",
       advice: [
         {
           step: "developer",
@@ -998,7 +1000,37 @@ export async function startFollowDouble(
         messages.set(id, [...list, message]);
         // The chat asks for tasks by itself when the request is about several things.
         const thread = created.find((item) => item.chatId === id);
-        if (thread !== undefined && message.text.includes("varias tasks")) {
+        const say = (text: string) => {
+          const current = messages.get(id) ?? [];
+          messages.set(id, [
+            ...current,
+            {
+              id: `${id}-m${current.length + 1}`,
+              seq: current.length + 1,
+              role: "assistant",
+              text,
+              state: "final",
+              createdAt: NOW,
+            },
+          ]);
+          broadcast("chat.updated", { chat: chats.get(id) });
+        };
+        if (thread !== undefined && message.text.includes("reporte de horas")) {
+          // A question first, in the chat, with options: no plan exists yet.
+          say(
+            "¿Cómo agrupo las horas?\n[[kern:options: Por proyecto | Por persona | Por semana]]",
+          );
+        } else if (
+          thread !== undefined &&
+          message.text.startsWith("Por proyecto")
+        ) {
+          say("Entendido: horas por proyecto.");
+          proposeBacklog({ threadId: thread.id });
+          broadcast("chat.updated", { chat: chats.get(id) });
+        } else if (
+          thread !== undefined &&
+          message.text.includes("varias tasks")
+        ) {
           proposeBacklog({ threadId: thread.id });
           broadcast("chat.updated", { chat: chats.get(id) });
         }

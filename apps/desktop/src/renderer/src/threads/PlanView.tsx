@@ -246,9 +246,14 @@ export function PlanView({
   const phase: BacklogPhase = backlog.phase ?? "tasks";
   const understanding = backlog.understanding ?? null;
   const pending = backlog.items.filter((item) => item.featureId == null).length;
-  const questions = backlog.questions ?? [];
   const stages = backlog.stages ?? [];
   const advice = backlog.advice ?? [];
+  // Nothing to say when the project workflow runs as it is.
+  const showWorkflow =
+    phase === "workflow" ||
+    advice.length > 0 ||
+    backlog.route === "short" ||
+    (backlog.route != null && backlog.routeReason != null);
   const editable = !approved && !state.running && !busy;
   const kind: BacklogKind = backlog.kind ?? "set";
   const removed =
@@ -319,13 +324,6 @@ export function PlanView({
             </li>
           ))}
         </ol>
-      ) : null}
-      {questions.length > 0 ? (
-        <ul data-testid="backlog-questions" className="list-inside list-disc">
-          {questions.map((question) => (
-            <li key={question}>{question}</li>
-          ))}
-        </ul>
       ) : null}
       <ol
         className={`flex flex-col gap-[var(--kern-space-3)] ${
@@ -438,46 +436,70 @@ export function PlanView({
           })}
         </p>
       ) : null}
-      {advice.length > 0 && phase !== "understanding" ? (
+      {showWorkflow && phase !== "understanding" ? (
         <section
-          data-testid="plan-advice"
-          aria-label={t("plan.advice.title")}
+          data-testid="plan-workflow"
+          aria-label={t("plan.workflow.title")}
           className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-2)]"
         >
           <h4 className="text-[length:var(--kern-font-size-xl)] font-semibold leading-7">
-            {t("plan.advice.title")}
+            {t("plan.workflow.title")}
           </h4>
-          <ul className="flex flex-col gap-[var(--kern-space-1)]">
-            {advice.map((step) => (
-              <li key={step.step}>
-                <span className="font-semibold">{step.agent}</span>{" "}
-                <span className={MUTED}>
-                  {[step.provider, step.model].filter(Boolean).join(" · ")}
-                </span>
-                {step.note !== "" ? <p className={MUTED}>{step.note}</p> : null}
-                {!approved ? (
-                  <ProviderModelPicker
-                    compact
-                    value={{ provider: step.provider, model: step.model ?? "" }}
-                    providers={providers}
-                    disabled={!editable}
-                    providerAriaLabel={t("plan.advice.providerAria", {
-                      step: step.step,
-                    })}
-                    modelAriaLabel={t("plan.advice.modelAria", {
-                      step: step.step,
-                    })}
-                    onChange={(next) => {
-                      if (next !== null) {
-                        void advise(step.step, next.provider, next.model);
-                      }
-                    }}
-                  />
-                ) : null}
-              </li>
-            ))}
-          </ul>
-          <p className={MUTED}>{t("plan.advice.hint")}</p>
+          <p className="text-[length:var(--kern-font-size-sm)]">
+            {backlog.route === "short"
+              ? t("plan.workflow.short")
+              : t("plan.workflow.full")}
+          </p>
+          {backlog.routeReason != null ? (
+            <p data-testid="plan-route-reason" className={MUTED}>
+              {backlog.routeReason}
+            </p>
+          ) : null}
+          {advice.length > 0 ? (
+            <>
+              <p className={MUTED}>{t("plan.workflow.exceptions")}</p>
+              <ul className="flex flex-col gap-[var(--kern-space-2)]">
+                {advice.map((step) => (
+                  <li
+                    key={step.step}
+                    data-testid="plan-exception"
+                    className="text-[length:var(--kern-font-size-sm)]"
+                  >
+                    <span className="font-medium">{step.agent}</span>{" "}
+                    <span className={MUTED}>
+                      {[step.provider, step.model].filter(Boolean).join(" · ")}
+                    </span>
+                    {step.note !== "" ? (
+                      <p className={MUTED}>{step.note}</p>
+                    ) : null}
+                    {!approved ? (
+                      <ProviderModelPicker
+                        compact
+                        value={{
+                          provider: step.provider,
+                          model: step.model ?? "",
+                        }}
+                        providers={providers}
+                        disabled={!editable}
+                        providerAriaLabel={t("plan.advice.providerAria", {
+                          step: step.step,
+                        })}
+                        modelAriaLabel={t("plan.advice.modelAria", {
+                          step: step.step,
+                        })}
+                        onChange={(next) => {
+                          if (next !== null) {
+                            void advise(step.step, next.provider, next.model);
+                          }
+                        }}
+                      />
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+              <p className={MUTED}>{t("plan.workflow.hint")}</p>
+            </>
+          ) : null}
         </section>
       ) : null}
       {state.running ? (
@@ -519,9 +541,7 @@ export function PlanView({
           </>
         ) : (
           <>
-            {!approved &&
-            questions.length === 0 &&
-            (phase !== "tasks" || pending > 0) ? (
+            {!approved && (phase !== "tasks" || pending > 0) ? (
               <Button
                 size="sm"
                 data-testid="backlog-confirm"
@@ -549,7 +569,7 @@ export function PlanView({
               disabled={busy || state.running}
               onClick={() => setChange("")}
             >
-              {questions.length > 0 ? t("backlog.answer") : t("backlog.change")}
+              {t("backlog.change")}
             </Button>
           </>
         )}
