@@ -1,6 +1,8 @@
+import { FileDiff } from "lucide-react";
 import type { DiffFileInfo, DiffSource } from "protocol-ts";
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Input, Textarea } from "ui";
+import { LineCounts } from "../chat/TurnWork";
 import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { mapKerndErrorToI18nKey } from "../kernd-data";
@@ -27,6 +29,24 @@ const SOURCES: Array<{
   { id: "last_step", labelKey: "diff.source.lastStep" },
   { id: "uncommitted", labelKey: "diff.source.uncommitted" },
 ];
+
+const STATUS_COLOR: Record<DiffFileInfo["status"], string> = {
+  added: "var(--kern-color-success)",
+  untracked: "var(--kern-color-success)",
+  modified: "var(--kern-color-text-muted)",
+  renamed: "var(--kern-color-text-muted)",
+  deleted: "var(--kern-color-danger)",
+};
+
+/** Search only helps once the list is long enough to need it. */
+const SEARCH_FROM = 8;
+
+function splitPath(path: string): { dir: string; name: string } {
+  const cut = path.lastIndexOf("/");
+  return cut === -1
+    ? { dir: "", name: path }
+    : { dir: path.slice(0, cut + 1), name: path.slice(cut + 1) };
+}
 
 export interface RepoDiffSurfaceProps {
   workspaceId: string | null;
@@ -178,7 +198,7 @@ export function RepoDiffSurface({
       {featureId !== null ? (
         <fieldset
           aria-label={t("diff.sourceLabel")}
-          className="m-0 flex min-w-0 flex-wrap gap-[var(--kern-space-1)] border-0 p-0"
+          className="m-0 flex min-w-0 gap-[var(--kern-space-1)] self-start rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg)] p-[2px]"
         >
           {SOURCES.map((entry) => (
             <Button
@@ -196,12 +216,30 @@ export function RepoDiffSurface({
           ))}
         </fieldset>
       ) : null}
-      <Input
-        aria-label={t("diff.search")}
-        placeholder={t("diff.search")}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
+      {files.length >= SEARCH_FROM || query !== "" ? (
+        <Input
+          aria-label={t("diff.search")}
+          placeholder={t("diff.search")}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      ) : null}
+      {files.length > 0 ? (
+        <div
+          data-testid="diff-summary"
+          className="flex items-center justify-between gap-[var(--kern-space-2)] px-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]"
+        >
+          <span className="text-[var(--kern-color-text-muted)]">
+            {t(files.length === 1 ? "diff.summary.one" : "diff.summary.many", {
+              count: files.length,
+            })}
+          </span>
+          <LineCounts
+            additions={files.reduce((sum, file) => sum + file.additions, 0)}
+            deletions={files.reduce((sum, file) => sum + file.deletions, 0)}
+          />
+        </div>
+      ) : null}
       {view.errorKey !== null ? (
         <p
           role="alert"
@@ -223,23 +261,40 @@ export function RepoDiffSurface({
       {visible.length > 0 ? (
         <ul
           aria-label={t("diff.files")}
-          className="flex max-h-40 flex-col overflow-y-auto"
+          className="flex max-h-56 flex-col overflow-y-auto rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg)] p-[2px]"
         >
-          {visible.map((file) => (
-            <li key={file.path}>
-              <button
-                type="button"
-                aria-current={file.path === current?.path}
-                onClick={() => setSelectedPath(file.path)}
-                className="flex w-full cursor-pointer items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] py-1 text-left text-[length:var(--kern-font-size-xs)] hover:bg-[var(--kern-color-surface)] aria-[current=true]:bg-[var(--kern-color-accent-soft)]"
-              >
-                <span className="truncate">{file.path}</span>
-                <span className="shrink-0 text-[var(--kern-color-text-muted)]">
-                  +{file.additions} −{file.deletions}
-                </span>
-              </button>
-            </li>
-          ))}
+          {visible.map((file) => {
+            const { dir, name } = splitPath(file.path);
+            return (
+              <li key={file.path}>
+                <button
+                  type="button"
+                  title={file.path}
+                  aria-current={file.path === current?.path}
+                  onClick={() => setSelectedPath(file.path)}
+                  className="flex w-full cursor-pointer items-center gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] py-[5px] text-left text-[length:var(--kern-font-size-sm)] transition-colors hover:bg-[var(--kern-color-surface)] aria-[current=true]:bg-[var(--kern-color-accent-soft)]"
+                >
+                  <FileDiff
+                    aria-hidden
+                    size={14}
+                    strokeWidth={1.75}
+                    className="shrink-0"
+                    style={{ color: STATUS_COLOR[file.status] }}
+                  />
+                  <span className="flex min-w-0 flex-1 items-baseline">
+                    <span className="truncate text-[var(--kern-color-text-muted)]">
+                      {dir}
+                    </span>
+                    <span className="shrink-0">{name}</span>
+                  </span>
+                  <LineCounts
+                    additions={file.additions}
+                    deletions={file.deletions}
+                  />
+                </button>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
       {current !== null ? (
@@ -252,15 +307,26 @@ export function RepoDiffSurface({
             {t("diff.truncated")}
           </p>
         ) : (
-          <DiffEditor
-            original={current.original}
-            modified={current.modified}
-            onLineClick={
-              featureId === null
-                ? undefined
-                : (line) => setDraft({ path: current.path, line, text: "" })
-            }
-          />
+          <div className="overflow-hidden rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)]">
+            <div className="flex items-center justify-between gap-[var(--kern-space-2)] border-b border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)] px-[var(--kern-space-3)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)]">
+              <span className="truncate font-[family-name:var(--kern-font-mono)]">
+                {current.path}
+              </span>
+              <LineCounts
+                additions={current.additions}
+                deletions={current.deletions}
+              />
+            </div>
+            <DiffEditor
+              original={current.original}
+              modified={current.modified}
+              onLineClick={
+                featureId === null
+                  ? undefined
+                  : (line) => setDraft({ path: current.path, line, text: "" })
+              }
+            />
+          </div>
         )
       ) : null}
       {draft !== null ? (

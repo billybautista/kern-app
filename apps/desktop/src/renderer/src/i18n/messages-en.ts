@@ -955,6 +955,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "diff.source.lastStep": "Last step",
   "diff.source.uncommitted": "Uncommitted",
   "diff.search": "Search file or text",
+  "diff.summary.one": "1 file changed",
+  "diff.summary.many": "{count} files changed",
   "diff.files": "Changed files",
   "diff.empty": "There are no changes in this source.",
   "diff.binary": "Binary file: it cannot be shown.",
