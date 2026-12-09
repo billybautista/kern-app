@@ -7,6 +7,7 @@ import {
   House,
   Inbox,
   type LucideIcon,
+  PanelLeft,
   Plus,
   Settings,
   Trash2,
@@ -32,6 +33,10 @@ import {
   setSidebarChatFilter,
   useSidebarChatFilter,
 } from "../state/active-chat-store";
+import {
+  toggleSidebarCollapsed,
+  useSidebarCollapsed,
+} from "../state/layout-store";
 import { DeleteThreadDialog } from "../threads/DeleteThreadDialog";
 import {
   currentTask,
@@ -94,6 +99,45 @@ function NavItem({
   );
 }
 
+function RailButton({
+  icon: Icon,
+  label,
+  onClick,
+  active = false,
+  badge = 0,
+  testId,
+}: {
+  icon: LucideIcon;
+  label: string;
+  onClick: () => void;
+  active?: boolean;
+  badge?: number;
+  testId?: string;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-label={label}
+      title={label}
+      aria-current={active ? "page" : undefined}
+      onClick={onClick}
+      className={`kern-focus-ring relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[var(--kern-radius-sm)] ${
+        active
+          ? "bg-[var(--kern-color-accent-soft)] text-[var(--kern-color-text)]"
+          : "text-[var(--kern-color-text-muted)] hover:bg-[var(--kern-color-surface)] hover:text-[var(--kern-color-text)]"
+      }`}
+    >
+      <Icon aria-hidden size={18} strokeWidth={1.75} />
+      {badge > 0 ? (
+        <span className="absolute right-0.5 top-0.5 text-[length:var(--kern-font-size-xs)] font-medium tabular-nums text-[var(--kern-color-warning)]">
+          {badge}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 export interface SidebarProps {
   workspaces: readonly WorkspaceSummary[];
   activeWorkspaceId: string | null;
@@ -136,15 +180,65 @@ export function Sidebar({
 }: SidebarProps) {
   const { t } = useI18n();
   const inboxCount = inboxTasks.length;
+  const collapsed = useSidebarCollapsed();
   const activeWorkspace =
     workspaces.find((ws) => ws.id === activeWorkspaceId) ?? null;
+
+  if (collapsed) {
+    return (
+      <aside
+        data-testid={testId}
+        data-collapsed="true"
+        className="flex w-14 shrink-0 flex-col items-center gap-[var(--kern-space-1)] bg-[var(--kern-color-bg-elevated)] py-[var(--kern-space-2)]"
+      >
+        <RailButton
+          icon={PanelLeft}
+          label={t("shell.sidebar.expand")}
+          testId="sidebar-toggle"
+          onClick={toggleSidebarCollapsed}
+        />
+        {activeWorkspaceId !== null ? (
+          <>
+            <RailButton
+              icon={House}
+              label={t("shell.view.workspaceHome")}
+              testId="sidebar-home"
+              active={view === "workspace-home"}
+              onClick={onOpenHome}
+            />
+            <RailButton
+              icon={Inbox}
+              label={
+                inboxCount > 0
+                  ? `${t("shell.sidebar.inbox")}: ${t("shell.sidebar.inboxCount", { count: inboxCount })}`
+                  : t("shell.sidebar.inbox")
+              }
+              testId="sidebar-inbox"
+              active={view === "inbox"}
+              badge={inboxCount}
+              onClick={onOpenInbox}
+            />
+          </>
+        ) : null}
+        <div className="flex-1" />
+        {activeWorkspaceId !== null ? (
+          <RailButton
+            icon={Settings}
+            label={t("shell.sidebar.workspaceSettings")}
+            active={view === "workspace-settings"}
+            onClick={onOpenSettings}
+          />
+        ) : null}
+      </aside>
+    );
+  }
 
   return (
     <aside
       data-testid={testId}
-      className="flex w-64 shrink-0 flex-col border-r border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)]"
+      className="flex w-64 shrink-0 flex-col bg-[var(--kern-color-bg-elevated)]"
     >
-      <div className="p-[var(--kern-space-2)]">
+      <div className="flex items-center gap-[var(--kern-space-1)] p-[var(--kern-space-2)]">
         <Menu.Root>
           <Menu.Trigger asChild>
             <button
@@ -190,6 +284,12 @@ export function Sidebar({
             </Menu.Item>
           </Menu.Content>
         </Menu.Root>
+        <RailButton
+          icon={PanelLeft}
+          label={t("shell.sidebar.collapse")}
+          testId="sidebar-toggle"
+          onClick={toggleSidebarCollapsed}
+        />
       </div>
 
       {activeWorkspaceId !== null ? (

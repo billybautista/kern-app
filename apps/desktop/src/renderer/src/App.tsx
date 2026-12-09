@@ -498,7 +498,9 @@ export function App() {
 
         <main
           data-testid="center-panel"
-          className={`min-h-0 min-w-0 flex-1 bg-[var(--kern-color-bg)] ${
+          className={`mb-[var(--kern-space-2)] min-h-0 min-w-0 flex-1 rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg)] ${
+            rightPanelOpen ? "" : "mr-[var(--kern-space-2)]"
+          } ${
             currentView === "thread" || currentView === "workspace-home"
               ? "flex flex-col overflow-hidden"
               : "overflow-y-auto"

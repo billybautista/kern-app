@@ -3,7 +3,11 @@ import { Fragment } from "react";
 import { Toggle } from "ui";
 import { formatShortcutForDisplay } from "../commands/shortcut-parser";
 import { type I18nKey, useI18n } from "../i18n";
-import { setRightPanelOpen, useRightPanelOpen } from "../state/layout-store";
+import {
+  setRightPanelOpen,
+  useRightPanelOpen,
+  useSidebarCollapsed,
+} from "../state/layout-store";
 
 export type ShellView =
   | "welcome"
@@ -40,6 +44,7 @@ export function TopBar({
 }: TopBarProps) {
   const { t } = useI18n();
   const rightPanelOpen = useRightPanelOpen();
+  const collapsed = useSidebarCollapsed();
 
   const showWorkspaceInBreadcrumb =
     activeWorkspaceName !== null &&
@@ -52,8 +57,12 @@ export function TopBar({
 
   return (
     <header className="app-drag-region flex h-11 shrink-0 items-center border-b border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)]">
-      <div className="flex h-full w-64 shrink-0 items-center border-r border-[var(--kern-color-border)] pl-20">
-        <h1 className="text-[length:var(--kern-font-size-lg)] font-medium text-[var(--kern-color-text)]">
+      <div
+        className={`flex h-full shrink-0 items-center pl-20 ${collapsed ? "w-20" : "w-64"}`}
+      >
+        <h1
+          className={`text-[length:var(--kern-font-size-lg)] font-medium text-[var(--kern-color-text)] ${collapsed ? "sr-only" : ""}`}
+        >
           {t("app.name")}
         </h1>
       </div>

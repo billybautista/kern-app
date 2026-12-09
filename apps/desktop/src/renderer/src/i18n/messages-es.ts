@@ -32,6 +32,8 @@ export const messagesEs = {
   "shell.rightPanel.empty":
     "Las superficies del workspace (diff, archivos, navegador y terminal) se mostrarán en este panel.",
   "shell.rightPanel.resizeAria": "Redimensionar panel derecho",
+  "shell.sidebar.collapse": "Contraer barra lateral",
+  "shell.sidebar.expand": "Expandir barra lateral",
   "shell.rightPanel.toggle": "Panel derecho",
   "shell.rightPanel.close": "Cerrar panel derecho",
   "shell.paletteButton": "Buscar o ejecutar",

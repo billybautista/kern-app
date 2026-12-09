@@ -23,6 +23,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "shell.rightPanel.empty":
     "Workspace surfaces (diff, files, browser and terminal) will appear in this panel.",
   "shell.rightPanel.resizeAria": "Resize the right panel",
+  "shell.sidebar.collapse": "Collapse sidebar",
+  "shell.sidebar.expand": "Expand sidebar",
   "shell.rightPanel.toggle": "Right panel",
   "shell.rightPanel.close": "Close the right panel",
   "shell.paletteButton": "Search or run",
