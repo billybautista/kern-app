@@ -5,7 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
-use git::{GhCli, GitCli, remove_build_outputs, remove_merged_worktree, size_on_disk};
+use git::{
+    CleanupResult, GhCli, GitCli, WorktreeInfo, WorktreeManager, remove_build_outputs,
+    remove_merged_worktree, size_on_disk,
+};
 use protocol::{WorktreeStateInfo, WorktreeUsageInfo, WorktreesResult};
 use store::{FeatureWorktreeRecord, WorktreeState};
 
@@ -97,6 +100,40 @@ async fn remove_delivered(shared: &EngineShared, feature_id: &str) -> Result<u32
         }
     }
     Ok(removed)
+}
+
+/// Frees the worktrees of a feature that is going away. A worktree with
+/// uncommitted changes stays on disk, as when a feature is cancelled.
+pub(crate) async fn release(shared: &EngineShared, feature_id: &str) -> Result<u32, EngineError> {
+    let _gate = shared.lifecycle_gate(feature_id).await;
+    let workspace = shared.store.feature_workspace(feature_id).await?;
+    let mut infos = Vec::new();
+    for record in kept_worktrees(shared, feature_id).await? {
+        if let Some(repo) = workspace
+            .repositories
+            .iter()
+            .find(|repo| repo.id == record.repo_id)
+        {
+            infos.push(WorktreeInfo {
+                repo_path: PathBuf::from(&repo.path),
+                path: PathBuf::from(&record.path),
+                branch: record.branch,
+                base_branch: record.base_branch,
+                base_sha: record.base_sha,
+                manifest_fingerprint: record.manifest_fingerprint,
+                installed: true,
+            });
+        }
+    }
+    if infos.is_empty() {
+        return Ok(0);
+    }
+    let manager = WorktreeManager::new(shared.git_config.clone());
+    let results = manager.cleanup_on_cancel(&infos).await?;
+    Ok(results
+        .iter()
+        .filter(|(_, result)| matches!(result, CleanupResult::Removed))
+        .count() as u32)
 }
 
 /// Cleans every completed feature of the workspace and returns how many

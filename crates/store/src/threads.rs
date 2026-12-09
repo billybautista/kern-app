@@ -365,6 +365,18 @@ impl Store {
         Ok(moved)
     }
 
+    /// Whether a task of the thread is running, which keeps it from being deleted.
+    pub async fn thread_has_running_task(&self, thread_id: &str) -> Result<bool, StoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM thread_tasks tt JOIN features f ON f.id = tt.feature_id
+             WHERE tt.thread_id = ? AND f.workflow_started_at IS NOT NULL
+               AND f.status NOT IN ('completed', 'failed', 'cancelled'))",
+        )
+        .bind(thread_id)
+        .fetch_one(self.pool())
+        .await?)
+    }
+
     /// Deletes a thread for good with its conversation and its tasks. Refuses
     /// while a task is running. Returns how many tasks went with it.
     pub async fn delete_thread(&self, thread_id: &str) -> Result<u64, StoreError> {

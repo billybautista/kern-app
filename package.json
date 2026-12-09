@@ -14,6 +14,7 @@
     "test": "pnpm -r --if-present test",
     "test:acceptance": "vitest run --config vitest.config.ts tests --reporter=verbose --passWithNoTests",
     "build": "pnpm -r --if-present build",
+    "reclaim-space": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/reclaim-space.ts",
     "check:changed": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-changed.ts",
     "dev": "cargo build -p kernd -p cli && pnpm --filter desktop dev",
     "dev:web": "pnpm -r --if-present dev:web",
