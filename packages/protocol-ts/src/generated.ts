@@ -179,6 +179,19 @@ export type ChatArchiveParams = {
 	chatId: string,
 };
 
+export type ChatChangesParams = {
+	chatId: string,
+};
+
+/**  What the chat changed so far in its checkout, read from git. */
+export type ChatChangesResult = {
+	/**  The current branch; missing on a detached `HEAD`. */
+	branch?: string | null,
+	additions: number,
+	deletions: number,
+	files: ChatFileChange[],
+};
+
 export type ChatCreateParams = {
 	workspaceId?: string | null,
 	repoId?: string | null,
@@ -196,6 +209,13 @@ export type ChatEventParams = {
 	/**  The turn that produced the event, to match it with `turn.activity`. */
 	turnId?: string | null,
 	event: AgentEventInfo,
+};
+
+/**  One file that differs from `HEAD` in the checkout of a chat. */
+export type ChatFileChange = {
+	path: string,
+	additions: number,
+	deletions: number,
 };
 
 export type ChatGetParams = {
@@ -1870,6 +1890,7 @@ export const METHODS = {
 	"chat.list": "chat.list",
 	"chat.get": "chat.get",
 	"chat.archive": "chat.archive",
+	"chat.changes": "chat.changes",
 	"workflow.templates": "workflow.templates",
 	"workflow.validate": "workflow.validate",
 	"workflow.save_template": "workflow.save_template",
@@ -1968,6 +1989,7 @@ export type MethodMap = {
 	"chat.list": { params: ChatListParams; result: ChatListResult };
 	"chat.get": { params: ChatGetParams; result: ChatGetResult };
 	"chat.archive": { params: ChatArchiveParams; result: ChatSummary };
+	"chat.changes": { params: ChatChangesParams; result: ChatChangesResult };
 	"workflow.templates": { params: WorkflowTemplatesParams; result: WorkflowTemplatesResult };
 	"workflow.validate": { params: WorkflowValidateParams; result: WorkflowValidateResult };
 	"workflow.save_template": { params: WorkflowSaveTemplateParams; result: WorkflowTemplateInfo };

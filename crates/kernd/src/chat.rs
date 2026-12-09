@@ -18,11 +18,12 @@ use git::{GitConfig, WorktreeManager};
 use kern_core::EnvPolicy;
 use protocol::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
-    ChatArchiveParams, ChatCreateParams, ChatEventParams, ChatGetParams, ChatGetResult,
-    ChatInterruptParams, ChatListParams, ChatListResult, ChatMessage, ChatMessageRole,
-    ChatMessageState, ChatPermission, ChatRespondDecision, ChatRespondParams, ChatSendParams,
-    ChatSendResult, ChatStatus, ChatSteerDelivery, ChatSteerParams, ChatSteerResult, ChatSummary,
-    ChatUpdatedParams, PlanEntryInfo, PlanStatusInfo, RpcError, ServerNotification, Topic,
+    ChatArchiveParams, ChatChangesParams, ChatChangesResult, ChatCreateParams, ChatEventParams,
+    ChatFileChange, ChatGetParams, ChatGetResult, ChatInterruptParams, ChatListParams,
+    ChatListResult, ChatMessage, ChatMessageRole, ChatMessageState, ChatPermission,
+    ChatRespondDecision, ChatRespondParams, ChatSendParams, ChatSendResult, ChatStatus,
+    ChatSteerDelivery, ChatSteerParams, ChatSteerResult, ChatSummary, ChatUpdatedParams,
+    PlanEntryInfo, PlanStatusInfo, RpcError, ServerNotification, Topic,
 };
 use store::{
     ChatMessageRecord, ChatMessageRole as StoreMessageRole, ChatMessageState as StoreMessageState,
@@ -400,6 +401,55 @@ impl ChatService {
                 .map(|m| chat_message_from_store(m, &self.shared.secrets))
                 .collect(),
             next_before_seq: page.next_before_seq,
+        })
+    }
+
+    /// What differs from `HEAD` in the checkout of the chat, from git itself.
+    pub async fn changes(&self, params: ChatChangesParams) -> Result<ChatChangesResult, RpcError> {
+        let chat = self
+            .shared
+            .store
+            .get_chat(&params.chat_id)
+            .await
+            .map_err(|err| map_store_err(err, &self.shared.secrets))?;
+        if chat.repo_id.is_none() {
+            return Ok(ChatChangesResult {
+                branch: None,
+                additions: 0,
+                deletions: 0,
+                files: Vec::new(),
+            });
+        }
+        let path = Path::new(&chat.working_dir);
+        let cli = git::GitCli::new(self.shared.git_config.clone());
+        let internal = |err: git::GitError| {
+            RpcError::internal_error(self.shared.secrets.redact(&err.to_string()))
+        };
+        let set = git::collect_checkout_changes(&cli, path)
+            .await
+            .map_err(internal)?;
+        let head = cli
+            .run_raw(path, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .await
+            .map_err(internal)?;
+        let branch = head
+            .success
+            .then(|| head.stdout_lossy().trim().to_owned())
+            .filter(|name| !name.is_empty());
+        let files: Vec<ChatFileChange> = set
+            .files
+            .into_iter()
+            .map(|file| ChatFileChange {
+                path: file.path,
+                additions: u32::try_from(file.additions).unwrap_or(u32::MAX),
+                deletions: u32::try_from(file.deletions).unwrap_or(u32::MAX),
+            })
+            .collect();
+        Ok(ChatChangesResult {
+            branch,
+            additions: files.iter().map(|file| file.additions).sum(),
+            deletions: files.iter().map(|file| file.deletions).sum(),
+            files,
         })
     }
 

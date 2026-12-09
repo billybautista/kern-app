@@ -1,16 +1,23 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown } from "lucide-react";
-import type { ChatMessage } from "protocol-ts";
+import type { ChatChangesResult, ChatMessage } from "protocol-ts";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "ui";
 import { useI18n } from "../i18n";
+import type { LiveTurn } from "./live-turn";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { scrollTopAfterPrepend } from "./message-merge";
+import { EditedFilesCard, WorkedSummary } from "./TurnWork";
 
 const ChatMessageRow = memo(function ChatMessageRow({
   message,
+  turn,
+  changes,
 }: {
   message: ChatMessage;
+  /** The work that ended in this answer, when it is the last one. */
+  turn: LiveTurn | null;
+  changes: ChatChangesResult | null;
 }) {
   const { t } = useI18n();
   const roleKey =
@@ -38,7 +45,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
         </div>
       ) : (
         <div className={isSystem ? "text-[var(--kern-color-text-muted)]" : ""}>
+          {turn !== null ? <WorkedSummary turn={turn} /> : null}
           <MarkdownMessage text={message.text} />
+          {turn !== null ? (
+            <EditedFilesCard files={turn.files} changes={changes} />
+          ) : null}
         </div>
       )}
       {message.state === "queued" ? (
@@ -59,6 +70,10 @@ export interface ChatHistoryProps {
   loadingOlder: boolean;
   nextBeforeSeq: number | null;
   loadOlder: () => Promise<boolean>;
+  /** The turn that just ended, to show its work with the last answer. */
+  finishedTurn?: LiveTurn | null;
+  /** What git says the chat changed, for the line counts. */
+  changes?: ChatChangesResult | null;
 }
 
 function ChatHistoryList({
@@ -67,6 +82,8 @@ function ChatHistoryList({
   loadingOlder,
   nextBeforeSeq,
   loadOlder,
+  finishedTurn = null,
+  changes = null,
 }: ChatHistoryProps) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -197,6 +214,9 @@ function ChatHistoryList({
     }
   }
 
+  const lastAssistantIndex = messages.findLastIndex(
+    (message) => message.role === "assistant",
+  );
   const first = messages[0];
   const last = messages[messages.length - 1];
 
@@ -267,7 +287,11 @@ function ChatHistoryList({
                   transform: `translateY(${item.start}px)`,
                 }}
               >
-                <ChatMessageRow message={message} />
+                <ChatMessageRow
+                  message={message}
+                  turn={item.index === lastAssistantIndex ? finishedTurn : null}
+                  changes={changes}
+                />
               </div>
             );
           })}

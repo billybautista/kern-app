@@ -323,6 +323,33 @@ pub struct ChatArchiveParams {
     pub chat_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatChangesParams {
+    pub chat_id: String,
+}
+
+/// One file that differs from `HEAD` in the checkout of a chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFileChange {
+    pub path: String,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+/// What the chat changed so far in its checkout, read from git.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatChangesResult {
+    /// The current branch; missing on a detached `HEAD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub additions: u32,
+    pub deletions: u32,
+    pub files: Vec<ChatFileChange>,
+}
+
 /// Params of `chat.event` (published on `chat:<id>`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

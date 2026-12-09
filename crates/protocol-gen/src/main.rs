@@ -9,9 +9,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use protocol::methods::{
-    BrowserInstall, ChatArchive, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond,
-    ChatSend, ChatSteer, DiagnosticsExport, DiagnosticsGet, FeatureApplyWorkflow, FeatureBrief,
-    FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel,
+    BrowserInstall, ChatArchive, ChatChanges, ChatCreate, ChatGet, ChatInterrupt, ChatList,
+    ChatRespond, ChatSend, ChatSteer, DiagnosticsExport, DiagnosticsGet, FeatureApplyWorkflow,
+    FeatureBrief, FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel,
     FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate, FeatureFindings, FeatureGet,
     FeatureList, FeaturePause, FeaturePlannedTasks, FeatureRejectCriterion, FeatureReopen,
     FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureSetSize, FeatureSetTaskModel,
@@ -132,6 +132,7 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ChatList);
     method!(ChatGet);
     method!(ChatArchive);
+    method!(ChatChanges);
     method!(WorkflowTemplates);
     method!(WorkflowValidate);
     method!(WorkflowSaveTemplate);
