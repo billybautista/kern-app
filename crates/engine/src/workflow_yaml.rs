@@ -88,6 +88,15 @@ pub fn render_workflow_yaml(workflow: &Workflow) -> String {
                 out.push_str(&format!("    kern: {}\n", kern_name(*kern)));
             }
         }
+        if let Some(branch) = &step.branch {
+            out.push_str(&format!("    branch: {}\n", scalar(branch)));
+        }
+        if !step.rules.is_empty() {
+            out.push_str("    rules:\n");
+            for rule in &step.rules {
+                out.push_str(&format!("      - {}\n", scalar(rule)));
+            }
+        }
         if let Some(on_failure) = &step.on_failure {
             out.push_str("    on_failure:\n");
             out.push_str(&format!("      go_to: {}\n", scalar(&on_failure.go_to)));

@@ -1,10 +1,8 @@
-import { Check, Ellipsis, Minus, X } from "lucide-react";
+import { Ellipsis } from "lucide-react";
 import type {
   FeatureDetail,
-  FeatureStepInfo,
   HumanTaskItem,
   ProviderInfo,
-  StepExecutionStatus,
   TaskStatusInfo,
 } from "protocol-ts";
 import { useEffect, useState } from "react";
@@ -28,14 +26,6 @@ import { TaskCard } from "./TaskCard";
 import { TaskModelControl } from "./TaskModelControl";
 import { formatLimitReset, providerName, taskRetryNote } from "./task-models";
 import type { FeatureActions } from "./use-feature-actions";
-
-const STEP_STATUS_KEYS: Record<StepExecutionStatus, I18nKey> = {
-  pending: "feature.step.pending",
-  running: "feature.step.running",
-  done: "feature.step.done",
-  failed: "feature.step.failed",
-  skipped: "feature.step.skipped",
-};
 
 const TASK_STATUS_KEYS: Record<TaskStatusInfo, I18nKey> = {
   pending: "feature.task.pending",
@@ -193,48 +183,6 @@ function TasksSection({
   );
 }
 
-const STEP_MARKER_CLASSES: Record<StepExecutionStatus, string> = {
-  pending: "border border-[var(--kern-color-border-strong)]",
-  running: "border-2 border-[var(--kern-color-accent-text)]",
-  done: "bg-[var(--kern-color-accent)] text-[var(--kern-color-accent-fg)]",
-  failed:
-    "border border-[var(--kern-color-danger)] text-[var(--kern-color-danger)]",
-  skipped:
-    "border border-[var(--kern-color-border-strong)] text-[var(--kern-color-text-muted)]",
-};
-
-function StepMarker({ status }: { status: StepExecutionStatus }) {
-  const Icon =
-    status === "done"
-      ? Check
-      : status === "failed"
-        ? X
-        : status === "skipped"
-          ? Minus
-          : null;
-  return (
-    <span
-      aria-hidden
-      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--kern-radius-full)] ${STEP_MARKER_CLASSES[status]}`}
-    >
-      {Icon !== null ? <Icon size={12} strokeWidth={2.5} /> : null}
-      {status === "running" ? (
-        <span className="h-1.5 w-1.5 rounded-[var(--kern-radius-full)] bg-[var(--kern-color-accent-text)]" />
-      ) : null}
-    </span>
-  );
-}
-
-/** The row of a step that shows its tasks: the latest cycle of that step. */
-function latestCycle(
-  steps: readonly FeatureStepInfo[],
-  stepId: string,
-): number {
-  return Math.max(
-    ...steps.filter((step) => step.id === stepId).map((step) => step.cycle),
-  );
-}
-
 function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -369,7 +317,6 @@ export interface FeatureFollowPanelProps {
   feature: FeatureDetail;
   syncedAt: number;
   compact?: boolean;
-  showWorkflow?: boolean;
   live: LiveTurn;
   tasks: readonly HumanTaskItem[];
   actions: FeatureActions;
@@ -379,11 +326,27 @@ export interface FeatureFollowPanelProps {
   providers?: readonly ProviderInfo[];
 }
 
+/**
+ * A short, plain label of what the task is doing now. The workflow is how the
+ * project works, not something to follow step by step in the task: the label
+ * names the kind of work, and falls back to the name of the step.
+ */
+export function stateLabelKey(stepId: string): I18nKey {
+  const id = stepId.toLowerCase();
+  if (/(review|revis)/.test(id)) return "feature.state.reviewing";
+  if (/(dev|code|implement)/.test(id)) return "feature.state.developing";
+  if (/(check|test|verif|qa)/.test(id)) return "feature.state.verifying";
+  if (/(architect|plan|setter|brief)/.test(id)) return "feature.state.planning";
+  if (/(commit|pull_request|delivery|pr)/.test(id)) {
+    return "feature.state.delivering";
+  }
+  return "feature.state.working";
+}
+
 export function FeatureFollowPanel({
   feature,
   syncedAt,
   compact = false,
-  showWorkflow = false,
   live,
   tasks,
   actions,
@@ -407,11 +370,6 @@ export function FeatureFollowPanel({
     (delivery) => delivery.prUrl != null && delivery.prUrl.length > 0,
   );
 
-  const tasksOf = (stepId: string) =>
-    (feature.tasks ?? []).filter((task) => task.stepId === stepId);
-  const looseTasks = (feature.tasks ?? []).filter(
-    (task) => !feature.steps.some((step) => step.id === task.stepId),
-  );
   const tasksSection = (stepTasks: NonNullable<FeatureDetail["tasks"]>) => (
     <TasksSection
       tasks={stepTasks}
@@ -487,9 +445,13 @@ export function FeatureFollowPanel({
         </div>
       </div>
 
-      {compact && activeStep !== undefined ? (
-        <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-          {activeStep.label}
+      {activeStep !== undefined ? (
+        <p
+          data-testid="feature-state-label"
+          data-step-id={activeStep.id}
+          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
+        >
+          {t(stateLabelKey(activeStep.id), { step: activeStep.label })}
         </p>
       ) : null}
       {compact ? null : (
@@ -575,7 +537,7 @@ export function FeatureFollowPanel({
 
       {compact ? null : activity}
 
-      {!compact && showWorkflow && subtasks.total > 0 ? (
+      {!compact && subtasks.total > 0 ? (
         <section className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]">
           <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
             {t("feature.plan.heading")}
@@ -583,89 +545,6 @@ export function FeatureFollowPanel({
           {tasksSection(feature.tasks ?? [])}
         </section>
       ) : null}
-
-      {compact ? null : (
-        <details
-          data-testid="feature-steps"
-          open={showWorkflow || undefined}
-          className="border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
-        >
-          <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-md)] font-medium">
-            {t(showWorkflow ? "workflow.title" : "feature.timeline.heading")}
-          </summary>
-          <div className="mt-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-2)]">
-            {showWorkflow && feature.workflow != null ? (
-              <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-                {feature.workflow.name}
-              </p>
-            ) : null}
-            <ol data-testid="feature-timeline" className="flex flex-col">
-              {feature.steps.map((step, index) => {
-                const last = index === feature.steps.length - 1;
-                const stepTasks =
-                  !showWorkflow &&
-                  step.cycle === latestCycle(feature.steps, step.id)
-                    ? tasksOf(step.id)
-                    : [];
-                return (
-                  <li
-                    key={`${step.id}:${step.cycle}`}
-                    data-testid="timeline-step"
-                    data-step-id={step.id}
-                    data-status={step.status}
-                    data-cycle={step.cycle}
-                    aria-current={
-                      step.status === "running" ? "step" : undefined
-                    }
-                    className="flex gap-[var(--kern-space-3)]"
-                  >
-                    <div className="flex flex-col items-center">
-                      <StepMarker status={step.status} />
-                      {last ? null : (
-                        <span
-                          aria-hidden
-                          className="w-px flex-1 bg-[var(--kern-color-border-strong)]"
-                        />
-                      )}
-                    </div>
-                    <div
-                      className={`flex min-w-0 flex-1 flex-col gap-[var(--kern-space-3)] ${
-                        last ? "" : "pb-[var(--kern-space-4)]"
-                      }`}
-                    >
-                      <div className="flex min-h-5 items-center gap-[var(--kern-space-2)]">
-                        <span
-                          className={
-                            step.status === "running"
-                              ? "font-medium"
-                              : step.status === "done"
-                                ? undefined
-                                : "text-[var(--kern-color-text-muted)]"
-                          }
-                        >
-                          {step.label}
-                        </span>
-                        {step.cycle > 1 ? (
-                          <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-                            {t("feature.timeline.cycle", { cycle: step.cycle })}
-                          </span>
-                        ) : null}
-                        <span className="ml-auto text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-                          {t(STEP_STATUS_KEYS[step.status])}
-                        </span>
-                      </div>
-                      {stepTasks.length > 0 ? tasksSection(stepTasks) : null}
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-            {!showWorkflow && looseTasks.length > 0
-              ? tasksSection(looseTasks)
-              : null}
-          </div>
-        </details>
-      )}
 
       {links.length > 0 ? (
         <div className="flex flex-col gap-[var(--kern-space-2)]">

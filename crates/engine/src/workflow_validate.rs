@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use protocol::WorkflowIssue;
 
 use crate::workflow_model::{
-    AgentPermission, ApprovalKind, Deliverable, KernStepKind, StepKind, Workflow, WorkflowRepos,
-    WorkflowValidationContext, agent_covers_repo_names, issue,
+    AgentPermission, ApprovalKind, Deliverable, KernStepKind, Step, StepKind, Workflow,
+    WorkflowRepos, WorkflowValidationContext, agent_covers_repo_names, issue,
 };
 use crate::workflow_parse::{ParsedWorkflow, parse_workflow_yaml};
 use crate::yaml_parser::Span;
@@ -348,6 +348,8 @@ pub fn validate_parsed_workflow(
             }
             StepKind::Approval { .. } | StepKind::Kern { .. } => {}
         }
+
+        validate_step_rules(step, &prefix, &span_of, &mut errors);
 
         if let Some(on_failure) = &step.on_failure {
             let f = format!("{prefix}.on_failure.go_to");
@@ -800,4 +802,84 @@ fn escalate_required_repos(
         });
     }
     required
+}
+
+/// Step rules are free text for the agent; the checks here only keep them
+/// bounded and on steps that have an agent to read them. Kern guarantees are
+/// not rule-driven at all: they are enforced in code and stated after the
+/// rules in every prompt, so no rule text can switch one off.
+fn validate_step_rules(
+    step: &Step,
+    prefix: &str,
+    span_of: &dyn Fn(&str) -> Span,
+    errors: &mut Vec<WorkflowIssue>,
+) {
+    use crate::workflow_model::{MAX_STEP_RULE_CHARS, MAX_STEP_RULES};
+    if !step.rules.is_empty() {
+        let f = format!("{prefix}.rules");
+        let s = span_of(&f);
+        let takes_rules = matches!(
+            step.kind,
+            StepKind::Agent { .. }
+                | StepKind::Kern {
+                    kern: KernStepKind::PullRequest
+                }
+        );
+        if !takes_rules {
+            errors.push(issue(
+                "rules_not_supported",
+                f.clone(),
+                s.line,
+                s.column,
+                "solo los pasos de agente y el paso de pull request aceptan 'rules'",
+            ));
+        }
+        if step.rules.len() > MAX_STEP_RULES {
+            errors.push(issue(
+                "too_many_rules",
+                f.clone(),
+                s.line,
+                s.column,
+                format!("un paso admite como máximo {MAX_STEP_RULES} reglas"),
+            ));
+        }
+        if step
+            .rules
+            .iter()
+            .any(|rule| rule.trim().is_empty() || rule.chars().count() > MAX_STEP_RULE_CHARS)
+        {
+            errors.push(issue(
+                "invalid_rule",
+                f,
+                s.line,
+                s.column,
+                format!(
+                    "cada regla debe tener texto y como máximo {MAX_STEP_RULE_CHARS} caracteres"
+                ),
+            ));
+        }
+    }
+    if let Some(branch) = &step.branch {
+        let f = format!("{prefix}.branch");
+        let s = span_of(&f);
+        let is_developer_like = matches!(step.kind, StepKind::Agent { .. });
+        if !is_developer_like {
+            errors.push(issue(
+                "branch_not_supported",
+                f.clone(),
+                s.line,
+                s.column,
+                "'branch' solo aplica a un paso de agente que escribe código",
+            ));
+        }
+        if !crate::workflow_model::branch_template_is_valid(branch) {
+            errors.push(issue(
+                "invalid_branch_template",
+                f,
+                s.line,
+                s.column,
+                "la plantilla de branch debe llevar {task}, sin espacios ni '..', y no puede empezar con '/' o '-'",
+            ));
+        }
+    }
 }

@@ -661,6 +661,8 @@ fn parse_steps(
         let mut on_failure: Option<OnFailure> = None;
         let mut blocking_severities: Option<Vec<FindingSeverity>> = None;
         let mut fixes: Option<ReviewFixes> = None;
+        let mut step_rules: Vec<String> = Vec::new();
+        let mut branch: Option<String> = None;
         let mut kind_count = 0u32;
 
         for (k_node, v_node) in entries {
@@ -739,6 +741,14 @@ fn parse_steps(
                         }
                     }
                 }
+                "rules" => {
+                    if !v_node.is_null()
+                        && let Some(list) = expect_string_list(v_node, &field, spans, errors)
+                    {
+                        step_rules = list;
+                    }
+                }
+                "branch" => branch = expect_string(v_node, &field, errors),
                 "title" => title = expect_string(v_node, &field, errors),
                 "instructions" => instructions = expect_string(v_node, &field, errors),
                 "on_failure" => {
@@ -834,6 +844,8 @@ fn parse_steps(
             blocking_severities,
             on_failure,
             fixes,
+            rules: step_rules,
+            branch,
         });
         explicit_ids.push(is_explicit);
     }

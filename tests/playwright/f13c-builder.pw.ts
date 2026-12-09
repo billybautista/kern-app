@@ -58,14 +58,6 @@ async function createTask(
   return featureId;
 }
 
-async function stepIds(page: Page): Promise<string[]> {
-  return page
-    .getByTestId("workflow-step")
-    .evaluateAll((elements) =>
-      elements.map((element) => element.getAttribute("data-step-id") ?? ""),
-    );
-}
-
 test("creates a task from the composer, approves the Setter brief, saves a template and starts the workflow against real kernd @AC-1 @AC-3 @AC-4 @AC-9 @REAL-KERND", async ({
   page,
 }) => {
@@ -115,52 +107,13 @@ test("creates a task from the composer, approves the Setter brief, saves a templ
   await expect(page.getByTestId("setter-approved")).toBeVisible({
     timeout: 15_000,
   });
-  await expect(page.getByTestId("workflow-editor")).toBeVisible();
-  await expect(page.getByTestId("workflow-steps")).toBeVisible({
-    timeout: 15_000,
-  });
-
-  // Save as template through the real Radix Dialog (@AC-4 @AC-9).
-  const saveButton = page.getByTestId("workflow-save");
-  await expect(saveButton).toBeEnabled({ timeout: 15_000 });
-  await saveButton.click();
-  const dialog = page.getByTestId("workflow-save-dialog");
-  await expect(dialog).toBeVisible();
-
-  const fileNameInput = dialog.getByRole("textbox", {
-    name: "Nombre del archivo",
-  });
-  await fileNameInput.fill("bad name");
-  await dialog.getByRole("button", { name: "Guardar" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("letras");
-
-  await fileNameInput.fill("mi-plantilla-ui");
-  await dialog.getByRole("button", { name: "Guardar" }).click();
-  await expect(dialog).toBeHidden({ timeout: 15_000 });
-
-  await page.getByRole("combobox", { name: "Plantilla" }).click();
-  const savedOption = page.getByRole("option", { name: /mi-plantilla-ui/ });
-  await expect(savedOption).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(savedOption).toBeHidden();
-
-  // Duplicate template name is rejected without overwriting (@AC-9).
-  await saveButton.click();
-  await expect(dialog).toBeVisible();
-  await fileNameInput.fill("mi-plantilla-ui");
-  await dialog.getByRole("button", { name: "Guardar" }).click();
-  await expect(dialog.getByRole("alert")).toContainText(
-    "Ya existe una plantilla",
-    { timeout: 15_000 },
-  );
-  await dialog.getByRole("button", { name: "Cancelar" }).click();
-  await expect(dialog).toBeHidden();
-
-  // Execute workflow against real kernd (apply_workflow + start) (@AC-3).
-  const executeButton = page.getByTestId("workflow-execute");
-  await expect(executeButton).toBeEnabled({ timeout: 15_000 });
-  await executeButton.click();
-  await expect(page.getByTestId("workflow-started")).toBeVisible({
+  // The workflow is not edited per task: the task only offers to start with
+  // the project's (@AC-3).
+  await expect(page.getByTestId("workflow-editor")).toHaveCount(0);
+  const start = page.getByTestId("feature-start");
+  await expect(start).toBeEnabled({ timeout: 15_000 });
+  await start.click();
+  await expect(page.getByTestId("feature-start-panel")).toBeHidden({
     timeout: 20_000,
   });
 });
@@ -246,7 +199,7 @@ test("reviews Setter brief, answers question, adjusts with diff, manages repo ch
   await expect(page.getByTestId("setter-approved")).toBeVisible({
     timeout: 15_000,
   });
-  await expect(page.getByTestId("workflow-editor")).toBeVisible();
+  await expect(page.getByTestId("feature-start-panel")).toBeVisible();
 
   const recorded = await controlRequests();
   expect(recorded.some((req) => req.method === "task.respond")).toBe(true);
@@ -258,7 +211,7 @@ test("reviews Setter brief, answers question, adjusts with diff, manages repo ch
   );
 });
 
-test("streams Setter deltas live, recovers brief on reconnect and keeps editor draft mounted @AC-6 @WS-DOUBLE", async ({
+test("streams Setter deltas live, recovers brief on reconnect and offers to start afterwards @AC-6 @WS-DOUBLE", async ({
   page,
 }) => {
   await controlPost("/__control/reset", { scenario: "stream" });
@@ -316,188 +269,39 @@ test("streams Setter deltas live, recovers brief on reconnect and keeps editor d
     page.getByRole("textbox", { name: "¿Alcanza un repo?" }),
   ).toBeVisible();
 
-  // Approve brief on server and reconnect so WorkflowEditor opens, then prove
-  // a reconnect keeps WorkflowEditor, draft edits, and open save dialog intact.
+  // Approve brief on server and reconnect: the task offers to start with the
+  // project workflow and never shows an editor of its own.
   await controlPost("/__control/update", { featureId, approveBrief: true });
   await controlPost("/__control/drop-ws");
-  await expect(page.getByTestId("workflow-steps")).toBeVisible({
+  await expect(page.getByTestId("feature-start-panel")).toBeVisible({
     timeout: 15_000,
   });
-
-  const agentPanel = page.getByTestId("workflow-agent-panel");
-  const nameInput = agentPanel.getByRole("textbox", { name: "Nombre" });
-  await nameInput.fill("Setter en borrador");
-  const saveButton = page.getByTestId("workflow-save");
-  await expect(saveButton).toBeEnabled({ timeout: 10_000 });
-  await saveButton.click();
-  const dialog = page.getByTestId("workflow-save-dialog");
-  await expect(dialog).toBeVisible();
-
-  const getsBeforeDrop = (await controlRequests()).filter(
-    (req) => req.method === "feature.get",
-  ).length;
-  await controlPost("/__control/drop-ws");
-  await expect
-    .poll(
-      async () =>
-        (await controlRequests()).filter((req) => req.method === "feature.get")
-          .length,
-      { timeout: 15_000 },
-    )
-    .toBeGreaterThan(getsBeforeDrop);
-  await expect(page.getByText("Conectado")).toBeVisible({ timeout: 15_000 });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Cancelar" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(nameInput).toHaveValue("Setter en borrador");
+  await expect(page.getByTestId("workflow-editor")).toHaveCount(0);
 });
 
-test("reorders workflow steps via drag-and-drop, handles unavailable provider, blocks invalid draft and executes @AC-3 @AC-8 @WS-DOUBLE", async ({
+test("a task starts with the project workflow and never sends its own @AC-3 @AC-8 @WS-DOUBLE", async ({
   page,
 }) => {
   await controlPost("/__control/reset", { scenario: "editor" });
   await createTask(page, "Buscador Editor", "Detalle del editor");
 
-  await expect(page.getByTestId("workflow-steps")).toBeVisible({
+  await expect(page.getByTestId("feature-start-panel")).toBeVisible({
     timeout: 15_000,
   });
+  // The workflow is how the project works: no editor, no template picker and
+  // no Ejecutar inside the task.
+  await expect(page.getByTestId("workflow-editor")).toHaveCount(0);
+  await expect(page.getByTestId("workflow-execute")).toHaveCount(0);
+  await expect(page.getByTestId("workflow-save")).toHaveCount(0);
 
-  // Kern guarantees are always visible and non-editable.
-  const guarantees = page.getByTestId("workflow-guarantees");
-  await expect(guarantees).toBeVisible();
-  await expect(guarantees).toContainText("Aislamiento en worktree");
-  await expect(guarantees.getByTestId("kern-guarantee")).toHaveCount(10);
-  await expect(guarantees.locator("input, textarea, button")).toHaveCount(0);
-
-  // Protected steps cannot be removed or disabled.
-  await expect(
-    page.getByRole("button", { name: "Quitar setter" }),
-  ).toBeDisabled();
-  await expect(
-    page.getByRole("checkbox", { name: "Aprobación activa brief_approval" }),
-  ).toBeDisabled();
-
-  // Add steps via Radix Select.
-  await page.getByRole("combobox", { name: "Agregar paso" }).click();
-  await page.getByRole("option", { name: "Kern checks" }).click();
-  await expect
-    .poll(() => stepIds(page))
-    .toEqual(["setter", "brief_approval", "researcher", "checks"]);
-
-  await page.getByRole("combobox", { name: "Agregar paso" }).click();
-  await page.getByRole("option", { name: "Aprobación plan" }).click();
-  await expect
-    .poll(() => stepIds(page))
-    .toEqual([
-      "setter",
-      "brief_approval",
-      "researcher",
-      "checks",
-      "approval_plan",
-    ]);
-
-  // Toggle approval step off and back on, then remove it.
-  const planApproval = page.getByRole("checkbox", {
-    name: "Aprobación activa approval_plan",
-  });
-  await expect(planApproval).toBeChecked();
-  await planApproval.uncheck();
-  await expect(planApproval).not.toBeChecked();
-  await planApproval.check();
-  await page.getByRole("button", { name: "Quitar approval_plan" }).click();
-  await expect
-    .poll(() => stepIds(page))
-    .toEqual(["setter", "brief_approval", "researcher", "checks"]);
-
-  // Reorder with real HTML5 drag-and-drop and verify result.
-  const checksStep = page.locator('[data-step-id="checks"]');
-  const researcherStep = page.locator('[data-step-id="researcher"]');
-  await checksStep.dragTo(researcherStep, {
-    sourcePosition: { x: 16, y: 16 },
-    targetPosition: { x: 16, y: 16 },
-  });
-  await expect
-    .poll(() => stepIds(page))
-    .toEqual(["setter", "brief_approval", "checks", "researcher"]);
-
-  // Move back with button and remove checks.
-  await page.getByRole("button", { name: "Bajar checks" }).click();
-  await expect
-    .poll(() => stepIds(page))
-    .toEqual(["setter", "brief_approval", "researcher", "checks"]);
-  await page.getByRole("button", { name: "Quitar checks" }).click();
-  await expect
-    .poll(() => stepIds(page))
-    .toEqual(["setter", "brief_approval", "researcher"]);
-
-  // AgentPanel with unavailable provider `claude` when only `codex` is installed.
-  await page.locator('[data-step-id="setter"]').click();
-  const panel = page.getByTestId("workflow-agent-panel");
-  const providerSelect = panel.getByRole("combobox", { name: "IA" });
-  const modelSelect = panel.getByRole("combobox", { name: "Modelo" });
-  await expect(providerSelect).toContainText("claude (no disponible)");
-  await expect(providerSelect).not.toContainText("Codex");
-  await expect(modelSelect).toBeDisabled();
-
-  await providerSelect.click();
-  await expect(
-    page.getByRole("option", { name: "claude (no disponible)" }),
-  ).toHaveAttribute("aria-disabled", "true");
-  await page.getByRole("option", { name: "Codex" }).click();
-  await expect(providerSelect).toContainText("Codex");
-  await expect(modelSelect).toBeEnabled();
-  await modelSelect.click();
-  const gptFastOption = page.getByRole("option", { name: "GPT Fast" });
-  await expect(gptFastOption).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(gptFastOption).toBeHidden();
-
-  // Edit researcher agent (provider, model, responsibility, rule, read-only lock).
-  await researcherStep.click();
-  await providerSelect.click();
-  await page.getByRole("option", { name: "Codex" }).click();
-  await modelSelect.click();
-  await page.getByRole("option", { name: "GPT Fast" }).click();
-  await expect(
-    panel.getByRole("combobox", { name: "Permisos" }),
-  ).toBeDisabled();
-  await panel
-    .getByRole("textbox", { name: "Responsabilidad" })
-    .fill("Revisar el alcance.");
-  await panel.getByRole("button", { name: "Agregar regla" }).click();
-  await panel.getByRole("textbox", { name: "Regla 1" }).fill("Sin cambios.");
-
-  // Invalid failure rule disables Ejecutar and shows live validation error.
-  await page
-    .getByRole("checkbox", { name: "Regla de fallo de researcher" })
-    .check();
-  const cyclesInput = page.getByRole("textbox", { name: "Ciclos máximos" });
-  await cyclesInput.fill("0");
-  await expect(page.getByTestId("workflow-errors")).toContainText(
-    "ciclo inválido",
-    { timeout: 10_000 },
-  );
-  const executeButton = page.getByTestId("workflow-execute");
-  await expect(executeButton).toBeDisabled();
-
-  // Fixing the error re-enables Ejecutar and executes the workflow.
-  await cyclesInput.fill("2");
-  await expect(page.getByTestId("workflow-errors")).toHaveCount(0, {
-    timeout: 10_000,
-  });
-  await expect(executeButton).toBeEnabled({ timeout: 10_000 });
-  await executeButton.click();
-  await expect(page.getByTestId("workflow-started")).toBeVisible({
+  await page.getByTestId("feature-start").click();
+  await expect(page.getByTestId("feature-start-panel")).toBeHidden({
     timeout: 15_000,
   });
 
   const recorded = await controlRequests();
-  const applyIndex = recorded.findIndex(
-    (req) => req.method === "feature.apply_workflow",
+  expect(recorded.some((req) => req.method === "feature.start")).toBe(true);
+  expect(recorded.some((req) => req.method === "feature.apply_workflow")).toBe(
+    false,
   );
-  const startIndex = recorded.findIndex(
-    (req) => req.method === "feature.start",
-  );
-  expect(applyIndex).toBeGreaterThan(-1);
-  expect(startIndex).toBeGreaterThan(applyIndex);
 });

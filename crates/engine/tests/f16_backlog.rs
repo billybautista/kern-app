@@ -622,7 +622,7 @@ async fn delivered_once(project_workflow: Option<String>) {
     for feature in features {
         assert_eq!(store.count_pending_human_tasks(feature).await.unwrap(), 0);
     }
-    assert_eq!(git_ok(&bare, &["branch", "--list", "kern/*"]), "");
+    assert_eq!(git_ok(&bare, &["branch", "--list", "kern/*", "feat/*"]), "");
     assert_eq!(git_ok(&repo_path, &["status", "--porcelain"]), "");
 
     let stage = engine.thread_delivery(&thread).await.unwrap();
@@ -943,7 +943,7 @@ async fn ac_7_missing_evidence_stops_the_task_and_its_dependents() {
     let dependent = session.store.get_feature(&chart).await.unwrap();
     assert!(dependent.workflow_started_at.is_none());
     let bare = session.dir.path().join("app.git");
-    assert_eq!(git_ok(&bare, &["branch", "--list", "kern/*"]), "");
+    assert_eq!(git_ok(&bare, &["branch", "--list", "kern/*", "feat/*"]), "");
 }
 
 #[tokio::test]

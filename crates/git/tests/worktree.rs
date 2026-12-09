@@ -102,6 +102,7 @@ async fn worktree_lifecycle_install_changes_reinstall_and_cancel_cleanup() {
         repo_name: "api".to_owned(),
         repo_path: env.repo_path.clone(),
         install_cmd: Some(install_cmd.clone()),
+        branch_template: None,
     };
 
     let mut wt = manager.ensure(spec.clone()).await.unwrap();
@@ -205,6 +206,7 @@ async fn worktree_lifecycle_install_changes_reinstall_and_cancel_cleanup() {
             repo_name: "api".to_owned(),
             repo_path: env.repo_path.clone(),
             install_cmd: None,
+            branch_template: None,
         })
         .await
         .unwrap();
@@ -257,6 +259,7 @@ async fn worktree_rejects_preexisting_branch_not_owned_by_worktree() {
             repo_name: "repo".to_owned(),
             repo_path: env.repo_path.clone(),
             install_cmd: None,
+            branch_template: None,
         })
         .await
         .unwrap_err();
@@ -264,6 +267,31 @@ async fn worktree_rejects_preexisting_branch_not_owned_by_worktree() {
         err.to_string().contains("already exists"),
         "unexpected error: {err}"
     );
+}
+
+#[tokio::test]
+async fn a_branch_template_names_the_branch_and_a_clash_gets_a_suffix() {
+    let env = setup_repo_with_bare_remote();
+    let manager = WorktreeManager::new(GitConfig::new(&env.worktrees_root));
+    let spec = |readable: &str| WorktreeSpec {
+        workspace_slug: "ws".to_owned(),
+        feature_readable_id: readable.to_owned(),
+        feature_id: format!("id-{readable}"),
+        feature_slug: "Add Billing API".to_owned(),
+        repo_name: "api".to_owned(),
+        repo_path: env.repo_path.clone(),
+        install_cmd: None,
+        branch_template: Some("feat/{task}".to_owned()),
+    };
+
+    let first = manager.ensure_checkout(spec("FEAT-1")).await.unwrap();
+    assert_eq!(first.branch, "feat/add-billing-api");
+    // The same task again keeps its branch.
+    let again = manager.ensure_checkout(spec("FEAT-1")).await.unwrap();
+    assert_eq!(again.branch, first.branch);
+    // Another task with the same title does not collide with it.
+    let second = manager.ensure_checkout(spec("FEAT-2")).await.unwrap();
+    assert_eq!(second.branch, "feat/add-billing-api-2");
 }
 
 #[tokio::test]
@@ -285,6 +313,7 @@ async fn concurrent_features_on_one_repo_all_get_a_worktree_from_the_same_base()
                     repo_name: "repo".to_owned(),
                     repo_path,
                     install_cmd: None,
+                    branch_template: None,
                 })
                 .await
         }));

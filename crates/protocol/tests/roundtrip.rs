@@ -540,6 +540,11 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::ThreadBacklogSave::NAME, "thread.backlog_save");
     assert_eq!(methods::ThreadPlanClassify::NAME, "thread.plan_classify");
     assert_eq!(methods::ThreadPlanAdvise::NAME, "thread.plan_advise");
+    assert_eq!(methods::ThreadPlanRules::NAME, "thread.plan_rules");
+    assert_eq!(
+        methods::ThreadPlanSaveWorkflow::NAME,
+        "thread.plan_save_workflow"
+    );
     assert_eq!(methods::ThreadWaves::NAME, "thread.waves");
     assert_eq!(methods::ThreadDeliveryGet::NAME, "thread.delivery_get");
     assert_eq!(

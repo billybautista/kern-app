@@ -74,6 +74,10 @@ export interface DraftStep {
   title: string;
   instructions: string;
   onFailure: DraftFailure | null;
+  /** Free-text rules for the agent of this step (or the PR text). */
+  rules: string[];
+  /** Branch template of a step that writes code; empty is `feat/{task}`. */
+  branch: string;
 }
 
 export interface WorkflowDraft {
@@ -309,6 +313,11 @@ function parseStep(value: unknown, index: number): DraftStep | null {
     return null;
   }
   const yamlId = asString(value.id) ?? `step_${index + 1}`;
+  const rules = value.rules === undefined ? [] : asStringList(value.rules);
+  if (rules === null) {
+    return null;
+  }
+  const branch = asString(value.branch) ?? "";
   const title = asString(value.title) ?? "";
   const instructions = asString(value.instructions) ?? "";
   const onFailure =
@@ -328,6 +337,8 @@ function parseStep(value: unknown, index: number): DraftStep | null {
       title,
       instructions,
       onFailure,
+      rules,
+      branch,
     };
   }
   if (approvalRaw !== null && isApproval(approvalRaw)) {
@@ -342,6 +353,8 @@ function parseStep(value: unknown, index: number): DraftStep | null {
       title,
       instructions,
       onFailure,
+      rules,
+      branch,
     };
   }
   if (kernRaw !== null && isKernKind(kernRaw)) {
@@ -356,6 +369,8 @@ function parseStep(value: unknown, index: number): DraftStep | null {
       title,
       instructions,
       onFailure,
+      rules,
+      branch,
     };
   }
   return null;
@@ -474,6 +489,15 @@ function writeStep(step: DraftStep, lines: string[]): void {
     }
   } else if (step.kind === "kern" && step.kern !== null) {
     lines.push(`    kern: ${step.kern}`);
+  }
+  if (step.branch.length > 0 && step.kind === "agent") {
+    lines.push(`    branch: ${yamlScalar(step.branch)}`);
+  }
+  if (step.rules.length > 0) {
+    lines.push("    rules:");
+    for (const rule of step.rules) {
+      lines.push(`      - ${yamlScalar(rule)}`);
+    }
   }
   if (step.onFailure !== null) {
     writeFailure(step.onFailure, lines);
@@ -611,6 +635,8 @@ export function addStep(
     title: "",
     instructions: "",
     onFailure: null,
+    rules: [],
+    branch: "",
   };
   return bump(draft, { steps: [...draft.steps, step] });
 }

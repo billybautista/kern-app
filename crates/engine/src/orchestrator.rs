@@ -76,6 +76,16 @@ pub(crate) async fn start(
     thread_id: &str,
     message: Option<String>,
 ) -> Result<(), EngineError> {
+    let job = prepare(shared, thread_id, message).await?;
+    spawn_job(shared.clone(), job);
+    Ok(())
+}
+
+async fn prepare(
+    shared: &EngineShared,
+    thread_id: &str,
+    message: Option<String>,
+) -> Result<Job, EngineError> {
     let thread = shared.store.get_thread(thread_id).await?;
     let project = shared.store.get_project(&thread.project_id).await?;
     let repos: Vec<Repository> = shared
@@ -105,7 +115,7 @@ pub(crate) async fn start(
             "ya se están armando las tasks de esta sesión".to_owned(),
         ));
     }
-    let job = Job {
+    Ok(Job {
         thread_id: thread_id.to_owned(),
         workspace_id: project.workspace_id,
         project_id: project.id,
@@ -113,20 +123,44 @@ pub(crate) async fn start(
         provider,
         model,
         message: message.map(|text| shared.redactor.redact(&text)),
-    };
-    let shared = shared.clone();
+    })
+}
+
+fn spawn_job(shared: EngineShared, job: Job) {
     tokio::spawn(async move {
         let thread_id = job.thread_id.clone();
-        let error = propose(&shared, job)
-            .await
+        let proposed = propose(&shared, job).await;
+        let chain = matches!(
+            &proposed,
+            Ok(stored) if stored.phase == BacklogPhase::Workflow && stored.questions.is_empty()
+        );
+        let error = proposed
             .err()
             .map(|err| shared.redactor.redact(&err.to_string()));
         shared.proposals.end(&thread_id, error);
         shared
             .events
             .publish(FeatureNotification::ThreadPlanChanged);
+        // The workflow and the tasks are confirmed together: once the workflow
+        // is chosen the tasks are written under it, and the user sees both.
+        if !chain {
+            return;
+        }
+        if let Err(err) = thread_backlog::advance_to_tasks(&shared, &thread_id).await {
+            tracing::warn!(
+                error = %shared.redactor.redact(&err.to_string()),
+                "could not move on from the workflow to the tasks"
+            );
+            return;
+        }
+        match prepare(&shared, &thread_id, None).await {
+            Ok(next) => spawn_job(shared, next),
+            Err(err) => tracing::warn!(
+                error = %shared.redactor.redact(&err.to_string()),
+                "could not ask for the tasks after the workflow"
+            ),
+        }
     });
-    Ok(())
 }
 
 async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError> {
@@ -437,7 +471,7 @@ fn phase_instructions(phase: BacklogPhase) -> &'static str {
             "\n\nPhase: understanding. Say what you understood of the request in `understanding`; state what you took for granted in `assumptions`, never ask questions. Return no tasks. Only when the whole request is small (one to four tasks) and clear, return those tasks, each with its developerPlan, plus `workflow`, and skip the other phases."
         }
         BacklogPhase::Workflow => {
-            "\n\nPhase: workflow. The understanding is confirmed. Return no tasks: only `workflow`, the route and the steps that should differ from the project."
+            "\n\nPhase: workflow. The understanding is confirmed. Return no tasks: only `workflow`: the route, the steps that should differ from the project and the rules the request implies for a step. The tasks are written right after, under this workflow, and the user confirms both together."
         }
         BacklogPhase::Tasks => {
             "\n\nPhase: tasks. The understanding and the workflow are confirmed. Propose the tasks. Each one has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks."
@@ -470,13 +504,21 @@ impl Routes<'_> {
             steps
                 .iter()
                 .map(|step| {
-                    format!(
-                        "\n- {}: {} ({}, {})",
-                        step.id,
-                        step.agent,
-                        step.provider,
-                        step.model.as_deref().unwrap_or("default model")
-                    )
+                    let mut line = if step.provider.is_empty() {
+                        format!("\n- {}: {} (no agent; only rules)", step.id, step.agent)
+                    } else {
+                        format!(
+                            "\n- {}: {} ({}, {})",
+                            step.id,
+                            step.agent,
+                            step.provider,
+                            step.model.as_deref().unwrap_or("default model")
+                        )
+                    };
+                    for rule in &step.rules {
+                        line.push_str(&format!("\n    rule: {rule}"));
+                    }
+                    line
                 })
                 .collect::<String>()
         };
@@ -550,9 +592,10 @@ fn proposal_schema(phase: BacklogPhase) -> Value {
             "route": { "type": "string", "enum": ["short", "full"] },
             "reason": text,
             "steps": { "type": "array", "items": object(
-                &["step", "provider", "model", "reason"],
-                json!({ "step": text, "provider": text,
-                        "model": { "type": "string" }, "reason": text }),
+                &["step", "provider", "model", "reason", "rules"],
+                json!({ "step": text, "provider": { "type": "string" },
+                        "model": { "type": "string" }, "reason": text,
+                        "rules": { "type": "array", "items": text } }),
             ) },
         }),
     );

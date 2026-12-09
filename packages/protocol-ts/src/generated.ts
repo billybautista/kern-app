@@ -65,6 +65,11 @@ export type Backlog = {
 	 *  the project workflow runs as it is.
 	 */
 	advice?: StepAdvice[],
+	/**
+	 *  The steps the plan will run, to show and edit their rules. Filled when
+	 *  the plan is read, not stored.
+	 */
+	workflowSteps?: PlanStepInfo[],
 	/**  The route the proposal takes; absent in plans made before it existed. */
 	route?: WorkflowRoute | null,
 	/**  Why that route fits the request. */
@@ -944,7 +949,9 @@ export type PlanEdit =
 /**  The request was reclassified. */
 { type: "classified"; from: BacklogKind; to: BacklogKind } | 
 /**  The agent and model suggested for one step were replaced. */
-{ type: "advised"; step: string; provider: string; model?: string | null };
+{ type: "advised"; step: string; provider: string; model?: string | null } | 
+/**  The rules of one step were rewritten for this feature. */
+{ type: "ruled"; step: string };
 
 export type PlanEntryInfo = {
 	text: string,
@@ -952,6 +959,14 @@ export type PlanEntryInfo = {
 };
 
 export type PlanStatusInfo = "pending" | "in_progress" | "completed";
+
+/**  A step of the workflow a plan will run, with the rules the project gives it. */
+export type PlanStepInfo = {
+	id: string,
+	/**  Name of the agent, or of the Kern step when it has none. */
+	agent: string,
+	rules?: string[],
+};
 
 /**  What the plan of a session waits for from the user. */
 export type PlanWaiting = 
@@ -1399,6 +1414,12 @@ export type StepAdvice = {
 	model?: string | null,
 	/**  Why this setup fits the request, or what to change. */
 	note: string,
+	/**
+	 *  Rules for this step in this feature, replacing the ones of the project
+	 *  workflow. Empty keeps the project's. `provider` is empty for a step
+	 *  that has no agent (the pull request) and is only given rules.
+	 */
+	rules?: string[],
 };
 
 export type StepExecutionStatus = "pending" | "running" | "done" | "failed" | "skipped";
@@ -1757,6 +1778,20 @@ export type ThreadPlanClassifyParams = {
 	kind: BacklogKind,
 };
 
+export type ThreadPlanRulesParams = {
+	threadId: string,
+	/**  The version the user was looking at; it must still be the latest. */
+	version: number,
+	step: string,
+	/**  The rules of the step for this feature. Empty goes back to the project's. */
+	rules: string[],
+};
+
+export type ThreadPlanSaveWorkflowParams = {
+	threadId: string,
+	version: number,
+};
+
 /**  Computed from the latest backlog and the current state of its tasks. */
 export type ThreadWavesResult = {
 	waves: string[][],
@@ -2107,6 +2142,8 @@ export const METHODS = {
 	"thread.backlog_versions": "thread.backlog_versions",
 	"thread.backlog_approve": "thread.backlog_approve",
 	"thread.plan_classify": "thread.plan_classify",
+	"thread.plan_rules": "thread.plan_rules",
+	"thread.plan_save_workflow": "thread.plan_save_workflow",
 	"thread.plan_advise": "thread.plan_advise",
 	"thread.move": "thread.move",
 	"thread.create_task": "thread.create_task",
@@ -2214,6 +2251,8 @@ export type MethodMap = {
 	"thread.backlog_versions": { params: ThreadIdParams; result: ThreadBacklogVersionsResult };
 	"thread.backlog_approve": { params: ThreadBacklogApproveParams; result: Backlog };
 	"thread.plan_classify": { params: ThreadPlanClassifyParams; result: Backlog };
+	"thread.plan_rules": { params: ThreadPlanRulesParams; result: Backlog };
+	"thread.plan_save_workflow": { params: ThreadPlanSaveWorkflowParams; result: Backlog };
 	"thread.plan_advise": { params: ThreadPlanAdviseParams; result: Backlog };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
 	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };

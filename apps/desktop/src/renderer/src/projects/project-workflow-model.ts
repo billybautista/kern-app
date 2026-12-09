@@ -65,6 +65,8 @@ function step(patch: Partial<DraftStep> & { yamlId: string }): DraftStep {
     title: "",
     instructions: "",
     onFailure: null,
+    rules: [],
+    branch: "",
     ...patch,
   };
 }

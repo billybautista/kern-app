@@ -3,21 +3,20 @@ import { Badge } from "ui";
 import { useI18n } from "../i18n";
 import { useProviders, useWorkspace } from "../kernd-data";
 import { FeatureFollowPanel } from "./FeatureFollowPanel";
+import { FeatureStartPanel } from "./FeatureStartPanel";
 import { featureStatusKey, featureStatusTone } from "./feature-status";
 import { SetterReview } from "./SetterReview";
 import { TaskSizePanel } from "./TaskSizePanel";
 import { useFeatureActions } from "./use-feature-actions";
 import { useFeatureSession } from "./use-feature-session";
-import { WorkflowEditor, workflowExecutionStarted } from "./WorkflowEditor";
+import { workflowExecutionStarted } from "./WorkflowEditor";
 
 /** The brief stays one click away once the workflow runs, but out of the way. */
 function CollapsibleBrief({
   initiallyOpen,
-  includesWorkflow,
   children,
 }: {
   initiallyOpen: boolean;
-  includesWorkflow: boolean;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -34,7 +33,7 @@ function CollapsibleBrief({
       }`}
     >
       <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-md)] font-medium">
-        {t(includesWorkflow ? "feature.brief.summary" : "feature.brief.title")}
+        {t("feature.brief.title")}
       </summary>
       <div className="mt-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-6)]">
         {children}
@@ -47,7 +46,6 @@ export function FeatureFocusView({
   featureId,
   projectRepoIds = null,
   renderLayout = (content) => content,
-  inSessionPanel = false,
   onSplit,
 }: {
   featureId: string;
@@ -144,7 +142,6 @@ export function FeatureFocusView({
           feature={feature}
           syncedAt={session.syncedAt}
           compact={compact}
-          showWorkflow={inSessionPanel}
           live={session.live}
           tasks={session.tasks}
           actions={actions}
@@ -154,12 +151,14 @@ export function FeatureFocusView({
           )}
         />
       ) : null}
+      {approved && size === null && !started ? (
+        <FeatureStartPanel
+          featureId={feature.id}
+          onFeature={session.replaceFeature}
+        />
+      ) : null}
       {showBrief ? (
-        <CollapsibleBrief
-          key={feature.id}
-          initiallyOpen={!started}
-          includesWorkflow={!inSessionPanel || !started}
-        >
+        <CollapsibleBrief key={feature.id} initiallyOpen={!started}>
           <SetterReview
             approved={approved}
             planning={started && !approved}
@@ -182,19 +181,6 @@ export function FeatureFocusView({
             onAnswers={session.sendAnswers}
             onApprove={session.approve}
           />
-          {approved && (!inSessionPanel || !started) ? (
-            <WorkflowEditor
-              key={feature.id}
-              feature={feature}
-              briefRepos={
-                latest?.brief.affectedRepos.map((repo) => repo.repo) ?? []
-              }
-              repositories={projectRepositories}
-              suggestedTemplate={latest?.brief.suggestedTemplate ?? null}
-              providers={providers.data ?? []}
-              onFeature={session.replaceFeature}
-            />
-          ) : null}
         </CollapsibleBrief>
       ) : null}
     </div>,

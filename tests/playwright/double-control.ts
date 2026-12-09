@@ -42,9 +42,12 @@ export async function openFeature(page: Page): Promise<void> {
   await openSteps(page);
 }
 
-/** The steps and subtasks of a task start closed. */
+/**
+ * The task no longer shows the workflow timeline: subtasks are always visible
+ * and the state is one label. Kept so callers need not change.
+ */
 export async function openSteps(page: Page): Promise<void> {
-  await page.getByTestId("feature-steps").locator("> summary").click();
+  await expect(page.getByTestId("feature-follow")).toBeVisible();
 }
 
 /**

@@ -381,6 +381,40 @@ pub async fn handle_thread_plan_advise(
     to_value(&backlog)
 }
 
+pub async fn handle_thread_plan_rules(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::ThreadPlanRulesParams = parse_params(params)?;
+    let params = protocol::ThreadPlanRulesParams {
+        rules: params
+            .rules
+            .into_iter()
+            .map(|rule| ctx.secrets.redact(&rule))
+            .collect(),
+        ..params
+    };
+    let backlog = ctx
+        .engine
+        .set_thread_plan_rules(params)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&backlog)
+}
+
+pub async fn handle_thread_plan_save_workflow(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::ThreadPlanSaveWorkflowParams = parse_params(params)?;
+    let backlog = ctx
+        .engine
+        .save_thread_plan_workflow(params)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&backlog)
+}
+
 pub async fn handle_thread_waves(
     params: Option<Value>,
     ctx: &RpcContext,

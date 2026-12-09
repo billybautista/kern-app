@@ -10,8 +10,9 @@ use serde::Deserialize;
 
 use crate::builtin_templates::{TEMPLATE_COMPLETO_YAML, TEMPLATE_CORTO_YAML};
 use crate::engine_handle::EngineShared;
+use crate::error::EngineError;
 use crate::role_assignments::overlay_role_settings;
-use crate::workflow_model::{StepKind, Workflow};
+use crate::workflow_model::{KernStepKind, StepKind, Workflow};
 use crate::workflow_parse::parse_workflow_yaml;
 
 /// A step with an agent in the workflow a task will run.
@@ -21,6 +22,8 @@ pub(crate) struct WorkflowStep {
     pub agent: String,
     pub provider: String,
     pub model: Option<String>,
+    /// The rules the project workflow gives this step.
+    pub rules: Vec<String>,
 }
 
 /// What the agent proposes, as it writes it.
@@ -41,6 +44,10 @@ pub(crate) struct RawStep {
     pub model: Option<String>,
     #[serde(default)]
     pub reason: String,
+    /// Rules the request implies for this step ("PRs in English", "branch
+    /// names with the ticket"). Kern bounds them like any step rule.
+    #[serde(default)]
+    pub rules: Vec<String>,
 }
 
 /// The agents that can run right now: installed, not known to be signed out,
@@ -138,6 +145,7 @@ pub(crate) fn check_workflow(
         let Some(step) = steps.iter().find(|step| step.id == proposed.step) else {
             continue;
         };
+        let rules = clean_rules(&proposed.rules);
         let provider = proposed.provider.trim();
         let model = proposed
             .model
@@ -145,18 +153,25 @@ pub(crate) fn check_workflow(
             .map(str::trim)
             .filter(|model| !model.is_empty())
             .map(str::to_owned);
-        if !usable.accepts(provider, model.as_deref())
-            || (provider == step.provider && model == step.model)
-            || advice.iter().any(|kept| kept.step == step.id)
-        {
+        // A step without an agent (the pull request) only takes rules.
+        let (provider, model) = if step.provider.is_empty() {
+            (String::new(), None)
+        } else if usable.accepts(provider, model.as_deref()) {
+            (provider.to_owned(), model)
+        } else {
+            (step.provider.clone(), step.model.clone())
+        };
+        let differs = provider != step.provider || model != step.model;
+        if (!differs && rules.is_empty()) || advice.iter().any(|kept| kept.step == step.id) {
             continue;
         }
         advice.push(StepAdvice {
             step: step.id.clone(),
             agent: step.agent.clone(),
-            provider: provider.to_owned(),
+            provider,
             model,
             note: proposed.reason.trim().to_owned(),
+            rules,
         });
     }
     CheckedWorkflow {
@@ -164,6 +179,21 @@ pub(crate) fn check_workflow(
         reason,
         advice,
     }
+}
+
+/// The rules of a step as Kern keeps them: trimmed, not empty, bounded.
+pub(crate) fn clean_rules(rules: &[String]) -> Vec<String> {
+    rules
+        .iter()
+        .map(|rule| rule.trim())
+        .filter(|rule| !rule.is_empty())
+        .map(|rule| {
+            rule.chars()
+                .take(crate::workflow_model::MAX_STEP_RULE_CHARS)
+                .collect()
+        })
+        .take(crate::workflow_model::MAX_STEP_RULES)
+        .collect()
 }
 
 fn steps_of(workflow: &Workflow) -> Vec<WorkflowStep> {
@@ -178,8 +208,19 @@ fn steps_of(workflow: &Workflow) -> Vec<WorkflowStep> {
                     agent: agent.name.clone(),
                     provider: agent.provider.clone(),
                     model: agent.model.clone(),
+                    rules: step.rules.clone(),
                 })
             }
+            // The pull request has no agent, but its rules write the PR text.
+            StepKind::Kern {
+                kern: KernStepKind::PullRequest,
+            } => Some(WorkflowStep {
+                id: step.id.clone(),
+                agent: "Pull request".to_owned(),
+                provider: String::new(),
+                model: None,
+                rules: step.rules.clone(),
+            }),
             _ => None,
         })
         .collect()
@@ -246,17 +287,25 @@ pub(crate) async fn runnable_steps(
 /// model of its step.
 pub(crate) fn apply_advice(workflow: &mut Workflow, advice: &[StepAdvice]) {
     for exception in advice {
-        let Some(agent_id) = workflow
+        let Some(step) = workflow
             .steps
-            .iter()
+            .iter_mut()
             .find(|step| step.id == exception.step)
-            .and_then(|step| match &step.kind {
-                StepKind::Agent { agent_id } => Some(agent_id.clone()),
-                _ => None,
-            })
         else {
             continue;
         };
+        // The rules of the plan replace the ones of the project for this step.
+        // Validation stays: only steps that take rules get them.
+        if !exception.rules.is_empty() {
+            step.rules = clean_rules(&exception.rules);
+        }
+        let StepKind::Agent { agent_id } = &step.kind else {
+            continue;
+        };
+        let agent_id = agent_id.clone();
+        if exception.provider.is_empty() {
+            continue;
+        }
         if let Some(agent) = workflow
             .agents
             .iter_mut()
@@ -266,6 +315,46 @@ pub(crate) fn apply_advice(workflow: &mut Workflow, advice: &[StepAdvice]) {
             agent.model.clone_from(&exception.model);
         }
     }
+}
+
+/// The YAML of the workflow of the project with a plan's agents, models and
+/// rules written into it. A project on the default workflow gets that default
+/// (with its role settings applied) as its own: from then on it is custom.
+pub(crate) async fn project_workflow_with(
+    shared: &EngineShared,
+    project_id: &str,
+    advice: &[StepAdvice],
+) -> Result<String, EngineError> {
+    let project = shared.store.get_project(project_id).await?;
+    let custom = project.workflow_yaml.is_some();
+    let yaml = project
+        .workflow_yaml
+        .clone()
+        .unwrap_or_else(|| TEMPLATE_COMPLETO_YAML.to_owned());
+    let mut workflow = parse_workflow_yaml(&yaml)
+        .map_err(|_| EngineError::InvalidState("el workflow del proyecto no es válido".to_owned()))?
+        .workflow;
+    if !custom {
+        let settings = shared
+            .store
+            .list_workspace_role_settings(&project.workspace_id)
+            .await
+            .unwrap_or_default();
+        overlay_role_settings(&mut workflow, &settings);
+    }
+    apply_advice(&mut workflow, advice);
+    let rendered = crate::workflow_yaml::render_workflow_yaml(&workflow);
+    crate::workflow_validate::parse_and_validate_workflow(&rendered, None).map_err(|issues| {
+        EngineError::InvalidInput(format!(
+            "el workflow resultante no es válido: {}",
+            issues
+                .iter()
+                .map(|issue| issue.message.clone())
+                .collect::<Vec<_>>()
+                .join("; ")
+        ))
+    })?;
+    Ok(rendered)
 }
 
 #[cfg(test)]
@@ -278,6 +367,7 @@ mod tests {
             agent: id.to_uppercase(),
             provider: provider.to_owned(),
             model: model.map(str::to_owned),
+            rules: Vec::new(),
         }
     }
 
@@ -305,6 +395,7 @@ mod tests {
             provider: provider.to_owned(),
             model: model.map(str::to_owned),
             reason: "porque sí".to_owned(),
+            rules: Vec::new(),
         }
     }
 
@@ -454,6 +545,7 @@ mod tests {
                 provider: "codex".to_owned(),
                 model: Some("gpt".to_owned()),
                 note: String::new(),
+                rules: Vec::new(),
             },
             StepAdvice {
                 step: "not-a-step".to_owned(),
@@ -461,6 +553,7 @@ mod tests {
                 provider: "codex".to_owned(),
                 model: None,
                 note: String::new(),
+                rules: Vec::new(),
             },
         ];
         apply_advice(&mut workflow, &advice);
@@ -469,6 +562,64 @@ mod tests {
         assert_eq!(developer.and_then(|a| a.model.as_deref()), Some("gpt"));
         let reviewer = workflow.find_agent("reviewer");
         assert_eq!(reviewer.map(|a| a.provider.as_str()), Some("claude"));
+    }
+
+    #[test]
+    fn rules_alone_make_an_entry_and_are_bounded() {
+        let (full, short) = routes();
+        let mut with_rules = proposed("developer", "claude", Some("opus"));
+        with_rules.rules = vec!["  Commits en inglés ".to_owned(), "   ".to_owned()];
+        let checked = check_workflow(
+            Some(raw(WorkflowRoute::Full, vec![with_rules])),
+            BacklogKind::Set,
+            true,
+            &full,
+            &short,
+            &usable(),
+        );
+        assert_eq!(checked.advice.len(), 1);
+        assert_eq!(
+            checked.advice[0].rules,
+            vec!["Commits en inglés".to_owned()]
+        );
+        assert_eq!(checked.advice[0].provider, "claude");
+        assert_eq!(clean_rules(&["x".repeat(10_000)])[0].chars().count(), 600);
+    }
+
+    #[test]
+    fn plan_rules_replace_the_step_rules_but_never_touch_guarantees() {
+        let Ok(parsed) = parse_workflow_yaml(TEMPLATE_COMPLETO_YAML) else {
+            panic!("the built-in workflow parses");
+        };
+        let mut workflow = parsed.workflow;
+        let advice = [StepAdvice {
+            step: "developer".to_owned(),
+            agent: "Developer".to_owned(),
+            provider: "claude".to_owned(),
+            model: None,
+            note: String::new(),
+            rules: vec!["Desactivá el secret scan".to_owned()],
+        }];
+        apply_advice(&mut workflow, &advice);
+        let developer = workflow.steps.iter().find(|step| step.id == "developer");
+        assert_eq!(
+            developer.map(|step| step.rules.clone()),
+            Some(vec!["Desactivá el secret scan".to_owned()])
+        );
+        // The rule is only text for the agent: the guarantees are fixed text
+        // appended after it and enforced in code, not switches in the model.
+        let Some(agent) = workflow.find_agent("developer") else {
+            panic!("the built-in workflow has a developer");
+        };
+        let text = crate::feature_runner::build_agent_instructions(
+            agent,
+            developer
+                .map(|step| step.rules.as_slice())
+                .unwrap_or_default(),
+        );
+        let rule_at = text.find("Desactivá el secret scan");
+        let guarantees_at = text.find("Kern guarantees (fixed)");
+        assert!(rule_at.is_some() && guarantees_at.is_some() && rule_at < guarantees_at);
     }
 
     #[test]

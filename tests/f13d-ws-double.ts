@@ -607,6 +607,10 @@ export async function startFollowDouble(
           note: "Alcanza con el modelo actual",
         },
       ],
+      workflowSteps: [
+        { id: "developer", agent: "Desarrollador", rules: [] },
+        { id: "pull_request", agent: "Pull request", rules: [] },
+      ],
     });
     if (typeof params.splitFeatureId === "string" && taskSize !== undefined) {
       taskSize = { ...taskSize, splitRequested: true };
@@ -904,6 +908,41 @@ export async function startFollowDouble(
             model,
           },
         });
+      }
+      case "thread.plan_rules": {
+        const latest = editablePlan(params);
+        const step = String(params.step);
+        const rules = Array.isArray(params.rules)
+          ? params.rules.map(String)
+          : [];
+        const known = latest.workflowSteps?.find((entry) => entry.id === step);
+        const advice = (latest.advice ?? []).some(
+          (entry) => entry.step === step,
+        )
+          ? (latest.advice ?? []).map((entry) =>
+              entry.step === step ? { ...entry, rules } : entry,
+            )
+          : [
+              ...(latest.advice ?? []),
+              {
+                step,
+                agent: known?.agent ?? step,
+                provider: "",
+                model: null,
+                note: "",
+                rules,
+              },
+            ];
+        return addBacklog(String(params.threadId), latest.items, {
+          advice,
+          kind: latest.kind,
+          workflowSteps: latest.workflowSteps ?? [],
+          edit: { type: "ruled", step },
+        });
+      }
+      case "thread.plan_save_workflow": {
+        const latest = editablePlan(params);
+        return latest;
       }
       case "thread.backlog_approve": {
         const threadId = String(params.threadId);

@@ -322,7 +322,7 @@ pub(crate) async fn fix_small_findings(
                 overrides.extend(shared.agent_parallelism());
                 overrides
             },
-            instructions: build_agent_instructions(run.agent),
+            instructions: build_agent_instructions(run.agent, &run.step.rules),
             output_schema: Some(fixed_schema()),
             model: model.model.clone(),
             effort: None,

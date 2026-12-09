@@ -52,10 +52,9 @@ async function clockSeconds(page: Page): Promise<number> {
   return parts.reduce((total, part) => total * 60 + part, 0);
 }
 
-function stepStatus(page: Page, stepId: string) {
-  return page.locator(
-    `[data-testid="timeline-step"][data-step-id="${stepId}"]`,
-  );
+/** The task shows one label for the step that runs now, not a timeline. */
+function runningStep(page: Page) {
+  return page.getByTestId("feature-state-label");
 }
 
 const DELIVERY_JSON = JSON.stringify(
@@ -86,7 +85,7 @@ test.beforeEach(async () => {
   await controlPost("/__control/reset");
 });
 
-test("lists the feature, advances the timeline live and unblocks the feature from the inbox @AC-1 @WS-DOUBLE", async ({
+test("lists the feature, advances the state label live and unblocks the feature from the inbox @AC-1 @WS-DOUBLE", async ({
   page,
 }) => {
   await openApp(page);
@@ -98,17 +97,11 @@ test("lists the feature, advances the timeline live and unblocks the feature fro
   await expect(page.getByTestId("feature-progress")).toHaveText(
     "2 de 4 pasos · 50 %",
   );
-  await expect(stepStatus(page, "dev")).toHaveAttribute(
-    "data-status",
-    "running",
-  );
+  await expect(runningStep(page)).toHaveAttribute("data-step-id", "dev");
 
   await controlPost("/__control/advance");
-  await expect(stepStatus(page, "dev")).toHaveAttribute("data-status", "done");
-  await expect(stepStatus(page, "review")).toHaveAttribute(
-    "data-status",
-    "running",
-  );
+  await expect(runningStep(page)).toHaveAttribute("data-step-id", "review");
+  await expect(runningStep(page)).toContainText("En review");
   await expect(page.getByTestId("feature-progress")).toHaveText(
     "3 de 4 pasos · 75 %",
   );

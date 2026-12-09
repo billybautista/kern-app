@@ -8,7 +8,8 @@ use crate::backlog::{
     Backlog, StageDelivery, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
     ThreadBacklogMessageResult, ThreadBacklogResult, ThreadBacklogSaveParams,
     ThreadBacklogVersionsResult, ThreadDeliveryApproveParams, ThreadDeliveryRejectParams,
-    ThreadPlanAdviseParams, ThreadPlanClassifyParams, ThreadWavesResult,
+    ThreadPlanAdviseParams, ThreadPlanClassifyParams, ThreadPlanRulesParams,
+    ThreadPlanSaveWorkflowParams, ThreadWavesResult,
 };
 use crate::chat::{
     ChatAckResult, ChatArchiveParams, ChatChangesParams, ChatChangesResult, ChatCreateParams,
@@ -146,6 +147,8 @@ pub const THREAD_BACKLOG_VERSIONS: &str = "thread.backlog_versions";
 pub const THREAD_BACKLOG_APPROVE: &str = "thread.backlog_approve";
 pub const THREAD_PLAN_CLASSIFY: &str = "thread.plan_classify";
 pub const THREAD_PLAN_ADVISE: &str = "thread.plan_advise";
+pub const THREAD_PLAN_RULES: &str = "thread.plan_rules";
+pub const THREAD_PLAN_SAVE_WORKFLOW: &str = "thread.plan_save_workflow";
 pub const THREAD_MOVE: &str = "thread.move";
 pub const THREAD_CREATE_TASK: &str = "thread.create_task";
 pub const WORKTREES_LIST: &str = "worktrees.list";
@@ -155,7 +158,7 @@ pub const FILES_TREE: &str = "files.tree";
 pub const FILES_READ: &str = "files.read";
 
 /// Every request method name.
-pub const ALL: [&str; 103] = [
+pub const ALL: [&str; 105] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -252,6 +255,8 @@ pub const ALL: [&str; 103] = [
     THREAD_BACKLOG_APPROVE,
     THREAD_PLAN_CLASSIFY,
     THREAD_PLAN_ADVISE,
+    THREAD_PLAN_RULES,
+    THREAD_PLAN_SAVE_WORKFLOW,
     THREAD_MOVE,
     THREAD_CREATE_TASK,
     WORKTREES_LIST,
@@ -364,6 +369,8 @@ pub struct ThreadBacklogVersions;
 pub struct ThreadBacklogApprove;
 pub struct ThreadPlanClassify;
 pub struct ThreadPlanAdvise;
+pub struct ThreadPlanRules;
+pub struct ThreadPlanSaveWorkflow;
 pub struct ThreadMove;
 pub struct ThreadCreateTask;
 pub struct WorktreesList;
@@ -945,6 +952,18 @@ impl Method for ThreadPlanClassify {
 impl Method for ThreadPlanAdvise {
     const NAME: &'static str = THREAD_PLAN_ADVISE;
     type Params = ThreadPlanAdviseParams;
+    type Result = Backlog;
+}
+
+impl Method for ThreadPlanRules {
+    const NAME: &'static str = THREAD_PLAN_RULES;
+    type Params = ThreadPlanRulesParams;
+    type Result = Backlog;
+}
+
+impl Method for ThreadPlanSaveWorkflow {
+    const NAME: &'static str = THREAD_PLAN_SAVE_WORKFLOW;
+    type Params = ThreadPlanSaveWorkflowParams;
     type Result = Backlog;
 }
 

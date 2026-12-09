@@ -15,6 +15,7 @@ import { getKerndClient } from "../kernd-connection";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { useProviders } from "../kernd-data/use-providers";
 import { boardOpenStore } from "../state/layout-store";
+import { PlanStepRules } from "./PlanStepRules";
 
 const MUTED =
   "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
@@ -50,6 +51,9 @@ function describeEdit(
       from: t(KIND_KEYS[edit.from]),
       to: t(KIND_KEYS[edit.to]),
     });
+  }
+  if (edit.type === "ruled") {
+    return t("plan.edit.ruled", { step: edit.step });
   }
   return t("plan.edit.advised", {
     step: edit.step,
@@ -239,6 +243,23 @@ export function PlanView({
         step,
         provider,
         model: model === "" ? null : model,
+      }),
+    );
+
+  const setRules = (step: string, rules: string[]) =>
+    act(() =>
+      client.request("thread.plan_rules", {
+        threadId,
+        version: backlog.version,
+        step,
+        rules,
+      }),
+    );
+  const saveWorkflow = () =>
+    act(() =>
+      client.request("thread.plan_save_workflow", {
+        threadId,
+        version: backlog.version,
       }),
     );
 
@@ -472,7 +493,19 @@ export function PlanView({
                     {step.note !== "" ? (
                       <p className={MUTED}>{step.note}</p>
                     ) : null}
-                    {!approved ? (
+                    {step.rules != null && step.rules.length > 0 ? (
+                      <ul
+                        data-testid="plan-exception-rules"
+                        className="list-disc pl-[var(--kern-space-5)]"
+                      >
+                        {step.rules.map((rule) => (
+                          <li key={rule} className={MUTED}>
+                            {rule}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {!approved && step.provider !== "" ? (
                       <ProviderModelPicker
                         compact
                         value={{
@@ -501,6 +534,14 @@ export function PlanView({
             </>
           ) : null}
         </section>
+      ) : null}
+      {!approved && phase !== "understanding" ? (
+        <PlanStepRules
+          backlog={backlog}
+          disabled={!editable}
+          onRules={setRules}
+          onSaveToProject={saveWorkflow}
+        />
       ) : null}
       {state.running ? (
         <p data-testid="backlog-running" className={MUTED}>

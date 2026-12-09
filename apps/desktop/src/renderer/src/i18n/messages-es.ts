@@ -530,6 +530,31 @@ export const messagesEs = {
   "thread.activity.done": "Terminó",
   "thread.activity.failed": "Falló",
   "feature.follow.heading": "Seguimiento de la task",
+  "feature.state.reviewing": "En review",
+  "feature.state.developing": "Desarrollando",
+  "feature.state.verifying": "Verificando",
+  "feature.state.planning": "Preparando",
+  "feature.state.delivering": "Entregando",
+  "feature.state.working": "Trabajando: {step}",
+  "feature.start.hint":
+    "Esta task corre con el workflow del proyecto. Para cambiarlo, andá a los ajustes del proyecto.",
+  "feature.start.run": "Empezar",
+  "plan.edit.ruled": "Reglas del paso {step} cambiadas",
+  "plan.rules.title": "Reglas por paso (solo para esta feature)",
+  "plan.rules.hint":
+    "Una regla por línea. Se le pasan al agente de ese paso; el paso del pull request las usa para el título y el cuerpo del PR.",
+  "plan.rules.placeholder": "Sin reglas: el paso sigue las del proyecto",
+  "plan.rules.apply": "Aplicar a esta feature",
+  "plan.rules.guarantees":
+    "Las garantías de Kern son fijas y ninguna regla las desactiva: worktree aislado, sin secretos, checks y tests corridos por Kern, nada se sube sin tu aprobación.",
+  "plan.rules.saveProject": "Guardar en el proyecto",
+  "plan.rules.saved": "Guardado en el workflow del proyecto",
+  "workflow.stepRules.label": "Reglas de este paso",
+  "workflow.stepRules.placeholder": "Una regla por línea",
+  "workflow.stepRules.hint":
+    "Texto libre para el agente (o para el título y cuerpo del PR). No pueden desactivar las garantías de Kern.",
+  "workflow.stepRules.branch":
+    "Nombre de la branch ({task} = título de la task)",
   "feature.brief.title": "Brief",
   "feature.brief.summary": "Brief y workflow",
   "feature.controls.more": "Más acciones",

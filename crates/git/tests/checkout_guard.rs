@@ -68,6 +68,7 @@ async fn checkout_guard_keeps_original_checkout_intact_and_detects_writes_outsid
             repo_name: "app".to_owned(),
             repo_path: repo.clone(),
             install_cmd: None,
+            branch_template: None,
         })
         .await
         .unwrap();
