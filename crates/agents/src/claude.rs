@@ -131,6 +131,11 @@ pub fn build_claude_launch_plan(
         }
     }
 
+    for root in &request.readable_roots {
+        args.push("--add-dir".to_owned());
+        args.push(root.to_string_lossy().into_owned());
+    }
+
     let settings = build_claude_settings(request);
     let mcp_config = json!({ "mcpServers": {} });
 

@@ -87,6 +87,11 @@ pub(crate) async fn run_setter_turn(
         )?),
         working_dir,
         writable_roots: Vec::new(),
+        readable_roots: ws
+            .repositories
+            .iter()
+            .map(|repo| PathBuf::from(&repo.path))
+            .collect(),
         permission_mode: PermissionMode::ReadOnly,
         env_policy: EnvPolicy::minimal(),
         env_overrides: Default::default(),

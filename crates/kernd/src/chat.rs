@@ -25,7 +25,7 @@ use protocol::{
 use store::{
     ChatMessageRecord, ChatMessageRole as StoreMessageRole, ChatMessageState as StoreMessageState,
     ChatPermission as StoreChatPermission, ChatRecord, ChatStatus as StoreChatStatus, NewChat,
-    Store, StoreError,
+    Project, Repository, Store, StoreError,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -625,7 +625,7 @@ async fn ensure_chat_session(
         return Ok(existing.clone());
     }
 
-    let req = build_session_request(chat, shared)?;
+    let req = build_session_request(chat, shared).await?;
     let handle = if let Some(ref persisted_sid) = chat.session_id
         && provider.capabilities().resume
     {
@@ -654,10 +654,75 @@ async fn ensure_chat_session(
     Ok(handle)
 }
 
-fn build_session_request(
+/// The project of a chat and its repositories. `None` for a chat without workspace.
+async fn chat_project(
+    chat: &ChatRecord,
+    shared: &ChatShared,
+) -> Result<Option<(Project, Vec<Repository>)>, StoreError> {
+    let thread = match shared.store.thread_of_chat(&chat.id).await {
+        Ok(thread) => thread,
+        Err(StoreError::NotFound(_)) => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let project = shared.store.get_project(&thread.project_id).await?;
+    let mut repos = shared
+        .store
+        .list_repositories(&project.workspace_id)
+        .await?;
+    repos.retain(|repo| project.repo_ids.contains(&repo.id));
+    Ok(Some((project, repos)))
+}
+
+fn chat_instructions(chat: &ChatRecord, project: Option<&(Project, Vec<Repository>)>) -> String {
+    let mut text = "You are a helpful engineering assistant inside Kern Chat.".to_owned();
+    let Some((project, repos)) = project else {
+        return text;
+    };
+    // General only gathers what was started without a project.
+    if !project.is_general {
+        text.push_str(&format!(
+            "\n\nThis session belongs to the project \"{}\".",
+            project.name
+        ));
+    }
+    if let Some(goal) = project.goal.as_deref().filter(|goal| !goal.is_empty()) {
+        text.push_str(&format!("\nGoal of the project: {goal}"));
+    }
+    if !repos.is_empty() {
+        text.push_str("\n\nRepositories of the project. Read them to answer about the code:");
+        for repo in repos {
+            let own = chat.repo_id.as_deref() == Some(repo.id.as_str());
+            let (path, note) = if own {
+                (&chat.working_dir, ", the one this session works on")
+            } else {
+                (&repo.path, ", read only")
+            };
+            text.push_str(&format!("\n- {} ({}{note}): {path}", repo.name, repo.stack));
+        }
+    }
+    text
+}
+
+async fn build_session_request(
     chat: &ChatRecord,
     shared: &ChatShared,
 ) -> Result<SessionRequest, RpcError> {
+    let project = chat_project(chat, shared)
+        .await
+        .map_err(|err| map_store_err(err, &shared.secrets))?;
+    let repos = project.as_ref().map_or(&[][..], |(_, repos)| repos);
+    let env_files: Vec<PathBuf> = repos
+        .iter()
+        .flat_map(|repo| {
+            let root = Path::new(&repo.path);
+            repo.env_files.iter().map(|name| root.join(name))
+        })
+        .collect();
+    let readable_roots: Vec<PathBuf> = repos
+        .iter()
+        .filter(|repo| chat.repo_id.as_deref() != Some(repo.id.as_str()))
+        .map(|repo| PathBuf::from(&repo.path))
+        .collect();
     let working_dir = PathBuf::from(&chat.working_dir);
     let (permission_mode, writable_roots) = match chat.permission {
         StoreChatPermission::ReadOnly => (PermissionMode::ReadOnly, Vec::new()),
@@ -667,9 +732,9 @@ fn build_session_request(
     };
     let profile = agents::filesystem_sandbox::provider_profile(
         &shared.data_dir,
+        &readable_roots,
         &[],
-        &[],
-        &[],
+        &env_files,
         std::slice::from_ref(&working_dir),
         &writable_roots,
     )
@@ -678,11 +743,14 @@ fn build_session_request(
         role: "chat".to_owned(),
         working_dir,
         writable_roots,
+        readable_roots,
         sandbox_profile: Some(profile),
         permission_mode,
         env_policy: EnvPolicy::minimal(),
         env_overrides: BTreeMap::new(),
-        instructions: "You are a helpful engineering assistant inside Kern Chat.".to_owned(),
+        instructions: shared
+            .secrets
+            .redact(&chat_instructions(chat, project.as_ref())),
         output_schema: None,
         model: chat.model.clone(),
         effort: chat.effort.clone(),

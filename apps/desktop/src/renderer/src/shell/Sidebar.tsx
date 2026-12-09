@@ -2,6 +2,7 @@ import {
   Archive,
   Check,
   ChevronsUpDown,
+  Ellipsis,
   Folder,
   House,
   Inbox,
@@ -24,6 +25,7 @@ import {
 } from "../features/feature-status";
 import { useI18n } from "../i18n";
 import type { UseThreadsResult } from "../kernd-data";
+import { DeleteProjectDialog } from "../projects/DeleteProjectDialog";
 import { ProjectDialog } from "../projects/ProjectDialog";
 import {
   setSidebarChatFilter,
@@ -236,6 +238,7 @@ export function Sidebar({
               onOpenProject={onOpenProject}
               onNewThread={onNewThread}
               onOpenThread={onOpenThread}
+              onOpenProjectDeleted={onOpenHome}
             />
           </div>
         </>
@@ -344,6 +347,7 @@ function SidebarProject({
   onNewThread,
   onOpenThread,
   onArchiveThread,
+  onDeleted,
 }: {
   project: ProjectInfo;
   threads: readonly ThreadInfo[];
@@ -355,9 +359,12 @@ function SidebarProject({
   onNewThread: () => void;
   onOpenThread: (thread: ThreadInfo) => void;
   onArchiveThread: (thread: ThreadInfo) => void;
+  onDeleted: () => void;
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const own = threads.filter(
     (thread) => thread.projectId === project.id && thread.archived === archived,
   );
@@ -381,14 +388,14 @@ function SidebarProject({
       aria-label={project.name}
       className="flex flex-col"
     >
-      <div>
+      <div className="relative">
         <button
           type="button"
           data-testid="sidebar-project-open"
           aria-current={projectOpen ? "page" : undefined}
           title={t("project.open", { name: project.name })}
           onClick={onOpenProject}
-          className={`${itemClass(projectOpen)} font-medium`}
+          className={`${itemClass(projectOpen)} pr-10! font-medium`}
         >
           <Folder
             aria-hidden
@@ -398,6 +405,47 @@ function SidebarProject({
           />
           <span className="truncate">{project.name}</span>
         </button>
+        <Menu.Root>
+          <Menu.Trigger asChild>
+            <button
+              type="button"
+              data-testid="sidebar-project-menu"
+              aria-label={t("project.actions", { name: project.name })}
+              className={`${ICON_BUTTON} absolute right-[var(--kern-space-2)] top-1`}
+            >
+              <Ellipsis aria-hidden size={16} strokeWidth={1.75} />
+            </button>
+          </Menu.Trigger>
+          <Menu.Content align="start">
+            <Menu.Item onSelect={onNewThread}>
+              {t("shell.sidebar.newChat")}
+            </Menu.Item>
+            <Menu.Item onSelect={() => setEditing(true)}>
+              {t("project.edit")}
+            </Menu.Item>
+            {project.isGeneral ? null : (
+              <Menu.Item
+                className="text-[var(--kern-color-danger)]"
+                onSelect={() => setDeleting(true)}
+              >
+                {t("project.delete")}
+              </Menu.Item>
+            )}
+          </Menu.Content>
+        </Menu.Root>
+        <ProjectDialog
+          open={editing}
+          onOpenChange={setEditing}
+          workspaceId={project.workspaceId}
+          project={project}
+          onSaved={() => {}}
+        />
+        <DeleteProjectDialog
+          project={project}
+          open={deleting}
+          onOpenChange={setDeleting}
+          onDeleted={onDeleted}
+        />
       </div>
       {visible.length > 0 ? (
         <ul className="flex flex-col">
@@ -452,6 +500,7 @@ function SidebarProjects({
   onOpenProject,
   onNewThread,
   onOpenThread,
+  onOpenProjectDeleted,
 }: {
   workspaceId: string;
   work: UseThreadsResult;
@@ -461,10 +510,17 @@ function SidebarProjects({
   onOpenProject: (projectId: string) => void;
   onNewThread: (project: ProjectInfo) => void;
   onOpenThread: (thread: ThreadInfo) => void;
+  /** The project on screen no longer exists. */
+  onOpenProjectDeleted: () => void;
 }) {
   const { t } = useI18n();
   const archived = useSidebarChatFilter() === "archived";
   const [creating, setCreating] = useState(false);
+  const withoutProjects =
+    !archived &&
+    !work.loading &&
+    work.error === null &&
+    work.projects.every((project) => project.isGeneral);
   // General only holds what was started without a project.
   const projects = work.projects.filter(
     (project) =>
@@ -501,6 +557,16 @@ function SidebarProjects({
         >
           <Archive aria-hidden size={14} strokeWidth={1.75} />
         </Toggle>
+        <button
+          type="button"
+          data-testid="sidebar-new-project"
+          aria-label={t("project.create.title")}
+          title={t("project.create.title")}
+          onClick={() => setCreating(true)}
+          className={ICON_BUTTON}
+        >
+          <Plus aria-hidden size={16} strokeWidth={1.75} />
+        </button>
       </div>
       {work.loading ? (
         <p className={NOTE}>{t("shell.sidebar.loadingChats")}</p>
@@ -516,11 +582,24 @@ function SidebarProjects({
       {nothingArchived ? (
         <p className={NOTE}>{t("shell.sidebar.noArchivedChats")}</p>
       ) : null}
-      {!archived &&
-      !work.loading &&
-      work.error === null &&
-      work.projects.every((project) => project.isGeneral) ? (
-        <p className={NOTE}>{t("shell.sidebar.noProjects")}</p>
+      {withoutProjects ? (
+        <>
+          <p className={NOTE}>{t("shell.sidebar.noProjects")}</p>
+          <button
+            type="button"
+            data-testid="sidebar-first-project"
+            onClick={() => setCreating(true)}
+            className={itemClass(false)}
+          >
+            <Plus
+              aria-hidden
+              size={16}
+              strokeWidth={1.75}
+              className="shrink-0"
+            />
+            {t("project.form.create")}
+          </button>
+        </>
       ) : null}
       {projects.map((project) => (
         <SidebarProject
@@ -535,19 +614,13 @@ function SidebarProjects({
           onNewThread={() => onNewThread(project)}
           onOpenThread={onOpenThread}
           onArchiveThread={(thread) => void work.archiveThread(thread)}
+          onDeleted={() => {
+            if (project.id === openProjectId) {
+              onOpenProjectDeleted();
+            }
+          }}
         />
       ))}
-      {archived ? null : (
-        <button
-          type="button"
-          data-testid="sidebar-new-project"
-          onClick={() => setCreating(true)}
-          className={itemClass(false)}
-        >
-          <Plus aria-hidden size={16} strokeWidth={1.75} className="shrink-0" />
-          {t("project.create.title")}
-        </button>
-      )}
       <ProjectDialog
         open={creating}
         onOpenChange={setCreating}

@@ -1315,7 +1315,11 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 **Pedido para Kern:**
 > **Barra lateral.** Selector de workspace arriba; debajo, sus proyectos y las sesiones de cada uno. Se ve cuáles esperan al usuario.
 >
-> **Proyecto.** Crearlo es ponerle nombre y elegir sus repos, entre los del workspace o una carpeta nueva. Los repos se cambian desde el proyecto. "General" solo se muestra si tiene sesiones.
+> **Workspace.** Crearlo es ponerle nombre. Las carpetas se agregan en sus proyectos.
+>
+> **Proyecto.** Crearlo es ponerle nombre y agregar sus carpetas; también se puede elegir un repo que ya está en el workspace. Se edita, se borra y se abre una sesión desde su menú en la barra lateral. "General" solo se muestra si tiene sesiones.
+>
+> **Contexto.** El agente de una sesión recibe el nombre, el objetivo y los repos de su proyecto, y los puede leer aunque no se elija uno. Nunca lee sus `.env`.
 >
 > **Sesión.** El chat ocupa el centro. Con una sola task, todo se sigue en el chat. Con más de una aparece el tablero en un panel al costado, que se puede cerrar y volver a abrir. Abrir una tarjeta muestra esa task sin salir de la sesión.
 >

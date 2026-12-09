@@ -119,15 +119,12 @@ export const messagesEn: Record<I18nKey, string> = {
   "folderPicker.cancel": "Cancel",
   "workspace.create.title": "Create workspace",
   "workspace.create.subtitle":
-    "Choose a folder to detect repositories, commands and ports.",
-  "workspace.create.pickFolder": "Choose folder",
-  "workspace.create.changeFolder": "Change folder",
+    "Give it a name. Then create your projects and choose their folders.",
   "workspace.create.detecting": "Detecting repositories…",
-  "workspace.create.selectedPath": "Selected folder: {path}",
   "workspace.create.nameLabel": "Workspace name",
+  "workspace.create.namePlaceholder": "For example, Work or Personal",
   "workspace.create.nameRequired": "Enter a name for the workspace.",
-  "workspace.create.noRepos": "No repositories were detected in this folder.",
-  "workspace.create.save": "Save workspace",
+  "workspace.create.save": "Create workspace",
   "workspace.create.saving": "Saving…",
   "workspace.create.toastSaved": "Workspace “{name}” created.",
   "workspace.settings.title": "Workspace settings",
@@ -625,8 +622,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "settings.queue.error": "The limits could not be read or saved. Try again.",
 
   // Projects, sessions and board
-  "shell.sidebar.noProjects":
-    "Create a project and choose the repositories to work on.",
+  "shell.sidebar.noProjects": "No projects yet.",
   "project.open": "Open {name}",
   "project.repos": "Repositories",
   "project.changeRepos": "Change repositories",
@@ -635,9 +631,9 @@ export const messagesEn: Record<I18nKey, string> = {
   "project.sessions": "Sessions",
   "project.withoutSessions":
     "There are no sessions yet. Open one to ask for something or ask a question.",
-  "project.form.repos": "Repositories",
-  "project.form.noRepos": "This workspace has no repositories yet.",
-  "project.form.addFolder": "Add a folder",
+  "project.form.repos": "Folders",
+  "project.form.noRepos": "Add the folders with the code of this project.",
+  "project.form.addFolder": "Add folder",
   "project.form.folderWithoutRepos":
     "There are no git repositories in that folder.",
   "session.tasksDone": "{done} of {total} tasks",
@@ -662,11 +658,12 @@ export const messagesEn: Record<I18nKey, string> = {
   "project.create.title": "New project",
   "project.create.description":
     "A project has its repositories and its sessions. Agents only work on the repositories you choose.",
+  "project.actions": "Actions for {name}",
   "project.edit": "Edit project",
   "project.newThreadIn": "New session in {name}",
   "project.form.name": "Name",
   "project.form.goal": "Goal (optional)",
-  "project.form.goalPlaceholder": "What you want to achieve with this project",
+  "project.form.goalPlaceholder": "Agents get it in every session",
   "project.form.cancel": "Cancel",
   "project.form.create": "Create project",
   "project.form.save": "Save",

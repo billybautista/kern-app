@@ -1444,6 +1444,7 @@ pub(crate) async fn execute_agent_step(
                     &writable_roots,
                 )?),
                 writable_roots: writable_roots.clone(),
+                readable_roots: Vec::new(),
                 permission_mode: perm_mode,
                 env_policy: EnvPolicy::with_allowed(crate::work_queue::PARALLELISM_VARS),
                 env_overrides: {

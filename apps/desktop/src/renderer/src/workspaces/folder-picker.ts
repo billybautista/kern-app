@@ -21,3 +21,12 @@ export function createFolderPicker(
     pick: openSimulatedPicker,
   };
 }
+
+export function folderName(path: string): string {
+  return (
+    path
+      .split(/[/\\]+/)
+      .filter(Boolean)
+      .at(-1) ?? ""
+  );
+}

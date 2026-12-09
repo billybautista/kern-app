@@ -70,6 +70,7 @@ struct ControlledProviderInner {
     capabilities: ProviderCapabilities,
     turns: Mutex<std::collections::VecDeque<ScriptedTurn>>,
     prompts: Mutex<Vec<String>>,
+    opened: Mutex<Vec<SessionRequest>>,
     steer_calls: AtomicUsize,
     interrupt_calls: AtomicUsize,
     responses: Mutex<Vec<AgentRequestResponse>>,
@@ -100,6 +101,7 @@ impl ControlledProvider {
                 },
                 turns: Mutex::new(turns.into()),
                 prompts: Mutex::new(Vec::new()),
+                opened: Mutex::new(Vec::new()),
                 steer_calls: AtomicUsize::new(0),
                 interrupt_calls: AtomicUsize::new(0),
                 responses: Mutex::new(Vec::new()),
@@ -163,6 +165,7 @@ impl AgentProvider for ControlledProvider {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
             let id = format!("sess-{}", Ulid::generate());
+            inner.opened.lock().unwrap().push(request.clone());
             inner
                 .session_redactors
                 .lock()
@@ -1002,4 +1005,103 @@ async fn chat_steer_queues_when_provider_lacks_steer_and_runs_after_turn() {
         msgs.iter()
             .any(|m| m["role"] == json!("assistant") && m["text"] == json!("Queued follow-up done"))
     );
+}
+
+#[tokio::test]
+async fn a_session_knows_its_project_and_reads_its_repositories() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let store = Store::open(&data_dir.join("kern.db")).await.unwrap();
+    let repo = |name: &str| NewRepository {
+        name: name.to_owned(),
+        path: init_temp_repo(dir.path(), name)
+            .to_string_lossy()
+            .into_owned(),
+        stack: RepoStack::Rust,
+        package_manager: None,
+        commands: RepoCommands::default(),
+        port: None,
+        env_files: vec!["private.txt".to_owned()],
+    };
+    let workspace = store
+        .create_workspace(NewWorkspace {
+            name: "WS".to_owned(),
+            root_path: None,
+            repositories: vec![repo("api"), repo("docs"), repo("web")],
+        })
+        .await
+        .unwrap();
+    let find = |name: &str| {
+        let repos = &workspace.repositories;
+        repos.iter().find(|repo| repo.name == name).unwrap().clone()
+    };
+    let (api, docs, web) = (find("api"), find("docs"), find("web"));
+    let quick = || ScriptedTurn::QuickReply {
+        reply_text: "ok".to_owned(),
+    };
+    let provider = ControlledProvider::new("fake", true, vec![quick(), quick()]);
+    let ctx = RpcContext::new(
+        ServerInfo {
+            data_dir: data_dir.clone(),
+            logs_dir: data_dir.join("logs"),
+        },
+        store.clone(),
+        EventBus::new(),
+        SecretRegistry::new(),
+        ProviderRegistry::new(vec![Arc::new(provider.clone())]),
+        git::GitConfig::new(dir.path().join("worktrees")),
+    );
+    let mut conn = handshaken(&ctx).await;
+    let project = send_rpc(
+        &mut conn,
+        &ctx,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "project.create", "params": {
+            "workspaceId": workspace.workspace.id, "name": "Tienda",
+            "goal": "Vender por internet", "repoIds": [api.id, web.id]
+        }}),
+    )
+    .await["result"]["id"]
+        .clone();
+
+    for (repo_id, permission) in [(None, "read_only"), (Some(&api.id), "write_checkout")] {
+        let thread = send_rpc(
+            &mut conn,
+            &ctx,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "thread.create", "params": {
+                "projectId": project, "repoId": repo_id, "provider": "fake",
+                "permission": permission, "title": "Charla"
+            }}),
+        )
+        .await;
+        let sent = send_rpc(
+            &mut conn,
+            &ctx,
+            &json!({ "jsonrpc": "2.0", "id": 3, "method": "chat.send", "params": {
+                "chatId": thread["result"]["chatId"], "text": "Hola"
+            }}),
+        )
+        .await;
+        assert!(sent["error"].is_null(), "{sent}");
+    }
+
+    let opened = provider.inner.opened.lock().unwrap().clone();
+    let [talk, work] = &opened[..] else {
+        panic!("expected two sessions, got {}", opened.len());
+    };
+    for request in [talk, work] {
+        for text in ["Tienda", "Vender por internet", &api.path, &web.path] {
+            assert!(request.instructions.contains(text), "missing {text}");
+        }
+        assert!(!request.instructions.contains(&docs.path));
+        let profile = request.sandbox_profile.as_deref().unwrap();
+        assert!(profile.contains(&format!("{}/private.txt", web.path)));
+    }
+    assert_eq!(
+        talk.readable_roots,
+        [PathBuf::from(&api.path), PathBuf::from(&web.path)]
+    );
+    assert_eq!(talk.writable_roots, Vec::<PathBuf>::new());
+    assert_eq!(work.readable_roots, [PathBuf::from(&web.path)]);
+    assert_eq!(work.writable_roots, [PathBuf::from(&api.path)]);
 }

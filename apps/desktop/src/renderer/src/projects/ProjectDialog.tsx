@@ -10,6 +10,7 @@ import {
   notifyWorkspacesChanged,
   useWorkspace,
 } from "../kernd-data";
+import { folderName } from "../workspaces/folder-picker";
 import { useFolderPicker } from "../workspaces/use-folder-picker";
 
 /** A repository of a folder the user just picked. `kernd` adds it on save. */
@@ -33,8 +34,8 @@ function ProjectForm({
   const [goal, setGoal] = useState(project?.goal ?? "");
   const workspace = useWorkspace(workspaceId);
   const repositories = workspace.data?.repositories ?? [];
-  const [chosenIds, setChosenIds] = useState<readonly string[] | null>(
-    project?.repoIds ?? null,
+  const [repoIds, setRepoIds] = useState<readonly string[]>(
+    project?.repoIds ?? [],
   );
   const [newRepos, setNewRepos] = useState<readonly NewRepo[]>([]);
   const folderPicker = useFolderPicker();
@@ -43,8 +44,6 @@ function ProjectForm({
   const [error, setError] = useState<I18nKey | null>(null);
   // If adding a folder fails, trying again must not create a second project.
   const savedRef = useRef<ProjectInfo | null>(project);
-  const only = repositories.length === 1 ? repositories[0] : undefined;
-  const repoIds = chosenIds ?? (only !== undefined ? [only.id] : []);
 
   async function addFolder(): Promise<void> {
     setError(null);
@@ -64,7 +63,10 @@ function ProjectForm({
       const known = repositories.filter((repo) =>
         found.some((item) => item.path === repo.path),
       );
-      setChosenIds([...new Set([...repoIds, ...known.map((repo) => repo.id)])]);
+      setRepoIds([...new Set([...repoIds, ...known.map((repo) => repo.id)])]);
+      setName((current) =>
+        current.trim().length === 0 ? folderName(folder) : current,
+      );
       setNewRepos((current) => [
         ...current,
         ...found
@@ -114,7 +116,7 @@ function ProjectForm({
         setNewRepos((current) =>
           current.filter((item) => item.path !== repo.path),
         );
-        setChosenIds([...values.repoIds, ...added]);
+        setRepoIds([...values.repoIds, ...added]);
       }
       onSaved({ ...saved, repoIds: [...saved.repoIds, ...added] });
     } catch (err: unknown) {
@@ -135,7 +137,7 @@ function ProjectForm({
       path: repo.path,
       chosen: repoIds.includes(repo.id),
       toggle: () =>
-        setChosenIds(
+        setRepoIds(
           repoIds.includes(repo.id)
             ? repoIds.filter((id) => id !== repo.id)
             : [...repoIds, repo.id],
@@ -168,10 +170,70 @@ function ProjectForm({
           <label htmlFor="project-name">{t("project.form.name")}</label>
           <Input
             id="project-name"
+            autoFocus
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </div>
+        <fieldset className="flex min-w-0 flex-col gap-[var(--kern-space-1)]">
+          <legend className="mb-[var(--kern-space-1)]">
+            {t("project.form.repos")}
+          </legend>
+          <div className="flex flex-col rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)]">
+            {options.length > 0 ? (
+              <ul className="flex max-h-56 flex-col divide-y divide-[var(--kern-color-border)] overflow-y-auto border-b border-[var(--kern-color-border)]">
+                {options.map((option) => (
+                  <li key={option.key}>
+                    <label
+                      data-testid="project-repo"
+                      className="flex cursor-pointer items-center gap-[var(--kern-space-3)] px-[var(--kern-space-3)] py-[var(--kern-space-2)] hover:bg-[var(--kern-color-surface)]"
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={option.name}
+                        className="kern-focus-ring shrink-0 accent-[var(--kern-color-accent)]"
+                        checked={option.chosen}
+                        onChange={option.toggle}
+                      />
+                      <span className="shrink-0">{option.name}</span>
+                      <span
+                        title={option.path}
+                        className="min-w-0 flex-1 truncate text-right text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+                      >
+                        {option.path}
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div
+              className={`flex flex-col items-center gap-[var(--kern-space-3)] px-[var(--kern-space-3)] ${
+                options.length > 0
+                  ? "py-[var(--kern-space-2)]"
+                  : "py-[var(--kern-space-5)]"
+              }`}
+            >
+              {options.length === 0 && workspace.data !== null ? (
+                <p className="text-center text-[var(--kern-color-text-muted)]">
+                  {t("project.form.noRepos")}
+                </p>
+              ) : null}
+              <Button
+                size="sm"
+                variant={options.length > 0 ? "ghost" : "secondary"}
+                data-testid="project-add-folder"
+                disabled={detecting || saving}
+                onClick={() => void addFolder()}
+              >
+                <FolderPlus aria-hidden size={14} strokeWidth={1.75} />
+                {detecting
+                  ? t("workspace.create.detecting")
+                  : t("project.form.addFolder")}
+              </Button>
+            </div>
+          </div>
+        </fieldset>
         <div className="flex flex-col gap-[var(--kern-space-1)]">
           <label htmlFor="project-goal">{t("project.form.goal")}</label>
           <Textarea
@@ -181,57 +243,6 @@ function ProjectForm({
             onChange={(event) => setGoal(event.target.value)}
           />
         </div>
-        <fieldset className="flex min-w-0 flex-col gap-[var(--kern-space-1)]">
-          <legend className="mb-[var(--kern-space-1)]">
-            {t("project.form.repos")}
-          </legend>
-          {options.length > 0 ? (
-            <ul className="flex max-h-56 flex-col divide-y divide-[var(--kern-color-border)] overflow-y-auto rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)]">
-              {options.map((option) => (
-                <li key={option.key}>
-                  <label
-                    data-testid="project-repo"
-                    className="flex cursor-pointer items-center gap-[var(--kern-space-3)] px-[var(--kern-space-3)] py-[var(--kern-space-2)] hover:bg-[var(--kern-color-surface)]"
-                  >
-                    <input
-                      type="checkbox"
-                      aria-label={option.name}
-                      className="kern-focus-ring shrink-0 accent-[var(--kern-color-accent)]"
-                      checked={option.chosen}
-                      onChange={option.toggle}
-                    />
-                    <span className="shrink-0">{option.name}</span>
-                    <span
-                      title={option.path}
-                      className="min-w-0 flex-1 truncate text-right text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
-                    >
-                      {option.path}
-                    </span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          ) : workspace.data !== null ? (
-            <p className="text-[var(--kern-color-text-muted)]">
-              {t("project.form.noRepos")}
-            </p>
-          ) : null}
-          <div>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="-ml-[var(--kern-space-2)]"
-              data-testid="project-add-folder"
-              disabled={detecting || saving}
-              onClick={() => void addFolder()}
-            >
-              <FolderPlus aria-hidden size={14} strokeWidth={1.75} />
-              {detecting
-                ? t("workspace.create.detecting")
-                : t("project.form.addFolder")}
-            </Button>
-          </div>
-        </fieldset>
         {error !== null || workspace.error !== null ? (
           <p role="alert" className="text-[var(--kern-color-danger)]">
             {t(error ?? workspace.error ?? "errors.generic")}

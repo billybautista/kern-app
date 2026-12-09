@@ -96,6 +96,8 @@ pub struct SessionRequest {
     pub role: String,
     pub working_dir: PathBuf,
     pub writable_roots: Vec<PathBuf>,
+    /// Other directories the session may read without asking.
+    pub readable_roots: Vec<PathBuf>,
     pub sandbox_profile: Option<String>,
     pub permission_mode: PermissionMode,
     pub env_policy: EnvPolicy,
@@ -115,6 +117,7 @@ impl SessionRequest {
             role: role.into(),
             working_dir: working_dir.into(),
             writable_roots: Vec::new(),
+            readable_roots: Vec::new(),
             sandbox_profile: None,
             permission_mode: PermissionMode::ReadOnly,
             env_policy: EnvPolicy::minimal(),
