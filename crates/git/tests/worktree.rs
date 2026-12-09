@@ -265,3 +265,34 @@ async fn worktree_rejects_preexisting_branch_not_owned_by_worktree() {
         "unexpected error: {err}"
     );
 }
+
+#[tokio::test]
+async fn concurrent_features_on_one_repo_all_get_a_worktree_from_the_same_base() {
+    let env = setup_repo_with_bare_remote();
+    let base = git_ok(&env.repo_path, &["rev-parse", "HEAD"]);
+
+    let mut tasks = Vec::new();
+    for n in 0..6 {
+        let manager = WorktreeManager::new(GitConfig::new(&env.worktrees_root));
+        let repo_path = env.repo_path.clone();
+        tasks.push(tokio::spawn(async move {
+            manager
+                .ensure_checkout(WorktreeSpec {
+                    workspace_slug: "demo".to_owned(),
+                    feature_readable_id: format!("FEAT-{n}"),
+                    feature_id: format!("feature-{n}"),
+                    feature_slug: format!("parallel {n}"),
+                    repo_name: "repo".to_owned(),
+                    repo_path,
+                    install_cmd: None,
+                })
+                .await
+        }));
+    }
+
+    for task in tasks {
+        let info = task.await.unwrap().unwrap();
+        assert_eq!(info.base_sha, base);
+        assert!(info.path.exists());
+    }
+}
