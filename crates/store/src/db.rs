@@ -10,9 +10,9 @@ use crate::error::StoreError;
 
 /// Highest schema version supported by this binary.
 /// Must be bumped whenever a new migration file is added under `migrations/`.
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 27;
-const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 27";
-const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 27);
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 28;
+const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 28";
+const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 28);
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -169,6 +169,25 @@ pub(crate) fn map_sqlx_error(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    // A migration added without bumping the constant passes a fresh open but
+    // locks the user out on the next start, since the check runs before migrating.
+    #[test]
+    fn supported_version_matches_newest_migration() {
+        let newest = MIGRATOR.iter().map(|m| m.version).max().unwrap();
+        assert_eq!(newest, SUPPORTED_SCHEMA_VERSION);
+    }
+
+    #[tokio::test]
+    async fn migrated_database_opens_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("kern.db");
+
+        let store = Store::open(&db_path).await.unwrap();
+        store.pool().close().await;
+
+        Store::open(&db_path).await.unwrap();
+    }
 
     #[tokio::test]
     async fn migrations_create_schema_with_wal_and_foreign_keys() {
