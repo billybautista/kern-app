@@ -47,6 +47,56 @@ pub struct Backlog {
     pub approved_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integration_branch: Option<String>,
+    /// What the orchestrator proposes, in one paragraph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// Questions to answer before this version can be approved.
+    #[serde(default)]
+    pub questions: Vec<String>,
+    #[serde(default)]
+    pub stages: Vec<BacklogStage>,
+}
+
+/// A part of a very large request. Only one is detailed and built at a time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BacklogStage {
+    pub name: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadBacklogMessageParams {
+    pub thread_id: String,
+    /// What to change. Without it the orchestrator works from the conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadBacklogMessageResult {
+    /// The orchestrator works in the background; see `thread.backlog_versions`.
+    pub started: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadBacklogVersionsResult {
+    /// Oldest first.
+    pub versions: Vec<Backlog>,
+    /// The orchestrator is preparing a new version.
+    pub running: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadBacklogApproveParams {
+    pub thread_id: String,
+    pub version: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

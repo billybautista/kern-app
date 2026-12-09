@@ -101,6 +101,7 @@ impl EngineConfig {
 pub(crate) struct EngineShared {
     pub(crate) store: Store,
     pub(crate) providers: ProviderRegistry,
+    pub(crate) proposals: crate::orchestrator::Proposals,
     pub(crate) git_config: GitConfig,
     pub(crate) events: Arc<dyn EngineEvents>,
     pub(crate) kern_runner: Arc<dyn KernStepRunner>,
@@ -320,6 +321,7 @@ impl EngineHandle {
             shared: EngineShared {
                 store: config.store,
                 providers: config.providers,
+                proposals: Default::default(),
                 git_config: config.git_config,
                 events: config.events,
                 kern_runner: config.kern_runner,
@@ -1212,6 +1214,31 @@ impl EngineHandle {
         crate::thread_backlog::save(&self.shared, params).await
     }
 
+    /// Asks the orchestrator for a new version of the backlog, in the background.
+    pub async fn propose_backlog(
+        &self,
+        thread_id: &str,
+        message: Option<String>,
+    ) -> Result<(), EngineError> {
+        crate::orchestrator::start(&self.shared, thread_id, message).await
+    }
+
+    pub async fn thread_backlog_versions(
+        &self,
+        thread_id: &str,
+    ) -> Result<protocol::ThreadBacklogVersionsResult, EngineError> {
+        crate::thread_backlog::versions(&self.shared, thread_id).await
+    }
+
+    /// Creates the tasks of the confirmed stage. Nothing starts to run.
+    pub async fn approve_thread_backlog(
+        &self,
+        thread_id: &str,
+        version: u32,
+    ) -> Result<protocol::Backlog, EngineError> {
+        crate::thread_backlog::approve(&self.shared, thread_id, version).await
+    }
+
     pub async fn thread_waves(
         &self,
         thread_id: &str,
@@ -1579,7 +1606,7 @@ impl EngineHandle {
     }
 }
 
-fn now_epoch_ms() -> i64 {
+pub(crate) fn now_epoch_ms() -> i64 {
     let nanos = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
     i64::try_from(nanos.div_euclid(1_000_000)).unwrap_or(0)
 }

@@ -41,6 +41,11 @@ export type Backlog = {
 	createdAt: string,
 	approvedAt?: string | null,
 	integrationBranch?: string | null,
+	/**  What the orchestrator proposes, in one paragraph. */
+	summary?: string | null,
+	/**  Questions to answer before this version can be approved. */
+	questions?: string[],
+	stages?: BacklogStage[],
 };
 
 export type BacklogItem = {
@@ -56,6 +61,12 @@ export type BacklogItem = {
 	stage?: string | null,
 	/**  The task of the session that does this item, once it exists. */
 	featureId?: string | null,
+};
+
+/**  A part of a very large request. Only one is detailed and built at a time. */
+export type BacklogStage = {
+	name: string,
+	summary: string,
 };
 
 export type BacklogZone = {
@@ -1231,6 +1242,22 @@ export type TestUserVariable = {
 	value: string,
 };
 
+export type ThreadBacklogApproveParams = {
+	threadId: string,
+	version: number,
+};
+
+export type ThreadBacklogMessageParams = {
+	threadId: string,
+	/**  What to change. Without it the orchestrator works from the conversation. */
+	message?: string | null,
+};
+
+export type ThreadBacklogMessageResult = {
+	/**  The orchestrator works in the background; see `thread.backlog_versions`. */
+	started: boolean,
+};
+
 export type ThreadBacklogResult = {
 	/**  The latest version, if the session has a backlog. */
 	backlog?: Backlog | null,
@@ -1239,6 +1266,14 @@ export type ThreadBacklogResult = {
 export type ThreadBacklogSaveParams = {
 	threadId: string,
 	items: BacklogItem[],
+};
+
+export type ThreadBacklogVersionsResult = {
+	/**  Oldest first. */
+	versions: Backlog[],
+	/**  The orchestrator is preparing a new version. */
+	running: boolean,
+	error?: string | null,
 };
 
 /**  Opens a conversation in a project. Its messages go through `chat.*`. */
@@ -1558,6 +1593,9 @@ export const METHODS = {
 	"thread.backlog": "thread.backlog",
 	"thread.backlog_save": "thread.backlog_save",
 	"thread.waves": "thread.waves",
+	"thread.backlog_message": "thread.backlog_message",
+	"thread.backlog_versions": "thread.backlog_versions",
+	"thread.backlog_approve": "thread.backlog_approve",
 	"thread.move": "thread.move",
 	"thread.create_task": "thread.create_task",
 } as const;
@@ -1642,6 +1680,9 @@ export type MethodMap = {
 	"thread.backlog": { params: ThreadIdParams; result: ThreadBacklogResult };
 	"thread.backlog_save": { params: ThreadBacklogSaveParams; result: Backlog };
 	"thread.waves": { params: ThreadIdParams; result: ThreadWavesResult };
+	"thread.backlog_message": { params: ThreadBacklogMessageParams; result: ThreadBacklogMessageResult };
+	"thread.backlog_versions": { params: ThreadIdParams; result: ThreadBacklogVersionsResult };
+	"thread.backlog_approve": { params: ThreadBacklogApproveParams; result: Backlog };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
 	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };
 };

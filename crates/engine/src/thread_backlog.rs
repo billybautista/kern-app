@@ -5,13 +5,29 @@ use std::str::FromStr;
 
 use kern_core::{BacklogEntry, FeatureStatus, WorkState, Zone, plan_waves, validate_backlog};
 use protocol::{
-    Backlog, BacklogItem, TaskSizeInfo, ThreadBacklogResult, ThreadBacklogSaveParams,
-    ThreadWavesResult,
+    Backlog, BacklogItem, BacklogStage, Brief, BriefAcceptanceCriterion, BriefAffectedRepo,
+    BriefUseCase, TaskSizeInfo, ThreadBacklogResult, ThreadBacklogSaveParams,
+    ThreadBacklogVersionsResult, ThreadWavesResult, VerificationMethod,
 };
-use store::BacklogRecord;
+use serde::{Deserialize, Serialize};
+use store::{BacklogRecord, TaskTarget};
 
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
+use crate::events::FeatureNotification;
+use crate::role_assignments::snapshot_setter_assignment;
+use crate::setter::{SETTER_STEP, approve_brief_version, feature_to_summary};
+
+/// What a version says besides its tasks.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Notes {
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub questions: Vec<String>,
+    #[serde(default)]
+    pub stages: Vec<BacklogStage>,
+}
 
 pub(crate) async fn get(
     shared: &EngineShared,
@@ -68,18 +84,209 @@ pub(crate) async fn save(
         .collect();
     validate_backlog(&entries).map_err(|err| EngineError::InvalidInput(err.to_string()))?;
 
-    let items_json = shared
-        .redactor
-        .redact(&serde_json::to_string(&params.items)?);
+    // An edit by hand keeps the stages and answers the questions.
+    let mut notes = match shared
+        .store
+        .latest_thread_backlog(&params.thread_id)
+        .await?
+    {
+        Some(record) => serde_json::from_str::<Notes>(&record.notes_json)?,
+        None => Notes::default(),
+    };
+    notes.questions.clear();
+    store_version(shared, &params.thread_id, &params.items, &notes).await
+}
+
+pub(crate) async fn store_version(
+    shared: &EngineShared,
+    thread_id: &str,
+    items: &[BacklogItem],
+    notes: &Notes,
+) -> Result<Backlog, EngineError> {
+    let items_json = shared.redactor.redact(&serde_json::to_string(items)?);
+    let notes_json = shared.redactor.redact(&serde_json::to_string(notes)?);
     let record = shared
         .store
-        .save_thread_backlog(&params.thread_id, &items_json)
+        .save_thread_backlog(thread_id, &items_json, &notes_json)
         .await?;
-    let branch = shared
-        .store
-        .thread_integration_branch(&params.thread_id)
-        .await?;
+    let branch = shared.store.thread_integration_branch(thread_id).await?;
     backlog(record, branch)
+}
+
+pub(crate) async fn versions(
+    shared: &EngineShared,
+    thread_id: &str,
+) -> Result<ThreadBacklogVersionsResult, EngineError> {
+    let branch = shared.store.thread_integration_branch(thread_id).await?;
+    // Read before the versions: a proposal that ends in between is not missed.
+    let (running, error) = shared.proposals.state(thread_id);
+    let versions = shared
+        .store
+        .list_thread_backlogs(thread_id)
+        .await?
+        .into_iter()
+        .map(|record| backlog(record, branch.clone()))
+        .collect::<Result<_, _>>()?;
+    Ok(ThreadBacklogVersionsResult {
+        versions,
+        running,
+        error,
+    })
+}
+
+pub(crate) async fn approve(
+    shared: &EngineShared,
+    thread_id: &str,
+    version: u32,
+) -> Result<Backlog, EngineError> {
+    let _gate = shared.lifecycle_gate(thread_id).await;
+    let Some(mut current) = get(shared, thread_id).await?.backlog else {
+        return Err(EngineError::NotFound(
+            "la sesión no tiene backlog".to_owned(),
+        ));
+    };
+    if current.version != version {
+        return Err(EngineError::BriefVersionStale(format!(
+            "la versión {version} del backlog ya no es la última"
+        )));
+    }
+    if current.approved_at.is_some() {
+        return Ok(current);
+    }
+    if !current.questions.is_empty() {
+        return Err(EngineError::FeatureNotReady(
+            "respondé las preguntas antes de confirmar".to_owned(),
+        ));
+    }
+    let stage = current_stage(&current.stages, &current.items);
+    for position in 0..current.items.len() {
+        let item = &current.items[position];
+        if item.feature_id.is_some() || !in_stage(item, &current.stages, stage.as_deref()) {
+            continue;
+        }
+        let feature_id = create_task(shared, thread_id, item).await?;
+        current.items[position].feature_id = Some(feature_id);
+        // Recorded one by one: a retry after a failure does not create them twice.
+        record(shared, &current, false).await?;
+    }
+    record(shared, &current, true).await?;
+    get(shared, thread_id)
+        .await?
+        .backlog
+        .ok_or_else(|| EngineError::NotFound("la sesión no tiene backlog".to_owned()))
+}
+
+async fn record(
+    shared: &EngineShared,
+    backlog: &Backlog,
+    approved: bool,
+) -> Result<(), EngineError> {
+    let items_json = shared
+        .redactor
+        .redact(&serde_json::to_string(&backlog.items)?);
+    shared
+        .store
+        .record_thread_backlog_tasks(
+            &backlog.thread_id,
+            i64::from(backlog.version),
+            &items_json,
+            approved,
+        )
+        .await?;
+    Ok(())
+}
+
+/// The first stage that still has tasks to create.
+fn current_stage(stages: &[BacklogStage], items: &[BacklogItem]) -> Option<String> {
+    stages
+        .iter()
+        .find(|stage| {
+            items
+                .iter()
+                .any(|item| item.feature_id.is_none() && in_stage(item, stages, Some(&stage.name)))
+        })
+        .map(|stage| stage.name.clone())
+}
+
+/// Without stages everything is one; a task without a stage belongs to the first.
+fn in_stage(item: &BacklogItem, stages: &[BacklogStage], stage: Option<&str>) -> bool {
+    match stages.first() {
+        None => true,
+        Some(first) => stage == Some(item.stage.as_deref().unwrap_or(&first.name)),
+    }
+}
+
+/// A task of the session with its brief already approved: confirming the backlog
+/// approved it. It waits in "Por hacer" for someone to start it.
+async fn create_task(
+    shared: &EngineShared,
+    thread_id: &str,
+    item: &BacklogItem,
+) -> Result<String, EngineError> {
+    let (feature, _) = shared
+        .store
+        .create_running_feature_in(
+            TaskTarget::Thread(thread_id),
+            &item.title,
+            &item.summary,
+            SETTER_STEP,
+            crate::engine_handle::now_epoch_ms(),
+        )
+        .await?;
+    snapshot_setter_assignment(shared, &feature).await?;
+    let brief = serde_json::to_string(&brief_of(item))?;
+    shared
+        .store
+        .publish_brief_version(&feature.id, &shared.redactor.redact(&brief), None)
+        .await?;
+    approve_brief_version(shared, &feature.id, 1).await?;
+    let feature = shared.store.get_feature(&feature.id).await?;
+    shared
+        .events
+        .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+            &feature,
+        )));
+    Ok(feature.id)
+}
+
+fn brief_of(item: &BacklogItem) -> Brief {
+    let criteria = if item.criteria.is_empty() {
+        std::slice::from_ref(&item.title)
+    } else {
+        &item.criteria
+    };
+    Brief {
+        affected_repos: item
+            .zones
+            .iter()
+            .map(|zone| BriefAffectedRepo {
+                repo: zone.repo.clone(),
+                reason: item.summary.clone(),
+                changes: if zone.paths.is_empty() {
+                    vec![item.title.clone()]
+                } else {
+                    zone.paths.clone()
+                },
+            })
+            .collect(),
+        summary: item.summary.clone(),
+        use_cases: vec![BriefUseCase {
+            title: item.title.clone(),
+            description: item.summary.clone(),
+            edge_case: false,
+        }],
+        acceptance_criteria: criteria
+            .iter()
+            .enumerate()
+            .map(|(index, statement)| BriefAcceptanceCriterion {
+                id: format!("AC-{}", index + 1),
+                statement: statement.clone(),
+                verification: VerificationMethod::Integration,
+            })
+            .collect(),
+        questions: Vec::new(),
+        suggested_template: None,
+    }
 }
 
 pub(crate) async fn waves(
@@ -117,7 +324,7 @@ fn state_of(status: &str) -> Result<WorkState, EngineError> {
     })
 }
 
-fn entry(item: &BacklogItem, state: WorkState) -> BacklogEntry {
+pub(crate) fn entry(item: &BacklogItem, state: WorkState) -> BacklogEntry {
     BacklogEntry {
         key: item.key.clone(),
         depends_on: item.depends_on.clone(),
@@ -139,7 +346,11 @@ fn entry(item: &BacklogItem, state: WorkState) -> BacklogEntry {
 }
 
 fn backlog(record: BacklogRecord, branch: Option<String>) -> Result<Backlog, EngineError> {
+    let notes: Notes = serde_json::from_str(&record.notes_json)?;
     Ok(Backlog {
+        summary: notes.summary,
+        questions: notes.questions,
+        stages: notes.stages,
         thread_id: record.thread_id,
         version: u32::try_from(record.version).unwrap_or(u32::MAX),
         items: serde_json::from_str(&record.items_json)?,

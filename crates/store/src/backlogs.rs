@@ -11,6 +11,7 @@ pub struct BacklogRecord {
     pub thread_id: String,
     pub version: i64,
     pub items_json: String,
+    pub notes_json: String,
     pub approved_at: Option<String>,
     pub created_at: String,
 }
@@ -21,6 +22,7 @@ impl Store {
         &self,
         thread_id: &str,
         items_json: &str,
+        notes_json: &str,
     ) -> Result<BacklogRecord, StoreError> {
         let mut tx = self.begin_write().await?;
         let version: i64 = sqlx::query_scalar(
@@ -33,16 +35,18 @@ impl Store {
             thread_id: thread_id.to_owned(),
             version,
             items_json: items_json.to_owned(),
+            notes_json: notes_json.to_owned(),
             approved_at: None,
             created_at: now_rfc3339(),
         };
         sqlx::query(
-            "INSERT INTO thread_backlogs (thread_id, version, items_json, created_at)
-             VALUES (?, ?, ?, ?)",
+            "INSERT INTO thread_backlogs (thread_id, version, items_json, notes_json, created_at)
+             VALUES (?, ?, ?, ?, ?)",
         )
         .bind(&record.thread_id)
         .bind(record.version)
         .bind(&record.items_json)
+        .bind(&record.notes_json)
         .bind(&record.created_at)
         .execute(&mut *tx)
         .await?;
@@ -55,12 +59,60 @@ impl Store {
         thread_id: &str,
     ) -> Result<Option<BacklogRecord>, StoreError> {
         Ok(sqlx::query_as::<_, BacklogRecord>(
-            "SELECT thread_id, version, items_json, approved_at, created_at
+            "SELECT thread_id, version, items_json, notes_json, approved_at, created_at
              FROM thread_backlogs WHERE thread_id = ? ORDER BY version DESC LIMIT 1",
         )
         .bind(thread_id)
         .fetch_optional(self.pool())
         .await?)
+    }
+
+    /// Every version, oldest first.
+    pub async fn list_thread_backlogs(
+        &self,
+        thread_id: &str,
+    ) -> Result<Vec<BacklogRecord>, StoreError> {
+        Ok(sqlx::query_as::<_, BacklogRecord>(
+            "SELECT thread_id, version, items_json, notes_json, approved_at, created_at
+             FROM thread_backlogs WHERE thread_id = ? ORDER BY version ASC",
+        )
+        .bind(thread_id)
+        .fetch_all(self.pool())
+        .await?)
+    }
+
+    /// Records the tasks created from a version, and its approval once all exist.
+    pub async fn record_thread_backlog_tasks(
+        &self,
+        thread_id: &str,
+        version: i64,
+        items_json: &str,
+        approved: bool,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE thread_backlogs SET items_json = ?, approved_at = ?
+             WHERE thread_id = ? AND version = ?",
+        )
+        .bind(items_json)
+        .bind(approved.then(now_rfc3339))
+        .bind(thread_id)
+        .bind(version)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
+    pub async fn workspace_max_task_criteria(
+        &self,
+        workspace_id: &str,
+    ) -> Result<usize, StoreError> {
+        let limit: i64 =
+            sqlx::query_scalar("SELECT max_task_criteria FROM workspaces WHERE id = ?")
+                .bind(workspace_id)
+                .fetch_optional(self.pool())
+                .await?
+                .ok_or_else(|| StoreError::NotFound(format!("workspace {workspace_id}")))?;
+        Ok(usize::try_from(limit.max(1)).unwrap_or(6))
     }
 
     pub async fn thread_integration_branch(

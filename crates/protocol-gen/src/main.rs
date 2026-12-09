@@ -20,10 +20,11 @@ use protocol::methods::{
     ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet, SettingsQueueLimitsGet,
     SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SystemActivity, SystemInfo, TaskGet,
     TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
-    TerminalWrite, ThreadBacklog, ThreadBacklogSave, ThreadBoard, ThreadCreate, ThreadCreateTask,
-    ThreadList, ThreadMove, ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates,
-    WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList,
-    WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
+    TerminalWrite, ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave,
+    ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadList, ThreadMove,
+    ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
+    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
+    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -181,6 +182,9 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ThreadBacklog);
     method!(ThreadBacklogSave);
     method!(ThreadWaves);
+    method!(ThreadBacklogMessage);
+    method!(ThreadBacklogVersions);
+    method!(ThreadBacklogApprove);
     method!(ThreadMove);
     method!(ThreadCreateTask);
 

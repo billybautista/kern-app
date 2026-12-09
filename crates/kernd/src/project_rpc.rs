@@ -4,9 +4,9 @@ use engine::EngineError;
 use protocol::{
     ChatCreateParams, FeatureCreateParams, ProjectCreateParams, ProjectDeleteResult,
     ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult, ProjectUpdateParams,
-    RpcError, ThreadBacklogSaveParams, ThreadCreateParams, ThreadCreateTaskParams,
-    ThreadCreateTaskResult, ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult,
-    ThreadMoveParams,
+    RpcError, ThreadBacklogApproveParams, ThreadBacklogMessageParams, ThreadBacklogMessageResult,
+    ThreadBacklogSaveParams, ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult,
+    ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
 };
 use serde_json::Value;
 use store::{Project, ProjectUpdate, StoreError, TaskTarget, Thread};
@@ -217,6 +217,44 @@ pub async fn handle_thread_waves(
         .await
         .map_err(|err| map_engine_error(err, &ctx.secrets))?;
     to_value(&waves)
+}
+
+pub async fn handle_thread_backlog_message(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadBacklogMessageParams = parse_params(params)?;
+    ctx.engine
+        .propose_backlog(&params.thread_id, params.message)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&ThreadBacklogMessageResult { started: true })
+}
+
+pub async fn handle_thread_backlog_versions(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadIdParams = parse_params(params)?;
+    let result = ctx
+        .engine
+        .thread_backlog_versions(&params.thread_id)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&result)
+}
+
+pub async fn handle_thread_backlog_approve(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadBacklogApproveParams = parse_params(params)?;
+    let result = ctx
+        .engine
+        .approve_thread_backlog(&params.thread_id, params.version)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&result)
 }
 
 pub async fn handle_thread_move(
