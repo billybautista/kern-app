@@ -171,6 +171,19 @@ test("starts a session, edits and deletes a project from the sidebar @AC-1", asy
   await expect(page.getByTestId("composer-chat-textarea")).toBeVisible();
 });
 
+test("the board is there from the first task, also with only one", async ({
+  page,
+}) => {
+  await startSession(page, "Borrar documentos");
+  await createTask(page, "Quitar la página");
+  await page.getByTestId("session-back-to-chat").click();
+  await expect(page.getByTestId("session-board")).toBeVisible();
+  await expect(page.getByTestId("board-card")).toHaveCount(1);
+  await expect(column(page, "todo").getByTestId("board-card")).toContainText(
+    "Quitar la página",
+  );
+});
+
 test("the board shows up beside the chat with the second task and follows kernd @AC-2", async ({
   page,
 }) => {

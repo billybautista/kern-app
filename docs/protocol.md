@@ -218,6 +218,9 @@ El orquestador es un agente de solo lectura, con el proveedor de la sesión. Pro
 
 - Arranca con `thread.backlog_message`, o solo cuando la respuesta del chat trae la línea `[[kern:tasks]]` (el agente de la sesión la escribe si el usuario pidió trabajo). El renderer la oculta.
 - Kern valida la propuesta, parte las tasks que pasan el máximo de criterios del workspace (6) y no cambia las ya creadas.
+- **Clasificación (F-18i):** cada versión trae `kind`: `task` (una sola task), `set` (varias) o `stages` (etapas). Lo deriva Kern de la propuesta.
+- **Una task arranca sola.** Si la primera propuesta es una sola task, sin preguntas ni etapas, Kern la confirma él mismo y el planificador la arranca. Un cambio pedido después, o una pregunta abierta, sigue esperando al usuario.
+- **Consejo:** `advice` lista los pasos con agente del workflow que usarán las tasks (el del proyecto o "completo"), con su proveedor y modelo, y la nota del orquestador sobre si encaja con el pedido. Kern completa el agente y el modelo del workflow; el orquestador solo escribe la nota.
 - **`thread.backlog_approve`** exige la última versión y sin preguntas abiertas. Crea las tasks de la etapa que toca, con su brief aprobado, en "Por hacer". Nada empieza a correr.
 
 ### Ejecución e integración de una lista confirmada (F-16c y F-16d)

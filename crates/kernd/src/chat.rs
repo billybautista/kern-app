@@ -790,8 +790,8 @@ fn chat_instructions(chat: &ChatRecord, project: Option<&(Project, Vec<Repositor
         text.push_str(&format!(
             "\n\nWhen the user asks for work on the product (a feature, a fix, a refactor), \
              do not build it here and do not write a task list: say in two or three sentences \
-             what you understood, tell them Kern will propose the tasks for them to confirm, \
-             and end your reply with a line that says only {PROPOSE_MARKER}. Never write that \
+             what you understood, tell them Kern is preparing the work (one task starts by itself, several \
+             come as a plan to confirm), and end your reply with a line that says only {PROPOSE_MARKER}. Never write that \
              line when they only ask a question, or when they tell you to do it yourself here."
         ));
     }

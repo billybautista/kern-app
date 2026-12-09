@@ -30,11 +30,11 @@ pub mod workspaces;
 pub mod worktrees;
 
 pub use backlog::{
-    Backlog, BacklogItem, BacklogStage, BacklogZone, QueuedTask, StageDelivery, StageHead,
-    StageModelCost, StagePr, StageTask, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
-    ThreadBacklogMessageResult, ThreadBacklogResult, ThreadBacklogSaveParams,
-    ThreadBacklogVersionsResult, ThreadDeliveryApproveParams, ThreadDeliveryRejectParams,
-    ThreadWavesResult,
+    Backlog, BacklogItem, BacklogKind, BacklogStage, BacklogZone, QueuedTask, StageDelivery,
+    StageHead, StageModelCost, StagePr, StageTask, StepAdvice, ThreadBacklogApproveParams,
+    ThreadBacklogMessageParams, ThreadBacklogMessageResult, ThreadBacklogResult,
+    ThreadBacklogSaveParams, ThreadBacklogVersionsResult, ThreadDeliveryApproveParams,
+    ThreadDeliveryRejectParams, ThreadWavesResult,
 };
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,

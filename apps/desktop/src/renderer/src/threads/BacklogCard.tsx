@@ -1,49 +1,59 @@
-import type { Backlog, BacklogItem } from "protocol-ts";
-import { useState } from "react";
-import { Badge, Button, Textarea } from "ui";
+import { Maximize2, PanelRight } from "lucide-react";
+import type { Backlog } from "protocol-ts";
+import { type ReactNode, useState } from "react";
+import { createPortal } from "react-dom";
+import { Badge, Button, Dialog } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { useBacklog } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
-import { boardOpenStore } from "../state/layout-store";
+import { PlanView } from "./PlanView";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
 
 const MUTED =
   "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
 
-function changeOf(
-  item: BacklogItem,
-  previous: Backlog | undefined,
-): I18nKey | null {
-  if (previous === undefined) {
-    return null;
+function kindLabel(backlog: Backlog, t: ReturnType<typeof useI18n>["t"]) {
+  const count = backlog.items.length;
+  switch (backlog.kind) {
+    case "task":
+      return t("plan.kind.task");
+    case "stages":
+      return t("plan.kind.stages", {
+        count,
+        stages: backlog.stages?.length ?? 0,
+      });
+    default:
+      return t("plan.kind.set", { count });
   }
-  const before = previous.items.find((other) => other.key === item.key);
-  if (before === undefined) {
-    return "backlog.item.new";
-  }
-  const shape = ({ featureId: _, ...rest }: BacklogItem) =>
-    JSON.stringify(rest);
-  return shape(before) === shape(item) ? null : "backlog.item.changed";
 }
 
 /**
- * The tasks the orchestrator proposes, inside the conversation. Nothing is
- * created until the user confirms.
+ * The plan of a session inside the conversation: a short card. The whole plan
+ * opens beside the chat or on a large screen.
  */
 export function BacklogCard({
   threadId,
   chatRunning,
   canPropose,
+  panelOpen,
+  panelSlot,
+  onOpenPanel,
+  onClosePanel,
 }: {
   threadId: string;
   chatRunning: boolean;
   /** There is something to build tasks from. */
   canPropose: boolean;
+  panelOpen: boolean;
+  /** Where the plan goes when it opens beside the chat. */
+  panelSlot: HTMLElement | null;
+  onOpenPanel: () => void;
+  onClosePanel: () => void;
 }) {
   const { t } = useI18n();
   const { state, error, reload } = useBacklog(threadId, chatRunning);
-  const [change, setChange] = useState<string | null>(null);
+  const [large, setLarge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<I18nKey | null>(null);
 
@@ -54,43 +64,8 @@ export function BacklogCard({
       </p>
     );
   }
-
-  const act = async (request: () => Promise<unknown>) => {
-    setBusy(true);
-    setFailed(null);
-    try {
-      await request();
-      setChange(null);
-    } catch (err: unknown) {
-      setFailed(mapKerndErrorToI18nKey(err));
-    }
-    await reload();
-    setBusy(false);
-  };
-  const client = getKerndClient();
-  const propose = (message?: string) =>
-    act(() =>
-      client.request("thread.backlog_message", {
-        threadId,
-        ...(message === undefined ? {} : { message }),
-      }),
-    );
-
   const backlog = state.versions.at(-1);
-  const previous = state.versions.at(-2);
   const approved = backlog?.approvedAt != null;
-  const pending =
-    backlog?.items.filter((item) => item.featureId == null).length ?? 0;
-  const questions = backlog?.questions ?? [];
-  const stages = backlog?.stages ?? [];
-  const removed =
-    previous?.items.filter(
-      (item) => !backlog?.items.some((other) => other.key === item.key),
-    ) ?? [];
-  const title = (key: string) =>
-    backlog?.items.find((item) => item.key === key)?.title ?? key;
-  const save = (items: BacklogItem[]) =>
-    act(() => client.request("thread.backlog_save", { threadId, items }));
 
   const notices = (
     <>
@@ -128,7 +103,17 @@ export function BacklogCard({
             variant="ghost"
             data-testid="backlog-propose"
             disabled={busy}
-            onClick={() => void propose()}
+            onClick={() => {
+              setBusy(true);
+              setFailed(null);
+              getKerndClient()
+                .request("thread.backlog_message", { threadId })
+                .catch((err: unknown) => setFailed(mapKerndErrorToI18nKey(err)))
+                .finally(() => {
+                  setBusy(false);
+                  void reload();
+                });
+            }}
           >
             {t("backlog.propose")}
           </Button>
@@ -137,190 +122,82 @@ export function BacklogCard({
     );
   }
 
+  const plan: ReactNode = (
+    <PlanView
+      threadId={threadId}
+      state={state}
+      reload={reload}
+      onConfirmed={() => {
+        setLarge(false);
+        onClosePanel();
+      }}
+    />
+  );
+  const waiting = backlog.questions?.length ?? 0;
   return (
-    <section
-      data-testid="backlog-card"
-      data-version={backlog.version}
-      aria-label={t("backlog.title")}
-      className="my-[var(--kern-space-2)] flex max-h-[45vh] flex-col gap-[var(--kern-space-3)] overflow-y-auto rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
-    >
-      <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
-        <h3 className="text-[length:var(--kern-font-size-sm)] font-medium">
-          {t("backlog.title")}
-        </h3>
-        <span className={MUTED}>
-          {approved
-            ? t("backlog.confirmed")
-            : t("backlog.version", { version: backlog.version })}
-        </span>
-      </div>
-      {backlog.summary != null ? (
-        <p className="text-[length:var(--kern-font-size-sm)]">
-          {backlog.summary}
-        </p>
-      ) : null}
-      {stages.length > 0 ? (
-        <ol className={`list-inside list-decimal ${MUTED}`}>
-          {stages.map((stage) => (
-            <li key={stage.name}>
-              {stage.name}: {stage.summary}
-            </li>
-          ))}
-        </ol>
-      ) : null}
-      {questions.length > 0 ? (
-        <ul
-          data-testid="backlog-questions"
-          className="list-inside list-disc text-[length:var(--kern-font-size-sm)]"
-        >
-          {questions.map((question) => (
-            <li key={question}>{question}</li>
-          ))}
-        </ul>
-      ) : null}
-      <ol className="flex flex-col gap-[var(--kern-space-2)]">
-        {backlog.items.map((item, index) => {
-          const changed = changeOf(item, previous);
-          return (
-            <li
-              key={item.key}
-              data-testid="backlog-item"
-              className="flex flex-col gap-[var(--kern-space-1)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-2)]"
-            >
-              <div className="flex items-start justify-between gap-[var(--kern-space-2)]">
-                <span className="min-w-0 text-[length:var(--kern-font-size-sm)] font-medium">
-                  {index + 1}. {item.title}{" "}
-                  {changed !== null ? (
-                    <Badge tone="info">{t(changed)}</Badge>
-                  ) : null}
-                </span>
-                {!approved && item.featureId == null ? (
-                  <span className="flex shrink-0 gap-[var(--kern-space-1)]">
-                    {index > 0 ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy || state.running}
-                        onClick={() =>
-                          void save([
-                            item,
-                            ...backlog.items.filter((other) => other !== item),
-                          ])
-                        }
-                      >
-                        {t("backlog.item.first")}
-                      </Button>
-                    ) : null}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      data-testid="backlog-item-remove"
-                      disabled={
-                        busy || state.running || backlog.items.length === 1
-                      }
-                      onClick={() =>
-                        void save(
-                          backlog.items
-                            .filter((other) => other !== item)
-                            .map((other) => ({
-                              ...other,
-                              dependsOn: (other.dependsOn ?? []).filter(
-                                (key) => key !== item.key,
-                              ),
-                            })),
-                        )
-                      }
-                    >
-                      {t("backlog.item.remove")}
-                    </Button>
-                  </span>
-                ) : null}
-              </div>
-              <p className={MUTED}>{item.summary}</p>
-              <p className={MUTED}>
-                {[
-                  item.zones.map((zone) => zone.repo).join(", "),
-                  item.stage ?? null,
-                  (item.dependsOn ?? []).length > 0
-                    ? t("backlog.item.after", {
-                        tasks: (item.dependsOn ?? []).map(title).join(", "),
-                      })
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-            </li>
-          );
-        })}
-      </ol>
-      {removed.length > 0 ? (
-        <p className={MUTED}>
-          {t("backlog.removed", {
-            tasks: removed.map((item) => item.title).join(", "),
-          })}
-        </p>
-      ) : null}
-      {state.versions.some((version) => version.approvedAt != null) ? (
-        <StageDeliveryPanel threadId={threadId} />
-      ) : null}
-      {notices}
-      {change !== null ? (
-        <Textarea
-          autoFocus
-          aria-label={t("backlog.change.label")}
-          placeholder={t("backlog.change.label")}
-          value={change}
-          onChange={(event) => setChange(event.target.value)}
-        />
-      ) : null}
-      <div className="flex flex-wrap gap-[var(--kern-space-2)]">
-        {change !== null ? (
-          <>
-            <Button
-              size="sm"
-              data-testid="backlog-change-send"
-              disabled={busy || state.running || change.trim() === ""}
-              onClick={() => void propose(change.trim())}
-            >
-              {t("backlog.change.send")}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setChange(null)}>
-              {t("backlog.change.cancel")}
-            </Button>
-          </>
-        ) : (
-          <>
-            {!approved && questions.length === 0 && pending > 0 ? (
-              <Button
-                size="sm"
-                data-testid="backlog-confirm"
-                disabled={busy || state.running}
-                onClick={() =>
-                  void act(async () => {
-                    await client.request("thread.backlog_approve", {
-                      threadId,
-                      version: backlog.version,
-                    });
-                    boardOpenStore.set(true);
-                  })
-                }
-              >
-                {t("backlog.confirm")}
-              </Button>
-            ) : null}
-            <Button
-              size="sm"
-              variant="ghost"
-              data-testid="backlog-change"
-              disabled={busy || state.running}
-              onClick={() => setChange("")}
-            >
-              {questions.length > 0 ? t("backlog.answer") : t("backlog.change")}
-            </Button>
-          </>
-        )}
-      </div>
-    </section>
+    <>
+      <section
+        data-testid="backlog-card"
+        data-version={backlog.version}
+        data-kind={backlog.kind}
+        aria-label={t("backlog.title")}
+        className="my-[var(--kern-space-2)] flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
+      >
+        <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
+          <h3 className="text-[length:var(--kern-font-size-sm)] font-medium">
+            {t("backlog.title")}
+          </h3>
+          <span className="flex items-center gap-[var(--kern-space-2)]">
+            <Badge tone="neutral">{kindLabel(backlog, t)}</Badge>
+            <span className={MUTED}>
+              {approved
+                ? t("backlog.confirmed")
+                : t("backlog.version", { version: backlog.version })}
+            </span>
+          </span>
+        </div>
+        {backlog.summary != null ? (
+          <p className="line-clamp-2 text-[length:var(--kern-font-size-sm)]">
+            {backlog.summary}
+          </p>
+        ) : null}
+        {approved && backlog.kind === "task" ? (
+          <p className={MUTED}>{t("plan.autostarted")}</p>
+        ) : null}
+        {!approved && waiting > 0 ? (
+          <p className={MUTED}>{t("plan.waitsAnswer")}</p>
+        ) : null}
+        {notices}
+        {approved ? <StageDeliveryPanel threadId={threadId} /> : null}
+        <div className="flex flex-wrap gap-[var(--kern-space-2)]">
+          <Button
+            size="sm"
+            variant={approved ? "ghost" : "primary"}
+            data-testid="plan-open"
+            onClick={() => (panelOpen ? onClosePanel() : onOpenPanel())}
+          >
+            <PanelRight aria-hidden size={14} strokeWidth={1.75} />
+            {panelOpen ? t("plan.close") : t("plan.open")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="plan-open-large"
+            onClick={() => setLarge(true)}
+          >
+            <Maximize2 aria-hidden size={14} strokeWidth={1.75} />
+            {t("plan.large")}
+          </Button>
+        </div>
+      </section>
+      {panelOpen && panelSlot !== null ? createPortal(plan, panelSlot) : null}
+      <Dialog.Root open={large} onOpenChange={setLarge}>
+        <Dialog.Content className="max-h-[85vh] max-w-3xl overflow-y-auto">
+          <Dialog.Title>{t("backlog.title")}</Dialog.Title>
+          <Dialog.Description>{kindLabel(backlog, t)}</Dialog.Description>
+          <div className="mt-[var(--kern-space-4)]">{plan}</div>
+        </Dialog.Content>
+      </Dialog.Root>
+    </>
   );
 }

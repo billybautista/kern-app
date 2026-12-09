@@ -27,6 +27,19 @@ pub(crate) struct Notes {
     pub questions: Vec<String>,
     #[serde(default)]
     pub stages: Vec<BacklogStage>,
+    #[serde(default)]
+    pub advice: Vec<protocol::StepAdvice>,
+}
+
+/// One item is a task, stages are stages, anything else is a set of tasks.
+fn kind_of(items: &[BacklogItem], stages: &[BacklogStage]) -> protocol::BacklogKind {
+    if !stages.is_empty() {
+        protocol::BacklogKind::Stages
+    } else if items.len() == 1 {
+        protocol::BacklogKind::Task
+    } else {
+        protocol::BacklogKind::Set
+    }
 }
 
 pub(crate) async fn get(
@@ -421,13 +434,16 @@ pub(crate) fn entry(item: &BacklogItem, state: WorkState) -> BacklogEntry {
 
 fn backlog(record: BacklogRecord, branch: Option<String>) -> Result<Backlog, EngineError> {
     let notes: Notes = serde_json::from_str(&record.notes_json)?;
+    let items: Vec<BacklogItem> = serde_json::from_str(&record.items_json)?;
     Ok(Backlog {
+        kind: kind_of(&items, &notes.stages),
+        advice: notes.advice,
         summary: notes.summary,
         questions: notes.questions,
         stages: notes.stages,
         thread_id: record.thread_id,
         version: u32::try_from(record.version).unwrap_or(u32::MAX),
-        items: serde_json::from_str(&record.items_json)?,
+        items,
         created_at: record.created_at,
         approved_at: record.approved_at,
         integration_branch: branch,
