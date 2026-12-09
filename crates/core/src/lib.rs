@@ -9,6 +9,7 @@ pub mod clock;
 pub mod env_policy;
 pub mod human_task;
 pub mod integration_rules;
+pub mod plan_approval;
 pub mod redactor;
 pub mod scheduler;
 pub mod state_machine;
@@ -35,8 +36,9 @@ pub use state_machine::{
     TransitionError, TransitionOutcome, transition,
 };
 
-/// Version of the Kern core crate.
 pub use integration_rules::{files_outside_zone, renumber_migrations, risk_in_paths, risk_in_text};
+/// Version of the Kern core crate.
+pub use plan_approval::is_plan_approval;
 pub use scheduler::{MAX_PENDING_DECISIONS, QueueReason, Schedule, ScheduledTask, schedule};
 pub use waves::{WavePlan, plan_waves};
 

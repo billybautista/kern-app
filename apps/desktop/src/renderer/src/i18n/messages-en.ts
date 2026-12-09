@@ -804,6 +804,9 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.workflow.exceptions": "Different from the project workflow",
   "plan.workflow.hint":
     "Only the steps that change are shown. Your choice is saved in this plan; the project workflow is edited elsewhere.",
+  "plan.chat.hint":
+    "To change something, write it in the chat. To start, tap the button or say «go».",
+  "plan.chat.previous": "Version {version} (earlier)",
   "plan.card.more": "and {count} more",
   "plan.step.understanding": "Understand",
   "plan.step.workflow": "Workflow",

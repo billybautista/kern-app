@@ -835,6 +835,9 @@ export const messagesEs = {
   "plan.workflow.exceptions": "Distinto del workflow del proyecto",
   "plan.workflow.hint":
     "Solo se muestran los pasos que cambian. Tu elección queda en este plan y el workflow del proyecto se edita aparte.",
+  "plan.chat.hint":
+    "Para cambiar algo, escribilo en el chat. Para empezar, tocá el botón o decí «dale».",
+  "plan.chat.previous": "Versión {version} (anterior)",
   "plan.card.more": "y {count} más",
   "plan.step.understanding": "Entender",
   "plan.step.workflow": "Workflow",

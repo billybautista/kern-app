@@ -181,10 +181,12 @@ test("splits a large task from the task, in the same session @AC-8", async ({
 }) => {
   await createSizedTask(page, "large");
   await page.getByTestId("task-split").click();
-  await page.getByTestId("plan-open").click();
-  const card = page.getByTestId("plan-view");
-  await expect(card.getByTestId("backlog-item")).toHaveCount(2);
-  await expect(card.getByTestId("backlog-confirm")).toBeVisible();
+  // A small plan reads and confirms in the chat itself.
+  const card = page.getByTestId("backlog-card");
+  await expect(
+    card.getByTestId("plan-summary-tasks").getByRole("listitem"),
+  ).toHaveCount(2);
+  await expect(card.getByTestId("backlog-card-approve")).toBeVisible();
   const [request] = await sent("thread.backlog_message");
   expect(request).toMatchObject({
     threadId: "thread-2",

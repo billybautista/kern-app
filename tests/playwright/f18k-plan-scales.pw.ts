@@ -61,7 +61,7 @@ test("asks in the chat with options and shows no plan until there are tasks @AC-
   // Answering with one tap is a normal chat message and brings the tasks.
   await options.getByRole("button", { name: "Por proyecto" }).click();
   await expect(page.getByTestId("backlog-card")).toBeVisible();
-  await expect(page.getByTestId("backlog-card-tasks")).toContainText(
+  await expect(page.getByTestId("plan-summary-tasks")).toContainText(
     "API de reportes",
   );
 });
@@ -79,29 +79,20 @@ test("a small feature is approved from its card @AC-2", async ({ page }) => {
   await expect(card).toContainText("Confirmadas");
 });
 
-test("the plan shows only what differs from the project workflow @AC-3", async ({
+test("the plan reads in the chat: tasks, route and only the exceptions @AC-3", async ({
   page,
 }) => {
   await openSession(page, "Quiero varias tasks de reportes");
 
-  await page.getByTestId("backlog-card").getByTestId("plan-open").click();
-  const plan = page.getByTestId("plan-panel").getByTestId("plan-view");
-  // The classification lives in the plan, where there are tasks.
-  await expect(
-    plan.getByRole("combobox", { name: "Clasificación del pedido" }),
-  ).toBeVisible();
-  // No fixed advice section: the route, its reason and the exceptions only.
-  await expect(plan.getByTestId("plan-advice")).toHaveCount(0);
-  const workflow = plan.getByTestId("plan-workflow");
+  // No other screen is needed to read it, and a small plan offers none.
+  const card = page.getByTestId("backlog-card");
+  const tasks = card.getByTestId("plan-summary-tasks");
+  await expect(tasks.getByRole("listitem")).toHaveCount(2);
+  await expect(tasks).toContainText("Resumen de API de reportes");
+  const workflow = card.getByTestId("plan-summary-workflow");
   await expect(workflow).toContainText("Camino corto");
-  await expect(plan.getByTestId("plan-route-reason")).toHaveText(
-    "Es un cambio chico",
-  );
-  await expect(plan.getByTestId("plan-exception")).toHaveCount(1);
-  await expect(plan.getByTestId("plan-exception")).toContainText(
-    "Alcanza con el modelo actual",
-  );
-  await expect(plan.getByTestId("backlog-confirm")).toHaveText(
-    "Aprobar y empezar",
-  );
+  await expect(workflow).toContainText("Es un cambio chico");
+  await expect(workflow).toContainText("Alcanza con el modelo actual");
+  await expect(card.getByTestId("plan-open")).toHaveCount(0);
+  await expect(card.getByTestId("plan-open-large")).toHaveCount(0);
 });
