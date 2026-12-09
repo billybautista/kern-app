@@ -80,6 +80,9 @@ impl EngineEvents for BusEngineEvents {
                     ServerNotification::FeatureUpdated(FeatureUpdatedParams { feature }),
                 );
             }
+            FeatureNotification::ThreadPlanChanged => {
+                self.events.publish_activity_changed();
+            }
             FeatureNotification::TaskCreated(task) => {
                 self.events
                     .publish_task_created(redact_task_item(task, &self.secrets));

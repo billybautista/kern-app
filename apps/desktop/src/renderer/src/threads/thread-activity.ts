@@ -16,10 +16,14 @@ export function threadActivity(
   thread: ThreadInfo,
   waitsForUser: boolean,
 ): ThreadActivity | null {
-  if (thread.chatWaiting === "question") {
+  if (thread.chatWaiting === "question" || thread.planWaiting === "questions") {
     return "question";
   }
-  if (thread.chatWaiting === "permission" || waitsForUser) {
+  if (
+    thread.chatWaiting === "permission" ||
+    thread.planWaiting === "approval" ||
+    waitsForUser
+  ) {
     return "approval";
   }
   const task = currentTask(thread);

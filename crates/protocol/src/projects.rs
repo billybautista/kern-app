@@ -136,6 +136,16 @@ pub struct BoardResult {
     pub cards: Vec<BoardCard>,
 }
 
+/// What the plan of a session waits for from the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanWaiting {
+    /// The planner asked questions before it can propose tasks.
+    Questions,
+    /// The plan is proposed and waits to be confirmed.
+    Approval,
+}
+
 /// A conversation (`chatId`) and its tasks. The user sees it as a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -152,6 +162,9 @@ pub struct ThreadInfo {
     /// What the agent of the conversation waits for the user to answer, if anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_waiting: Option<AgentRequestKindInfo>,
+    /// What the latest plan of the session waits for, if it is not confirmed yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_waiting: Option<PlanWaiting>,
     /// Providers the conversation has run with, the first one used first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<String>,

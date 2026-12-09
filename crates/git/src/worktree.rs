@@ -1,8 +1,11 @@
 //! Git worktree lifecycle: base branch detection, safe ref fetching, worktree
 //! creation/reuse, manifest fingerprinting and dependency installation.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use walkdir::WalkDir;
 
 use crate::changes::{ChangeSet, collect_changes};
@@ -22,6 +25,29 @@ const SKIP_DIRS: [&str; 7] = [
     "dist",
     "build",
 ];
+
+static REPO_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>> = OnceLock::new();
+
+/// Serializes the git operations that write to one repository's shared state
+/// (`fetch` into `refs/kern/bases`, `worktree add`). Features have their own
+/// engine gate, but two features of the same repo would otherwise race on the
+/// same refs, and a lost `fetch` silently falls back to a stale local base.
+///
+/// The lock is process-wide because `WorktreeManager` is created per call.
+/// Never hold it across `install`, and never take it twice in one call chain.
+async fn lock_repo(repo_path: &Path) -> OwnedMutexGuard<()> {
+    let key = tokio::fs::canonicalize(repo_path)
+        .await
+        .unwrap_or_else(|_| repo_path.to_path_buf());
+    let gate = {
+        let mut locks = REPO_LOCKS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        locks.entry(key).or_default().clone()
+    };
+    gate.lock_owned().await
+}
 
 /// Converts arbitrary text into a safe, bounded lowercase ASCII slug (`[a-z0-9-]`).
 pub fn slugify(input: &str, max_len: usize) -> String {
@@ -218,13 +244,16 @@ impl WorktreeManager {
     ) -> Result<WorktreeInfo, GitError> {
         let (branch, target) = self.location(&spec);
         let branch = self.free_branch(&spec, branch, &target).await?;
-        let (base_branch, _, _) = resolve_base_ref(&self.cli, &spec.repo_path).await?;
         let start_ref = format!("refs/heads/{start}");
-        let head = self
-            .cli
-            .run(&spec.repo_path, ["rev-parse", "--verify", &start_ref])
-            .await?;
-        let sha = head.stdout_lossy().trim().to_owned();
+        let (base_branch, sha) = {
+            let _repo = lock_repo(&spec.repo_path).await;
+            let (base_branch, _, _) = resolve_base_ref(&self.cli, &spec.repo_path).await?;
+            let head = self
+                .cli
+                .run(&spec.repo_path, ["rev-parse", "--verify", &start_ref])
+                .await?;
+            (base_branch, head.stdout_lossy().trim().to_owned())
+        };
         self.ensure_from_base(
             &spec.repo_path,
             &target,
@@ -266,6 +295,7 @@ impl WorktreeManager {
         revision: u32,
         base_branch: &str,
     ) -> Result<WorktreeInfo, GitError> {
+        let repo_guard = lock_repo(&spec.repo_path).await;
         verify_git_repo(&self.cli, &spec.repo_path).await?;
         let branch = format!(
             "kern/{}-r{revision}",
@@ -304,6 +334,7 @@ impl WorktreeManager {
                 .trim()
                 .to_owned()
         };
+        drop(repo_guard);
         self.ensure_from_base(
             &spec.repo_path,
             &target_path,
@@ -321,9 +352,11 @@ impl WorktreeManager {
         branch: &str,
         install_cmd: Option<&str>,
     ) -> Result<WorktreeInfo, GitError> {
-        verify_git_repo(&self.cli, repo_path).await?;
-
-        let base = resolve_base_ref(&self.cli, repo_path).await?;
+        let base = {
+            let _repo = lock_repo(repo_path).await;
+            verify_git_repo(&self.cli, repo_path).await?;
+            resolve_base_ref(&self.cli, repo_path).await?
+        };
         self.ensure_from_base(repo_path, target_path, branch, base, install_cmd)
             .await
     }
@@ -336,6 +369,7 @@ impl WorktreeManager {
         (base_branch, start_point, base_sha): (String, String, String),
         install_cmd: Option<&str>,
     ) -> Result<WorktreeInfo, GitError> {
+        let repo_guard = lock_repo(repo_path).await;
         // Check whether this exact worktree already exists and belongs to this branch.
         if let Some(existing_branch) =
             find_registered_worktree(&self.cli, repo_path, target_path).await?
@@ -382,6 +416,7 @@ impl WorktreeManager {
                 ["worktree", "add", "-b", branch, &target_str, &start_point],
             )
             .await?;
+        drop(repo_guard);
 
         let installed = if let Some(cmd) = install_cmd.filter(|c| !c.trim().is_empty()) {
             self.cli.run_install(target_path, cmd).await?;
@@ -497,6 +532,11 @@ async fn resolve_base_ref(
                 .to_owned();
             return Ok((base_branch, kern_ref, sha));
         }
+        tracing::warn!(
+            repo = %repo_path.display(),
+            base = %base_branch,
+            "fetching the base branch failed; using the local copy, which may be behind origin"
+        );
     }
 
     // 3. Fallback to local base branch or HEAD.

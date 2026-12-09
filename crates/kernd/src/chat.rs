@@ -1073,7 +1073,10 @@ async fn handle_send(
         chat_summary_from_store(updated_chat, &shared.secrets),
     );
 
-    let agent_text = if was_waiting {
+    let approved = approve_waiting_plan(shared, chat_id, &safe_text).await;
+    let agent_text = if approved {
+        format!("{APPROVED_PREFIX}{safe_text}{APPROVED_SUFFIX}")
+    } else if was_waiting {
         format!("{UNCOMMITTED_PREFIX}{safe_text}{UNCOMMITTED_SUFFIX}")
     } else {
         safe_text
@@ -1360,6 +1363,8 @@ const UNCOMMITTED_PREFIX: &str =
     "[kern:uncommitted] The repository has uncommitted changes. The user answered: ";
 const UNCOMMITTED_SUFFIX: &str =
     "\nIf that answer confirms, do the task now. If not, do not change any file.";
+const APPROVED_PREFIX: &str = "[kern:approved] The user approved the plan with: ";
+const APPROVED_SUFFIX: &str = "\nKern already confirmed it. Answer in one short sentence, change no file and write no marker.";
 const UNCOMMITTED_NOTICE: &str = "El repositorio tiene cambios sin commitear. Si querés que haga la task igual, respondé que sigamos; si no, decime qué preferís.";
 
 /// The agent says a message asked for work; Kern decides what happens with it.
@@ -1381,7 +1386,8 @@ async fn propose_if_asked(shared: &ChatShared, chat_id: &str) {
         None => {}
         Some(IntakeDecision::Tasks) => propose_backlog(shared, chat_id).await,
         Some(IntakeDecision::Task) => {
-            if !start_solo_task(shared, chat_id).await {
+            let started_solo = start_solo_task(shared, chat_id).await;
+            if !started_solo {
                 propose_backlog(shared, chat_id).await;
             }
         }
@@ -1419,6 +1425,47 @@ async fn remember_proposals(shared: &ChatShared, chat_id: &str) {
                 Some(chat_id),
             )
             .await;
+    }
+}
+
+/// A short message that only approves, while a plan waits for the user, confirms
+/// that plan. Kern decides it from the words of the user, not from the agent.
+/// Returns whether the plan was confirmed.
+async fn approve_waiting_plan(shared: &ChatShared, chat_id: &str, text: &str) -> bool {
+    if !kern_core::is_plan_approval(text) {
+        return false;
+    }
+    let Some(engine) = &shared.engine else {
+        return false;
+    };
+    let Ok(thread) = shared.store.thread_of_chat(chat_id).await else {
+        return false;
+    };
+    let Ok(state) = engine.thread_backlog_versions(&thread.id).await else {
+        return false;
+    };
+    let Some(latest) = state.versions.last() else {
+        return false;
+    };
+    let waiting = !state.running
+        && latest.approved_at.is_none()
+        && (latest.phase != protocol::BacklogPhase::Tasks
+            || latest.items.iter().any(|item| item.feature_id.is_none()));
+    if !waiting {
+        return false;
+    }
+    match engine
+        .approve_thread_backlog(&thread.id, latest.version)
+        .await
+    {
+        Ok(_) => true,
+        Err(err) => {
+            tracing::warn!(
+                error = %shared.secrets.redact(&err.to_string()),
+                "could not approve the plan from the chat"
+            );
+            false
+        }
     }
 }
 

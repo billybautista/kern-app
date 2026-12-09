@@ -1142,7 +1142,8 @@ Objetivo: que el usuario vea una sola cosa, la **task**, y que un pedido grande 
 | 5 | F-18j · El chat clasifica y hace la task sola | F-18i |
 | 5 | F-18k · Contexto, memoria y notas del proyecto | F-18g |
 | 5 | F-18l · El plan crece con el pedido | F-18i, F-18j, F-18c |
-| 5 | F-18m · El workflow es del proyecto y los pasos tienen reglas | F-18l, F-18c |
+| 5 | F-18n · El workflow es del proyecto y los pasos tienen reglas | F-18l, F-18c |
+| 5 | F-18m · El plan se lee y se conversa en el chat | F-18l |
 | 5 | F-16e · La fábrica en la app | F-16b, F-16c, F-16d |
 | 6 | F-18e · Review mientras se desarrolla | F-12f |
 | 6 | F-18c · Workflow por proyecto y tamaños de task | F-18a, F-16b |
@@ -1530,7 +1531,7 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 
 **Depende de:** F-18i, F-18j, F-18c.
 
-### F-18m · El workflow es del proyecto y los pasos tienen reglas
+### F-18n · El workflow es del proyecto y los pasos tienen reglas
 
 **Toca:** `crates/engine` (modelo, parser y validación del workflow, instrucciones de agente, texto del PR, propuesta del orquestador), `crates/git` (plantilla de branch), `crates/agents` (`claude.rs`), `crates/protocol`, `crates/kernd`, `prompts/orchestrator.md`, `docs/protocol.md` y el renderer de `apps/desktop` (task, plan y ajustes del proyecto).
 
@@ -1556,6 +1557,29 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 **Depende de:** F-18l, F-18c.
 
 ---
+### F-18m · El plan se lee y se conversa en el chat
+
+**Toca:** `prompts/intake.md`, `crates/core` (reconocer la aprobación), `crates/kernd` (chat), `docs/protocol.md` y el renderer de `apps/desktop` (tarjeta del plan en el chat).
+
+**Pedido para Kern:**
+> **El plan se lee en el chat.** La tarjeta muestra, como texto, lo que se entendió, las tasks con una línea cada una, la ruta con su motivo y, solo si las hay, las excepciones de agente o modelo. No hace falta abrir otra pantalla para leerlo.
+>
+> **Se cambia hablando.** El usuario pide el cambio en el chat; el agente lo toma, el Orquestador arma la versión N+1 y la anterior queda colapsada.
+>
+> **Se confirma con el botón o diciéndolo.** "Aprobar y empezar" va debajo de la última versión; un mensaje corto que solo aprueba ("dale", "aprobado", "empezá") confirma el mismo plan. Lo decide `kernd` con las palabras del usuario, no el agente. Sigue habiendo una sola confirmación.
+>
+> **"Ver plan" y "Pantalla grande" son opcionales.** Solo aparecen en planes grandes (más de 4 tasks o con etapas); ahí vive también el editor de clasificación.
+
+**Criterios de aceptación:**
+- AC-1 Un mensaje que solo aprueba confirma el plan que espera; uno que pide un cambio o que mezcla aprobación y cambio no lo confirma (tests de `kern_core`).
+- AC-2 El plan chico se lee en el chat y no ofrece otra pantalla (tests de browser).
+- AC-3 Un cambio pedido en el chat deja la versión nueva y colapsa la anterior (tests de browser).
+- AC-4 Decir "dale" confirma el plan igual que el botón (tests de browser).
+- AC-5 Un plan grande ofrece el plan en pantalla con el editor de clasificación (tests de browser).
+
+**Nota:** `kernd` confirma con la misma llamada que el botón (`thread.backlog_approve`) y avisa al agente con `[kern:approved]` para que responda en una frase.
+
+**Depende de:** F-18l.
 
 ---
 
@@ -1829,7 +1853,8 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-18j El chat clasifica y hace la task sola (fase 4b) | 🟡 | #70, #74, #73 | | | Hecho: `prompts/intake.md` con marcadores, la task sola se hace en la branch actual sin worktree ni tarjeta de plan, aviso de cambios sin commitear, y la sesión de un proyecto escribe en todos sus repos (#74). #73 suma las filas de trabajo y los archivos editados en el chat. La espera de la respuesta sobre cambios sin commitear se guarda en SQLite (migración 0025) y sobrevive a un reinicio de `kernd`; se borra al responder o al borrar la sesión. Escritos pero **no corridos**: los tests con provider falso de AC-1, AC-2 y AC-3 y de la espera persistida (`crates/kernd/tests/f18j_solo_task.rs`). Faltan: correr esos tests, que la respuesta sobre cambios sin commitear la lee el agente, y probarlo con un agente real |
 | F-18k Contexto, memoria y notas del proyecto (fase 4b) | 🟡 | | | | Hecho: migración 0026, métodos `project.*` de conocimiento, instrucciones del chat con contexto, memorias y notas compartidas, propuestas por marcador y la sección en la pantalla del proyecto. Tests del store y del parser corridos. **Falta:** que una sesión ya abierta vea los cambios (solo las nuevas los leen), probarlo con un agente real y un test del chat con provider falso |
 | F-18l El plan crece con el pedido (fase 4b) | 🟡 | #88 | | | Hecho: preguntas del agente en el chat con botones de opciones, la tarjeta y el plan solo existen con tasks, aprobación con un botón desde la tarjeta de un feature chico, propuesta de workflow (ruta y excepciones) validada por el engine y aplicada al arrancar las tasks. Escritos pero **no corridos**: tests de `workflow_proposal`, de `splitReplyOptions`, ajustes de `chat_rpc.rs` y `tests/playwright/f18k-plan-scales.pw.ts`. Faltan: correrlos y probarlo con un agente real (que pregunte bien y que el Orquestador elija bien la ruta) |
-| F-18m El workflow es del proyecto y los pasos tienen reglas (fase 4b) | 🟡 | | | | Hecho: la task ya no tiene editor de workflow ni línea de tiempo (muestra una etiqueta de estado y un botón «Empezar» con el workflow del proyecto); `WorkflowEditor` queda en los ajustes del proyecto con reglas y plantilla de branch por paso; reglas por paso inyectadas en el agente (garantías de Kern fijas, validadas en el YAML), editables desde el plan solo para esa feature (`thread.plan_rules`) o guardadas en el proyecto (`thread.plan_save_workflow`); branch `feat/{task}` por defecto con sufijo si choca; título y cuerpo del PR escritos por un agente según las reglas del paso de review/PR (sin línea de atribución); `acceptEdits` también para Developer y review-fix en su worktree; el orquestador propone el workflow (con reglas) antes de las tasks y se confirma todo junto. Escritos pero **no corridos**: `workflow_step_rules.rs`, tests de `workflow_proposal` y `claude.rs`, el de ramas en `crates/git/tests/worktree.rs`, `builder-ui.test.tsx` y `tests/playwright/f19-workflow-rules.pw.ts`. Faltan: correrlos y probarlo con un agente real (reglas de PR, nombres de branch) |
+| F-18n El workflow es del proyecto y los pasos tienen reglas (fase 4b) | 🟡 | | | | Hecho: la task ya no tiene editor de workflow ni línea de tiempo (muestra una etiqueta de estado y un botón «Empezar» con el workflow del proyecto); `WorkflowEditor` queda en los ajustes del proyecto con reglas y plantilla de branch por paso; reglas por paso inyectadas en el agente (garantías de Kern fijas, validadas en el YAML), editables desde el plan solo para esa feature (`thread.plan_rules`) o guardadas en el proyecto (`thread.plan_save_workflow`); branch `feat/{task}` por defecto con sufijo si choca; título y cuerpo del PR escritos por un agente según las reglas del paso de review/PR (sin línea de atribución); `acceptEdits` también para Developer y review-fix en su worktree; el orquestador propone el workflow (con reglas) antes de las tasks y se confirma todo junto. Escritos pero **no corridos**: `workflow_step_rules.rs`, tests de `workflow_proposal` y `claude.rs`, el de ramas en `crates/git/tests/worktree.rs`, `builder-ui.test.tsx` y `tests/playwright/f19-workflow-rules.pw.ts`. Faltan: correrlos y probarlo con un agente real (reglas de PR, nombres de branch) |
+| F-18m El plan se lee y se conversa en el chat (fase 4b) | 🟡 | | | | Hecho: la tarjeta muestra el plan como texto con versiones anteriores colapsadas, la aprobación por chat decidida en `kernd` (`kern_core::is_plan_approval`) y el plan en pantalla solo para planes grandes. Escritos pero **no corridos**: tests de `is_plan_approval` y de `tests/playwright/f18k-plan-scales.pw.ts`. **Falta:** un test de `kernd` para la aprobación por chat, correr todo y probarlo con un agente real |
 | F-16e La fábrica en la app (fase 4b) | ⬜ | | | | |
 | F-15a Catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
 | F-15b Asignador de modelos y reglas de gobierno (ola 6) | ⬜ | | | | |
