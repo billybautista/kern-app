@@ -55,6 +55,82 @@ h2 {
   margin: 0;
 }
 
+.kern-markdown ul,
+.kern-markdown ol {
+  padding-left: 1.5rem;
+}
+
+.kern-markdown ul {
+  list-style: disc;
+}
+
+.kern-markdown ol {
+  list-style: decimal;
+}
+
+.kern-markdown li + li {
+  margin-top: var(--kern-space-1);
+}
+
+.kern-markdown h1,
+.kern-markdown h2,
+.kern-markdown h3,
+.kern-markdown h4 {
+  margin: var(--kern-space-3) 0 0;
+  font-family: var(--kern-font-sans);
+  font-weight: 600;
+  letter-spacing: normal;
+  line-height: 1.35;
+}
+
+.kern-markdown h1 {
+  font-size: 1.375rem;
+}
+
+.kern-markdown h2 {
+  font-size: 1.2rem;
+}
+
+.kern-markdown h3,
+.kern-markdown h4 {
+  font-size: 1.05rem;
+}
+
+.kern-markdown strong {
+  font-weight: 600;
+}
+
+.kern-markdown a {
+  color: var(--kern-color-accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.kern-markdown blockquote {
+  margin: 0;
+  padding-left: var(--kern-space-3);
+  border-left: 2px solid var(--kern-color-border-strong);
+  color: var(--kern-color-text-muted);
+}
+
+.kern-markdown :not(pre) > code {
+  padding: 0.1em 0.4em;
+  border-radius: var(--kern-radius-sm);
+  background: var(--kern-color-surface);
+}
+
+.kern-markdown table {
+  border-collapse: collapse;
+  font-size: var(--kern-font-size-sm);
+}
+
+.kern-markdown th,
+.kern-markdown td {
+  padding: var(--kern-space-1) var(--kern-space-3);
+  border: 1px solid var(--kern-color-border);
+  text-align: left;
+}
+
 .kern-markdown .hljs-keyword,
 .kern-markdown .hljs-built_in,
 .kern-markdown .hljs-selector-tag {

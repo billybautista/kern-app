@@ -255,6 +255,7 @@ export const messagesEs = {
   "chat.empty.title": "Empezá una conversación",
   "chat.empty.subtitle": "Esta sesión todavía no tiene mensajes.",
   "chat.loading": "Cargando conversación…",
+  "chat.history.scrollToEnd": "Ir al final",
   "chat.history.aria": "Historial de mensajes",
   "chat.history.loadOlder": "Cargar mensajes anteriores",
   "chat.history.loadingOlder": "Cargando mensajes anteriores…",

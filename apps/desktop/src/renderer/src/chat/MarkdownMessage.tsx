@@ -299,7 +299,7 @@ function renderBlock(
 function RemarkMessage({ text }: { text: string }) {
   const { t } = useI18n();
   return (
-    <div className="kern-markdown flex flex-col gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] leading-relaxed">
+    <div className="kern-markdown flex flex-col gap-[var(--kern-space-3)] text-[length:var(--kern-font-size-md)] leading-[1.7]">
       <ReactMarkdown
         urlTransform={(url) => safeHref(url) ?? ""}
         components={{
@@ -357,7 +357,7 @@ export function MarkdownMessage({ text: written }: { text: string }) {
     return <RemarkMessage text={text} />;
   }
   return (
-    <div className="kern-markdown flex flex-col gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] leading-relaxed">
+    <div className="kern-markdown flex flex-col gap-[var(--kern-space-3)] text-[length:var(--kern-font-size-md)] leading-[1.7]">
       {splitBlocks(text).map((block, index) =>
         renderBlock(block, index, imageLabel),
       )}
