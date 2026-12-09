@@ -34,6 +34,37 @@ export type AgentUsageInfo = {
 
 export type AttachmentKindInfo = "image" | "link" | "file";
 
+export type Backlog = {
+	threadId: string,
+	version: number,
+	items: BacklogItem[],
+	createdAt: string,
+	approvedAt?: string | null,
+	integrationBranch?: string | null,
+};
+
+export type BacklogItem = {
+	/**  Identifies the item inside its backlog; `dependsOn` refers to it. */
+	key: string,
+	title: string,
+	summary: string,
+	criteria?: string[],
+	zones: BacklogZone[],
+	dependsOn?: string[],
+	size: TaskSizeInfo,
+	/**  For very large requests, the stage the task belongs to. */
+	stage?: string | null,
+	/**  The task of the session that does this item, once it exists. */
+	featureId?: string | null,
+};
+
+export type BacklogZone = {
+	/**  Name of a repository of the project. */
+	repo: string,
+	/**  Folders or files inside it. None means the whole repository. */
+	paths?: string[],
+};
+
 export type BoardCard = {
 	threadId: string,
 	feature: FeatureSummary,
@@ -1200,6 +1231,16 @@ export type TestUserVariable = {
 	value: string,
 };
 
+export type ThreadBacklogResult = {
+	/**  The latest version, if the session has a backlog. */
+	backlog?: Backlog | null,
+};
+
+export type ThreadBacklogSaveParams = {
+	threadId: string,
+	items: BacklogItem[],
+};
+
 /**  Opens a conversation in a project. Its messages go through `chat.*`. */
 export type ThreadCreateParams = {
 	projectId: string,
@@ -1260,6 +1301,14 @@ export type ThreadListResult = {
 export type ThreadMoveParams = {
 	threadId: string,
 	projectId: string,
+};
+
+/**  Computed from the latest backlog and the current state of its tasks. */
+export type ThreadWavesResult = {
+	waves: string[][],
+	criticalPath: string[],
+	/**  Blocked items and everything that waits for them. */
+	held: string[],
 };
 
 /**
@@ -1506,6 +1555,9 @@ export const METHODS = {
 	"thread.create": "thread.create",
 	"thread.list": "thread.list",
 	"thread.board": "thread.board",
+	"thread.backlog": "thread.backlog",
+	"thread.backlog_save": "thread.backlog_save",
+	"thread.waves": "thread.waves",
 	"thread.move": "thread.move",
 	"thread.create_task": "thread.create_task",
 } as const;
@@ -1587,6 +1639,9 @@ export type MethodMap = {
 	"thread.create": { params: ThreadCreateParams; result: ThreadInfo };
 	"thread.list": { params: ThreadListParams; result: ThreadListResult };
 	"thread.board": { params: ThreadIdParams; result: BoardResult };
+	"thread.backlog": { params: ThreadIdParams; result: ThreadBacklogResult };
+	"thread.backlog_save": { params: ThreadBacklogSaveParams; result: Backlog };
+	"thread.waves": { params: ThreadIdParams; result: ThreadWavesResult };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
 	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };
 };

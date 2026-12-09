@@ -177,6 +177,9 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `thread.create` | `{projectId, repoId?, provider, model?, permission, title?}` | `ThreadInfo` |
 | `thread.list` | `{projectId, includeArchived?}` | `{threads: ThreadInfo[]}` (el usado más recientemente primero) |
 | `thread.board` | `{threadId}` | `{cards: BoardCard[]}` (las tasks del thread, en orden) |
+| `thread.backlog` | `{threadId}` | `{backlog?: Backlog}` (la última versión) |
+| `thread.backlog_save` | `{threadId, items}` | `Backlog` (versión nueva) |
+| `thread.waves` | `{threadId}` | `{waves: string[][], criticalPath, held}` |
 | `thread.move` | `{threadId, projectId}` | `ThreadInfo` |
 | `thread.create_task` | `{threadId?, projectId?, title, description, attachments?}` (exactamente uno de los dos ids) | `{thread: ThreadInfo, featureId}` |
 
@@ -191,6 +194,13 @@ En la API una task sigue siendo una `feature` y una sesión es un `thread`.
 - **Threads.** Un thread tiene una conversación (`chatId`) y las tasks que haga falta (`features`, en orden). Puede faltar cualquiera de las dos. Los mensajes siguen yendo por `chat.*` y la task por `feature.*`. `chat.create` y `feature.create` crean su thread en "General"; un chat sin workspace no tiene thread. Mover un thread a un proyecto de otro workspace es un error, y mover uno con una task empezada es `InvalidState`.
 - **`thread.create_task`.** Con `threadId`, la task queda en ese thread, después de las otras, y el Setter recibe la conversación hasta ese momento, redactada y con los mensajes más nuevos si es muy larga. Con `projectId`, crea un thread nuevo.
 - **`thread.board`.** Cada `BoardCard` trae `column` (`todo`, `in_progress`, `review`, `done`) y `waitingFor?` (`user`, `agent_slot`, `heavy_slot`, `usage_limit`, `paused`, `blocked`, `interrupted`, `failed`), que salen de lo que `kernd` registró. Una task está en `todo` hasta que la toma un agente después del brief, en `review` después del último paso que escribe código y en `done` al completarse. Las canceladas no aparecen. No hay avisos nuevos: el tablero se vuelve a pedir con `feature.updated` y `system.activity_changed`.
+
+### Backlog y olas (F-16a)
+
+Cada sesión puede tener un backlog versionado. Cada `BacklogItem` trae `key`, `title`, `summary`, `criteria`, `zones` (`{repo, paths}`, sin rutas es todo el repo), `dependsOn`, `size`, `stage?` y `featureId?` (la task de la sesión que lo hace).
+
+- **`thread.backlog_save`** rechaza con `-32602`: identificadores vacíos o repetidos, dependencias inexistentes o en círculo, tasks sin zona o con un repo que no es del proyecto, y un `featureId` de otra sesión.
+- **`thread.waves`** se calcula al pedirlo con el estado de las tasks. Una ola reúne tasks sin dependencias pendientes y con zonas que no se pisan. Las completadas salen; las bloqueadas, fallidas o canceladas van en `held` junto con lo que depende de ellas.
 
 ### Modelo según la task, límites de uso y cola (F-12e)
 
