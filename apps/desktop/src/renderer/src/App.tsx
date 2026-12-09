@@ -453,7 +453,7 @@ export function App() {
   return (
     <div
       data-app="Kern"
-      className="flex h-full min-h-0 flex-col bg-[var(--kern-color-bg)] text-[var(--kern-color-text)]"
+      className="flex h-full min-h-0 flex-col bg-[var(--kern-color-sidebar)] text-[var(--kern-color-text)]"
     >
       <div className="flex min-h-0 flex-1">
         <Sidebar

@@ -1,11 +1,14 @@
 import {
-  Archive,
   Check,
   ChevronsUpDown,
+  CircleAlert,
+  CircleCheck,
+  CircleHelp,
+  CircleX,
   Ellipsis,
   Folder,
-  House,
   Inbox,
+  LoaderCircle,
   type LucideIcon,
   PanelLeft,
   Plus,
@@ -19,25 +22,23 @@ import type {
   WorkspaceSummary,
 } from "protocol-ts";
 import { type ReactNode, useState } from "react";
-import { Menu, Toggle } from "ui";
+import { Menu } from "ui";
 import { ConnectionStatus } from "../ConnectionStatus";
-import {
-  featureStatusKey,
-  featureStatusTone,
-} from "../features/feature-status";
+import { ProviderIcon } from "../chat/ProviderIcon";
+import { featureStatusKey } from "../features/feature-status";
 import { useI18n } from "../i18n";
 import type { UseThreadsResult } from "../kernd-data";
 import { DeleteProjectDialog } from "../projects/DeleteProjectDialog";
 import { ProjectDialog } from "../projects/ProjectDialog";
 import {
-  setSidebarChatFilter,
-  useSidebarChatFilter,
-} from "../state/active-chat-store";
-import {
   toggleSidebarCollapsed,
   useSidebarCollapsed,
 } from "../state/layout-store";
 import { DeleteThreadDialog } from "../threads/DeleteThreadDialog";
+import {
+  type ThreadActivity,
+  threadActivity,
+} from "../threads/thread-activity";
 import {
   currentTask,
   threadIsFinished,
@@ -53,19 +54,11 @@ const NOTE =
 const ICON_BUTTON =
   "kern-focus-ring flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--kern-radius-sm)] text-[var(--kern-color-text-muted)] hover:text-[var(--kern-color-text)]";
 
-const STATUS_DOT_CLASSES = {
-  neutral: "bg-[var(--kern-color-text-muted)]",
-  success: "bg-[var(--kern-color-success)]",
-  warning: "bg-[var(--kern-color-warning)]",
-  danger: "bg-[var(--kern-color-danger)]",
-  info: "bg-[var(--kern-color-info)]",
-} as const;
-
 function itemClass(active: boolean): string {
   return `kern-focus-ring flex h-8 w-full min-w-0 cursor-pointer items-center gap-[var(--kern-space-3)] border-l-2 pl-[calc(var(--kern-space-4)-2px)] pr-[var(--kern-space-3)] text-left text-[length:var(--kern-font-size-md)] transition-colors ${
     active
       ? "border-[var(--kern-color-accent-text)] bg-[var(--kern-color-accent-soft)] text-[var(--kern-color-text)]"
-      : "border-transparent text-[var(--kern-color-text-muted)] hover:bg-[var(--kern-color-surface)] hover:text-[var(--kern-color-text)]"
+      : "border-transparent text-[var(--kern-color-text-muted)] hover:bg-[var(--kern-color-border)] hover:text-[var(--kern-color-text)]"
   }`;
 }
 
@@ -125,7 +118,7 @@ function RailButton({
       className={`kern-focus-ring relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[var(--kern-radius-sm)] ${
         active
           ? "bg-[var(--kern-color-accent-soft)] text-[var(--kern-color-text)]"
-          : "text-[var(--kern-color-text-muted)] hover:bg-[var(--kern-color-surface)] hover:text-[var(--kern-color-text)]"
+          : "text-[var(--kern-color-text-muted)] hover:bg-[var(--kern-color-border)] hover:text-[var(--kern-color-text)]"
       }`}
     >
       <Icon aria-hidden size={18} strokeWidth={1.75} />
@@ -189,7 +182,7 @@ export function Sidebar({
       <aside
         data-testid={testId}
         data-collapsed="true"
-        className="flex w-20 shrink-0 flex-col items-center gap-[var(--kern-space-1)] bg-[var(--kern-color-bg-elevated)] pb-[var(--kern-space-2)]"
+        className="flex w-20 shrink-0 flex-col items-center gap-[var(--kern-space-1)] bg-[var(--kern-color-sidebar)] pb-[var(--kern-space-2)]"
       >
         <div className="app-drag-region h-11 w-full shrink-0" />
         <RailButton
@@ -200,13 +193,6 @@ export function Sidebar({
         />
         {activeWorkspaceId !== null ? (
           <>
-            <RailButton
-              icon={House}
-              label={t("shell.view.workspaceHome")}
-              testId="sidebar-home"
-              active={view === "workspace-home"}
-              onClick={onOpenHome}
-            />
             <RailButton
               icon={Inbox}
               label={
@@ -237,7 +223,7 @@ export function Sidebar({
   return (
     <aside
       data-testid={testId}
-      className="flex w-64 shrink-0 flex-col bg-[var(--kern-color-bg-elevated)]"
+      className="flex w-64 shrink-0 flex-col bg-[var(--kern-color-sidebar)]"
     >
       <div className="app-drag-region flex h-11 shrink-0 items-center pl-20">
         <h1 className="text-[length:var(--kern-font-size-lg)] font-medium text-[var(--kern-color-text)]">
@@ -253,7 +239,7 @@ export function Sidebar({
               aria-label={t("shell.sidebar.switchWorkspace", {
                 name: activeWorkspace?.name ?? t("shell.sidebar.noWorkspaces"),
               })}
-              className="kern-focus-ring flex h-9 w-full cursor-pointer items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] text-left text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)] hover:bg-[var(--kern-color-surface)]"
+              className="kern-focus-ring flex h-9 w-full cursor-pointer items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] text-left text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)] hover:bg-[var(--kern-color-border)]"
             >
               <span className="truncate">
                 {activeWorkspace?.name ?? t("shell.sidebar.noWorkspaces")}
@@ -304,14 +290,6 @@ export function Sidebar({
             aria-label={t("shell.sidebar.navAria")}
             className="flex flex-col pb-[var(--kern-space-3)]"
           >
-            <NavItem
-              icon={House}
-              active={view === "workspace-home"}
-              data-testid="sidebar-home"
-              onClick={onOpenHome}
-            >
-              {t("shell.view.workspaceHome")}
-            </NavItem>
             <NavItem
               icon={Inbox}
               active={view === "inbox"}
@@ -374,25 +352,99 @@ export function Sidebar({
   );
 }
 
+const ACTIVITY_STYLES = {
+  working: {
+    icon: LoaderCircle,
+    tone: "text-[var(--kern-color-info)]",
+    soft: "bg-[color-mix(in_srgb,var(--kern-color-info)_18%,transparent)]",
+    spin: true,
+    pill: false,
+  },
+  approval: {
+    icon: CircleAlert,
+    tone: "text-[var(--kern-color-warning)]",
+    soft: "bg-[color-mix(in_srgb,var(--kern-color-warning)_20%,transparent)]",
+    spin: false,
+    pill: true,
+  },
+  question: {
+    icon: CircleHelp,
+    tone: "text-[var(--kern-color-warning)]",
+    soft: "bg-[color-mix(in_srgb,var(--kern-color-warning)_20%,transparent)]",
+    spin: false,
+    pill: true,
+  },
+  failed: {
+    icon: CircleX,
+    tone: "text-[var(--kern-color-danger)]",
+    soft: "bg-[color-mix(in_srgb,var(--kern-color-danger)_18%,transparent)]",
+    spin: false,
+    pill: false,
+  },
+  done: {
+    icon: CircleCheck,
+    tone: "text-[var(--kern-color-success)]",
+    soft: "bg-[color-mix(in_srgb,var(--kern-color-success)_18%,transparent)]",
+    spin: false,
+    pill: false,
+  },
+} as const;
+
+/** What waits for the user gets a labelled pill; the rest is a coloured badge. */
+function ThreadActivityIcon({ activity }: { activity: ThreadActivity }) {
+  const { t } = useI18n();
+  const { icon: Icon, tone, soft, spin, pill } = ACTIVITY_STYLES[activity];
+  const label = t(`thread.activity.${activity}`);
+  return (
+    <span
+      data-testid="sidebar-thread-activity"
+      data-activity={activity}
+      title={label}
+      className={`flex h-6 shrink-0 items-center gap-1 rounded-[var(--kern-radius-full)] group-focus-within:hidden group-hover:hidden ${soft} ${tone} ${
+        pill ? "pl-1.5 pr-2" : "w-6 justify-center"
+      }`}
+    >
+      <Icon
+        aria-hidden
+        size={16}
+        strokeWidth={2}
+        className={spin ? "animate-spin" : undefined}
+      />
+      {pill ? (
+        <span className="text-[length:var(--kern-font-size-xs)] font-medium">
+          {label}
+        </span>
+      ) : (
+        <span className="sr-only">{label}</span>
+      )}
+    </span>
+  );
+}
+
 function SidebarThread({
   thread,
   selected,
   waits,
   onOpen,
-  onArchive,
   onDeleted,
 }: {
   thread: ThreadInfo;
   selected: boolean;
   waits: boolean;
   onOpen: () => void;
-  onArchive: () => void;
   onDeleted: () => void;
 }) {
   const { t } = useI18n();
   const [deleting, setDeleting] = useState(false);
   const status = currentTask(thread)?.status ?? null;
-  const canArchive = status === null && !thread.archived;
+  const providers = thread.providers ?? [];
+  const activity = threadActivity(thread, waits);
+  const emptyDot = (
+    <span
+      aria-hidden
+      className="h-1.5 w-1.5 shrink-0 rounded-[var(--kern-radius-full)] border border-[var(--kern-color-border-strong)]"
+    />
+  );
   return (
     <li className="group relative">
       <button
@@ -407,44 +459,23 @@ function SidebarThread({
             : `${thread.title} · ${t(featureStatusKey(status))}`
         }
         onClick={onOpen}
-        className={`${itemClass(selected)} pl-[calc(var(--kern-space-6)-2px)]! ${
-          canArchive
-            ? "group-focus-within:pr-16 group-hover:pr-16"
-            : "group-focus-within:pr-10 group-hover:pr-10"
-        }`}
+        className={`${itemClass(selected)} pl-[calc(var(--kern-space-6)-2px)]! group-focus-within:pr-10 group-hover:pr-10`}
       >
-        <span
-          aria-hidden
-          className={`h-1.5 w-1.5 shrink-0 rounded-[var(--kern-radius-full)] ${
-            waits
-              ? STATUS_DOT_CLASSES.warning
-              : status === null
-                ? "border border-[var(--kern-color-border-strong)]"
-                : STATUS_DOT_CLASSES[featureStatusTone(status)]
-          }`}
-        />
-        <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-        {waits ? (
-          <span className="shrink-0 text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-warning)]">
-            {t("feature.waitsForYou")}
+        {providers.length > 0 ? (
+          <span
+            data-testid="sidebar-thread-providers"
+            className="flex shrink-0 items-center gap-0.5"
+          >
+            {providers.map((provider) => (
+              <ProviderIcon key={provider} provider={provider} size={14} />
+            ))}
           </span>
-        ) : status !== null ? (
-          <span className="sr-only">{t(featureStatusKey(status))}</span>
-        ) : null}
+        ) : (
+          emptyDot
+        )}
+        <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+        {activity === null ? null : <ThreadActivityIcon activity={activity} />}
       </button>
-      {canArchive ? (
-        <button
-          type="button"
-          aria-label={t("shell.sidebar.archiveChatAria", {
-            title: thread.title,
-          })}
-          title={t("shell.sidebar.archiveChat")}
-          onClick={onArchive}
-          className={`${ICON_BUTTON} absolute right-9 top-1 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100`}
-        >
-          <Archive aria-hidden size={14} strokeWidth={1.75} />
-        </button>
-      ) : null}
       <button
         type="button"
         data-testid="sidebar-thread-delete"
@@ -468,26 +499,22 @@ function SidebarThread({
 function SidebarProject({
   project,
   threads,
-  archived,
   projectOpen,
   openThreadId,
   inboxTasks,
   onOpenProject,
   onNewThread,
   onOpenThread,
-  onArchiveThread,
   onDeleted,
 }: {
   project: ProjectInfo;
   threads: readonly ThreadInfo[];
-  archived: boolean;
   projectOpen: boolean;
   openThreadId: string | null;
   inboxTasks: readonly HumanTaskItem[];
   onOpenProject: () => void;
   onNewThread: () => void;
   onOpenThread: (thread: ThreadInfo) => void;
-  onArchiveThread: (thread: ThreadInfo) => void;
   onDeleted: () => void;
 }) {
   const { t } = useI18n();
@@ -495,7 +522,7 @@ function SidebarProject({
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const own = threads.filter(
-    (thread) => thread.projectId === project.id && thread.archived === archived,
+    (thread) => thread.projectId === project.id && !thread.archived,
   );
   const waits = (thread: ThreadInfo): boolean =>
     threadWaitsForUser(thread, inboxTasks);
@@ -585,7 +612,6 @@ function SidebarProject({
               selected={thread.id === openThreadId}
               waits={waits(thread)}
               onOpen={() => onOpenThread(thread)}
-              onArchive={() => onArchiveThread(thread)}
               onDeleted={() => {
                 if (thread.id === openThreadId) {
                   onDeleted();
@@ -609,7 +635,7 @@ function SidebarProject({
               })}
         </button>
       ) : null}
-      {archived ? null : (
+      {
         <button
           type="button"
           data-testid="sidebar-project-new-thread"
@@ -620,7 +646,7 @@ function SidebarProject({
           <Plus aria-hidden size={14} strokeWidth={1.75} className="shrink-0" />
           {t("shell.sidebar.newChat")}
         </button>
-      )}
+      }
     </section>
   );
 }
@@ -648,10 +674,8 @@ function SidebarProjects({
   onOpenProjectDeleted: () => void;
 }) {
   const { t } = useI18n();
-  const archived = useSidebarChatFilter() === "archived";
   const [creating, setCreating] = useState(false);
   const withoutProjects =
-    !archived &&
     !work.loading &&
     work.error === null &&
     work.projects.every((project) => project.isGeneral);
@@ -661,12 +685,9 @@ function SidebarProjects({
       !project.isGeneral ||
       project.id === openProjectId ||
       work.threads.some(
-        (thread) =>
-          thread.projectId === project.id && thread.archived === archived,
+        (thread) => thread.projectId === project.id && !thread.archived,
       ),
   );
-  const nothingArchived =
-    archived && !work.loading && !work.threads.some((item) => item.archived);
 
   return (
     <section
@@ -680,17 +701,6 @@ function SidebarProjects({
         >
           {t("shell.sidebar.projects")}
         </h2>
-        <Toggle
-          aria-label={t("shell.sidebar.archivedChats")}
-          title={t("shell.sidebar.archivedChats")}
-          pressed={archived}
-          onPressedChange={(pressed) =>
-            setSidebarChatFilter(pressed ? "archived" : "active")
-          }
-          className="h-6 w-6 px-0!"
-        >
-          <Archive aria-hidden size={14} strokeWidth={1.75} />
-        </Toggle>
         <button
           type="button"
           data-testid="sidebar-new-project"
@@ -712,9 +722,6 @@ function SidebarProjects({
         >
           {t(work.error)}
         </p>
-      ) : null}
-      {nothingArchived ? (
-        <p className={NOTE}>{t("shell.sidebar.noArchivedChats")}</p>
       ) : null}
       {withoutProjects ? (
         <>
@@ -740,14 +747,12 @@ function SidebarProjects({
           key={project.id}
           project={project}
           threads={work.threads}
-          archived={archived}
           projectOpen={project.id === openProjectId}
           openThreadId={openThreadId}
           inboxTasks={inboxTasks}
           onOpenProject={() => onOpenProject(project.id)}
           onNewThread={() => onNewThread(project)}
           onOpenThread={onOpenThread}
-          onArchiveThread={(thread) => void work.archiveThread(thread)}
           onDeleted={() => {
             if (project.id === openProjectId) {
               onOpenProjectDeleted();

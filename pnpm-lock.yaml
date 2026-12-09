@@ -18,6 +18,9 @@ catalogs:
     '@fontsource/dm-sans':
       specifier: 5.3.1
       version: 5.3.1
+    '@fontsource/inter':
+      specifier: 5.3.1
+      version: 5.3.1
     '@fontsource/roboto':
       specifier: 5.3.1
       version: 5.3.1
@@ -203,6 +206,9 @@ importers:
   packages/ui:
     dependencies:
       '@fontsource/dm-sans':
+        specifier: 'catalog:'
+        version: 5.3.1
+      '@fontsource/inter':
         specifier: 'catalog:'
         version: 5.3.1
       '@fontsource/roboto':
@@ -679,6 +685,9 @@ packages:
 
   '@fontsource/dm-sans@5.3.1':
     resolution: {integrity: sha512-qe5M3z4+aqz7XsfqUCCNnLDnjb1K/NbejQMdgtEECgT2skQLzFpStZrJFPkNRUoNhZaejt6xba57uA+FRyEzJg==}
+
+  '@fontsource/inter@5.3.1':
+    resolution: {integrity: sha512-RaUCOltVCcHt10SO6RK5+93r+TfQkvgqZNetztdxEfEwb/+nLNGrDryDKg3giaDv5w5b9jL3WGFh4PIBUHhRHw==}
 
   '@fontsource/roboto@5.3.1':
     resolution: {integrity: sha512-tkzW42hwQnrcWdr3yjZldgTslD3z9l8z93BE478r/hAWTDKoq4fZR6tgAaGVheYH8j+M/ffa8R8iaDPsau2fyw==}
@@ -4433,6 +4442,8 @@ snapshots:
   '@floating-ui/utils@0.2.12': {}
 
   '@fontsource/dm-sans@5.3.1': {}
+
+  '@fontsource/inter@5.3.1': {}
 
   '@fontsource/roboto@5.3.1': {}
 

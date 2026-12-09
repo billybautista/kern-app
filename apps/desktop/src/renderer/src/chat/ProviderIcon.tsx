@@ -12,6 +12,14 @@ const PATHS: Record<string, string> = {
   antigravity: "M4 20C6 9 9 4 12 4s6 5 8 16M8 14h8",
 };
 
+/** Accent of each provider, so they are told apart at a glance. */
+const COLORS: Record<string, string> = {
+  claude: "#d97757",
+  codex: "#6ea8fe",
+  cursor: "#e5e5e5",
+  antigravity: "#8ab4f8",
+};
+
 /** Own drawing for each provider: Kern does not ship their logos. */
 export function ProviderIcon({
   provider,
@@ -36,6 +44,7 @@ export function ProviderIcon({
       strokeLinecap="round"
       strokeLinejoin="round"
       className="shrink-0"
+      style={{ color: COLORS[provider] }}
     >
       <path d={path} />
     </svg>

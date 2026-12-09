@@ -39,6 +39,7 @@ import { boardOpenStore } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
 import { BacklogCard } from "./BacklogCard";
 import { HomeWork } from "./HomeWork";
+import { PlanPage, SessionSubpage } from "./PlanPage";
 import { SessionBoard } from "./SessionBoard";
 import { StarterSuggestions } from "./StarterSuggestions";
 
@@ -232,6 +233,8 @@ export function ThreadView({
   const [planOpenFor, setPlanOpenFor] = useState<string | null>(null);
   const [planSlot, setPlanSlot] = useState<HTMLDivElement | null>(null);
   const planOpen = threadId !== null && planOpenFor === threadId;
+  const [planPageFor, setPlanPageFor] = useState<string | null>(null);
+  const planPageOpen = threadId !== null && planPageFor === threadId;
   // A task that was just created has no known session for a moment.
   const sessionKnown = taskId === null || thread !== null;
   const hasChat =
@@ -386,7 +389,7 @@ export function ThreadView({
 
   // One tree for the home, the chat and the task: the composer keeps its place
   // in it, so what the user wrote survives going from one to another.
-  return (
+  const chatView = (
     <div className="flex h-full min-h-0">
       <div
         data-testid="chat-view"
@@ -465,12 +468,6 @@ export function ThreadView({
 
         {isNew ? (
           <div className="mx-auto mt-auto flex w-full max-w-3xl flex-col items-center gap-[var(--kern-space-2)] px-[var(--kern-space-6)] pb-[var(--kern-space-5)] pt-[var(--kern-space-8)] text-center">
-            <p
-              data-testid="workspace-home-heading"
-              className="max-w-full truncate text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
-            >
-              {summary.name}
-            </p>
             <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
               {t("home.heading")}
             </h2>
@@ -495,6 +492,10 @@ export function ThreadView({
                   setPlanOpenFor(threadId);
                 }}
                 onClosePanel={() => setPlanOpenFor(null)}
+                onOpenLarge={() => {
+                  setPlanOpenFor(null);
+                  setPlanPageFor(threadId);
+                }}
                 chatRunning={running}
               />
             ) : null}
@@ -535,7 +536,6 @@ export function ThreadView({
               ) : null
             }
             onSubmit={session.submit}
-            onStartNewChat={onNewThread}
             onCreateTask={submitTask}
             onResolveUncertainTask={resolveUncertainTask}
             onOpenFeature={onOpenFeature}
@@ -583,5 +583,29 @@ export function ThreadView({
         board
       ) : null}
     </div>
+  );
+
+  // The chat stays mounted behind the page, so the draft and the stream survive.
+  return (
+    <>
+      <div className={planPageOpen ? "hidden" : "contents"}>{chatView}</div>
+      {planPageOpen && threadId !== null ? (
+        <SessionSubpage
+          projectName={project?.name ?? null}
+          threadTitle={
+            thread?.title ?? session.chat?.title ?? t("chat.loading")
+          }
+          pageTitle={t("plan.page")}
+          onBack={() => setPlanPageFor(null)}
+          onProject={onNewThread}
+        >
+          <PlanPage
+            threadId={threadId}
+            chatRunning={running}
+            onConfirmed={() => setPlanPageFor(null)}
+          />
+        </SessionSubpage>
+      ) : null}
+    </>
   );
 }

@@ -17,6 +17,7 @@ pub mod f14c;
 pub mod features;
 pub mod human_tasks;
 pub mod models;
+pub mod project_knowledge;
 pub mod projects;
 pub mod repositories;
 pub mod review_state;
@@ -64,6 +65,7 @@ pub use models::{
     RepoCommands, RepoStack, Repository, TimeInterval, UpdateRepository, UpdateWorkspace,
     Workspace, WorkspaceSummary, WorkspaceWithRepos, validate_env_file_name,
 };
+pub use project_knowledge::{MemoryStatus, ProjectMemory, ProjectNote};
 pub use projects::{GENERAL_PROJECT_NAME, Project, ProjectUpdate};
 pub use role_settings::{FeatureRoleAssignment, RoleSettingRecord};
 pub use task_sizes::{PlanReviewRecord, TaskSizeRecord};

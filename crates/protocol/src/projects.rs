@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::chat::ChatPermission;
+use crate::chat::{AgentRequestKindInfo, ChatPermission, ChatStatus};
 use crate::features::{FeatureAttachmentInput, FeatureSummary};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -146,6 +146,15 @@ pub struct ThreadInfo {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
+    /// Whether the agent of the conversation is working or idle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_status: Option<ChatStatus>,
+    /// What the agent of the conversation waits for the user to answer, if anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_waiting: Option<AgentRequestKindInfo>,
+    /// Providers the conversation has run with, the first one used first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<String>,
     /// In the order they were created. Empty while the conversation is only questions.
     pub features: Vec<FeatureSummary>,
     pub archived: bool,

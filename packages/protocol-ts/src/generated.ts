@@ -61,6 +61,9 @@ export type Backlog = {
 	/**  One task, several or stages; Kern derives it from the proposal. */
 	kind?: BacklogKind,
 	advice?: StepAdvice[],
+	/**  The step the plan is in. Confirming it moves to the next one. */
+	phase?: BacklogPhase,
+	understanding?: Understanding | null,
 	/**  The change of the user that produced this version, if one did. */
 	edit?: PlanEdit | null,
 };
@@ -78,6 +81,8 @@ export type BacklogItem = {
 	stage?: string | null,
 	/**  The task of the session that does this item, once it exists. */
 	featureId?: string | null,
+	/**  What the developer agent will do, step by step, in the order it will do it. */
+	developerPlan?: string[],
 };
 
 /**  How big the request behind a backlog is. */
@@ -88,6 +93,12 @@ export type BacklogKind =
 "set" | 
 /**  Stages of tasks: only the first is detailed. */
 "stages";
+
+/**
+ *  Where a plan is: first what to do is understood, then the workflow is chosen,
+ *  then the tasks are written. The user confirms each one before the next.
+ */
+export type BacklogPhase = "understanding" | "workflow" | "tasks";
 
 /**  A part of a very large request. Only one is detailed and built at a time. */
 export type BacklogStage = {
@@ -272,6 +283,13 @@ export type ChatRespondParams = {
 export type ChatSendParams = {
 	chatId: string,
 	text: string,
+	/**
+	 *  Switches the agent of the chat before this turn. When set, `model` and
+	 *  `effort` are applied together with it (`None` means the provider default).
+	 */
+	provider?: string | null,
+	model?: string | null,
+	effort?: string | null,
 };
 
 export type ChatSendResult = {
@@ -930,6 +948,12 @@ export type PlanStatusInfo = "pending" | "in_progress" | "completed";
 /**  Result of `ping`: the literal `"pong"`. */
 export type Pong = "pong";
 
+/**  An empty `context` clears it. */
+export type ProjectContextSetParams = {
+	projectId: string,
+	context: string,
+};
+
 export type ProjectCreateParams = {
 	workspaceId: string,
 	name: string,
@@ -962,6 +986,12 @@ export type ProjectInfo = {
 	updatedAt: string,
 };
 
+export type ProjectKnowledgeResult = {
+	context: string,
+	notes: ProjectNoteInfo[],
+	memories: ProjectMemoryInfo[],
+};
+
 export type ProjectListParams = {
 	workspaceId: string,
 };
@@ -969,6 +999,50 @@ export type ProjectListParams = {
 /**  General comes first. */
 export type ProjectListResult = {
 	projects: ProjectInfo[],
+};
+
+/**  A memory the user writes is accepted at once. */
+export type ProjectMemoryAddParams = {
+	projectId: string,
+	text: string,
+};
+
+/**  Refusing a proposal, or removing an accepted memory, is `accept: false`. */
+export type ProjectMemoryDecideParams = {
+	memoryId: string,
+	accept: boolean,
+};
+
+export type ProjectMemoryInfo = {
+	id: string,
+	projectId: string,
+	text: string,
+	/**  An agent proposed it and the user has not decided yet. */
+	proposed: boolean,
+	createdAt: string,
+};
+
+export type ProjectNoteIdParams = {
+	noteId: string,
+};
+
+export type ProjectNoteInfo = {
+	id: string,
+	projectId: string,
+	title: string,
+	body: string,
+	/**  The agents of the project read it. */
+	shared: boolean,
+	updatedAt: string,
+};
+
+/**  Without `noteId` it creates a note. */
+export type ProjectNoteSaveParams = {
+	projectId: string,
+	noteId?: string | null,
+	title: string,
+	body: string,
+	shared: boolean,
 };
 
 /**  Only the given fields change. An empty `goal` clears it and `repoIds` replaces the list. */
@@ -1616,6 +1690,12 @@ export type ThreadInfo = {
 	workspaceId: string,
 	title: string,
 	chatId?: string | null,
+	/**  Whether the agent of the conversation is working or idle. */
+	chatStatus?: ChatStatus | null,
+	/**  What the agent of the conversation waits for the user to answer, if anything. */
+	chatWaiting?: AgentRequestKindInfo | null,
+	/**  Providers the conversation has run with, the first one used first. */
+	providers?: string[],
 	/**  In the order they were created. Empty while the conversation is only questions. */
 	features: FeatureSummary[],
 	archived: boolean,
@@ -1701,6 +1781,14 @@ export type TurnIdleParams = {
 };
 
 export type TurnLiveState = "running" | "idle" | "finished";
+
+/**  What the orchestrator understood of the request, before proposing anything. */
+export type Understanding = {
+	goal: string,
+	scope?: string[],
+	outOfScope?: string[],
+	assumptions?: string[],
+};
 
 export type VerificationMethod = "unit" | "integration" | "e2e" | "playwright" | "maestro" | "manual";
 
@@ -1970,6 +2058,12 @@ export const METHODS = {
 	"project.list": "project.list",
 	"project.update": "project.update",
 	"project.delete": "project.delete",
+	"project.knowledge": "project.knowledge",
+	"project.context.set": "project.context.set",
+	"project.note.save": "project.note.save",
+	"project.note.delete": "project.note.delete",
+	"project.memory.add": "project.memory.add",
+	"project.memory.decide": "project.memory.decide",
 	"thread.create": "thread.create",
 	"thread.list": "thread.list",
 	"thread.delete": "thread.delete",
@@ -2071,6 +2165,12 @@ export type MethodMap = {
 	"project.list": { params: ProjectListParams; result: ProjectListResult };
 	"project.update": { params: ProjectUpdateParams; result: ProjectInfo };
 	"project.delete": { params: ProjectIdParams; result: ProjectDeleteResult };
+	"project.knowledge": { params: ProjectIdParams; result: ProjectKnowledgeResult };
+	"project.context.set": { params: ProjectContextSetParams; result: ProjectKnowledgeResult };
+	"project.note.save": { params: ProjectNoteSaveParams; result: ProjectKnowledgeResult };
+	"project.note.delete": { params: ProjectNoteIdParams; result: ProjectKnowledgeResult };
+	"project.memory.add": { params: ProjectMemoryAddParams; result: ProjectKnowledgeResult };
+	"project.memory.decide": { params: ProjectMemoryDecideParams; result: ProjectKnowledgeResult };
 	"thread.create": { params: ThreadCreateParams; result: ThreadInfo };
 	"thread.list": { params: ThreadListParams; result: ThreadListResult };
 	"thread.delete": { params: ThreadIdParams; result: ThreadDeleteResult };

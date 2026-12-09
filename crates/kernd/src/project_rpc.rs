@@ -36,12 +36,36 @@ async fn thread_info(thread: Thread, ctx: &RpcContext) -> Result<ThreadInfo, Rpc
         let summary = ctx.engine.feature_summary(id).await;
         features.push(summary.map_err(|err| map_engine_error(err, &ctx.secrets))?);
     }
+    let chat_status = match &thread.chat_id {
+        Some(chat_id) => ctx
+            .store
+            .get_chat(chat_id)
+            .await
+            .ok()
+            .map(|chat| crate::chat::status_from_store(chat.status)),
+        None => None,
+    };
+    let chat_waiting = thread
+        .chat_id
+        .as_deref()
+        .and_then(|chat_id| ctx.chats.waiting(chat_id));
+    let providers = match &thread.chat_id {
+        Some(chat_id) => ctx
+            .store
+            .list_chat_providers(chat_id)
+            .await
+            .map_err(|err| store_error(err, ctx))?,
+        None => Vec::new(),
+    };
     Ok(ThreadInfo {
         id: thread.id,
         project_id: thread.project_id,
         workspace_id: thread.workspace_id,
         title: ctx.secrets.redact(&thread.title),
         chat_id: thread.chat_id,
+        chat_status,
+        chat_waiting,
+        providers,
         features,
         archived: thread.archived,
         created_at: thread.created_at,

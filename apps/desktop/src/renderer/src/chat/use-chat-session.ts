@@ -495,6 +495,7 @@ export function useChatSession(
         }
 
         const current = chatRef.current;
+        let switchedProvider = false;
         const running =
           current?.id === id &&
           (current.status === "running" || turnActiveRef.current);
@@ -522,9 +523,25 @@ export function useChatSession(
               createdAt: new Date().toISOString(),
             });
           } else {
+            if (
+              payload.provider !== null &&
+              payload.provider !== current?.provider
+            ) {
+              // The sidebar lists the providers each thread has used.
+              switchedProvider = true;
+            }
             const sent = await client.request("chat.send", {
               chatId: id,
               text: payload.text,
+              ...(payload.provider === null
+                ? {}
+                : {
+                    provider: payload.provider,
+                    ...(payload.model === null ? {} : { model: payload.model }),
+                    ...(payload.effort === null
+                      ? {}
+                      : { effort: payload.effort }),
+                  }),
             });
             appendOptimistic({
               id: sent.messageId,
@@ -536,6 +553,9 @@ export function useChatSession(
             });
           }
           setUncertainSend(false);
+          if (switchedProvider) {
+            notifyChatsChanged();
+          }
           await fetchPage(id, null, generationRef.current, "latest");
           return true;
         } catch (err: unknown) {

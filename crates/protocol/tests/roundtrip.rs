@@ -526,7 +526,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 97);
+    assert_eq!(methods::ALL.len(), 103);
     assert_eq!(methods::FeatureSetSize::NAME, "feature.set_size");
     assert_eq!(methods::ProjectCreate::NAME, "project.create");
     assert_eq!(methods::ProjectList::NAME, "project.list");
@@ -1351,8 +1351,21 @@ fn chat_workflow_and_feature_messages_roundtrip() {
         &ChatSendParams {
             chat_id: "c1".into(),
             text: "hi".into(),
+            provider: None,
+            model: None,
+            effort: None,
         },
         json!({"chatId": "c1", "text": "hi"}),
+    );
+    roundtrip(
+        &ChatSendParams {
+            chat_id: "c1".into(),
+            text: "hi".into(),
+            provider: Some("codex".into()),
+            model: Some("gpt-5".into()),
+            effort: None,
+        },
+        json!({"chatId": "c1", "text": "hi", "provider": "codex", "model": "gpt-5"}),
     );
     roundtrip(
         &ChatSendResult {

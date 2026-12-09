@@ -43,8 +43,7 @@ import type {
   UncertainTaskMatch,
 } from "./create-task";
 import { ModelPicker } from "./ModelPicker";
-import { currentChoice, effortLabel } from "./model-choice";
-import { ProviderIcon } from "./ProviderIcon";
+import { currentChoice, type ModelChoice } from "./model-choice";
 import { titleFromText } from "./thread-title";
 
 /** Selects of the line below the box. */
@@ -87,7 +86,6 @@ export interface ComposerProps {
   disabled: boolean;
   sending: boolean;
   onSubmit: (payload: ComposerSubmit) => Promise<boolean>;
-  onStartNewChat: () => void;
   onCreateTask: (
     input: TaskCreateInput,
     signal?: AbortSignal,
@@ -142,21 +140,6 @@ function isImeEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>): boolean {
   return event.nativeEvent.isComposing || event.keyCode === 229;
 }
 
-function permissionLabelKey(
-  permission: ChatPermission,
-):
-  | "composer.permission.readOnly"
-  | "composer.permission.writeWorktree"
-  | "composer.permission.writeCheckout" {
-  if (permission === "write_worktree") {
-    return "composer.permission.writeWorktree";
-  }
-  if (permission === "write_checkout") {
-    return "composer.permission.writeCheckout";
-  }
-  return "composer.permission.readOnly";
-}
-
 export const Composer = memo(function Composer({
   providers,
   repositories,
@@ -165,7 +148,6 @@ export const Composer = memo(function Composer({
   disabled,
   sending,
   onSubmit,
-  onStartNewChat,
   onCreateTask,
   onResolveUncertainTask,
   onOpenFeature,
@@ -232,6 +214,17 @@ export const Composer = memo(function Composer({
     usePersistedStore(modelChoiceStore),
     providers,
   );
+  // An existing chat keeps its agent until the user picks another one.
+  const [switched, setSwitched] = useState<ModelChoice | null>(null);
+  const activeChoice: ModelChoice | null =
+    switched ??
+    (lockedConfig === null
+      ? null
+      : {
+          provider: lockedConfig.provider,
+          model: lockedConfig.model,
+          effort: lockedConfig.effort,
+        });
   // Another project may not have the repository that was chosen.
   if (
     repoId !== NO_REPO &&
@@ -321,7 +314,7 @@ export const Composer = memo(function Composer({
       return;
     }
     const repo = repoId === NO_REPO ? null : repoId;
-    const agent = lockedConfig ?? modelChoice;
+    const agent = lockedConfig === null ? modelChoice : activeChoice;
     const accepted = await onSubmit({
       text: outgoing,
       provider: agent?.provider ?? null,
@@ -339,6 +332,7 @@ export const Composer = memo(function Composer({
       setDraft("");
       setAttachments([]);
       setDismissedFor(null);
+      setSwitched(null);
     }
   }
 
@@ -487,15 +481,6 @@ export const Composer = memo(function Composer({
     }
   }
 
-  const lockedProvider = providers.find(
-    (provider) => provider.id === lockedConfig?.provider,
-  );
-  const lockedRepoName =
-    lockedConfig === null
-      ? null
-      : (repositories.find((repo) => repo.id === lockedConfig.repoId)?.name ??
-        t("composer.repo.none"));
-
   const PermissionIcon = PERMISSION_ICONS[permission];
   const sendLabel = sending
     ? t("composer.chat.sending")
@@ -525,7 +510,7 @@ export const Composer = memo(function Composer({
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg-sunken)] pt-[var(--kern-space-3)] transition-colors focus-within:border-[var(--kern-color-text-muted)]">
+      <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-xl)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg-sunken)] pt-[var(--kern-space-4)] transition-colors focus-within:border-[var(--kern-color-text-muted)]">
         {attachments.length > 0 ? (
           <ul
             aria-label={t("composer.attach.listAria")}
@@ -567,10 +552,10 @@ export const Composer = memo(function Composer({
           </ul>
         ) : null}
 
-        <div className="px-[var(--kern-space-4)]">
+        <div className="px-[var(--kern-space-5)]">
           <Textarea
             data-testid="composer-chat-textarea"
-            className="font-[family-name:var(--kern-font-chat)] max-h-72 min-h-12! resize-none border-0! bg-transparent! p-0! text-[length:var(--kern-font-size-chat)]! outline-none! [field-sizing:content]"
+            className="font-[family-name:var(--kern-font-chat)] max-h-72 min-h-16! resize-none border-0! bg-transparent! p-0! text-[length:var(--kern-font-size-chat)]! outline-none! [field-sizing:content]"
             aria-label={t("composer.chat.inputAria")}
             value={draft}
             disabled={disabled}
@@ -694,11 +679,13 @@ export const Composer = memo(function Composer({
             </Button>
           </div>
           <div className="flex min-w-0 items-center justify-end gap-[var(--kern-space-1)]">
-            {lockedConfig === null && canChat ? (
+            {canChat ? (
               <ModelPicker
                 providers={providers}
-                value={modelChoice}
-                onChange={modelChoiceStore.set}
+                value={lockedConfig === null ? modelChoice : activeChoice}
+                onChange={
+                  lockedConfig === null ? modelChoiceStore.set : setSwitched
+                }
               />
             ) : null}
             {/* With a chat, the agent decides what is a task; the button is the way out when there is none. */}
@@ -781,42 +768,7 @@ export const Composer = memo(function Composer({
                 }}
               />
             </>
-          ) : (
-            <>
-              <p
-                data-testid="composer-existing-config"
-                className="flex min-w-0 flex-wrap items-center gap-x-[var(--kern-space-1)] px-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
-              >
-                <span className="sr-only">
-                  {t("composer.existingConfig.label")}
-                  {": "}
-                </span>
-                <ProviderIcon provider={lockedConfig.provider} size={14} />
-                {lockedProvider?.name ?? lockedConfig.provider}
-                {" · "}
-                {lockedConfig.model === null
-                  ? t("composer.model.default")
-                  : (lockedProvider?.models.find(
-                      (model) => model.id === lockedConfig.model,
-                    )?.name ?? lockedConfig.model)}
-                {lockedConfig.effort === null
-                  ? null
-                  : ` · ${effortLabel(lockedConfig.effort, t)}`}
-                {" · "}
-                {lockedRepoName}
-                {" · "}
-                {t(permissionLabelKey(lockedConfig.permission))}
-              </p>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-[length:var(--kern-font-size-xs)]!"
-                onClick={onStartNewChat}
-              >
-                {t("composer.existingConfig.startNew")}
-              </Button>
-            </>
-          )}
+          ) : null}
         </div>
       ) : null}
       {taskError !== null ? (

@@ -73,7 +73,7 @@ Workspace          agrupa proyectos: trabajo, personales
 | "Agregá la funcionalidad de mail" | Un conjunto de tasks | Sí, al lado del chat |
 | "Quiero crear una app de gastos personales" | Etapas, cada una con su conjunto de tasks | Sí, agrupado por etapa |
 
-El agente arma el backlog y el usuario lo confirma o pide cambios. Nada empieza antes. Con etapas, se confirman primero las etapas y después el detalle de cada una cuando le toca. Una vez confirmado, Kern lleva las tasks solo.
+El agente arma el plan en tres pasos y el usuario confirma cada uno antes del siguiente: primero **entender** qué hay que hacer (objetivo, alcance, lo que queda afuera, supuestos y preguntas), después el **workflow** (qué agente y modelo hace cada paso) y por último las **tasks**, cada una con el detalle de lo que hará el developer. Un pedido que es una sola task chica sin preguntas salta los dos primeros pasos. Nada empieza antes de confirmar las tasks. Con etapas, se confirman primero las etapas y después el detalle de cada una cuando le toca. Una vez confirmado, Kern lleva las tasks solo.
 
 ### Qué aprueba el usuario en un backlog
 
@@ -1140,6 +1140,7 @@ Objetivo: que el usuario vea una sola cosa, la **task**, y que un pedido grande 
 | 4 | F-16c · Planificador de ejecución de la sesión | F-16b, F-16d |
 | 5 | F-18i · Pedido clasificado y plan en el chat | F-18c, F-16b, F-18h |
 | 5 | F-18j · El chat clasifica y hace la task sola | F-18i |
+| 5 | F-18k · Contexto, memoria y notas del proyecto | F-18g |
 | 5 | F-16e · La fábrica en la app | F-16b, F-16c, F-16d |
 | 6 | F-18e · Review mientras se desarrolla | F-12f |
 | 6 | F-18c · Workflow por proyecto y tamaños de task | F-18a, F-16b |
@@ -1524,6 +1525,26 @@ Arranca después de **H4b**, con la fábrica funcionando. Mismas reglas de traba
 
 ---
 
+
+### F-18k · Contexto, memoria y notas del proyecto
+
+**Toca:** `crates/store` (migración 0026, `project_knowledge`), `crates/protocol` (`project.knowledge`, `project.context.set`, `project.note.*`, `project.memory.*`), `crates/kernd` (`project_knowledge`, `project_knowledge_rpc`, instrucciones del chat), `prompts/memory.md` (nuevo) y la pantalla del proyecto en `apps/desktop`.
+
+**Pedido para Kern:**
+> **Contexto.** Cada proyecto tiene un texto que escribe el usuario (qué es, cómo se corre, convenciones). Las sesiones nuevas lo reciben en sus instrucciones.
+>
+> **Memoria.** Un agente puede proponer algo durable con una línea `[[kern:remember: …]]` al final de su respuesta (hasta dos por respuesta). La propuesta queda esperando: el usuario la guarda o la descarta. Solo las guardadas llegan a las sesiones siguientes. Un texto repetido no se vuelve a proponer y hay un tope de propuestas pendientes.
+>
+> **Notas.** Notas libres del usuario. Los agentes solo leen las que él marca como compartidas.
+>
+> Todo texto pasa por el redactor de secretos antes de guardarse y antes de mostrarse. La lista de repos del proyecto ya estaba en su pantalla.
+
+**Criterios de aceptación:**
+- AC-1: guardar el contexto lo recorta y uno vacío lo borra.
+- AC-2: una propuesta de memoria espera; repetirla no la duplica; guardarla la acepta y descartarla la borra.
+- AC-3: una nota compartida entra en las instrucciones y una no compartida no.
+- AC-4: el marcador `[[kern:remember: …]]` no se ve en el chat.
+
 ### F-15a · Catálogo de modelos y cuota
 
 **Toca:** `crates/core` (módulos nuevos `model_catalog` y `quota`), `prompts/architect.md` y el schema del plan.
@@ -1755,6 +1776,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-16c Planificador de ejecución de la sesión (fase 4b) | 🟡 | #56, #55, #58 | | | Faltan pruebas de reinicio y un límite propio de tasks en paralelo |
 | F-18i Pedido clasificado y plan en el chat (fase 4b) | 🟡 | #64, #65, #80 | | | Se puede cambiar la clasificación y el consejo desde el plan, con su evento (`thread.plan_classify`, `thread.plan_advise`); falta probarlo con un agente real |
 | F-18j El chat clasifica y hace la task sola (fase 4b) | 🟡 | #70, #74, #73 | | | Hecho: `prompts/intake.md` con marcadores, la task sola se hace en la branch actual sin worktree ni tarjeta de plan, aviso de cambios sin commitear, y la sesión de un proyecto escribe en todos sus repos (#74). #73 suma las filas de trabajo y los archivos editados en el chat. La espera de la respuesta sobre cambios sin commitear se guarda en SQLite (migración 0025) y sobrevive a un reinicio de `kernd`; se borra al responder o al borrar la sesión. Escritos pero **no corridos**: los tests con provider falso de AC-1, AC-2 y AC-3 y de la espera persistida (`crates/kernd/tests/f18j_solo_task.rs`). Faltan: correr esos tests, que la respuesta sobre cambios sin commitear la lee el agente, y probarlo con un agente real |
+| F-18k Contexto, memoria y notas del proyecto (fase 4b) | 🟡 | | | | Hecho: migración 0026, métodos `project.*` de conocimiento, instrucciones del chat con contexto, memorias y notas compartidas, propuestas por marcador y la sección en la pantalla del proyecto. Tests del store y del parser corridos. **Falta:** que una sesión ya abierta vea los cambios (solo las nuevas los leen), probarlo con un agente real y un test del chat con provider falso |
 | F-16e La fábrica en la app (fase 4b) | ⬜ | | | | |
 | F-15a Catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
 | F-15b Asignador de modelos y reglas de gobierno (ola 6) | ⬜ | | | | |

@@ -96,6 +96,11 @@ fn answer(output: Value) -> String {
 
 impl Roles {
     fn new(briefs: Vec<Value>) -> Self {
+        Self::with_orchestrator(briefs, None)
+    }
+
+    /// `orchestrator` are the answers of the orchestrator, one for each time it is asked.
+    fn with_orchestrator(briefs: Vec<Value>, orchestrator: Option<Vec<Value>>) -> Self {
         let role = |outputs: Vec<Value>| {
             let fake =
                 FakeProvider::from_jsonl_turns(outputs.into_iter().map(answer)).with_id("claude");
@@ -120,7 +125,10 @@ impl Roles {
                 "reviewer",
                 role(vec![json!({ "findings": [], "previousDecisions": [] }); 4]),
             ),
-            ("orchestrator", role(vec![backlog; 2])),
+            (
+                "orchestrator",
+                role(orchestrator.unwrap_or_else(|| vec![backlog; 2])),
+            ),
         ]);
         Self {
             roles: Arc::new(roles),
@@ -892,4 +900,113 @@ async fn ac_10_a_criterion_that_needs_the_app_leaves_the_short_route() {
     assert!(events.iter().any(|event| {
         event.kind == "task_size_promoted" && event.payload_json.contains("services_required")
     }));
+}
+
+async fn wait_for_version(world: &World, version: i64) -> store::BacklogRecord {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(record) = world
+            .store
+            .latest_thread_backlog(&world.thread_id)
+            .await
+            .unwrap()
+            && record.version >= version
+            && !world
+                .engine
+                .thread_backlog_versions(&world.thread_id)
+                .await
+                .unwrap()
+                .running
+        {
+            return record;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no version {version}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_plan_goes_from_understanding_to_workflow_to_detailed_tasks() {
+    let understanding = json!({
+        "summary": "Hours report", "questions": [], "stages": [], "tasks": [],
+        "understanding": { "goal": "Report hours", "scope": ["a screen"],
+                           "outOfScope": ["export"], "assumptions": [] }
+    });
+    let workflow = json!({
+        "summary": "", "questions": [], "stages": [], "tasks": [],
+        "advice": [{ "step": "developer", "note": "default is fine" }]
+    });
+    let tasks = json!({
+        "summary": "One task", "questions": [], "stages": [],
+        "tasks": [{
+            "key": "one", "title": "Report screen", "summary": "Add a file",
+            "criteria": ["The file passes `stub-test`"],
+            "zones": [{ "repo": "app", "paths": ["src"] }],
+            "dependsOn": [], "size": "small", "stage": "",
+            "developerPlan": ["Create src/report.rs", "Run stub-test"]
+        }]
+    });
+    let world = world(
+        Roles::with_orchestrator(vec![], Some(vec![understanding, workflow, tasks])),
+        None,
+    )
+    .await;
+
+    world
+        .engine
+        .propose_backlog(&world.thread_id, None)
+        .await
+        .unwrap();
+    wait_for_version(&world, 1).await;
+    let first = world
+        .engine
+        .thread_backlog(&world.thread_id)
+        .await
+        .unwrap()
+        .backlog
+        .unwrap();
+    assert_eq!(first.phase, protocol::BacklogPhase::Understanding);
+    assert!(first.items.is_empty());
+    assert_eq!(first.understanding.unwrap().goal, "Report hours");
+
+    // Confirming what was understood does not create tasks: the workflow is next.
+    let second = world
+        .engine
+        .approve_thread_backlog(&world.thread_id, 1)
+        .await
+        .unwrap();
+    assert_eq!(second.phase, protocol::BacklogPhase::Workflow);
+    assert!(second.approved_at.is_none());
+    // The orchestrator answers in a version after the one that moved on.
+    wait_for_version(&world, 3).await;
+
+    let third = world
+        .engine
+        .approve_thread_backlog(&world.thread_id, 3)
+        .await
+        .unwrap();
+    assert_eq!(third.phase, protocol::BacklogPhase::Tasks);
+    wait_for_version(&world, 5).await;
+    let tasks = world
+        .engine
+        .thread_backlog(&world.thread_id)
+        .await
+        .unwrap()
+        .backlog
+        .unwrap();
+    assert_eq!(tasks.phase, protocol::BacklogPhase::Tasks);
+    assert_eq!(tasks.items[0].developer_plan.len(), 2);
+    assert_eq!(tasks.understanding.unwrap().goal, "Report hours");
+    assert!(
+        world
+            .store
+            .get_thread(&world.thread_id)
+            .await
+            .unwrap()
+            .feature_ids
+            .is_empty()
+    );
 }

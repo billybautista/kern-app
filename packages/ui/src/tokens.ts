@@ -3,6 +3,7 @@ export const TOKENS = {
     "--kern-color-bg",
     "--kern-color-bg-elevated",
     "--kern-color-bg-sunken",
+    "--kern-color-sidebar",
     "--kern-color-surface",
     "--kern-color-border",
     "--kern-color-border-strong",
@@ -23,6 +24,7 @@ export const TOKENS = {
   font: [
     "--kern-font-sans",
     "--kern-font-chat",
+    "--kern-font-plan",
     "--kern-font-display",
     "--kern-font-mono",
   ],
@@ -34,6 +36,7 @@ export const TOKENS = {
     "--kern-font-size-lg",
     "--kern-font-size-xl",
     "--kern-font-size-2xl",
+    "--kern-font-size-3xl",
   ],
   space: [
     "--kern-space-1",
@@ -49,6 +52,7 @@ export const TOKENS = {
     "--kern-radius-sm",
     "--kern-radius-md",
     "--kern-radius-lg",
+    "--kern-radius-xl",
     "--kern-radius-full",
   ],
   shadow: ["--kern-shadow-sm", "--kern-shadow-md", "--kern-shadow-lg"],
