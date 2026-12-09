@@ -30,8 +30,8 @@ use crate::secrets::{SecretRegistry, redact_rpc_error, redact_task_item};
 use crate::terminal::TerminalService;
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
 use crate::{
-    chat_rpc, diagnostics_rpc, feature_rpc, project_rpc, repo_view_rpc, settings_rpc, terminal_rpc,
-    workflow_rpc, worktrees_rpc,
+    chat_rpc, diagnostics_rpc, feature_rpc, project_knowledge_rpc, project_rpc, repo_view_rpc,
+    settings_rpc, terminal_rpc, workflow_rpc, worktrees_rpc,
 };
 
 /// Used when serializing a response fails, so the client still gets valid JSON.
@@ -958,6 +958,22 @@ impl Connection {
             methods::PROJECT_LIST => project_rpc::handle_list(params, ctx).await?,
             methods::PROJECT_UPDATE => project_rpc::handle_update(params, ctx).await?,
             methods::PROJECT_DELETE => project_rpc::handle_delete(params, ctx).await?,
+            methods::PROJECT_KNOWLEDGE => project_knowledge_rpc::handle_get(params, ctx).await?,
+            methods::PROJECT_CONTEXT_SET => {
+                project_knowledge_rpc::handle_context_set(params, ctx).await?
+            }
+            methods::PROJECT_NOTE_SAVE => {
+                project_knowledge_rpc::handle_note_save(params, ctx).await?
+            }
+            methods::PROJECT_NOTE_DELETE => {
+                project_knowledge_rpc::handle_note_delete(params, ctx).await?
+            }
+            methods::PROJECT_MEMORY_ADD => {
+                project_knowledge_rpc::handle_memory_add(params, ctx).await?
+            }
+            methods::PROJECT_MEMORY_DECIDE => {
+                project_knowledge_rpc::handle_memory_decide(params, ctx).await?
+            }
             methods::THREAD_CREATE => project_rpc::handle_thread_create(params, ctx).await?,
             methods::THREAD_DELETE => project_rpc::handle_thread_delete(params, ctx).await?,
             methods::THREAD_LIST => project_rpc::handle_thread_list(params, ctx).await?,
