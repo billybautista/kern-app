@@ -74,7 +74,10 @@ export function PlanSummary({ backlog }: { backlog: Backlog }) {
         </ol>
       ) : null}
       {(backlog.workflowSteps ?? []).length > 0 ? (
-        <div data-testid="plan-summary-steps" className="flex flex-col gap-[var(--kern-space-1)]">
+        <div
+          data-testid="plan-summary-steps"
+          className="flex flex-col gap-[var(--kern-space-1)]"
+        >
           <ol
             aria-label={t("plan.steps.title")}
             className="flex flex-wrap items-center gap-[var(--kern-space-1)]"
