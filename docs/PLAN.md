@@ -99,7 +99,7 @@ Kern propone el tamaño y el usuario lo puede cambiar. Una task chica que necesi
 
 ### El tablero
 
-Cada sesión con más de una task tiene su tablero, en un panel al lado del chat, que también se ve como lista. Kern mueve las tarjetas según lo que verificó; no se arrastran ni se mueven porque un agente diga que terminó.
+Cada sesión tiene su tablero desde el primer pedido, también con una sola task, en un panel al lado del chat que también se ve como lista. Kern mueve las tarjetas según lo que verificó; no se arrastran ni se mueven porque un agente diga que terminó.
 
 | Columna | Una task entra cuando |
 |---|---|
@@ -126,7 +126,17 @@ El orden, los pasos y las aprobaciones se pueden cambiar. Las garantías de Kern
 
 ### Un solo lugar para pedir
 
-El usuario escribe en una sesión. Si es una pregunta, un agente responde. Si hay que construir algo, Kern propone la task o el backlog ahí mismo, y las aprobaciones, el avance y los PRs aparecen en esa sesión. Esto reemplaza los modos **Chat** y **Builder**.
+El usuario escribe en una sesión. Si es una pregunta, un agente responde. Si hay que construir algo, un agente de solo lectura primero **clasifica el pedido**, y las aprobaciones, el avance y los PRs aparecen en esa sesión. Esto reemplaza los modos **Chat** y **Builder**.
+
+| El pedido es | Qué pasa |
+|---|---|
+| **Una task** | Se crea y arranca sin pedir confirmar nada antes. El usuario aprueba la entrega. Si cumple una condición de [Tamaños de task](#tamaños-de-task), pasa a normal y avisa. |
+| **Un conjunto de tasks** | Se arma un plan. En el chat queda una tarjeta compacta; al hacer clic se abre el plan completo en pantalla grande o en el panel derecho, y desde ahí se confirma o se piden cambios. Nada corre hasta confirmar. |
+| **Un conjunto de conjuntos** | Lo mismo, dividido en etapas. Se detalla solo la primera. |
+
+Para un conjunto, el plan incluye un **consejo por paso**: qué agente, qué modelo y por qué. El usuario cambia cualquiera antes de confirmar. Hasta que exista el asignador de la [Fase 5](#fase-5-gobierno-de-modelos) es una sugerencia del agente, no una elección automática.
+
+El agente propone la clasificación, con su motivo, y el usuario la puede cambiar. El tablero de la sesión se ve siempre, también con una sola task.
 
 ### El recorrido de una task
 
@@ -1128,6 +1138,7 @@ Objetivo: que el usuario vea una sola cosa, la **task**, y que un pedido grande 
 | 3 | F-16b · Orquestador y aprobación de la división | F-16a, F-18h |
 | 3 | F-16d · Integración de la sesión | F-16a, F-12b |
 | 4 | F-16c · Planificador de ejecución de la sesión | F-16b, F-16d |
+| 5 | F-18i · Pedido clasificado y plan en el chat | F-18c, F-16b, F-18h |
 | 5 | F-16e · La fábrica en la app | F-16b, F-16c, F-16d |
 | 6 | F-18e · Review mientras se desarrolla | F-12f |
 | 6 | F-18c · Workflow por proyecto y tamaños de task | F-18a, F-16b |
@@ -1442,6 +1453,33 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 
 ---
 
+### F-18i · Pedido clasificado y plan en el chat
+
+**Toca:** `crates/kernd` (chat de la sesión), `crates/engine` (clasificar el pedido y crear la task sola), `prompts/orchestrator.md`, `crates/protocol`, `AGENTS.md`, `docs/protocol.md` y el renderer de `apps/desktop` (tarjeta, vista del plan y tablero).
+
+**Pedido para Kern:**
+> **Clasificar.** Al pedir trabajo en una sesión, un agente de solo lectura decide si es una task, un conjunto de tasks o un conjunto de conjuntos (etapas), con su motivo. El usuario puede cambiarlo antes de confirmar. Hoy cualquier pedido pasa por el orquestador y termina en una tarjeta de confirmación, aunque sea una sola cosa.
+>
+> **Una task, de una.** Se crea sola, con el tamaño que propone el Setter, y arranca sin tarjeta de confirmar. Aprueba la entrega, o lo que pida su tamaño si pasa a normal.
+>
+> **Un conjunto: tarjeta y plan.** En el chat queda una tarjeta compacta con el título y la cantidad de tasks. Al hacer clic se abre el plan en pantalla grande o en el panel derecho: cada task con sus criterios, dependencias y olas, y el consejo por paso (agente, modelo y motivo, editable). Desde ahí se confirma o se piden cambios.
+>
+> **Tablero.** Se ve desde la primera task, también con una sola.
+
+**Criterios de aceptación:**
+- AC-1 Un pedido de una sola cosa crea una task y arranca sin tarjeta de confirmar; solo pide la entrega. Cubre "quiero borrar documentos" (tests con el provider falso).
+- AC-2 Un pedido de varias cosas deja una tarjeta compacta en el chat y nada corre hasta confirmar (tests del engine).
+- AC-3 La tarjeta abre el plan en pantalla grande y en el panel derecho, con criterios, dependencias, olas y consejo; confirmar y pedir cambios funcionan desde ahí (tests de browser).
+- AC-4 Un pedido del tamaño de una aplicación deja etapas y detalla solo la primera (tests del engine).
+- AC-5 Cambiar la clasificación o el consejo de un paso antes de confirmar queda guardado en el evento (tests).
+- AC-6 El tablero se ve con una sola task (tests de browser).
+
+**Nota:** Se hace antes que F-16e, porque las dos tocan el tablero y la tarjeta. El consejo de modelos se vuelve elección automática con F-15.
+
+**Depende de:** F-18c, F-16b, F-18h.
+
+---
+
 ## Fase 5: gobierno de modelos
 
 Objetivo: que Kern pase de ejecutar tasks a **gobernar** con qué se hacen. El plan de una task se parte en subtasks y Kern asigna a cada una el provider y el modelo según lo conectado, la cuota, el presupuesto, las reglas del workspace y el historial de qué modelo pasa la verificación en cada tipo de trabajo. En F-15, "feature" es la task del usuario y "tarea" es la subtask.
@@ -1688,6 +1726,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-16b Orquestador y aprobación de la división (fase 4b) | ✅ | #54, #55 | | | Falta probarlo con un agente real |
 | F-16d Integración de la sesión (fase 4b) | 🟡 | #56, #55 | | | Faltan PR por task, reglas para lockfiles y tipos generados, y reabrir la task con un problema |
 | F-16c Planificador de ejecución de la sesión (fase 4b) | 🟡 | #56, #55 | | | Faltan pruebas de reinicio y dependencia bloqueada, y un límite propio de tasks en paralelo |
+| F-18i Pedido clasificado y plan en el chat (fase 4b) | ⬜ | | | | |
 | F-16e La fábrica en la app (fase 4b) | ⬜ | | | | |
 | F-15a Catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
 | F-15b Asignador de modelos y reglas de gobierno (ola 6) | ⬜ | | | | |
