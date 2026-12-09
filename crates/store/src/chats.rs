@@ -518,48 +518,9 @@ impl Store {
         turn_id: Option<&str>,
     ) -> Result<ChatMessageRecord, StoreError> {
         let mut tx = self.begin_write().await?;
-        let next_seq: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM chat_messages WHERE chat_id = ?",
-        )
-        .bind(chat_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        let id = new_ulid();
-        let now = now_rfc3339();
-
-        sqlx::query(
-            "INSERT INTO chat_messages (id, chat_id, seq, role, text, state, turn_id, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&id)
-        .bind(chat_id)
-        .bind(next_seq)
-        .bind(role.as_str())
-        .bind(text)
-        .bind(state.as_str())
-        .bind(turn_id)
-        .bind(&now)
-        .execute(&mut *tx)
-        .await?;
-
-        sqlx::query("UPDATE chats SET updated_at = ? WHERE id = ?")
-            .bind(&now)
-            .bind(chat_id)
-            .execute(&mut *tx)
-            .await?;
-
+        let record = append_chat_message_tx(&mut tx, chat_id, role, text, state, turn_id).await?;
         tx.commit().await?;
-
-        Ok(ChatMessageRecord {
-            id,
-            chat_id: chat_id.to_owned(),
-            seq: next_seq,
-            role,
-            text: text.to_owned(),
-            state,
-            turn_id: turn_id.map(str::to_owned),
-            created_at: now,
-        })
+        Ok(record)
     }
 
     /// Returns a page of chat messages in ascending `seq` order, with `next_before_seq`
@@ -764,4 +725,54 @@ impl Store {
         .await?;
         Ok(rows.into_iter().map(ChatEventRecord::from).collect())
     }
+}
+
+/// Appends a message inside a transaction the caller owns.
+pub(crate) async fn append_chat_message_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    chat_id: &str,
+    role: ChatMessageRole,
+    text: &str,
+    state: ChatMessageState,
+    turn_id: Option<&str>,
+) -> Result<ChatMessageRecord, StoreError> {
+    let next_seq: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) + 1 FROM chat_messages WHERE chat_id = ?")
+            .bind(chat_id)
+            .fetch_one(&mut **tx)
+            .await?;
+    let id = new_ulid();
+    let now = now_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO chat_messages (id, chat_id, seq, role, text, state, turn_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(chat_id)
+    .bind(next_seq)
+    .bind(role.as_str())
+    .bind(text)
+    .bind(state.as_str())
+    .bind(turn_id)
+    .bind(&now)
+    .execute(&mut **tx)
+    .await?;
+
+    sqlx::query("UPDATE chats SET updated_at = ? WHERE id = ?")
+        .bind(&now)
+        .bind(chat_id)
+        .execute(&mut **tx)
+        .await?;
+
+    Ok(ChatMessageRecord {
+        id,
+        chat_id: chat_id.to_owned(),
+        seq: next_seq,
+        role,
+        text: text.to_owned(),
+        state,
+        turn_id: turn_id.map(str::to_owned),
+        created_at: now,
+    })
 }
