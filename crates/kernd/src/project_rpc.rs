@@ -210,15 +210,10 @@ pub async fn handle_thread_create(
             "el repositorio no es de este proyecto",
         ));
     }
-    // A session does not ask for permission to write: with one repository that
-    // is where it works, and the chat can write there.
-    let repo_id = params
-        .repo_id
-        .or_else(|| match project.repo_ids.as_slice() {
-            [only] => Some(only.clone()),
-            _ => None,
-        });
-    let permission = if repo_id.is_some() && params.permission == ChatPermission::ReadOnly {
+    // Being in a project is the permission: the session writes in every
+    // repository of the project and starts in the first one.
+    let repo_id = params.repo_id.or_else(|| project.repo_ids.first().cloned());
+    let permission = if repo_id.is_some() && params.permission != ChatPermission::WriteWorktree {
         ChatPermission::WriteCheckout
     } else {
         params.permission
