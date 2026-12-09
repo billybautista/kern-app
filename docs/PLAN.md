@@ -1737,7 +1737,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-14c Recuperación, diagnóstico y CLI (ola 3) | ✅ | #41 | | | |
 | F-10b Actividad en vivo de los agentes y Antigravity (ola 3) | 🟡 | #59 | | | Migración 0023. Turnos reales probados con Antigravity, Claude y Codex. Faltan Cursor real (sin cuota), ver el resumen de Claude en la app y elegir modelo en Antigravity |
 | F-13d Tablero, inbox, documentos, evidencia, entrega y performance (ola 4) | 🟡 | #38 | | | Parte 1. Faltan steer, documentos, evidencia, reporte y performance |
-| F-14d Diff, archivos y navegador integrado (ola 4) | 🟡 | | | | Faltan: adjuntar el recorte del selector al pedido (hoy viaja selector, HTML y estilos), servicios con un clic solo abren terminal + URL y la verificación manual en la app real |
+| F-14d Diff, archivos y navegador integrado (ola 4) | 🟡 | #71, #72, #75, #76 | | | Hecho: `git.diff`, `files.tree` y `files.read`, pestañas Diff, Archivos y Navegador, comentarios en líneas, selector de elementos, diff de los cambios sin commitear en sesiones de chat y apertura del diff desde el chip de cambios. AC-1 y AC-2 pasan en Chromium. Faltan: adjuntar el recorte del selector al pedido (hoy viaja selector, HTML y estilos), servicios con un clic que esperen a que el servicio esté arriba y la verificación manual en la app real |
 | F-12d Tasks y cola de trabajo (ola 4) | ✅ | #40 | | | |
 | F-12e Modelo según la task (ola 4) | ✅ | #42 | | | |
 | F-12f Review que corrige, plantilla Rápido y limpieza (ola 4) | ✅ | #55 | | | |
@@ -1754,7 +1754,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-16d Integración de la sesión (fase 4b) | 🟡 | #56, #55, #58 | | | #58 sumó la recuperación de merges interrumpidos, el rollback entre repos y la re-verificación de las suites. Faltan PR por task, reglas para lockfiles y tipos generados, y reabrir la task con un problema |
 | F-16c Planificador de ejecución de la sesión (fase 4b) | 🟡 | #56, #55, #58 | | | Faltan pruebas de reinicio y un límite propio de tasks en paralelo |
 | F-18i Pedido clasificado y plan en el chat (fase 4b) | 🟡 | #64, #65 | | | Faltan cambiar la clasificación y el consejo desde el plan, con su evento, y probarlo con un agente real |
-| F-18j El chat clasifica y hace la task sola (fase 4b) | ⬜ | | | | |
+| F-18j El chat clasifica y hace la task sola (fase 4b) | 🟡 | #70, #74, #73 | | | Hecho: `prompts/intake.md` con marcadores, la task sola se hace en la branch actual sin worktree ni tarjeta de plan, aviso de cambios sin commitear, y la sesión de un proyecto escribe en todos sus repos (#74). #73 suma las filas de trabajo y los archivos editados en el chat. Faltan: los tests con provider falso de los AC (hoy solo los 4 del parser), que la respuesta sobre cambios sin commitear la lee el agente y la espera vive en memoria, y probarlo con un agente real |
 | F-16e La fábrica en la app (fase 4b) | ⬜ | | | | |
 | F-15a Catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
 | F-15b Asignador de modelos y reglas de gobierno (ola 6) | ⬜ | | | | |
