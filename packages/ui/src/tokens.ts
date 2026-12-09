@@ -20,7 +20,12 @@ export const TOKENS = {
     "--kern-color-danger",
     "--kern-color-info",
   ],
-  font: ["--kern-font-sans", "--kern-font-display", "--kern-font-mono"],
+  font: [
+    "--kern-font-sans",
+    "--kern-font-plan",
+    "--kern-font-display",
+    "--kern-font-mono",
+  ],
   fontSize: [
     "--kern-font-size-xs",
     "--kern-font-size-sm",
@@ -28,6 +33,7 @@ export const TOKENS = {
     "--kern-font-size-lg",
     "--kern-font-size-xl",
     "--kern-font-size-2xl",
+    "--kern-font-size-3xl",
   ],
   space: [
     "--kern-space-1",
