@@ -2894,7 +2894,14 @@ async fn session_ports(
     needs: impl Fn(&RepoServices, &[RepoServices]) -> bool,
 ) -> Result<Vec<u16>, EngineError> {
     let worktrees = active_worktrees(&shared.store, feature_id).await?;
-    let repos = load_session_services(&shared.store, feature_id, workspace_id, &worktrees).await?;
+    let repos = load_session_services(
+        &shared.store,
+        feature_id,
+        workspace_id,
+        &worktrees,
+        shared.test_sessions.leases(),
+    )
+    .await?;
     if !repos.iter().any(|repo| needs(repo, &repos)) {
         return Ok(Vec::new());
     }

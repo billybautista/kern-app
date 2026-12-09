@@ -13,6 +13,7 @@ pub mod evidence;
 pub mod feature_runner;
 mod orchestrator;
 mod plan_gate;
+mod port_leases;
 pub mod plan_schema;
 pub(crate) mod plan_tasks;
 mod pr_text;

@@ -14,6 +14,7 @@ use crate::delegated::{
 use crate::error::EngineError;
 use crate::evidence::plan_from_json;
 use crate::plan_schema::{ServicePlan, TechnicalPlan};
+use crate::port_leases::{PortLeases, move_command_port};
 use crate::workflow_model::KernStepKind;
 
 /// What one repository of the feature brings to the session.
@@ -83,17 +84,58 @@ pub(crate) async fn load_session_services(
     feature_id: &str,
     workspace_id: &str,
     worktrees: &[(String, PathBuf)],
+    leases: &PortLeases,
 ) -> Result<Vec<RepoServices>, EngineError> {
     let workspace = store.get_workspace(workspace_id).await?;
     let plan = store
         .latest_feature_plan(feature_id)
         .await?
         .and_then(|record| plan_from_json(&record.plan_json));
-    Ok(session_services(
-        &workspace.repositories,
-        plan.as_ref(),
-        worktrees,
-    ))
+    let mut repos = session_services(&workspace.repositories, plan.as_ref(), worktrees);
+    assign_ports(&mut repos, feature_id, leases);
+    Ok(repos)
+}
+
+/// Gives each service the port it listens on in this feature: the declared one
+/// when it is free, another one when a different feature holds it. The service
+/// learns its port from `PORT` when it moved, and the port of every service of
+/// the feature from `KERN_PORT_<ID>`.
+fn assign_ports(repos: &mut [RepoServices], feature_id: &str, leases: &PortLeases) {
+    for repo in repos.iter_mut() {
+        for service in &mut repo.services {
+            let declared = service.port;
+            let assigned = leases.lease(feature_id, &service.id, declared);
+            service.start = move_command_port(&service.start, declared, assigned);
+            service.port = assigned;
+            if assigned != declared {
+                service.env.insert("PORT".to_owned(), assigned.to_string());
+            }
+        }
+    }
+    let ports: Vec<(String, u16)> = repos
+        .iter()
+        .flat_map(|repo| repo.services.iter())
+        .map(|service| (port_variable(&service.id), service.port))
+        .collect();
+    for service in repos.iter_mut().flat_map(|repo| repo.services.iter_mut()) {
+        for (name, port) in &ports {
+            service.env.insert(name.clone(), port.to_string());
+        }
+    }
+}
+
+fn port_variable(service_id: &str) -> String {
+    let name: String = service_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("KERN_PORT_{name}")
 }
 
 pub(crate) async fn active_worktrees(
@@ -217,8 +259,11 @@ fn give_env_to_services(
     env_files: &[String],
 ) -> Redactor {
     let env = load_all_env(env_files);
+    // What Kern decided about the ports wins over the files.
     for service in services {
-        service.env.clone_from(&env);
+        let mut merged = env.clone();
+        merged.append(&mut service.env);
+        service.env = merged;
     }
     redactor_with_env(redactor, env_files)
 }

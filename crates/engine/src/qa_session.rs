@@ -114,6 +114,7 @@ impl PlaywrightQaRunner {
             &request.feature_id,
             &request.workspace_id,
             &worktrees,
+            request.session.leases(),
         )
         .await?;
         Ok((worktrees, repos))
