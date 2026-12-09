@@ -18,6 +18,13 @@ const REASONS: Record<string, I18nKey> = {
   pending_decisions: "delivery.queued.decisions",
 };
 
+function manualVerificationKey(stage: StageDelivery | null): string {
+  return JSON.stringify([
+    stage?.heads,
+    stage?.tasks.map((task) => task.featureId),
+  ]);
+}
+
 /**
  * How the confirmed tasks are doing and, once all are integrated, the single
  * approval that opens the pull requests.
@@ -27,7 +34,9 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
   const client = getKerndClient();
   const [stage, setStage] = useState<StageDelivery | null>(null);
   const [waves, setWaves] = useState<ThreadWavesResult | null>(null);
-  const [verified, setVerified] = useState(false);
+  const [verifiedHeads, setVerifiedHeads] = useState<string | null>(null);
+  const headsKey = manualVerificationKey(stage);
+  const verified = verifiedHeads !== null && verifiedHeads === headsKey;
   const [problem, setProblem] = useState<{ key: string; note: string } | null>(
     null,
   );
@@ -40,6 +49,9 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
         client.request("thread.delivery_get", { threadId }),
         client.request("thread.waves", { threadId }),
       ]);
+      setVerifiedHeads((current) =>
+        current === manualVerificationKey(next) ? current : null,
+      );
       setStage(next);
       setWaves(plan);
     } catch (err: unknown) {
@@ -67,7 +79,7 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
     try {
       await request();
       setProblem(null);
-      setVerified(false);
+      setVerifiedHeads(null);
     } catch (err: unknown) {
       setError(mapKerndErrorToI18nKey(err));
     }
@@ -119,6 +131,26 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
           ))}
         </ul>
       ) : null}
+      {!stage.ready && stage.heads.length > 0 ? (
+        <div>
+          <Button
+            size="sm"
+            disabled={busy || stage.verifying === true}
+            onClick={() =>
+              void act(() =>
+                client.request("thread.delivery_verify", { threadId }),
+              )
+            }
+          >
+            {t(stage.verifying ? "delivery.verifying" : "delivery.verify")}
+          </Button>
+          {stage.verificationError ? (
+            <p role="alert" className={MUTED}>
+              {stage.verificationError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {stage.ready && !delivered ? (
         <>
           <p className={MUTED}>
@@ -132,7 +164,9 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
             <input
               type="checkbox"
               checked={verified}
-              onChange={(event) => setVerified(event.target.checked)}
+              onChange={(event) =>
+                setVerifiedHeads(event.target.checked ? headsKey : null)
+              }
             />
             {t("delivery.verified")}
           </label>

@@ -87,10 +87,11 @@ pub use methods::{
     TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite,
     ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave,
     ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadDeliveryApprove,
-    ThreadDeliveryGet, ThreadDeliveryReject, ThreadList, ThreadMove, ThreadWaves, Unsubscribe,
-    WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect,
-    WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
-    WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
+    ThreadDeliveryGet, ThreadDeliveryReject, ThreadDeliveryVerify, ThreadList, ThreadMove,
+    ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
+    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
+    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup,
+    WorktreesList,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,

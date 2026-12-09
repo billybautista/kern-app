@@ -581,3 +581,48 @@ async fn delivery_blocks_staged_dotenv_secret_and_retries_after_crash_without_du
         "1"
     );
 }
+
+#[tokio::test]
+async fn delivery_pushes_the_approved_commit_when_the_local_branch_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, bare) = init_repo_with_bare_remote(dir.path(), "app");
+    let cli = GitCli::new(GitConfig::new(dir.path().join("worktrees")));
+    let worktree = WorktreeManager::with_cli(cli.clone())
+        .ensure(WorktreeSpec {
+            workspace_slug: "ws".to_owned(),
+            feature_readable_id: "FEAT-001".to_owned(),
+            feature_id: "feat-ulid-1".to_owned(),
+            feature_slug: "approved-commit".to_owned(),
+            repo_name: "app".to_owned(),
+            repo_path: repo,
+            install_cmd: None,
+        })
+        .await
+        .unwrap();
+    git_ok(
+        &worktree.path,
+        &["commit", "--allow-empty", "-m", "Approved"],
+    );
+    let approved = git_ok(&worktree.path, &["rev-parse", "HEAD"]);
+    git_ok(
+        &worktree.path,
+        &["commit", "--allow-empty", "-m", "New change"],
+    );
+
+    let delivery = Delivery::new(cli);
+    assert_eq!(
+        delivery
+            .push_commit_ff_only(&worktree, &worktree.branch, &approved)
+            .await
+            .unwrap(),
+        PushOutcome::Pushed,
+    );
+    assert_eq!(
+        git_ok(
+            &bare,
+            &["rev-parse", &format!("refs/heads/{}", worktree.branch)]
+        ),
+        approved,
+    );
+    assert_ne!(git_ok(&worktree.path, &["rev-parse", "HEAD"]), approved);
+}

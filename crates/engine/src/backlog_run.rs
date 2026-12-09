@@ -2,7 +2,8 @@
 //! skip the approvals the confirmation covers unless there is a risk, and join the
 //! branch of the session instead of opening their own pull request.
 
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use git::{GitCli, MergeOutcome, WorktreeInfo};
 use kern_core::{
@@ -22,8 +23,8 @@ use crate::feature_runner::{
     wait_for_task_resolution,
 };
 use crate::setter::{feature_to_summary, task_record_to_protocol};
-use crate::thread_backlog;
 use crate::workflow_model::{ApprovalKind, KernStepKind, Step, StepKind, Workflow};
+use crate::{stage_delivery, thread_backlog};
 
 /// The confirmed backlog a task belongs to.
 #[derive(Debug, Clone)]
@@ -238,111 +239,182 @@ pub(crate) async fn integrate(
     cycle: u32,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<InternalStepOutcome, EngineError> {
-    // One merge at a time in a session.
-    let _gate = shared
-        .lifecycle_gate(&format!("integrate:{}", cover.thread_id))
-        .await;
+    let gate_key = format!("integrate:{}", cover.thread_id);
     let cli = GitCli::new(shared.git_config.clone());
     let workspace = shared.store.feature_workspace(feature_id).await?;
     let branch = integration_branch(&cover.thread_id);
     let tasks = task_repos(shared, feature_id).await?;
+    let (_gate, targets) = loop {
+        let gate = shared.lifecycle_gate(&gate_key).await;
+        let (_, pending) = shared.store.integration_state(&cover.thread_id).await?;
+        if let Some(pending) = pending {
+            let previous: Vec<(PathBuf, String)> = serde_json::from_str(&pending)?;
+            undo(&cli, &cover.thread_id, &previous).await?;
+            shared
+                .store
+                .finish_integration(&cover.thread_id, None)
+                .await?;
+        }
 
-    let mut targets = Vec::new();
-    for task in &tasks {
-        let target = integration_worktree(
-            shared,
-            &workspace.workspace.name,
-            &cover.thread_id,
-            &task.repo.name,
-        );
-        git::ensure_integration_worktree(
-            &cli,
-            &task.info.repo_path,
-            &target,
-            &branch,
-            &task.info.base_sha,
-        )
-        .await?;
-        let changed = git::task_changed_files(&cli, &target, &task.info.branch).await?;
-        let outside: Vec<String> = files_outside_zone(&zones(cover), &task.repo.name, &changed)
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        if !outside.is_empty() {
-            let asked = accept_outside(
+        let mut targets = Vec::new();
+        let mut approval = None;
+        for task in &tasks {
+            let target = integration_worktree(
                 shared,
-                feature_id,
-                step_id,
+                &workspace.workspace.name,
+                &cover.thread_id,
                 &task.repo.name,
-                &outside,
-                cmd_rx,
+            );
+            git::ensure_integration_worktree(
+                &cli,
+                &task.info.repo_path,
+                &target,
+                &branch,
+                &task.info.base_sha,
             )
             .await?;
-            if let Some(outcome) = asked {
+            stage_delivery::require_clean(&cli, &target).await?;
+            let changed = git::task_changed_files(&cli, &target, &task.info.branch).await?;
+            let outside: Vec<String> = files_outside_zone(&zones(cover), &task.repo.name, &changed)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            if !outside.is_empty()
+                && !shared
+                    .store
+                    .find_task_by_logical_key(feature_id, &zone_key(&task.repo.name, &outside))
+                    .await?
+                    .and_then(|task| task.response)
+                    .is_some_and(|response| response.selected_option.as_deref() == Some("approve"))
+            {
+                approval = Some((&task.repo.name, outside));
+                break;
+            }
+            targets.push(target);
+        }
+        if let Some((repo, outside)) = approval {
+            drop(gate);
+            if let Some(outcome) =
+                accept_outside(shared, feature_id, step_id, repo, &outside, cmd_rx).await?
+            {
                 return Ok(outcome);
             }
+            continue;
         }
-        renumber(&cli, task, &target, &changed).await?;
-        targets.push(target);
+
+        break (gate, targets);
+    };
+
+    for (task, target) in tasks.iter().zip(&targets) {
+        renumber(&cli, task, target).await?;
     }
     shared
         .store
         .set_thread_integration_branch(&cover.thread_id, &branch)
         .await?;
 
-    let mut previous = Vec::new();
-    let mut failure = None;
-    for (task, target) in tasks.iter().zip(&targets) {
-        let head = cli.run(target, ["rev-parse", "HEAD"]).await?;
-        previous.push((target, head.stdout_lossy().trim().to_owned()));
-        if let MergeOutcome::Conflict { files } =
-            git::merge_task(&cli, target, &task.info.branch).await?
+    let items = stage_delivery::confirmed_items(shared, &cover.thread_id).await?;
+    let (verified, _) = shared.store.integration_state(&cover.thread_id).await?;
+    let known = stage_delivery::verified_features(verified.as_deref())?;
+    let mut covered = Vec::new();
+    for item in items {
+        let Some(id) = item.feature_id.as_deref() else {
+            continue;
+        };
+        if id == feature_id
+            || known.contains(id)
+            || shared.store.get_feature(id).await?.status == "completed"
         {
-            failure = Some(vec![format!(
-                "Conflicto al integrar en {}: {}. Kern trajo la rama de la sesión a esta task: resolvé las marcas de conflicto.",
-                task.repo.name,
-                files.join(", ")
-            )]);
-            break;
+            covered.push(item);
         }
     }
 
-    if failure.is_none() {
-        match verify(shared, feature_id, step_id, cycle, &tasks, &targets, cmd_rx).await? {
-            InternalStepOutcome::Passed { .. } => {
-                return Ok(InternalStepOutcome::Passed {
-                    output: Some(
-                        json!({ "integrated": branch, "coveredByBacklog": cover.version }),
-                    ),
-                });
+    let before = stage_delivery::integrated(shared, &cover.thread_id, &covered).await?;
+    let mut previous = Vec::with_capacity(before.len());
+    for repo in &before {
+        stage_delivery::require_clean(&cli, &repo.worktree).await?;
+        if targets.contains(&repo.worktree) {
+            previous.push((repo.worktree.clone(), repo.sha.clone()));
+        }
+    }
+    shared
+        .store
+        .begin_integration(&cover.thread_id, &serde_json::to_string(&previous)?)
+        .await?;
+
+    let result: Result<InternalStepOutcome, EngineError> = async {
+        let mut expected: BTreeMap<_, _> = before.iter()
+            .map(|repo| (repo.worktree.clone(), repo.sha.clone())).collect();
+        for (task, target) in tasks.iter().zip(&targets) {
+            match git::merge_task(&cli, target, &task.info.branch).await? {
+                MergeOutcome::Merged { sha } => {
+                    expected.insert(target.clone(), sha);
+                }
+                MergeOutcome::Conflict { files } => {
+                    return Ok(InternalStepOutcome::Failed { findings: vec![format!(
+                        "Conflicto al integrar en {}: {}. Kern trajo la rama de la sesión a esta task: resolvé las marcas de conflicto.",
+                        task.repo.name, files.join(", ")
+                    )] });
+                }
             }
-            InternalStepOutcome::Failed { findings } => failure = Some(findings),
-            other => {
-                undo(&cli, &previous).await?;
-                return Ok(other);
+        }
+
+        let outcome = verify(shared, feature_id, step_id, cycle, &covered, &before, cmd_rx).await?;
+        if matches!(outcome, InternalStepOutcome::Passed { .. }) {
+            let after = stage_delivery::integrated(shared, &cover.thread_id, &covered).await?;
+            for repo in &after {
+                stage_delivery::require_clean(&cli, &repo.worktree).await?;
+                if expected.get(&repo.worktree) != Some(&repo.sha) {
+                    return Err(EngineError::InvalidState("Cambió el código durante la verificación.".to_owned()));
+                }
+            }
+            let snapshot = stage_delivery::snapshot(&covered, &stage_delivery::heads(&after))?;
+            shared.store.finish_integration(&cover.thread_id, Some(&snapshot)).await?;
+            return Ok(InternalStepOutcome::Passed { output: Some(
+                json!({ "integrated": branch, "coveredByBacklog": cover.version }),
+            ) });
+        }
+        Ok(outcome)
+    }.await;
+    shared.test_sessions.forget(feature_id).await;
+
+    if !matches!(result, Ok(InternalStepOutcome::Passed { .. })) {
+        undo(&cli, &cover.thread_id, &previous).await?;
+        shared
+            .store
+            .finish_integration(&cover.thread_id, None)
+            .await?;
+        if matches!(result, Ok(InternalStepOutcome::Failed { .. })) {
+            for task in &tasks {
+                bring_session(&cli, &task.info.path, &branch).await?;
             }
         }
     }
-
-    // The session branch is Kern's own: it goes back to what was verified.
-    undo(&cli, &previous).await?;
-    for task in &tasks {
-        bring_session(&cli, &task.info.path, &branch).await?;
-    }
-    Ok(InternalStepOutcome::Failed {
-        findings: failure.unwrap_or_default(),
-    })
+    result
 }
 
 fn zones(cover: &Cover) -> Vec<kern_core::Zone> {
     thread_backlog::entry(&cover.item, WorkState::Pending).zones
 }
 
-async fn undo(cli: &GitCli, previous: &[(&PathBuf, String)]) -> Result<(), EngineError> {
+async fn undo(
+    cli: &GitCli,
+    thread_id: &str,
+    previous: &[(PathBuf, String)],
+) -> Result<(), EngineError> {
+    let mut first_error = None;
     for (target, head) in previous {
-        cli.run(target, ["reset", "--hard", head]).await?;
+        let result = async {
+            stage_delivery::integration_head(cli, target, thread_id).await?;
+            cli.run(target, ["reset", "--hard", head]).await?;
+            Ok::<(), EngineError>(())
+        }
+        .await;
+        if let Err(error) = result {
+            first_error.get_or_insert(error);
+        }
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 /// Gives the task the work it has to live with. A conflict is committed with its
@@ -362,6 +434,10 @@ async fn bring_session(
     Ok(())
 }
 
+fn zone_key(repo: &str, files: &[String]) -> String {
+    format!("zone:{repo}:{}", files.join(","))
+}
+
 /// Asks about files outside the zone. `None` means they were accepted.
 async fn accept_outside(
     shared: &EngineShared,
@@ -371,7 +447,7 @@ async fn accept_outside(
     files: &[String],
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<Option<InternalStepOutcome>, EngineError> {
-    let key = format!("zone:{repo}:{}", files.join(","));
+    let key = zone_key(repo, files);
     let task = match shared
         .store
         .find_task_by_logical_key(feature_id, &key)
@@ -446,80 +522,160 @@ fn option(id: &str, label: &str) -> HumanTaskOption {
 }
 
 /// Renames the new migrations of the task whose number the session already has.
-async fn renumber(
-    cli: &GitCli,
-    task: &TaskRepo,
-    integration: &std::path::Path,
-    changed: &[String],
-) -> Result<(), EngineError> {
-    let mut renamed = false;
-    for file in changed {
-        let Some((folder, name)) = file.rsplit_once('/') else {
-            continue;
-        };
-        if !folder.ends_with("migrations") || integration.join(file).exists() {
-            continue;
-        }
-        let existing = cli
-            .run(integration, ["ls-files", "--", folder])
-            .await?
-            .stdout_lossy()
-            .lines()
-            .filter_map(|path| path.rsplit_once('/').map(|(_, name)| name.to_owned()))
-            .collect::<Vec<_>>();
-        for (from, to) in renumber_migrations(&existing, &[name.to_owned()]) {
-            let (from, to) = (format!("{folder}/{from}"), format!("{folder}/{to}"));
-            cli.run(&task.info.path, ["mv", &from, &to]).await?;
-            renamed = true;
+async fn renumber(cli: &GitCli, task: &TaskRepo, integration: &Path) -> Result<(), EngineError> {
+    let range = format!("HEAD...{}", task.info.branch);
+    let added = cli
+        .run(
+            integration,
+            [
+                "diff",
+                "--diff-filter=A",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                &range,
+            ],
+        )
+        .await?;
+    let paths = added.stdout_lossy();
+    let mut folders = BTreeMap::<_, Vec<_>>::new();
+    for path in paths.split('\0') {
+        if let Some((folder, name)) = path.rsplit_once('/')
+            && folder.ends_with("migrations")
+        {
+            folders.entry(folder).or_default().push(name.to_owned());
         }
     }
-    if renamed {
+    let mut renames = Vec::new();
+    for (folder, incoming) in folders {
+        let output = cli
+            .run(integration, ["ls-files", "-z", "--", folder])
+            .await?;
+        let existing = output
+            .stdout_lossy()
+            .split('\0')
+            .filter_map(|path| path.rsplit_once('/').map(|(_, name)| name.to_owned()))
+            .collect::<Vec<_>>();
+        renames.extend(
+            renumber_migrations(&existing, &incoming)
+                .into_iter()
+                .rev()
+                .map(|(from, to)| (format!("{folder}/{from}"), format!("{folder}/{to}"))),
+        );
+    }
+    if renames.is_empty() {
+        return Ok(());
+    }
+    stage_delivery::require_clean(cli, &task.info.path).await?;
+    let result: Result<(), EngineError> = async {
+        for (from, to) in renames {
+            cli.run(&task.info.path, ["mv", "--", &from, &to]).await?;
+        }
         cli.run(
             &task.info.path,
             ["commit", "-m", "chore: renumber migrations for the session"],
         )
         .await?;
+        Ok(())
     }
-    Ok(())
+    .await;
+    if result.is_err() {
+        cli.run(&task.info.path, ["reset", "--hard", "HEAD"])
+            .await?;
+    }
+    result
 }
 
 /// Runs the checks and the tests of the criteria on the integrated code.
-async fn verify(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn verify(
     shared: &EngineShared,
     feature_id: &str,
     step_id: &str,
     cycle: u32,
-    tasks: &[TaskRepo],
-    targets: &[PathBuf],
+    items: &[BacklogItem],
+    integrated: &[stage_delivery::Integrated],
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<InternalStepOutcome, EngineError> {
-    for (task, target) in tasks.iter().zip(targets) {
-        if let Some(install) = &task.repo.commands.install {
-            cli_install(shared, target, install).await?;
+    let feature = shared.store.get_feature(feature_id).await?;
+    let branch = integration_branch(&shared.store.thread_of_feature(feature_id).await?.id);
+    shared.test_sessions.forget(feature_id).await;
+    let mut repos = Vec::new();
+    for done in integrated {
+        if let Some(install) = &done.repo.commands.install {
+            GitCli::new(shared.git_config.clone())
+                .run_install(&done.worktree, install)
+                .await?;
         }
+        repos.push(KernStepRepo {
+            repo_id: done.repo.id.clone(),
+            repo_name: done.repo.name.clone(),
+            worktree_path: done.worktree.clone(),
+            branch: branch.clone(),
+            base_branch: done.base_branch.clone(),
+        });
     }
-    let repos: Vec<KernStepRepo> = tasks
+    let mut suites = vec![(feature_id, KernStepKind::Checks, Vec::new())];
+    let worktrees: Vec<_> = repos
         .iter()
-        .zip(targets)
-        .map(|(task, target)| KernStepRepo {
-            repo_id: task.repo.id.clone(),
-            repo_name: task.repo.name.clone(),
-            worktree_path: target.clone(),
-            branch: task.info.branch.clone(),
-            base_branch: task.info.base_branch.clone(),
-        })
+        .map(|repo| (repo.repo_id.clone(), repo.worktree_path.clone()))
         .collect();
-    for kind in [KernStepKind::Checks, KernStepKind::FunctionalTests] {
+    let mut ports = BTreeSet::new();
+    for id in items.iter().filter_map(|item| item.feature_id.as_deref()) {
+        let owned: BTreeSet<_> = shared
+            .store
+            .list_feature_worktrees(id)
+            .await?
+            .into_iter()
+            .map(|record| record.repo_id)
+            .collect();
+        if owned.is_empty() {
+            continue;
+        }
+        for (kind, check) in [
+            (KernStepKind::FunctionalTests, "e2e"),
+            (KernStepKind::BrowserTests, "browser"),
+        ] {
+            let only = repos
+                .iter()
+                .filter(|repo| owned.contains(&repo.repo_id))
+                .map(|repo| crate::events::FailedCheck {
+                    repo_id: repo.repo_id.clone(),
+                    check: check.to_owned(),
+                })
+                .collect::<Vec<_>>();
+            if !only.is_empty() {
+                suites.push((id, kind, only));
+            }
+        }
+        let specs = crate::session_services::load_session_services(
+            &shared.store,
+            id,
+            &feature.workspace_id,
+            &worktrees,
+        )
+        .await?;
+        ports.extend(
+            specs
+                .into_iter()
+                .flat_map(|repo| repo.services)
+                .map(|service| service.port),
+        );
+    }
+    let ports: Vec<_> = ports.into_iter().collect();
+    for (owner, kind, only) in suites {
         let context = KernStepContext {
-            feature_id: feature_id.to_owned(),
-            step_id: format!("integration:{step_id}"),
+            feature_id: owner.to_owned(),
+            step_id: format!("integration:{step_id}:{feature_id}"),
             cycle,
             repos: repos.clone(),
-            only: Vec::new(),
+            only,
             session: shared.test_sessions.of(feature_id),
         };
         let work = shared.kern_runner.run(context, kind);
-        let result = match crate::work_queue::run_heavy(shared, feature_id, cmd_rx, work).await? {
+        let result = match crate::test_session::run_tests(shared, feature_id, &ports, cmd_rx, work)
+            .await?
+        {
             Ok(result) => result,
             Err(crate::work_queue::Halt::Paused) => return Ok(InternalStepOutcome::Paused),
             Err(crate::work_queue::Halt::Cancelled) => return Ok(InternalStepOutcome::Cancelled),
@@ -549,24 +705,12 @@ async fn verify(
     Ok(InternalStepOutcome::Passed { output: None })
 }
 
-async fn cli_install(
-    shared: &EngineShared,
-    worktree: &std::path::Path,
-    install: &str,
-) -> Result<(), EngineError> {
-    GitCli::new(shared.git_config.clone())
-        .run_install(worktree, install)
-        .await?;
-    Ok(())
-}
-
 /// The tasks of the session that exist, with where each one is.
 pub(crate) async fn scheduled_tasks(
     shared: &EngineShared,
     thread_id: &str,
 ) -> Result<(Vec<ScheduledTask>, Vec<BacklogItem>, usize), EngineError> {
-    let versions = thread_backlog::versions(shared, thread_id).await?.versions;
-    let Some(backlog) = versions.into_iter().rev().find(|b| b.approved_at.is_some()) else {
+    let Some(backlog) = thread_backlog::latest_confirmed(shared, thread_id).await? else {
         return Ok((Vec::new(), Vec::new(), 0));
     };
     let mut tasks = Vec::new();

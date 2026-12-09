@@ -103,7 +103,27 @@ pub(crate) async fn store_version(
     items: &[BacklogItem],
     notes: &Notes,
 ) -> Result<Backlog, EngineError> {
-    let items_json = shared.redactor.redact(&serde_json::to_string(items)?);
+    let _gate = shared.lifecycle_gate(thread_id).await;
+    let mut items = items.to_vec();
+    if let Some(confirmed) = latest_confirmed(shared, thread_id).await? {
+        for item in confirmed
+            .items
+            .into_iter()
+            .filter(|item| item.feature_id.is_some())
+        {
+            if let Some(position) = items.iter().position(|entry| entry.key == item.key) {
+                items[position] = item;
+            } else {
+                items.push(item);
+            }
+        }
+    }
+    let entries: Vec<_> = items
+        .iter()
+        .map(|item| entry(item, WorkState::Pending))
+        .collect();
+    validate_backlog(&entries).map_err(|err| EngineError::InvalidInput(err.to_string()))?;
+    let items_json = shared.redactor.redact(&serde_json::to_string(&items)?);
     let notes_json = shared.redactor.redact(&serde_json::to_string(notes)?);
     let record = shared
         .store
@@ -134,6 +154,19 @@ pub(crate) async fn versions(
     })
 }
 
+pub(crate) async fn latest_confirmed(
+    shared: &EngineShared,
+    thread_id: &str,
+) -> Result<Option<Backlog>, EngineError> {
+    let branch = shared.store.thread_integration_branch(thread_id).await?;
+    shared
+        .store
+        .latest_confirmed_backlog(thread_id)
+        .await?
+        .map(|record| backlog(record, branch))
+        .transpose()
+}
+
 pub(crate) async fn approve(
     shared: &EngineShared,
     thread_id: &str,
@@ -159,6 +192,33 @@ pub(crate) async fn approve(
         ));
     }
     let stage = current_stage(&current.stages, &current.items);
+    if let Some(previous) = latest_confirmed(shared, thread_id).await? {
+        let pending = current.items.iter().any(|item| item.feature_id.is_none());
+        let advances = pending
+            && if current.stages.is_empty() {
+                !previous.stages.is_empty()
+            } else {
+                stage.is_some()
+                    && previous.items.iter().any(|item| {
+                        item.feature_id.is_some()
+                            && !in_stage(item, &current.stages, stage.as_deref())
+                    })
+            };
+        if advances {
+            let _integration = shared
+                .lifecycle_gate(&format!("integrate:{thread_id}"))
+                .await;
+            if crate::stage_delivery::get(shared, thread_id)
+                .await?
+                .approved_at
+                .is_none()
+            {
+                return Err(EngineError::FeatureNotReady(
+                    "entregá la etapa anterior antes de confirmar la siguiente".to_owned(),
+                ));
+            }
+        }
+    }
     for position in 0..current.items.len() {
         let item = &current.items[position];
         if item.feature_id.is_some() || !in_stage(item, &current.stages, stage.as_deref()) {
@@ -218,7 +278,7 @@ fn in_stage(item: &BacklogItem, stages: &[BacklogStage], stage: Option<&str>) ->
 
 /// A task of the session with its brief already approved: confirming the backlog
 /// approved it. It waits in "Por hacer" for someone to start it.
-async fn create_task(
+pub(crate) async fn create_task(
     shared: &EngineShared,
     thread_id: &str,
     item: &BacklogItem,

@@ -14,6 +14,7 @@
       "**/*.json",
       "**/*.jsonc",
       "!!**/node_modules",
+      "!!**/.claude/worktrees",
       "!!**/.pnpm-store",
       "!!**/target",
       "!!**/dist",
