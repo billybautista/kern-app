@@ -396,10 +396,31 @@ export function ThreadView({
         {!isNew && (hasChat || several) ? (
           <header className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-3)] border-b border-[var(--kern-color-border)] pl-[var(--kern-space-6)] pr-[var(--kern-space-3)]">
             <div className="flex min-w-0 items-center gap-[var(--kern-space-3)]">
+              {project !== null ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={onNewThread}
+                    title={t("project.newThreadIn", { name: project.name })}
+                    className="kern-focus-ring max-w-48 shrink-0 cursor-pointer truncate rounded-[var(--kern-radius-sm)] text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)] transition-colors hover:text-[var(--kern-color-text)]"
+                  >
+                    {project.name}
+                  </button>
+                  <span
+                    aria-hidden
+                    className="-mx-[var(--kern-space-1)] text-[var(--kern-color-text-muted)]"
+                  >
+                    /
+                  </span>
+                </>
+              ) : null}
               <h2 className="truncate text-[length:var(--kern-font-size-md)] font-medium">
                 {thread?.title ?? session.chat?.title ?? t("chat.loading")}
               </h2>
-              {hasChat ? (
+              {hasChat &&
+              (asksPermission ||
+                running ||
+                session.chat?.status === "archived") ? (
                 <Badge
                   data-testid="chat-status-badge"
                   tone={
