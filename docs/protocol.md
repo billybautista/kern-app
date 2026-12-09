@@ -216,7 +216,8 @@ Cada sesión puede tener un backlog versionado. Cada `BacklogItem` trae `key`, `
 
 El orquestador es un agente de solo lectura, con el proveedor de la sesión. Propone una versión del backlog con `summary`, `questions` y `stages`.
 
-- Arranca con `thread.backlog_message`, o solo cuando la respuesta del chat trae la línea `[[kern:tasks]]` (el agente de la sesión la escribe si el usuario pidió trabajo). El renderer la oculta.
+- Arranca con `thread.backlog_message`, o solo cuando la respuesta del chat trae la línea `[[kern:tasks]]` (varias tasks o etapas). El agente de la sesión clasifica el pedido con `prompts/intake.md`. El renderer oculta los marcadores.
+- **Task sola (F-18j).** La respuesta trae `[[kern:task]]` y el agente no cambia archivos en ese turno. Si el chat tiene repo con permiso de escritura, `kernd` mira `git status`: limpio, encola un mensaje `[kern:proceed]` y el chat la hace directo en la branch actual, sin workflow, sin worktree y sin Orquestador. Con cambios sin commitear, escribe un aviso y espera la respuesta del usuario, que el agente recibe con el prefijo `[kern:uncommitted]`; sin confirmar no cambia nada. Si el chat no tiene repo o es de solo lectura, el pedido va al Orquestador como antes. Una sesión de un proyecto con un solo repo trabaja en ese repo con permiso de escritura. Un marcador mal escrito no hace nada.
 - Kern valida la propuesta, parte las tasks que pasan el máximo de criterios del workspace (6) y no cambia las ya creadas.
 - **Clasificación (F-18i):** cada versión trae `kind`: `task` (una sola task), `set` (varias) o `stages` (etapas). Lo deriva Kern de la propuesta.
 - **Una task arranca sola.** Si la primera propuesta es una sola task, sin preguntas ni etapas, Kern la confirma él mismo y el planificador la arranca. Un cambio pedido después, o una pregunta abierta, sigue esperando al usuario.

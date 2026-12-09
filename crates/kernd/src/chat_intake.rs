@@ -1,0 +1,63 @@
+//! What the agent of a session decided about a message, read from its marker.
+
+/// The instruction every provider gets, so the same request is classified the same way.
+pub const INTAKE_INSTRUCTIONS: &str = include_str!("../../../prompts/intake.md");
+
+/// Kern's side of the agent's decision on a request for work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntakeDecision {
+    /// A single task.
+    Task,
+    /// A set of tasks, or a set of sets.
+    Tasks,
+}
+
+const TASK_MARKER: &str = "[[kern:task]]";
+const TASKS_MARKER: &str = "[[kern:tasks]]";
+
+/// The last line that is exactly a marker decides. A marker that is misspelled
+/// or sits inside a line is not one, so the message stays a conversation.
+pub fn intake_decision(reply: &str) -> Option<IntakeDecision> {
+    reply.lines().rev().find_map(|line| match line.trim() {
+        TASK_MARKER => Some(IntakeDecision::Task),
+        TASKS_MARKER => Some(IntakeDecision::Tasks),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_each_marker_alone_on_a_line() {
+        assert_eq!(
+            intake_decision("Entendí.\n[[kern:task]]"),
+            Some(IntakeDecision::Task)
+        );
+        assert_eq!(
+            intake_decision("Entendí.\n\n  [[kern:tasks]]  \n"),
+            Some(IntakeDecision::Tasks)
+        );
+    }
+
+    #[test]
+    fn a_question_has_no_decision() {
+        assert_eq!(intake_decision("Es una app de viajes."), None);
+    }
+
+    #[test]
+    fn a_misspelled_or_embedded_marker_is_ignored() {
+        assert_eq!(intake_decision("[[kern:taks]]"), None);
+        assert_eq!(intake_decision("escribí [[kern:task]] al final"), None);
+        assert_eq!(intake_decision("[kern:task]"), None);
+    }
+
+    #[test]
+    fn the_last_marker_wins() {
+        assert_eq!(
+            intake_decision("[[kern:task]]\nmejor:\n[[kern:tasks]]"),
+            Some(IntakeDecision::Tasks)
+        );
+    }
+}
