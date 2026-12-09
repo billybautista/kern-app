@@ -104,7 +104,7 @@ impl Roles {
         };
         let plan = json!({ "repos": [{ "repo": "app", "steps": ["write the file"] }] });
         let backlog = json!({
-            "summary": "Split", "questions": [], "stages": [],
+            "summary": "Split", "stages": [],
             "tasks": [{
                 "key": "one", "title": "First half", "summary": "Add a file",
                 "criteria": ["The file passes `stub-test`"],

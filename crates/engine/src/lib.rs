@@ -43,6 +43,7 @@ pub mod verification;
 pub mod work_queue;
 pub mod workflow_model;
 pub mod workflow_parse;
+mod workflow_proposal;
 mod workflow_resolution;
 pub mod workflow_validate;
 pub(crate) mod workflow_yaml;

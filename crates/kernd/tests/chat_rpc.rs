@@ -1134,9 +1134,9 @@ async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
                 "criteria": ["Funciona"], "zones": [{ "repo": "app", "paths": [key] }],
                 "dependsOn": depends_on, "size": "normal", "stage": stage })
     };
-    let proposal = |questions: &[&str], tasks: Vec<Value>| ScriptedTurn::QuickReply {
+    let proposal = |tasks: Vec<Value>| ScriptedTurn::QuickReply {
         reply_text: json!({
-            "summary": "Reportes", "questions": questions,
+            "summary": "Reportes",
             "stages": [{ "name": "Base", "summary": "Lo primero" },
                        { "name": "Extra", "summary": "Después" }],
             "tasks": tasks,
@@ -1150,15 +1150,16 @@ async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
             ScriptedTurn::QuickReply {
                 reply_text: "Entendido: reportes.\n[[kern:tasks]]".to_owned(),
             },
-            proposal(&["¿En PDF?"], vec![]),
-            proposal(
-                &[],
-                vec![
-                    task("api", &[], "Base"),
-                    task("web", &["api"], "Base"),
-                    task("export", &["web"], "Extra"),
-                ],
-            ),
+            proposal(vec![
+                task("api", &[], "Base"),
+                task("web", &["api"], "Base"),
+                task("export", &["web"], "Extra"),
+            ]),
+            proposal(vec![
+                task("api", &[], "Base"),
+                task("web", &["api"], "Base"),
+                task("export", &["web"], "Extra"),
+            ]),
         ],
     );
     let ctx = RpcContext::new(
@@ -1219,7 +1220,9 @@ async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
 
     // The marker in the reply starts the orchestrator, read-only.
     let asked = version!(thread_id, 1);
-    assert_eq!(asked["questions"], json!(["¿En PDF?"]));
+    // Questions are asked in the chat before the orchestrator runs: never here.
+    assert_eq!(asked["questions"], json!([]));
+    assert_eq!(asked["items"].as_array().unwrap().len(), 3);
     let orchestrator = provider.inner.opened.lock().unwrap()[1].clone();
     assert_eq!(orchestrator.role, "orchestrator");
     assert_eq!(
@@ -1228,15 +1231,6 @@ async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
     );
     assert!(orchestrator.writable_roots.is_empty());
     assert!(provider.prompts()[1].contains("Quiero reportes"));
-    let early = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({ "jsonrpc": "2.0", "id": 9, "method": "thread.backlog_approve",
-                 "params": { "threadId": thread_id, "version": 1 } }),
-    )
-    .await;
-    assert!(early["error"].is_object(), "{early}");
-
     let _ = ok!(
         "thread.backlog_message",
         json!({ "threadId": thread_id, "message": "Solo en CSV" })
@@ -1262,6 +1256,7 @@ async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
         json!({ "type": "advised", "step": "developer", "provider": "fake",
                 "model": "modelo-x" })
     );
+    // The step differs from the project workflow, so it is listed as an exception.
     let developer = advised["advice"]
         .as_array()
         .unwrap()
@@ -1346,8 +1341,10 @@ async fn one_task_starts_without_confirmation() {
             ScriptedTurn::QuickReply {
                 reply_text: json!({
                     "summary": "Quitar la página de documentos",
-                    "questions": [], "stages": [],
-                    "advice": [{ "step": "developer", "note": "Alcanza con el modelo actual" }],
+                    "stages": [],
+                    "workflow": { "route": "short", "reason": "Es un cambio chico",
+                                  "steps": [{ "step": "developer", "provider": "fake",
+                                              "model": "", "reason": "Alcanza con el modelo actual" }] },
                     "tasks": [{ "key": "quitar", "title": "Quitar la página",
                                 "summary": "Borra la página y sus enlaces",
                                 "criteria": ["No quedan enlaces a la página"],
@@ -1430,7 +1427,12 @@ async fn one_task_starts_without_confirmation() {
     );
     let board = ok!("thread.board", json!({ "threadId": thread_id }));
     assert_eq!(board["cards"].as_array().unwrap().len(), 1);
-    // The advice names the steps of the workflow the task will use.
+    // The plan keeps the route and only the steps that differ from the project.
+    assert_eq!(latest["backlog"]["route"], json!("short"));
+    assert_eq!(
+        latest["backlog"]["routeReason"],
+        json!("Es un cambio chico")
+    );
     let advice = latest["backlog"]["advice"].as_array().unwrap();
     assert!(
         advice.iter().any(|step| {

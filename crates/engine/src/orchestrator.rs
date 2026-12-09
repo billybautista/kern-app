@@ -17,6 +17,9 @@ use crate::builtin_templates::PROMPT_ORCHESTRATOR_MD;
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::thread_backlog::{self, Notes};
+use crate::workflow_proposal::{
+    RawWorkflow, UsableProviders, WorkflowStep, check_workflow, project_routes, usable_providers,
+};
 
 /// In-progress work and the last failure for each session. After a restart the
 /// user can request it again.
@@ -133,14 +136,19 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
         .await?
         .map(|text| shared.redactor.redact(&text));
     let repo_names: Vec<String> = job.repos.iter().map(|repo| repo.name.clone()).collect();
-    let steps = workflow_steps(shared, &job.project_id).await;
+    let (project_custom, full_steps, short_steps) = project_routes(shared, &job.project_id).await;
+    let usable = usable_providers(shared).await;
     let prompt = build_prompt(
         &job.repos,
         max_criteria,
         conversation.as_deref(),
         current.as_ref(),
         job.message.as_deref(),
-        &steps,
+        &Routes {
+            full: &full_steps,
+            short: (!project_custom).then_some(short_steps.as_slice()),
+            usable: &usable,
+        },
     )?;
 
     let git_cli = GitCli::new(shared.git_config.clone());
@@ -214,26 +222,27 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
     split_large(&mut proposal.tasks, max_criteria);
     let items = keep_created(current.as_ref(), proposal.tasks);
     check_graph(&items).map_err(EngineError::InvalidState)?;
-    let advice = steps
-        .iter()
-        .map(|step| protocol::StepAdvice {
-            step: step.id.clone(),
-            agent: step.agent.clone(),
-            provider: step.provider.clone(),
-            model: step.model.clone(),
-            note: proposal
-                .advice
-                .iter()
-                .find(|note| note.step == step.id)
-                .map(|note| note.note.trim().to_owned())
-                .unwrap_or_default(),
-        })
-        .collect();
+    let kind = match (proposal.stages.is_empty(), items.len()) {
+        (false, _) => protocol::BacklogKind::Stages,
+        (true, 1) => protocol::BacklogKind::Task,
+        _ => protocol::BacklogKind::Set,
+    };
+    // Questions belong to the chat: they are asked there before this runs.
+    let checked = check_workflow(
+        proposal.workflow,
+        kind,
+        !project_custom,
+        &full_steps,
+        &short_steps,
+        &usable,
+    );
     let notes = Notes {
         summary: Some(proposal.summary).filter(|text| !text.trim().is_empty()),
-        questions: proposal.questions,
+        questions: Vec::new(),
         stages: proposal.stages,
-        advice,
+        advice: checked.advice,
+        route: checked.route,
+        route_reason: checked.reason,
         kind: None,
         edit: None,
     };
@@ -251,44 +260,6 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
         );
     }
     Ok(stored)
-}
-
-/// A step of the workflow the tasks of the project will use.
-struct WorkflowStep {
-    id: String,
-    agent: String,
-    provider: String,
-    model: Option<String>,
-}
-
-/// The agents of the workflow of the project, or of the default one.
-async fn workflow_steps(shared: &EngineShared, project_id: &str) -> Vec<WorkflowStep> {
-    let yaml = match shared.store.get_project(project_id).await {
-        Ok(project) => project.workflow_yaml,
-        Err(_) => None,
-    }
-    .or_else(|| crate::builtin_templates::find_builtin_template("completo").map(|t| t.yaml));
-    let Some(Ok(parsed)) = yaml.map(|yaml| crate::workflow_parse::parse_workflow_yaml(&yaml))
-    else {
-        return Vec::new();
-    };
-    parsed
-        .workflow
-        .steps
-        .iter()
-        .filter_map(|step| match &step.kind {
-            crate::workflow_model::StepKind::Agent { agent_id } => {
-                let agent = parsed.workflow.find_agent(agent_id)?;
-                Some(WorkflowStep {
-                    id: step.id.clone(),
-                    agent: agent.name.clone(),
-                    provider: agent.provider.clone(),
-                    model: agent.model.clone(),
-                })
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 async fn turn(
@@ -341,7 +312,7 @@ fn build_prompt(
     conversation: Option<&str>,
     current: Option<&Backlog>,
     message: Option<&str>,
-    steps: &[WorkflowStep],
+    routes: &Routes<'_>,
 ) -> Result<String, EngineError> {
     let mut text = String::from("Repositories of the project:");
     for repo in repos {
@@ -353,18 +324,7 @@ fn build_prompt(
     text.push_str(&format!(
         "\n\nAt most {max_criteria} acceptance criteria per task."
     ));
-    if !steps.is_empty() {
-        text.push_str("\n\nSteps of the workflow the tasks will use:");
-        for step in steps {
-            text.push_str(&format!(
-                "\n- {}: {} ({}, {})",
-                step.id,
-                step.agent,
-                step.provider,
-                step.model.as_deref().unwrap_or("default model")
-            ));
-        }
-    }
+    routes.write(&mut text);
     if let Some(conversation) = conversation {
         text.push_str(&format!("\n\nConversation of the session:\n{conversation}"));
     }
@@ -391,17 +351,55 @@ fn build_prompt(
 #[derive(Debug, Deserialize)]
 struct Proposal {
     summary: String,
-    questions: Vec<String>,
     stages: Vec<BacklogStage>,
     tasks: Vec<BacklogItem>,
     #[serde(default)]
-    advice: Vec<RawAdvice>,
+    workflow: Option<RawWorkflow>,
 }
 
-#[derive(Debug, Deserialize)]
-struct RawAdvice {
-    step: String,
-    note: String,
+/// The workflows a request can run, as the agent is told about them.
+struct Routes<'a> {
+    full: &'a [WorkflowStep],
+    /// `None` when the project wrote its own workflow: the short route is not offered.
+    short: Option<&'a [WorkflowStep]>,
+    usable: &'a UsableProviders,
+}
+
+impl Routes<'_> {
+    fn write(&self, text: &mut String) {
+        let list = |steps: &[WorkflowStep]| {
+            steps
+                .iter()
+                .map(|step| {
+                    format!(
+                        "\n- {}: {} ({}, {})",
+                        step.id,
+                        step.agent,
+                        step.provider,
+                        step.model.as_deref().unwrap_or("default model")
+                    )
+                })
+                .collect::<String>()
+        };
+        if !self.full.is_empty() {
+            text.push_str("\n\nRoute \"full\", the workflow of the project:");
+            text.push_str(&list(self.full));
+        }
+        if let Some(short) = self.short.filter(|short| !short.is_empty()) {
+            text.push_str("\n\nRoute \"short\", with no architecture step:");
+            text.push_str(&list(short));
+        }
+        text.push_str("\n\nAgents that can run now (provider: models):");
+        for id in self.usable.ids() {
+            text.push_str(&format!(
+                "\n- {id}: {}",
+                match self.usable.models_of(id) {
+                    [] => "default model".to_owned(),
+                    models => models.join(", "),
+                }
+            ));
+        }
+    }
 }
 
 impl Proposal {
@@ -442,16 +440,26 @@ fn proposal_schema() -> Value {
             "stage": { "type": "string" },
         }),
     );
-    object(
-        &["summary", "questions", "stages", "tasks", "advice"],
+    let workflow = object(
+        &["route", "reason", "steps"],
         json!({
-            "advice": { "type": "array",
-                        "items": object(&["step", "note"], json!({ "step": text, "note": text })) },
+            "route": { "type": "string", "enum": ["short", "full"] },
+            "reason": text,
+            "steps": { "type": "array", "items": object(
+                &["step", "provider", "model", "reason"],
+                json!({ "step": text, "provider": text,
+                        "model": { "type": "string" }, "reason": text }),
+            ) },
+        }),
+    );
+    object(
+        &["summary", "stages", "tasks", "workflow"],
+        json!({
+            "workflow": workflow,
             "summary": { "type": "string" },
-            "questions": { "type": "array", "maxItems": 3, "items": text },
             "stages": { "type": "array",
                         "items": object(&["name", "summary"], json!({ "name": text, "summary": text })) },
-            "tasks": { "type": "array", "items": task },
+            "tasks": { "type": "array", "minItems": 1, "items": task },
         }),
     )
 }
@@ -460,10 +468,11 @@ fn parse(
     (structured, text): &(Option<Value>, String),
     repo_names: &[String],
 ) -> Result<Proposal, Vec<String>> {
-    // Advice is welcome but a proposal without it is still a proposal.
+    // A workflow proposal is welcome but a proposal without it is still one:
+    // the project workflow runs.
     let mut schema = proposal_schema();
     if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
-        required.retain(|name| name != "advice");
+        required.retain(|name| name != "workflow");
     }
     let value = match structured {
         Some(value) => {
@@ -478,8 +487,8 @@ fn parse(
         task.stage = task.stage.take().filter(|stage| !stage.trim().is_empty());
         task.feature_id = None;
     }
-    if proposal.tasks.is_empty() && proposal.questions.is_empty() {
-        return Err(vec!["return at least one task or a question".to_owned()]);
+    if proposal.tasks.is_empty() {
+        return Err(vec!["return at least one task".to_owned()]);
     }
     let unknown: BTreeSet<&str> = proposal
         .tasks
