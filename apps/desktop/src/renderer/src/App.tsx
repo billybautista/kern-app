@@ -1,6 +1,7 @@
 import type { ThreadInfo } from "protocol-ts";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "ui";
+import { BrowserSurface } from "./browser/BrowserSurface";
 import { CommandPalette } from "./commands/CommandPalette";
 import { registerCommand } from "./commands/command-registry";
 import { ShortcutsDialog } from "./commands/ShortcutsDialog";
@@ -10,6 +11,8 @@ import { useI18n } from "./i18n";
 import { useInbox, useThreads, useWorkspaces } from "./kernd-data";
 import { WelcomeView } from "./onboarding";
 import { ProjectView } from "./projects/ProjectView";
+import { FilesSurface } from "./repo-view/FilesSurface";
+import { RepoDiffSurface } from "./repo-view/RepoDiffSurface";
 import { RightPanel } from "./shell/RightPanel";
 import { Sidebar } from "./shell/Sidebar";
 import { registerSurface } from "./shell/surface-registry";
@@ -197,6 +200,47 @@ export function App() {
     });
     return system.onOpenFeature(open);
   }, [openFeature]);
+
+  useEffect(() => {
+    const featureId = currentView === "thread" ? taskId : null;
+    const cleanups = [
+      registerSurface({
+        id: "diff",
+        titleKey: "shell.surface.diff",
+        render: () => (
+          <RepoDiffSurface
+            workspaceId={effectiveWorkspaceId}
+            featureId={featureId}
+          />
+        ),
+      }),
+      registerSurface({
+        id: "files",
+        titleKey: "shell.surface.files",
+        render: () => (
+          <FilesSurface
+            workspaceId={effectiveWorkspaceId}
+            featureId={featureId}
+          />
+        ),
+      }),
+      registerSurface({
+        id: "browser",
+        titleKey: "shell.surface.browser",
+        render: () => (
+          <BrowserSurface
+            workspaceId={effectiveWorkspaceId}
+            featureId={featureId}
+          />
+        ),
+      }),
+    ];
+    return () => {
+      for (const cleanup of cleanups) {
+        cleanup();
+      }
+    };
+  }, [currentView, effectiveWorkspaceId, taskId]);
 
   useEffect(() => {
     return registerSurface({

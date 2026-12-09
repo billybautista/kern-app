@@ -2,7 +2,7 @@ import { createPersistedStore, usePersistedStore } from "./persisted-store";
 
 export const RIGHT_PANEL_DEFAULT_WIDTH = 360;
 export const RIGHT_PANEL_MIN_WIDTH = 280;
-export const RIGHT_PANEL_MAX_WIDTH = 720;
+export const RIGHT_PANEL_MAX_WIDTH = 1100;
 
 export const BOARD_DEFAULT_WIDTH = 300;
 export const BOARD_MIN_WIDTH = 240;
