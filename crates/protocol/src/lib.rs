@@ -111,7 +111,7 @@ pub use project_knowledge::{
     ProjectNoteSaveParams,
 };
 pub use projects::{
-    BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, ProjectCreateParams,
+    BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, PlanWaiting, ProjectCreateParams,
     ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult,
     ProjectUpdateParams, ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult,
     ThreadDeleteResult, ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult,

@@ -60,15 +60,10 @@ export type Backlog = {
 	stages?: BacklogStage[],
 	/**  One task, several or stages; Kern derives it from the proposal. */
 	kind?: BacklogKind,
-	/**
-	 *  Steps whose agent or model differ from the project workflow. Empty when
-	 *  the project workflow runs as it is.
-	 */
 	advice?: StepAdvice[],
-	/**  The route the proposal takes; absent in plans made before it existed. */
-	route?: WorkflowRoute | null,
-	/**  Why that route fits the request. */
-	routeReason?: string | null,
+	/**  The step the plan is in. Confirming it moves to the next one. */
+	phase?: BacklogPhase,
+	understanding?: Understanding | null,
 	/**  The change of the user that produced this version, if one did. */
 	edit?: PlanEdit | null,
 };
@@ -86,6 +81,8 @@ export type BacklogItem = {
 	stage?: string | null,
 	/**  The task of the session that does this item, once it exists. */
 	featureId?: string | null,
+	/**  What the developer agent will do, step by step, in the order it will do it. */
+	developerPlan?: string[],
 };
 
 /**  How big the request behind a backlog is. */
@@ -96,6 +93,12 @@ export type BacklogKind =
 "set" | 
 /**  Stages of tasks: only the first is detailed. */
 "stages";
+
+/**
+ *  Where a plan is: first what to do is understood, then the workflow is chosen,
+ *  then the tasks are written. The user confirms each one before the next.
+ */
+export type BacklogPhase = "understanding" | "workflow" | "tasks";
 
 /**  A part of a very large request. Only one is detailed and built at a time. */
 export type BacklogStage = {
@@ -280,6 +283,13 @@ export type ChatRespondParams = {
 export type ChatSendParams = {
 	chatId: string,
 	text: string,
+	/**
+	 *  Switches the agent of the chat before this turn. When set, `model` and
+	 *  `effort` are applied together with it (`None` means the provider default).
+	 */
+	provider?: string | null,
+	model?: string | null,
+	effort?: string | null,
 };
 
 export type ChatSendResult = {
@@ -935,6 +945,13 @@ export type PlanEntryInfo = {
 
 export type PlanStatusInfo = "pending" | "in_progress" | "completed";
 
+/**  What the plan of a session waits for from the user. */
+export type PlanWaiting = 
+/**  The planner asked questions before it can propose tasks. */
+"questions" | 
+/**  The plan is proposed and waits to be confirmed. */
+"approval";
+
 /**  Result of `ping`: the literal `"pong"`. */
 export type Pong = "pong";
 
@@ -1361,11 +1378,7 @@ export type StageTask = {
 	models: StageModelCost[],
 };
 
-/**
- *  A step where the proposal differs from the workflow of the project: another
- *  agent or model than the project default, with the reason. A step that runs
- *  as the project says has no entry.
- */
+/**  What the orchestrator thinks of one step of the workflow the tasks will use. */
 export type StepAdvice = {
 	/**  Id of the step in the workflow. */
 	step: string,
@@ -1684,6 +1697,14 @@ export type ThreadInfo = {
 	workspaceId: string,
 	title: string,
 	chatId?: string | null,
+	/**  Whether the agent of the conversation is working or idle. */
+	chatStatus?: ChatStatus | null,
+	/**  What the agent of the conversation waits for the user to answer, if anything. */
+	chatWaiting?: AgentRequestKindInfo | null,
+	/**  What the latest plan of the session waits for, if it is not confirmed yet. */
+	planWaiting?: PlanWaiting | null,
+	/**  Providers the conversation has run with, the first one used first. */
+	providers?: string[],
 	/**  In the order they were created. Empty while the conversation is only questions. */
 	features: FeatureSummary[],
 	archived: boolean,
@@ -1770,6 +1791,14 @@ export type TurnIdleParams = {
 
 export type TurnLiveState = "running" | "idle" | "finished";
 
+/**  What the orchestrator understood of the request, before proposing anything. */
+export type Understanding = {
+	goal: string,
+	scope?: string[],
+	outOfScope?: string[],
+	assumptions?: string[],
+};
+
 export type VerificationMethod = "unit" | "integration" | "e2e" | "playwright" | "maestro" | "manual";
 
 /**  The kind of slot a queued feature waits for. */
@@ -1790,13 +1819,6 @@ export type WorkflowIssue = {
 	column: number,
 	message: string,
 };
-
-/**  The route the tasks of a plan follow through the workflow. */
-export type WorkflowRoute = 
-/**  Developer, checks and review, with no architecture step. */
-"short" | 
-/**  The workflow of the project as it is. */
-"full";
 
 export type WorkflowSaveTemplateParams = {
 	repoId: string,
