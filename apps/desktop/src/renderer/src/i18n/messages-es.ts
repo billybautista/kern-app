@@ -645,6 +645,16 @@ export const messagesEs = {
   "settings.queue.heavy": "Trabajos pesados a la vez",
   "settings.queue.recommended":
     "Recomendado para este equipo: {agents} agentes y {heavy} trabajos pesados.",
+  "settings.worktrees.title": "Worktrees",
+  "settings.worktrees.hint":
+    "Cada sesión trabaja en una copia propia de sus repos. Al completarla, Kern borra lo compilado; la copia se borra cuando el PR está mergeado y no queda nada sin commitear ni sin subir.",
+  "settings.worktrees.loading": "Midiendo los worktrees…",
+  "settings.worktrees.empty": "No hay worktrees en disco.",
+  "settings.worktrees.error": "No se pudo leer o limpiar los worktrees.",
+  "settings.worktrees.total": "Total: {size}",
+  "settings.worktrees.clean": "Limpiar lo entregado",
+  "settings.worktrees.cleaning": "Limpiando…",
+  "settings.worktrees.removed": "Worktrees borrados: {count}",
   "settings.queue.reset": "Volver a lo recomendado",
   "settings.queue.following": "Usa lo recomendado.",
   "settings.queue.customized": "Cambiaste los valores recomendados.",

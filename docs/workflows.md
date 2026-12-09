@@ -4,7 +4,7 @@ Un **workflow** define cómo un equipo de agentes de IA y pasos deterministas de
 
 Kern carga plantillas desde dos orígenes:
 
-- **Plantillas incorporadas** (embebidas en `kernd`): `completo`, `solo-back`, `solo-front`, `hotfix` e `investigar`.
+- **Plantillas incorporadas** (embebidas en `kernd`): `completo`, `rapido`, `solo-back`, `solo-front`, `hotfix` e `investigar`. [token-usage.md](token-usage.md) compara `completo` con `rapido`.
 - **Plantillas del repositorio**: archivos `.kern/workflows/<nombre>.yaml` dentro de cada repo del workspace.
 
 ## Estructura general
@@ -103,6 +103,16 @@ on_failure:
 - `escalate_to`: opcional. Id de un agente que puede escribir en los repositorios del paso. Kern lo usa como rescate cuando un hallazgo bloqueante sigue abierto después de dos ciclos de review, o al llegar a `max_cycles` con bloqueantes abiertos. Esos intentos no suman ciclo.
 
 Un paso `review` puede declarar `blocking_severities`, una lista de `CRITICAL`, `HIGH`, `MEDIUM` y `LOW`. Si se omite, bloquean `CRITICAL` y `HIGH`. Una lista vacía no bloquea ninguna severidad.
+
+#### Review que corrige (`fixes: small`)
+
+Apagado por defecto: sin `fixes`, el Reviewer es de solo lectura. Con `fixes: small`:
+
+1. El Reviewer revisa en solo lectura y marca cada hallazgo como chico o grande.
+2. En un segundo turno, con escritura en el worktree, corrige los chicos (bloqueantes o no). Un hallazgo en un manifiesto de dependencias nunca es chico. Si el provider pide permiso para editar uno de esos archivos, lo decide el usuario, igual que con el Developer; los comandos y los otros archivos se niegan solos.
+3. Kern compara el worktree con `git`. Si cambió algo fuera de los archivos de esos hallazgos, o hubo un commit, descarta la corrección entera.
+4. Los checks que ya habían pasado vuelven a correr antes de la entrega, porque el código cambió. Los que van después de la review corren una sola vez. Cuánto cuesta una corrección está medido en [token-usage.md](token-usage.md).
+5. Los hallazgos bloqueantes que quedan vuelven al Developer como **tasks nuevas**, una por hallazgo, cada una en su propia sesión. Si además falló un check, o es un intento de escalamiento, el Developer recibe un solo turno de reparación como siempre.
 
 Si un paso `review` no declara `on_failure`, Kern vuelve al último Developer (agente de escritura con `deliverable: code`) anterior a ese paso y usa un máximo de dos ciclos.
 

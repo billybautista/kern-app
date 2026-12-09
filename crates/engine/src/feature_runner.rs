@@ -299,6 +299,9 @@ async fn run_feature_loop_inner(
                         .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
                             &receipt.feature,
                         )));
+                    // Nothing runs in a completed feature, so its services stop first.
+                    shared.test_sessions.of(feature_id).close().await;
+                    crate::worktree_cleanup::clean_completed(shared, feature_id).await;
                 }
                 return Ok(());
             }
@@ -978,6 +981,41 @@ pub(crate) async fn execute_agent_step(
         } else {
             None
         };
+        // After a review that fixes small things, each remaining finding is its own task.
+        let finding_tasks = if repair.is_some()
+            && agent_def.deliverable == Deliverable::Code
+            && !scope.require_reproduction
+        {
+            crate::review_flow::finding_tasks_for_repo(
+                shared,
+                feature_id,
+                workflow,
+                step,
+                &previous_steps,
+                &repo.id,
+                &execution_key,
+            )
+            .await?
+        } else {
+            None
+        };
+        // Finding and prompt of each fix task, by task id.
+        let mut fix_work = std::collections::HashMap::new();
+        let fix_state = match finding_tasks {
+            Some(items) => Some(
+                crate::task_flow::add_finding_tasks(
+                    shared,
+                    feature_id,
+                    &step.id,
+                    &repo.id,
+                    &format!("review:{cycle}:{execution_key}"),
+                    items,
+                    &mut fix_work,
+                )
+                .await?,
+            ),
+            None => None,
+        };
         // A Developer works through the tasks of the plan, one session each, until none is left.
         let tasks_state = if agent_def.deliverable == Deliverable::Code
             && write
@@ -990,7 +1028,7 @@ pub(crate) async fn execute_agent_step(
                 .await?
                 .filter(crate::task_flow::RepoTasks::has_open_work)
         } else {
-            None
+            fix_state
         };
         if agent_def.deliverable == Deliverable::Code
             && repair.is_none()
@@ -1258,6 +1296,8 @@ pub(crate) async fn execute_agent_step(
         let mut final_text = String::new();
         let mut structured_output: Option<Value> = None;
         let mut task_summaries: Vec<String> = Vec::new();
+        // Start of the task at the front, kept across its retries.
+        let mut task_started: Option<std::time::Instant> = None;
 
         while let Some(unit) = units.pop_front() {
             let rerun_now = rerun.take();
@@ -1348,7 +1388,28 @@ pub(crate) async fn execute_agent_step(
                 Some(task) => format!("{}:{}", repo.id, task.id),
                 None => repo.id.clone(),
             };
+            // A fix task answers for its one finding.
+            let fix = task.and_then(|task| fix_work.get(&task.id));
+            let (repair_ids, output_schema) = match fix {
+                Some(fix) => (
+                    vec![fix.finding_id.clone()],
+                    Some(finding_responses_schema(false)),
+                ),
+                None => (repair_ids.clone(), output_schema.clone()),
+            };
             let mut prompt = match task {
+                Some(_) if let Some(fix) = fix => {
+                    let mut text = format!(
+                        "# Feature {} — {}\n\nRepositorio: {}\n\n{}",
+                        feature.readable_id, feature.title, repo.name, fix.prompt
+                    );
+                    push_repo_commands(&mut text, &repo);
+                    if interrupted_task {
+                        text.push_str("\n\n");
+                        text.push_str(crate::turn_recovery::INTERRUPTED_NOTICE);
+                    }
+                    text
+                }
                 Some(task) => {
                     let done: Vec<crate::plan_tasks::DoneTask<'_>> = task_rows
                         .iter()
@@ -1421,6 +1482,9 @@ pub(crate) async fn execute_agent_step(
                     RepoTurnUpdate::Running,
                 )
                 .await?;
+            if task.is_some() {
+                task_started.get_or_insert_with(std::time::Instant::now);
+            }
             if let (Some(task), Some(index)) = (task, unit) {
                 task_rows[index] = crate::task_flow::set_task_status(
                     shared,
@@ -2500,11 +2564,69 @@ command.request_id = run_request_id(&command.request_id);
             // The task is done once its changes passed the checkout guard and any reinstall.
             if let (Some(task), Some(index)) = (task, unit) {
                 let text = shared.redactor.redact(&final_text);
-                let summary = if text.trim().is_empty() {
+                let summary = if fix_work.contains_key(&task.id) {
+                    // The answer is kept whole: the step reads it back, even after a restart.
+                    match read_finding_responses(
+                        structured_output.as_ref(),
+                        &final_text,
+                        &repair_ids,
+                        false,
+                    ) {
+                        Ok(responses) => shared
+                            .redactor
+                            .redact_json(&crate::task_flow::response_value(&responses))
+                            .to_string(),
+                        Err(message) => {
+                            let findings = vec![message];
+                            crate::task_flow::set_task_status(
+                                shared,
+                                feature_id,
+                                &repo.id,
+                                &task.id,
+                                store::FeatureTaskUpdate::Failed {
+                                    summary: findings.join("\n"),
+                                },
+                            )
+                            .await?;
+                            shared
+                                .store
+                                .update_repo_turn(
+                                    feature_id,
+                                    &step.id,
+                                    cycle,
+                                    &execution_key,
+                                    &repo.id,
+                                    RepoTurnUpdate::Failed {
+                                        findings_json: serde_json::to_string(&findings)?,
+                                    },
+                                )
+                                .await?;
+                            return Ok(InternalStepOutcome::Failed { findings });
+                        }
+                    }
+                } else if text.trim().is_empty() {
                     "(sin resumen)".to_owned()
                 } else {
                     crate::plan_tasks::truncate_summary(&text)
                 };
+                // Before it is done, so that a finished task always has its usage.
+                record_task_usage(
+                    shared,
+                    feature_id,
+                    &TaskPerformance {
+                        step_id: &step.id,
+                        cycle,
+                        execution_key: &execution_key,
+                        agent_id: &agent_def.id,
+                        repo_id: &repo.id,
+                        task_id: &task.id,
+                    },
+                    &used_model,
+                    step_usage.take().unwrap_or_default(),
+                    task_started.take(),
+                    crate::review_flow::change_kind_from_steps(&previous_steps),
+                )
+                .await?;
                 task_rows[index] = crate::task_flow::set_task_status(
                     shared,
                     feature_id,
@@ -2527,7 +2649,17 @@ command.request_id = run_request_id(&command.request_id);
             }
         }
 
-        if tasked {
+        if !fix_work.is_empty() {
+            let answers: Vec<Value> = task_rows
+                .iter()
+                .filter_map(|row| serde_json::from_str::<Value>(row.summary.as_deref()?).ok())
+                .filter_map(|value| value.get("findingResponses")?.as_array().cloned())
+                .flatten()
+                .collect();
+            let value = json!({ "findingResponses": answers });
+            final_text = value.to_string();
+            structured_output = Some(value);
+        } else if tasked {
             final_text = task_summaries.join("\n\n");
         }
         let repo_output = json!({
@@ -2559,27 +2691,29 @@ command.request_id = run_request_id(&command.request_id);
             "{kind}:{}:{}:{}:{cycle}:{execution_key}",
             agent_def.id, repo.id, step.id
         );
-        shared
-            .store
-            .upsert_performance(&store::review_state::NewPerformance {
-                feature_id: feature_id.to_owned(),
-                execution_key: perf_key,
-                run_key: execution_key.clone(),
-                step_id: step.id.clone(),
-                provider: used_model.provider.clone(),
-                model: used_model.model.clone(),
-                role: agent_def.id.clone(),
-                repo_id: Some(repo.id.clone()),
-                change_kind: crate::review_flow::change_kind_from_steps(&previous_steps),
-                cycles: cycle,
-                execution_ms: Some(elapsed_ms),
-                input_tokens: usage.input_tokens.and_then(|n| i64::try_from(n).ok()),
-                output_tokens: usage.output_tokens.and_then(|n| i64::try_from(n).ok()),
-                cache_read_tokens: usage.cache_read_tokens.and_then(|n| i64::try_from(n).ok()),
-                cache_write_tokens: usage.cache_write_tokens.and_then(|n| i64::try_from(n).ok()),
-                cost_usd: usage.cost_usd,
-            })
-            .await?;
+        // A turn made of tasks already recorded each one.
+        let aggregate = store::review_state::NewPerformance {
+            feature_id: feature_id.to_owned(),
+            execution_key: perf_key,
+            run_key: execution_key.clone(),
+            step_id: step.id.clone(),
+            provider: used_model.provider.clone(),
+            model: used_model.model.clone(),
+            role: agent_def.id.clone(),
+            repo_id: Some(repo.id.clone()),
+            task_id: None,
+            change_kind: crate::review_flow::change_kind_from_steps(&previous_steps),
+            cycles: cycle,
+            execution_ms: Some(elapsed_ms),
+            input_tokens: usage.input_tokens.and_then(|n| i64::try_from(n).ok()),
+            output_tokens: usage.output_tokens.and_then(|n| i64::try_from(n).ok()),
+            cache_read_tokens: usage.cache_read_tokens.and_then(|n| i64::try_from(n).ok()),
+            cache_write_tokens: usage.cache_write_tokens.and_then(|n| i64::try_from(n).ok()),
+            cost_usd: usage.cost_usd,
+        };
+        if !tasked {
+            shared.store.upsert_performance(&aggregate).await?;
+        }
         if shared.should_crash(&CrashPoint::AfterRepoTurnPersisted {
             step_id: step.id.clone(),
             cycle,
@@ -2641,6 +2775,58 @@ command.request_id = run_request_id(&command.request_id);
         step_output,
     )
     .await
+}
+
+struct TaskPerformance<'a> {
+    step_id: &'a str,
+    cycle: u32,
+    execution_key: &'a str,
+    agent_id: &'a str,
+    repo_id: &'a str,
+    task_id: &'a str,
+}
+
+async fn record_task_usage(
+    shared: &EngineShared,
+    feature_id: &str,
+    task: &TaskPerformance<'_>,
+    model: &crate::task_models::ModelRef,
+    usage: UsageAccumulator,
+    started: Option<std::time::Instant>,
+    change_kind: Option<String>,
+) -> Result<(), EngineError> {
+    let signed = |value: Option<u64>| value.and_then(|n| i64::try_from(n).ok());
+    shared
+        .store
+        .upsert_performance(&store::review_state::NewPerformance {
+            feature_id: feature_id.to_owned(),
+            execution_key: format!(
+                "agent:{}:{}:{}:{}:{}:task:{}",
+                task.agent_id,
+                task.repo_id,
+                task.step_id,
+                task.cycle,
+                task.execution_key,
+                task.task_id
+            ),
+            run_key: task.execution_key.to_owned(),
+            step_id: task.step_id.to_owned(),
+            provider: model.provider.clone(),
+            model: model.model.clone(),
+            role: task.agent_id.to_owned(),
+            repo_id: Some(task.repo_id.to_owned()),
+            task_id: Some(task.task_id.to_owned()),
+            change_kind,
+            cycles: task.cycle,
+            execution_ms: started.and_then(|at| i64::try_from(at.elapsed().as_millis()).ok()),
+            input_tokens: signed(usage.input_tokens),
+            output_tokens: signed(usage.output_tokens),
+            cache_read_tokens: signed(usage.cache_read_tokens),
+            cache_write_tokens: signed(usage.cache_write_tokens),
+            cost_usd: usage.cost_usd,
+        })
+        .await?;
+    Ok(())
 }
 
 /// Ports of every service of the feature when some repository needs them, or none.
@@ -3716,7 +3902,7 @@ async fn execute_pr_step(
     .await
 }
 
-async fn persisted_halt(
+pub(crate) async fn persisted_halt(
     shared: &EngineShared,
     feature_id: &str,
 ) -> Result<Option<InternalStepOutcome>, EngineError> {
@@ -3828,7 +4014,7 @@ fn select_agent_repos(
     out
 }
 
-fn build_agent_instructions(agent: &AgentDef) -> String {
+pub(crate) fn build_agent_instructions(agent: &AgentDef) -> String {
     let base = builtin_prompt_for(&agent.id, agent.deliverable);
     let mut out = format!(
         "{base}\n\n# Role: {} ({})\n\n## Responsibility\n{}\n",
@@ -4283,6 +4469,7 @@ pub(crate) async fn emit_feature_event(
         FeatureEventKind::Worktree => "worktree",
         FeatureEventKind::Setup => "setup",
         FeatureEventKind::Escalation => "escalation",
+        FeatureEventKind::ReviewFix => "review_fix",
     };
     let rec = shared
         .store

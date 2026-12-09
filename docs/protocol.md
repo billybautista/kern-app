@@ -160,7 +160,7 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `feature.brief_message` | `{featureId, text}` | `{accepted: true}` |
 | `feature.brief_approve` | `{featureId, version}` | `BriefVersion` |
 | `feature.findings` | `{featureId}` | `{featureId, findings}` |
-| `feature.report` | `{featureId}` | reporte de ejecución |
+| `feature.report` | `{featureId}` | reporte de ejecución, con uso por rol (`usageByAgent`) y por task (`usageByTask`) |
 | `feature.confirm_manual` | `{featureId, revision}` | `FeatureDetail` |
 | `feature.reject_criterion` | `{featureId, revision, criterionId, reason}` | `FeatureDetail` |
 | `feature.request_change` | `{featureId, revision, description, repoId?}` | `FeatureDetail` |
@@ -179,6 +179,8 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `thread.board` | `{threadId}` | `{cards: BoardCard[]}` (las tasks del thread, en orden) |
 | `thread.move` | `{threadId, projectId}` | `ThreadInfo` |
 | `thread.create_task` | `{threadId?, projectId?, title, description, attachments?}` (exactamente uno de los dos ids) | `{thread: ThreadInfo, featureId}` |
+| `worktrees.list` | `{workspaceId}` | `{worktrees: WorktreeUsageInfo[], totalBytes, removed}` (los que siguen en disco, el más pesado primero) |
+| `worktrees.cleanup` | `{workspaceId}` | igual; antes borra lo ya entregado y `removed` dice cuántos fueron |
 
 Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 
@@ -200,6 +202,12 @@ En la API una task sigue siendo una `feature` y una sesión es un `thread`.
 - **Reintento y subir de tamaño.** Un fallo común (`transient` o `agent`) reintenta la task en una sesión nueva con el error en el prompt. Tras dos fallos el tercer intento usa el modelo del tamaño de arriba, una sola vez, y deja un `feature.event` de tipo `escalation` con `payload: {stage: "task_model", repoId, stepId, taskId, from, to, size, attempts, reason}`. Si falla también, no hay tamaño de arriba o da el mismo modelo, el paso falla como antes. Una task con modelo elegido por el usuario no sube. No se reintenta una escritura fuera del área permitida, ni `environment`, `fatal` o `auth`.
 - **Límite de uso.** Un fallo `rate_limit` no gasta intento ni ciclo. `kernd` recuerda en memoria hasta cuándo está limitado cada provider (`reset_at`; sin hora válida, 5 minutos que se duplican hasta 1 hora mientras se repite). El turno espera sin ocupar un lugar de la cola y la feature sigue `running`, como cuando espera en la cola. `FeatureDetail.limitWait` es `{provider, resetAt}` mientras espera, y `feature.updated` se publica al empezar y al terminar la espera. Pausar, cancelar o cambiar el modelo de la task cortan la espera. Vale también para los turnos sin tasks (Arquitecto, reviewers, Developer sin tasks).
 - **`settings.queue_limits.get`/`set`** leen y cambian cuántos agentes (1 a 8) y cuántos trabajos pesados (1 a 4) corren a la vez, para todo `kernd`. `recommended` es lo que sale de la RAM del equipo; `customized` es `true` mientras haya valores guardados. `set` con `reset: true` vuelve a lo recomendado e ignora lo demás; un valor ausente conserva el actual; fuera de rango es `-32602`. Se aplica sin reiniciar: subir reparte lugares al instante y bajar nunca interrumpe lo que corre. Se guarda y se lee al arrancar.
+
+### Review que corrige, uso por task y limpieza (F-12f)
+
+- **`fixes: small`** en un paso de review deja un `feature.event` de tipo `review_fix` por repo, con lo que se corrigió o por qué se descartó.
+- **Uso.** Cada fila de `usageByAgent` y de `usageByTask` trae tokens, costo, `executionMs` y `cycles`. Una task que no reporta un número lo omite.
+- **Limpieza.** Un worktree se borra solo si su feature está completada, no tiene cambios sin commitear y un PR mergeado de su rama contiene su commit. La rama se conserva. `kernd` lo intenta al arrancar, cada 30 minutos y con `worktrees.cleanup`.
 
 `system.info`: `version` es la versión de `kernd`; `dataDir` y `logsDir` son rutas absolutas y `logsDir` es `<dataDir>/logs`. Solo se sirve tras el token y el handshake.
 

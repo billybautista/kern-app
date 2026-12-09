@@ -436,16 +436,21 @@ impl AgentProvider for ClaudeProvider {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
             let mut sessions = inner.sessions.lock().await;
-            if let Some(prev) = sessions.remove(&session_id)
-                && let Some(live) = prev.live
-            {
-                live.shutdown().await;
+            // A handle from `open_session` is ours: the CLI only knows the id it gave
+            // the conversation, so that one is kept.
+            let mut cli_id = None;
+            if let Some(prev) = sessions.remove(&session_id) {
+                cli_id = prev.provider_session_id;
+                if let Some(live) = prev.live {
+                    cli_id = lock_opt(&live.provider_session_id).or(cli_id);
+                    live.shutdown().await;
+                }
             }
             sessions.insert(
                 session_id.clone(),
                 ClaudeSessionState {
                     request,
-                    provider_session_id: Some(session_id.clone()),
+                    provider_session_id: cli_id.or_else(|| Some(session_id.clone())),
                     live: None,
                 },
             );

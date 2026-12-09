@@ -135,6 +135,8 @@ pub struct PerformanceRecord {
     pub model: Option<String>,
     pub role: String,
     pub repo_id: Option<String>,
+    /// Set when the row is the work of one task.
+    pub task_id: Option<String>,
     pub change_kind: Option<String>,
     pub verification_first_attempt: Option<i64>,
     pub review_first_attempt: Option<i64>,
@@ -157,6 +159,7 @@ pub struct NewPerformance {
     pub model: Option<String>,
     pub role: String,
     pub repo_id: Option<String>,
+    pub task_id: Option<String>,
     pub change_kind: Option<String>,
     pub cycles: u32,
     pub execution_ms: Option<i64>,
@@ -1079,8 +1082,9 @@ impl Store {
             "INSERT INTO agent_performance (
                 id, feature_id, execution_key, run_key, step_id, provider, model, role, repo_id,
                 change_kind, verification_first_attempt, review_first_attempt, cycles, execution_ms,
-                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, created_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, created_at,
+                task_id
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(feature_id, execution_key) DO UPDATE SET
                 execution_ms = COALESCE(agent_performance.execution_ms, excluded.execution_ms),
                 change_kind = COALESCE(agent_performance.change_kind, excluded.change_kind),
@@ -1133,6 +1137,7 @@ impl Store {
         .bind(row.cache_write_tokens)
         .bind(row.cost_usd)
         .bind(now_rfc3339())
+        .bind(&row.task_id)
         .execute(self.pool())
         .await?;
         Ok(())
@@ -1145,7 +1150,8 @@ impl Store {
         let rows = sqlx::query_as::<_, PerformanceRow>(
             "SELECT id, feature_id, execution_key, run_key, step_id, provider, model, role, repo_id,
                     change_kind, verification_first_attempt, review_first_attempt, cycles, execution_ms,
-                    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd
+                    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
+                    task_id
              FROM agent_performance
              WHERE feature_id = ?
              ORDER BY created_at ASC, execution_key ASC",
@@ -1540,6 +1546,7 @@ struct PerformanceRow {
     cache_read_tokens: Option<i64>,
     cache_write_tokens: Option<i64>,
     cost_usd: Option<f64>,
+    task_id: Option<String>,
 }
 
 impl TryFrom<PerformanceRow> for PerformanceRecord {
@@ -1565,6 +1572,7 @@ impl TryFrom<PerformanceRow> for PerformanceRecord {
             cache_read_tokens: row.cache_read_tokens,
             cache_write_tokens: row.cache_write_tokens,
             cost_usd: row.cost_usd,
+            task_id: row.task_id,
         })
     }
 }

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use kern_core::{ClockInterval, compute_durations};
 use protocol::{
     AgentUsageInfo, FeatureReport, FeatureStatus, RepairAttemptInfo, ReportCriterion,
-    ReportPullRequest, StepTimeInfo,
+    ReportPullRequest, StepTimeInfo, TaskUsageInfo,
 };
 use serde_json::{Value, json};
 
@@ -59,6 +59,8 @@ pub struct ParsedFinding {
     pub title: String,
     pub detail: String,
     pub recommendation: String,
+    /// The Reviewer says it can correct this one itself, inside this file.
+    pub small: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,8 +126,8 @@ pub fn extract_json_object(
 
 /// Schema sent to the provider for a review turn. Every property is required
 /// because strict structured output modes reject optional ones.
-pub fn review_output_schema() -> Value {
-    json!({
+pub fn review_output_schema(allow_fixes: bool) -> Value {
+    let mut schema = json!({
         "type": "object",
         "additionalProperties": false,
         "required": ["findings", "previousDecisions"],
@@ -166,7 +168,19 @@ pub fn review_output_schema() -> Value {
                 }
             }
         }
-    })
+    });
+    if allow_fixes && let Some(items) = schema.pointer_mut("/properties/findings/items") {
+        if let Some(required) = items.get_mut("required").and_then(Value::as_array_mut) {
+            required.push(json!("fix"));
+        }
+        if let Some(properties) = items.get_mut("properties").and_then(Value::as_object_mut) {
+            properties.insert(
+                "fix".to_owned(),
+                json!({ "type": "string", "enum": ["small", "large"] }),
+            );
+        }
+    }
+    schema
 }
 
 /// Schema sent to the provider for a turn that must answer blocking findings.
@@ -324,6 +338,7 @@ fn parse_finding(item: &Value, idx: usize) -> Result<ParsedFinding, String> {
         title: required_str(obj, "title", idx)?.to_owned(),
         detail: required_str(obj, "detail", idx)?.to_owned(),
         recommendation: required_str(obj, "recommendation", idx)?.to_owned(),
+        small: obj.get("fix").and_then(Value::as_str) == Some("small"),
     })
 }
 
@@ -554,6 +569,11 @@ fn max_opt(current: Option<u64>, next: Option<u64>) -> Option<u64> {
 
 #[derive(Debug, Clone)]
 pub struct ReportUsageRow {
+    pub repo_id: Option<String>,
+    pub task_id: Option<String>,
+    pub execution_ms: Option<i64>,
+    /// Which run of a step this row belongs to, to count runs.
+    pub run: String,
     pub agent_id: String,
     pub role: String,
     pub provider: String,
@@ -584,6 +604,7 @@ pub struct ReportParts {
     pub cycles: u32,
     pub attempts: Vec<RepairAttemptInfo>,
     pub usage: Vec<ReportUsageRow>,
+    pub tasks: Vec<ReportTask>,
     pub pull_requests: Vec<ReportPullRequest>,
     pub criteria: Vec<ReportCriterion>,
     pub waiver_reason: Option<String>,
@@ -638,6 +659,7 @@ pub fn assemble_report(parts: ReportParts) -> Result<FeatureReport, String> {
         cycles: parts.cycles,
         attempts: parts.attempts,
         usage_by_agent: aggregate_usage(&parts.usage),
+        usage_by_task: aggregate_task_usage(&parts.usage, &parts.tasks),
         pull_requests: parts.pull_requests,
         criteria: parts.criteria,
         waiver_reason: parts.waiver_reason,
@@ -658,7 +680,11 @@ fn aggregate_usage(rows: &[ReportUsageRow]) -> Vec<AgentUsageInfo> {
             let group: Vec<&ReportUsageRow> =
                 rows.iter().filter(|row| row.agent_id == agent_id).collect();
             let first = group.first()?;
+            let runs: std::collections::BTreeSet<&str> =
+                group.iter().map(|row| row.run.as_str()).collect();
             Some(AgentUsageInfo {
+                execution_ms: sum_ms(group.iter().map(|row| row.execution_ms)),
+                cycles: u32::try_from(runs.len()).unwrap_or(u32::MAX),
                 agent_id,
                 role: first.role.clone(),
                 provider: first.provider.clone(),
@@ -671,6 +697,59 @@ fn aggregate_usage(rows: &[ReportUsageRow]) -> Vec<AgentUsageInfo> {
             })
         })
         .collect()
+}
+
+/// A task as the report names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportTask {
+    pub repo_id: String,
+    pub task_id: String,
+    pub title: String,
+    /// Turns of the task: one, plus the ones that failed.
+    pub cycles: u32,
+}
+
+fn aggregate_task_usage(rows: &[ReportUsageRow], tasks: &[ReportTask]) -> Vec<TaskUsageInfo> {
+    tasks
+        .iter()
+        .filter_map(|task| {
+            let group: Vec<&ReportUsageRow> = rows
+                .iter()
+                .filter(|row| {
+                    row.task_id.as_deref() == Some(task.task_id.as_str())
+                        && row.repo_id.as_deref() == Some(task.repo_id.as_str())
+                })
+                .collect();
+            // The last run says which model finished the task.
+            let last = group.last()?;
+            Some(TaskUsageInfo {
+                repo_id: task.repo_id.clone(),
+                task_id: task.task_id.clone(),
+                title: task.title.clone(),
+                agent_id: last.agent_id.clone(),
+                provider: last.provider.clone(),
+                model: last.model.clone(),
+                input_tokens: sum_optional(group.iter().map(|row| row.input_tokens)),
+                output_tokens: sum_optional(group.iter().map(|row| row.output_tokens)),
+                cache_read_tokens: sum_optional(group.iter().map(|row| row.cache_read_tokens)),
+                cache_write_tokens: sum_optional(group.iter().map(|row| row.cache_write_tokens)),
+                cost_usd: sum_cost(group.iter().map(|row| row.cost_usd)),
+                execution_ms: sum_ms(group.iter().map(|row| row.execution_ms)),
+                cycles: task.cycles,
+            })
+        })
+        .collect()
+}
+
+fn sum_ms<I>(values: I) -> Option<i64>
+where
+    I: Iterator<Item = Option<i64>>,
+{
+    let mut total = 0i64;
+    for value in values {
+        total = total.saturating_add(value?);
+    }
+    Some(total)
 }
 
 fn sum_optional<I>(values: I) -> Option<u64>
@@ -816,7 +895,7 @@ mod tests {
             }],
             "previousDecisions": [{"findingId": "id", "decision": "closed", "reason": "ok"}]
         });
-        agents::validate_json_schema(&review_output_schema(), &review).unwrap();
+        agents::validate_json_schema(&review_output_schema(false), &review).unwrap();
         parse_review_output(&review, &["id".to_owned()]).unwrap();
 
         let response = json!({"findingResponses": [{
@@ -876,6 +955,7 @@ mod tests {
     #[test]
     fn report_sums_active_time_and_keeps_unknown_usage() {
         let report = assemble_report(ReportParts {
+            tasks: Vec::new(),
             feature_id: "feat".to_owned(),
             status: FeatureStatus::Completed,
             intervals: vec![
@@ -927,6 +1007,10 @@ mod tests {
                 usage_row("dev", Some(5), Some(0.5)),
                 usage_row("rev", None, None),
                 ReportUsageRow {
+                    repo_id: None,
+                    task_id: None,
+                    execution_ms: None,
+                    run: String::new(),
                     agent_id: "zero".to_owned(),
                     role: "developer".to_owned(),
                     provider: "fake".to_owned(),
@@ -975,6 +1059,10 @@ mod tests {
 
     fn usage_row(agent_id: &str, input: Option<u64>, cost: Option<f64>) -> ReportUsageRow {
         ReportUsageRow {
+            repo_id: None,
+            task_id: None,
+            execution_ms: None,
+            run: String::new(),
             agent_id: agent_id.to_owned(),
             role: "developer".to_owned(),
             provider: "fake".to_owned(),

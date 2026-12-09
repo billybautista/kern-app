@@ -7,9 +7,10 @@ use protocol::{
     FeatureSetTaskModelParams, FeatureSetTaskModelResult, FeatureTaskInfo, TaskSizeInfo,
     TaskStatusInfo,
 };
+use serde_json::{Value, json};
 use store::{
-    FeatureTaskRecord, FeatureTaskStatus, FeatureTaskUpdate, NewFeatureTask, Repository,
-    TaskModelChoice,
+    FeatureTaskRecord, FeatureTaskStatus, FeatureTaskUpdate, NewFeatureTask, NewFixTask,
+    Repository, TaskModelChoice,
 };
 
 use crate::engine_handle::EngineShared;
@@ -82,6 +83,87 @@ pub(crate) async fn load_repo_tasks(
         tasks: ordered.into_iter().cloned().collect(),
         rows,
     }))
+}
+
+/// A finding and the prompt of the task that repairs it.
+pub(crate) struct FixWork {
+    pub finding_id: String,
+    pub prompt: String,
+}
+
+/// Adds one task per finding to the repository and returns them as the Developer
+/// runs them. `work` gets the finding and prompt of each task.
+pub(crate) async fn add_finding_tasks(
+    shared: &EngineShared,
+    feature_id: &str,
+    step_id: &str,
+    repo_id: &str,
+    run_key: &str,
+    findings: Vec<crate::review_flow::FindingTask>,
+    work: &mut HashMap<String, FixWork>,
+) -> Result<RepoTasks, EngineError> {
+    let new_tasks: Vec<NewFixTask> = findings
+        .iter()
+        .map(|finding| NewFixTask {
+            finding_id: finding.finding_id.clone(),
+            task: NewFeatureTask {
+                task_id: "review".to_owned(),
+                title: finding.title.clone(),
+                size: if finding.delicate {
+                    TaskSize::Delicate
+                } else {
+                    TaskSize::Normal
+                }
+                .as_str()
+                .to_owned(),
+            },
+        })
+        .collect();
+    let rows = shared
+        .store
+        .add_fix_tasks(feature_id, repo_id, step_id, run_key, &new_tasks)
+        .await?;
+    let mut tasks = Vec::with_capacity(rows.len());
+    for (finding, row) in findings.into_iter().zip(&rows) {
+        tasks.push(PlanTask {
+            id: row.task_id.clone(),
+            title: row.title.clone(),
+            size: size_of(&row.size),
+            files: Vec::new(),
+            context: String::new(),
+            depends_on: Vec::new(),
+            criteria: Vec::new(),
+            tests: Vec::new(),
+        });
+        work.insert(
+            row.task_id.clone(),
+            FixWork {
+                finding_id: finding.finding_id,
+                prompt: finding.prompt,
+            },
+        );
+    }
+    Ok(RepoTasks {
+        plan_text: None,
+        tasks,
+        rows,
+    })
+}
+
+/// The answers of a fix task, in the shape the step reads them back.
+pub(crate) fn response_value(responses: &[crate::review_model::ParsedResponse]) -> Value {
+    json!({
+        "findingResponses": responses
+            .iter()
+            .map(|response| json!({
+                "findingId": response.finding_id,
+                "status": if response.fixed { "fixed" } else { "disputed" },
+                "description": response.description,
+                "reproductionTest": response.reproduction_test,
+                "reproductionResult": response.reproduction_result,
+            }))
+            .collect::<Vec<_>>()
+    })
 }
 
 /// Changes a task and tells the clients to refresh.
@@ -355,6 +437,13 @@ pub(crate) async fn set_task_model(
             })
         }
     };
+    if let Some(run_key) = shared
+        .store
+        .fix_task_run_key(&feature_id, &repo_id, &task_id)
+        .await?
+    {
+        return set_fix_task_model(shared, &feature_id, &repo_id, &task_id, &run_key, choice).await;
+    }
     let feature = shared.store.get_feature(&feature_id).await?;
     let record = shared
         .store
@@ -384,33 +473,68 @@ pub(crate) async fn set_task_model(
         .await?;
     // A task that waits for a usage limit wakes up with its new model.
     shared.usage_limits.wake();
-    let updated = shared.store.get_feature(&feature_id).await?;
-    shared.events.publish(FeatureNotification::FeatureUpdated(
-        crate::setter::feature_to_summary(&updated),
-    ));
+    publish_feature(shared, &feature_id).await?;
 
     let task = planned_task_infos(shared, &feature_id)
         .await?
         .into_iter()
         .find(|item| item.repo_id == repo.id && item.id == task_id)
         .ok_or_else(|| EngineError::NotFound(format!("task {task_id}")))?;
+    Ok(model_result(task, choice.is_some(), status))
+}
+
+async fn set_fix_task_model(
+    shared: &EngineShared,
+    feature_id: &str,
+    repo_id: &str,
+    task_id: &str,
+    run_key: &str,
+    choice: Option<TaskModelChoice>,
+) -> Result<FeatureSetTaskModelResult, EngineError> {
+    let status = shared
+        .store
+        .set_task_model_choice(feature_id, repo_id, task_id, run_key, choice.as_ref())
+        .await?;
+    shared.usage_limits.wake();
+    publish_feature(shared, feature_id).await?;
+    let task = feature_task_infos(shared, feature_id)
+        .await?
+        .into_iter()
+        .find(|item| item.repo_id == repo_id && item.id == task_id)
+        .ok_or_else(|| EngineError::NotFound(format!("task {task_id}")))?;
+    Ok(model_result(task, choice.is_some(), status))
+}
+
+async fn publish_feature(shared: &EngineShared, feature_id: &str) -> Result<(), EngineError> {
+    let updated = shared.store.get_feature(feature_id).await?;
+    shared.events.publish(FeatureNotification::FeatureUpdated(
+        crate::setter::feature_to_summary(&updated),
+    ));
+    Ok(())
+}
+
+fn model_result(
+    task: FeatureTaskInfo,
+    chosen: bool,
+    status: Option<FeatureTaskStatus>,
+) -> FeatureSetTaskModelResult {
     let applies_to_next_attempt = status == Some(FeatureTaskStatus::Running);
     let used = match &task.model {
         Some(model) => format!("{} ({model})", task.provider),
         None => task.provider.clone(),
     };
-    let message = match (&choice, applies_to_next_attempt) {
-        (None, true) => {
+    let message = match (chosen, applies_to_next_attempt) {
+        (false, true) => {
             "La task ya está en curso: volverá al modelo de su tamaño en el próximo intento."
                 .to_owned()
         }
-        (None, false) => "La task vuelve al modelo de su tamaño.".to_owned(),
-        (Some(_), true) => format!("La task ya está en curso: usará {used} en el próximo intento."),
-        (Some(_), false) => format!("La task usará {used} cuando empiece."),
+        (false, false) => "La task vuelve al modelo de su tamaño.".to_owned(),
+        (true, true) => format!("La task ya está en curso: usará {used} en el próximo intento."),
+        (true, false) => format!("La task usará {used} cuando empiece."),
     };
-    Ok(FeatureSetTaskModelResult {
+    FeatureSetTaskModelResult {
         task,
         applies_to_next_attempt,
         message,
-    })
+    }
 }

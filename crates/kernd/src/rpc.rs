@@ -31,6 +31,7 @@ use crate::terminal::TerminalService;
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
 use crate::{
     chat_rpc, diagnostics_rpc, feature_rpc, project_rpc, settings_rpc, terminal_rpc, workflow_rpc,
+    worktrees_rpc,
 };
 
 /// Used when serializing a response fails, so the client still gets valid JSON.
@@ -1021,6 +1022,8 @@ impl Connection {
             methods::SETTINGS_QUEUE_LIMITS_SET => {
                 settings_rpc::handle_queue_limits_set(params, ctx).await?
             }
+            methods::WORKTREES_LIST => worktrees_rpc::handle_list(params, ctx).await?,
+            methods::WORKTREES_CLEANUP => worktrees_rpc::handle_cleanup(params, ctx).await?,
             methods::DIAGNOSTICS_GET => diagnostics_rpc::handle_get(params, ctx).await?,
             methods::DIAGNOSTICS_EXPORT => diagnostics_rpc::handle_export(params, ctx).await?,
             other => return Err(RpcError::method_not_found(other)),

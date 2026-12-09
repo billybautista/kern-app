@@ -79,6 +79,7 @@ const DETAIL_EVENT_KINDS = new Set([
   "delivery",
   "worktree",
   "escalation",
+  "review_fix",
 ]);
 
 function sortVersions(versions: readonly BriefVersion[]): BriefVersion[] {

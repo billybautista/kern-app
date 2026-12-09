@@ -446,6 +446,18 @@ pub fn validate_parsed_workflow(
             validate_escalate_to(parsed, ctx, step, idx, &prefix, &target_id, &mut errors);
         }
 
+        if step.fixes.is_some() && !wf.is_review_step(step) {
+            let field = format!("{prefix}.fixes");
+            let span = span_of(&field);
+            errors.push(issue(
+                "invalid_value",
+                field,
+                span.line,
+                span.column,
+                "fixes solo se permite en un paso de review",
+            ));
+        }
+
         if let Some(list) = &step.blocking_severities {
             let field = format!("{prefix}.blocking_severities");
             let span = span_of(&field);

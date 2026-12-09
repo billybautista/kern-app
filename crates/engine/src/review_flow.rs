@@ -35,7 +35,7 @@ use crate::feature_runner::{
 };
 use crate::review_model::{
     DisputeEvent, ObservationMark, OpenBlocking, PromptFinding, ReportParts, ReportStepSpan,
-    ReportUsageRow, ReviewPromptParts, assemble_report, build_review_prompt, cap_diff,
+    ReportTask, ReportUsageRow, ReviewPromptParts, assemble_report, build_review_prompt, cap_diff,
     dispute_pairs, extract_json_object, finding_identity, open_review_streak, parse_review_output,
     read_finding_responses, review_output_schema, should_escalate,
 };
@@ -47,7 +47,13 @@ use crate::step_planner::{
     PlannerDecision, delivery_failures, delivery_revision_of, newest_records, next_delivery_key,
     plan_after_failure, reuses_approval,
 };
-use crate::workflow_model::{FindingSeverity, Step, StepKind, Workflow, WorkflowRepos};
+use crate::workflow_model::{AgentDef, FindingSeverity, Step, StepKind, Workflow, WorkflowRepos};
+
+/// A finding the Reviewer may correct itself, as it was just recorded.
+pub(crate) struct SmallFinding {
+    pub file: String,
+    pub observation: FindingObservationRecord,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct ManualItem {
@@ -56,6 +62,15 @@ pub(crate) struct ManualItem {
     pub steps_json: String,
     pub expected_result: String,
     pub reason: Option<String>,
+}
+
+const FIXES_NOTE: &str = "\n\n## Small fixes\nEach finding also needs `fix`: `small` or `large`. Use `small` only when you can correct it completely by editing nothing but the file of the finding, with a short and local change that needs no new design. Anything else is `large`. Do not edit anything in this turn: Kern asks for the small fixes afterwards.\n";
+
+fn with_fixes_note(allow_fixes: bool, mut prompt: String) -> String {
+    if allow_fixes {
+        prompt.push_str(FIXES_NOTE);
+    }
+    prompt
 }
 
 fn now_rfc3339() -> String {
@@ -185,6 +200,73 @@ pub(crate) async fn repair_prompt_for_repo(
         prompt: render_repair_prompt(&open, &notes, &failures, require_reproduction),
         finding_ids: open.into_iter().map(|finding| finding.id).collect(),
     }))
+}
+
+/// A blocking finding the Developer repairs as its own task.
+pub(crate) struct FindingTask {
+    pub finding_id: String,
+    pub title: String,
+    pub delicate: bool,
+    /// Everything about this finding and nothing about the others.
+    pub prompt: String,
+}
+
+/// The tasks of a repository when a review that fixes small things sent the work
+/// back to `step`. `None` keeps the single repair turn: a failed check, an
+/// escalation attempt or a review without `fixes`.
+pub(crate) async fn finding_tasks_for_repo(
+    shared: &EngineShared,
+    feature_id: &str,
+    workflow: &Workflow,
+    step: &Step,
+    steps: &[store::FeatureStepRecord],
+    repo_id: &str,
+    execution_key: &str,
+) -> Result<Option<Vec<FindingTask>>, EngineError> {
+    if execution_key.starts_with("attempt:") {
+        return Ok(None);
+    }
+    let sent_back_by = newest_records(steps)
+        .into_iter()
+        .rev()
+        .find(|record| record.status == StepStatus::Failed)
+        .and_then(|record| workflow.steps.iter().find(|item| item.id == record.step_id));
+    let from_fixing_review = sent_back_by.is_some_and(|review| {
+        review.fixes.is_some()
+            && workflow
+                .failure_rule(review)
+                .is_some_and(|rule| rule.go_to == step.id)
+    });
+    if !from_fixing_review {
+        return Ok(None);
+    }
+    let open = open_blocking(shared, feature_id, Some(repo_id)).await?;
+    let responses = shared.store.list_finding_responses(feature_id).await?;
+    let tasks: Vec<FindingTask> = open
+        .into_iter()
+        .map(|finding| {
+            let mut notes: Vec<(String, String)> = responses
+                .iter()
+                .filter(|response| response.finding_id == finding.id)
+                .map(|response| {
+                    (
+                        "response".to_owned(),
+                        format!("{}: {}", response.status, response.description),
+                    )
+                })
+                .collect();
+            if let Some(reason) = &finding.reopen_reason {
+                notes.push(("reopened".to_owned(), reason.clone()));
+            }
+            FindingTask {
+                finding_id: finding.id.clone(),
+                title: finding.title.clone(),
+                delicate: finding.severity == FindingSeverity::Critical.as_str(),
+                prompt: render_repair_prompt(std::slice::from_ref(&finding), &notes, &[], false),
+            }
+        })
+        .collect();
+    Ok((!tasks.is_empty()).then_some(tasks))
 }
 
 pub(crate) async fn delivery_revision_prompt_for_repo(
@@ -503,6 +585,8 @@ pub(crate) async fn execute_review_step(
         single_repo: worktrees.len() == 1,
     };
     let git = GitCli::new(shared.git_config.clone());
+    // An escalation attempt only judges what the stronger repair did.
+    let allow_fixes = step.fixes.is_some() && !scope.execution_key.starts_with("attempt:");
     let mut prompts = BTreeMap::new();
     let target_names = match &workflow.repos {
         WorkflowRepos::Explicit(names) => names.clone(),
@@ -562,15 +646,18 @@ pub(crate) async fn execute_review_step(
         let evidence = review_run.evidence_for(repo);
         prompts.insert(
             repo.id.clone(),
-            build_review_prompt(&ReviewPromptParts {
-                brief_json: &brief_json,
-                plan_json: evidence.plan.as_deref(),
-                diff: &diff,
-                checks_json: evidence.checks.as_deref(),
-                tests_json: evidence.tests.as_deref(),
-                qa_report: evidence.qa.as_deref(),
-                open_findings: &prompt_findings,
-            }),
+            with_fixes_note(
+                allow_fixes,
+                build_review_prompt(&ReviewPromptParts {
+                    brief_json: &brief_json,
+                    plan_json: evidence.plan.as_deref(),
+                    diff: &diff,
+                    checks_json: evidence.checks.as_deref(),
+                    tests_json: evidence.tests.as_deref(),
+                    qa_report: evidence.qa.as_deref(),
+                    open_findings: &prompt_findings,
+                }),
+            ),
         );
     }
     if prompts.is_empty() {
@@ -585,7 +672,7 @@ pub(crate) async fn execute_review_step(
         force_read_only: true,
         fresh_session: true,
         prompts_by_repo: prompts,
-        output_schema: Some(review_output_schema()),
+        output_schema: Some(review_output_schema(allow_fixes)),
         agent_override: scope.agent_override.clone(),
         require_reproduction: false,
         validate_responses: false,
@@ -616,6 +703,7 @@ pub(crate) async fn execute_review_step(
         feature_id,
         workflow,
         step,
+        allow_fixes.then_some(agent),
         &review_scope.prompts_by_repo,
         cycle,
         &scope.execution_key,
@@ -631,6 +719,7 @@ async fn interpret_review(
     feature_id: &str,
     workflow: &Workflow,
     step: &Step,
+    fixer: Option<&AgentDef>,
     prompts: &BTreeMap<String, String>,
     cycle: u32,
     execution_key: &str,
@@ -719,7 +808,9 @@ async fn interpret_review(
             ],
         });
     }
+    let mut fixable: Vec<(String, Vec<SmallFinding>)> = Vec::new();
     for (repo_id, (parsed, prior_open)) in validated {
+        let mut small = Vec::new();
         for finding in &parsed.findings {
             let id = finding_identity(&repo_id, &finding.file, &finding.category, &finding.title);
             let is_blocking = blocking.contains(&finding.severity);
@@ -739,28 +830,40 @@ async fn interpret_review(
                 .decisions
                 .iter()
                 .find(|decision| decision.finding_id == id);
-            shared
-                .store
-                .upsert_observation(&FindingObservationRecord {
-                    id: String::new(),
-                    feature_id: feature_id.to_owned(),
-                    finding_id: id,
-                    repo_id: repo_id.clone(),
-                    step_id: step.id.clone(),
-                    cycle,
-                    execution_key: execution_key.to_owned(),
-                    severity: finding.severity.as_str().to_owned(),
-                    line: finding.line,
-                    title: shared.redactor.redact(&finding.title),
-                    detail: shared.redactor.redact(&finding.detail),
-                    recommendation: shared.redactor.redact(&finding.recommendation),
-                    blocking: is_blocking,
-                    status: "open".to_owned(),
-                    decision: decision.map(|_| "reopened".to_owned()),
-                    decision_reason: decision.map(|item| shared.redactor.redact(&item.reason)),
-                    created_at: now_rfc3339(),
-                })
-                .await?;
+            let observation = FindingObservationRecord {
+                id: String::new(),
+                feature_id: feature_id.to_owned(),
+                finding_id: id,
+                repo_id: repo_id.clone(),
+                step_id: step.id.clone(),
+                cycle,
+                execution_key: execution_key.to_owned(),
+                severity: finding.severity.as_str().to_owned(),
+                line: finding.line,
+                title: shared.redactor.redact(&finding.title),
+                detail: shared.redactor.redact(&finding.detail),
+                recommendation: shared.redactor.redact(&finding.recommendation),
+                blocking: is_blocking,
+                status: "open".to_owned(),
+                decision: decision.map(|_| "reopened".to_owned()),
+                decision_reason: decision.map(|item| shared.redactor.redact(&item.reason)),
+                created_at: now_rfc3339(),
+            };
+            shared.store.upsert_observation(&observation).await?;
+            // A manifest changes what gets installed, so it is never a small fix.
+            let manifest = std::path::Path::new(&finding.file)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(git::is_manifest_file);
+            if finding.small && !manifest {
+                small.push(SmallFinding {
+                    file: finding.file.trim_start_matches("./").to_owned(),
+                    observation,
+                });
+            }
+        }
+        if !small.is_empty() {
+            fixable.push((repo_id.clone(), small));
         }
         for decision in &parsed.decisions {
             if parsed.findings.iter().any(|finding| {
@@ -821,6 +924,36 @@ async fn interpret_review(
                     created_at: now_rfc3339(),
                 })
                 .await?;
+        }
+    }
+    if let Some(agent) = fixer {
+        for (repo_id, small) in fixable {
+            let run = crate::review_fix::FixRun {
+                step,
+                agent,
+                cycle,
+                execution_key,
+                repo_id: &repo_id,
+            };
+            let fixed = match crate::review_fix::fix_small_findings(
+                shared, feature_id, &run, &small, cmd_rx,
+            )
+            .await?
+            {
+                Ok(fixed) => fixed,
+                Err(halt) => return Ok(halt),
+            };
+            for finding in small
+                .into_iter()
+                .filter(|finding| fixed.contains(&finding.observation.finding_id))
+            {
+                let mut closed = finding.observation;
+                closed.status = "closed".to_owned();
+                closed.decision = Some("closed".to_owned());
+                closed.decision_reason = Some("Corregido por el Reviewer en la review.".to_owned());
+                closed.created_at = now_rfc3339();
+                shared.store.upsert_observation(&closed).await?;
+            }
         }
     }
     let open = open_blocking(shared, feature_id, None).await?;
@@ -2829,9 +2962,25 @@ pub(crate) async fn build_report(
         human_interventions: shared.store.count_human_tasks(feature_id).await?,
         cycles,
         attempts: attempts.iter().map(attempt_info).collect(),
+        tasks: shared
+            .store
+            .list_feature_tasks(feature_id)
+            .await?
+            .into_iter()
+            .map(|task| ReportTask {
+                repo_id: task.repo_id,
+                task_id: task.task_id,
+                title: task.title,
+                cycles: task.attempts.saturating_add(1),
+            })
+            .collect(),
         usage: performance
             .iter()
             .map(|row| ReportUsageRow {
+                repo_id: row.repo_id.clone(),
+                task_id: row.task_id.clone(),
+                execution_ms: row.execution_ms,
+                run: format!("{}:{}:{}", row.step_id, row.cycles, row.run_key),
                 agent_id: row.role.clone(),
                 role: row.role.clone(),
                 provider: row.provider.clone(),

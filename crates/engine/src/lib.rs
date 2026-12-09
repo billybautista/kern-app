@@ -15,6 +15,7 @@ pub(crate) mod plan_tasks;
 pub mod qa_session;
 mod queue_settings;
 mod review_evidence;
+mod review_fix;
 pub mod review_flow;
 pub mod review_model;
 pub mod role_assignments;
@@ -37,6 +38,7 @@ pub mod workflow_model;
 pub mod workflow_parse;
 pub mod workflow_validate;
 pub(crate) mod workflow_yaml;
+mod worktree_cleanup;
 pub mod yaml_parser;
 
 pub use brief_schema::{brief_json_schema, validate_brief_output};

@@ -120,9 +120,11 @@ pub const THREAD_LIST: &str = "thread.list";
 pub const THREAD_BOARD: &str = "thread.board";
 pub const THREAD_MOVE: &str = "thread.move";
 pub const THREAD_CREATE_TASK: &str = "thread.create_task";
+pub const WORKTREES_LIST: &str = "worktrees.list";
+pub const WORKTREES_CLEANUP: &str = "worktrees.cleanup";
 
 /// Every request method name.
-pub const ALL: [&str; 77] = [
+pub const ALL: [&str; 79] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -200,6 +202,8 @@ pub const ALL: [&str; 77] = [
     THREAD_BOARD,
     THREAD_MOVE,
     THREAD_CREATE_TASK,
+    WORKTREES_LIST,
+    WORKTREES_CLEANUP,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -286,6 +290,8 @@ pub struct ThreadList;
 pub struct ThreadBoard;
 pub struct ThreadMove;
 pub struct ThreadCreateTask;
+pub struct WorktreesList;
+pub struct WorktreesCleanup;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -681,6 +687,18 @@ impl Method for SettingsQueueLimitsSet {
     const NAME: &'static str = SETTINGS_QUEUE_LIMITS_SET;
     type Params = crate::settings::QueueLimitsSetParams;
     type Result = crate::settings::QueueLimitsResult;
+}
+
+impl Method for WorktreesList {
+    const NAME: &'static str = WORKTREES_LIST;
+    type Params = crate::worktrees::WorktreesParams;
+    type Result = crate::worktrees::WorktreesResult;
+}
+
+impl Method for WorktreesCleanup {
+    const NAME: &'static str = WORKTREES_CLEANUP;
+    type Params = crate::worktrees::WorktreesParams;
+    type Result = crate::worktrees::WorktreesResult;
 }
 
 impl Method for DiagnosticsGet {

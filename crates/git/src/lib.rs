@@ -10,6 +10,8 @@ pub mod error;
 pub mod gh_cli;
 pub mod git_cli;
 pub mod worktree;
+pub mod worktree_disk;
+pub mod worktree_snapshot;
 
 pub use changes::{ChangeSet, FileChange, FileChangeStatus, diff_for_review};
 pub use checkout_guard::CheckoutSnapshot;
@@ -27,3 +29,8 @@ pub use worktree::{
     MAX_SLUG_LEN, WorktreeInfo, WorktreeManager, WorktreeSpec, compute_manifest_fingerprint,
     is_manifest_file, slugify,
 };
+pub use worktree_disk::{
+    BUILD_OUTPUT_DIRS, KeepReason, build_outputs, has_uncommitted_changes, remove_build_outputs,
+    remove_merged_worktree, size_on_disk,
+};
+pub use worktree_snapshot::{WorktreeSnapshot, changed_paths, restore_snapshot, snapshot_worktree};

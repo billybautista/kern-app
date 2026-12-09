@@ -1675,7 +1675,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-14d Diff, archivos y navegador integrado (ola 4) | ⬜ | | | | |
 | F-12d Tasks y cola de trabajo (ola 4) | ✅ | #40 | | | |
 | F-12e Modelo según la task (ola 4) | ✅ | #42 | | | |
-| F-12f Review que corrige, plantilla Rápido y limpieza (ola 4) | ⬜ | | | | |
+| F-12f Review que corrige, plantilla Rápido y limpieza (ola 4) | ✅ | #55 | | | |
 | F-18a Proyectos y threads (fase 4b) | ✅ | #45 | | | Modelo corregido en F-18g |
 | F-18b Threads y tablero en la app (fase 4b) | ✅ | #45 | | | Pantallas corregidas en F-18h |
 | F-18c Workflow por proyecto y tamaños de task (fase 4b) | ⬜ | | | | |

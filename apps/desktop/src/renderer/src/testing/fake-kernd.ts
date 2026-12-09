@@ -1035,6 +1035,33 @@ export function createFakeKerndClient(
           } as MethodMap[M]["result"];
         }
 
+        case "worktrees.list":
+          return {
+            worktrees: [
+              {
+                featureId: "feature-1",
+                readableId: "FEAT-1",
+                title: "Login",
+                status: "completed",
+                repoId: "repo-1",
+                repoName: "app",
+                path: "/fake/worktrees/demo/FEAT-1/app",
+                branch: "kern/feat-1-login",
+                state: "active",
+                sizeBytes: 1_500_000_000,
+              },
+            ],
+            totalBytes: 1_500_000_000,
+            removed: 0,
+          } as MethodMap[M]["result"];
+
+        case "worktrees.cleanup":
+          return {
+            worktrees: [],
+            totalBytes: 0,
+            removed: 1,
+          } as MethodMap[M]["result"];
+
         case "diagnostics.export":
           return {
             path: "/fake/data/diagnostics/kern-diagnostics-20260101-000000-000.txt",

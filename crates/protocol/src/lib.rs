@@ -25,6 +25,7 @@ pub mod terminal;
 pub mod topic;
 pub mod workflows;
 pub mod workspaces;
+pub mod worktrees;
 
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
@@ -57,8 +58,8 @@ pub use features::{
     FeatureTaskInfo, FeatureUpdateWorkflowDraftParams, FeatureUpdateWorkflowDraftResult,
     FeatureUpdatedParams, FeatureWorktreeInfo, FindingInfo, FindingObservationInfo,
     FindingResponseInfo, LimitWaitInfo, RepairAttemptInfo, ReportCriterion, ReportPullRequest,
-    StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, VerificationMethod,
-    WorkSlotInfo, WorkflowAssignmentInfo, WorktreeStateInfo,
+    StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, TaskUsageInfo,
+    VerificationMethod, WorkSlotInfo, WorkflowAssignmentInfo, WorktreeStateInfo,
 };
 pub use incoming::{Incoming, classify};
 pub use methods::{
@@ -78,7 +79,7 @@ pub use methods::{
     ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadList, ThreadMove, Unsubscribe,
     WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect,
     WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
-    WorkspaceTestUsersSet, WorkspaceUpdate,
+    WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
@@ -128,6 +129,7 @@ pub use workspaces::{
     WorkspaceTestUserNamesResult, WorkspaceTestUsersListParams, WorkspaceTestUsersRemoveParams,
     WorkspaceTestUsersSetParams, WorkspaceUpdateParams,
 };
+pub use worktrees::{WorktreeUsageInfo, WorktreesParams, WorktreesResult};
 
 /// Version of the wire protocol. Client and server must match exactly.
 /// Bump it on any incompatible change.

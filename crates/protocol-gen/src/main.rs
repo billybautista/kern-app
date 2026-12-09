@@ -23,7 +23,7 @@ use protocol::methods::{
     TerminalWrite, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadList, ThreadMove,
     Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate,
     WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
-    WorkspaceTestUsersSet, WorkspaceUpdate,
+    WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -180,6 +180,8 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ThreadBoard);
     method!(ThreadMove);
     method!(ThreadCreateTask);
+    method!(WorktreesList);
+    method!(WorktreesCleanup);
 
     let mut notifications = Vec::new();
     macro_rules! notification {

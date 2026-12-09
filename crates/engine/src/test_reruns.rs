@@ -85,7 +85,9 @@ pub(crate) fn keeps_services(workflow: &Workflow, step_index: usize) -> bool {
 }
 
 fn is_read_only(workflow: &Workflow, step: &Step) -> bool {
-    matches!(&step.kind, StepKind::Agent { agent_id } if workflow
+    // A review that fixes things writes, whatever the permission of its agent.
+    step.fixes.is_none()
+        && matches!(&step.kind, StepKind::Agent { agent_id } if workflow
         .find_agent(agent_id)
         .is_some_and(|agent| agent.permissions != AgentPermission::Write))
 }

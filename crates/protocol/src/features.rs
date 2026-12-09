@@ -492,6 +492,44 @@ pub struct AgentUsageInfo {
     pub cache_write_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+    /// Time of its turns. Absent when one of them has no measure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<Number>)]
+    pub execution_ms: Option<i64>,
+    /// Runs of its steps, repairs included.
+    pub cycles: u32,
+}
+
+/// What one task of the plan, or one fix task, took.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskUsageInfo {
+    pub repo_id: String,
+    pub task_id: String,
+    pub title: String,
+    pub agent_id: String,
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<Number>)]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<Number>)]
+    pub output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<Number>)]
+    pub cache_read_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<Number>)]
+    pub cache_write_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<Number>)]
+    pub execution_ms: Option<i64>,
+    /// Turns it needed.
+    pub cycles: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -527,6 +565,7 @@ pub struct FeatureReport {
     pub cycles: u32,
     pub attempts: Vec<RepairAttemptInfo>,
     pub usage_by_agent: Vec<AgentUsageInfo>,
+    pub usage_by_task: Vec<TaskUsageInfo>,
     pub pull_requests: Vec<ReportPullRequest>,
     pub criteria: Vec<ReportCriterion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -588,6 +627,8 @@ pub enum FeatureEventKind {
     Worktree,
     Setup,
     Escalation,
+    /// A Reviewer corrected small findings, or its correction was discarded.
+    ReviewFix,
 }
 
 /// Params of `feature.event` (published on `feature:<id>`).

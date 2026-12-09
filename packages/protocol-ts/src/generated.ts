@@ -30,6 +30,10 @@ export type AgentUsageInfo = {
 	cacheReadTokens?: number | null,
 	cacheWriteTokens?: number | null,
 	costUsd?: number | null,
+	/**  Time of its turns. Absent when one of them has no measure. */
+	executionMs?: number | null,
+	/**  Runs of its steps, repairs included. */
+	cycles: number,
 };
 
 export type AttachmentKindInfo = "image" | "link" | "file";
@@ -398,7 +402,9 @@ export type FeatureDurationsInfo = {
 	totalMs: number,
 };
 
-export type FeatureEventKind = "step_started" | "step_finished" | "step_failed" | "agent_event" | "brief_version" | "delivery" | "worktree" | "setup" | "escalation";
+export type FeatureEventKind = "step_started" | "step_finished" | "step_failed" | "agent_event" | "brief_version" | "delivery" | "worktree" | "setup" | "escalation" | 
+/**  A Reviewer corrected small findings, or its correction was discarded. */
+"review_fix";
 
 /**  Params of `feature.event` (published on `feature:<id>`). */
 export type FeatureEventParams = {
@@ -459,6 +465,7 @@ export type FeatureReport = {
 	cycles: number,
 	attempts: RepairAttemptInfo[],
 	usageByAgent: AgentUsageInfo[],
+	usageByTask: TaskUsageInfo[],
 	pullRequests: ReportPullRequest[],
 	criteria: ReportCriterion[],
 	waiverReason?: string | null,
@@ -1100,6 +1107,24 @@ export type TaskSizeInfo = "small" | "normal" | "delicate";
 /**  A finished task is work done, not work verified: Kern verifies afterwards. */
 export type TaskStatusInfo = "pending" | "running" | "done" | "failed";
 
+/**  What one task of the plan, or one fix task, took. */
+export type TaskUsageInfo = {
+	repoId: string,
+	taskId: string,
+	title: string,
+	agentId: string,
+	provider: string,
+	model?: string | null,
+	inputTokens?: number | null,
+	outputTokens?: number | null,
+	cacheReadTokens?: number | null,
+	cacheWriteTokens?: number | null,
+	costUsd?: number | null,
+	executionMs?: number | null,
+	/**  Turns it needed. */
+	cycles: number,
+};
+
 /**  One ordered, already-redacted output fragment in a terminal session. */
 export type TerminalChunk = {
 	seq: number,
@@ -1408,6 +1433,33 @@ export type WorkspaceUpdateParams = {
 
 export type WorktreeStateInfo = "active" | "removed" | "kept";
 
+export type WorktreeUsageInfo = {
+	featureId: string,
+	readableId: string,
+	title: string,
+	status: FeatureStatus,
+	repoId: string,
+	repoName: string,
+	path: string,
+	branch: string,
+	state: WorktreeStateInfo,
+	/**  Bytes the folder takes on disk. */
+	sizeBytes: number,
+};
+
+/**  Params of `worktrees.list` and `worktrees.cleanup`. */
+export type WorktreesParams = {
+	workspaceId: string,
+};
+
+export type WorktreesResult = {
+	/**  Worktrees still on disk, biggest first. */
+	worktrees: WorktreeUsageInfo[],
+	totalBytes: number,
+	/**  Worktrees removed by this call. Always zero for `worktrees.list`. */
+	removed: number,
+};
+
 export const PROTOCOL_VERSION = 1 as const;
 
 export const ErrorCode = {
@@ -1508,6 +1560,8 @@ export const METHODS = {
 	"thread.board": "thread.board",
 	"thread.move": "thread.move",
 	"thread.create_task": "thread.create_task",
+	"worktrees.list": "worktrees.list",
+	"worktrees.cleanup": "worktrees.cleanup",
 } as const;
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 
@@ -1589,6 +1643,8 @@ export type MethodMap = {
 	"thread.board": { params: ThreadIdParams; result: BoardResult };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
 	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };
+	"worktrees.list": { params: WorktreesParams; result: WorktreesResult };
+	"worktrees.cleanup": { params: WorktreesParams; result: WorktreesResult };
 };
 
 export const NOTIFICATIONS = {

@@ -615,6 +615,16 @@ export const messagesEn: Record<I18nKey, string> = {
   "settings.queue.heavy": "Heavy jobs at once",
   "settings.queue.recommended":
     "Recommended for this machine: {agents} agents and {heavy} heavy jobs.",
+  "settings.worktrees.title": "Worktrees",
+  "settings.worktrees.hint":
+    "Each session works on its own copy of its repos. When it completes, Kern deletes what was built; the copy is deleted once the PR is merged and nothing is left uncommitted or unpushed.",
+  "settings.worktrees.loading": "Measuring the worktrees…",
+  "settings.worktrees.empty": "There are no worktrees on disk.",
+  "settings.worktrees.error": "The worktrees could not be read or cleaned.",
+  "settings.worktrees.total": "Total: {size}",
+  "settings.worktrees.clean": "Clean what was delivered",
+  "settings.worktrees.cleaning": "Cleaning…",
+  "settings.worktrees.removed": "Worktrees removed: {count}",
   "settings.queue.reset": "Back to the recommended",
   "settings.queue.following": "Using the recommended values.",
   "settings.queue.customized": "You changed the recommended values.",

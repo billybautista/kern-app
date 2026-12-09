@@ -223,6 +223,15 @@ pub struct OnFailure {
     pub escalate_to: Option<String>,
 }
 
+/// What a Reviewer may correct on its own (`fixes:` on a review step). Absent,
+/// the review only reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewFixes {
+    /// Findings the Reviewer marks as small, inside their own files.
+    Small,
+}
+
 /// One ordered step in a workflow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -233,6 +242,8 @@ pub struct Step {
     pub blocking_severities: Option<Vec<FindingSeverity>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_failure: Option<OnFailure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixes: Option<ReviewFixes>,
 }
 
 impl Step {

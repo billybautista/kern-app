@@ -1115,6 +1115,25 @@ impl EngineHandle {
         })
     }
 
+    /// What the worktrees of the workspace take on disk.
+    pub async fn worktrees(
+        &self,
+        workspace_id: &str,
+    ) -> Result<protocol::WorktreesResult, EngineError> {
+        crate::worktree_cleanup::list(&self.shared, workspace_id).await
+    }
+
+    /// Cleans the completed features of the workspace and lists what is left.
+    pub async fn cleanup_worktrees(
+        &self,
+        workspace_id: &str,
+    ) -> Result<protocol::WorktreesResult, EngineError> {
+        let removed = crate::worktree_cleanup::sweep(&self.shared, workspace_id).await?;
+        let mut result = self.worktrees(workspace_id).await?;
+        result.removed = removed;
+        Ok(result)
+    }
+
     /// The limits of the work queue, with what fits this machine.
     pub async fn queue_limits(&self) -> Result<protocol::QueueLimitsResult, EngineError> {
         let customized = crate::queue_settings::load_saved(
@@ -1485,10 +1504,12 @@ impl EngineHandle {
         feature_id: &str,
         revision: u32,
     ) -> Result<protocol::FeatureDetail, EngineError> {
-        let _gate = self.shared.lifecycle_gate(feature_id).await;
+        let gate = self.shared.lifecycle_gate(feature_id).await;
         if crate::review_flow::confirm_manual(&self.shared, feature_id, revision).await? {
             self.notify_task_resolved(feature_id, "");
         }
+        drop(gate);
+        crate::worktree_cleanup::clean_completed(&self.shared, feature_id).await;
         self.get_feature(feature_id).await
     }
 
@@ -1538,9 +1559,11 @@ impl EngineHandle {
         revision: u32,
         reason: &str,
     ) -> Result<protocol::FeatureDetail, EngineError> {
-        let _gate = self.shared.lifecycle_gate(feature_id).await;
+        let gate = self.shared.lifecycle_gate(feature_id).await;
         crate::review_flow::complete_as_is(&self.shared, feature_id, revision, reason).await?;
         self.notify_task_resolved(feature_id, "");
+        drop(gate);
+        crate::worktree_cleanup::clean_completed(&self.shared, feature_id).await;
         self.get_feature(feature_id).await
     }
 
