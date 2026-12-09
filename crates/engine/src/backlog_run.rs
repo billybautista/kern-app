@@ -787,6 +787,7 @@ pub(crate) async fn verify(
             id,
             &feature.workspace_id,
             &worktrees,
+            shared.test_sessions.leases(),
         )
         .await?;
         ports.extend(

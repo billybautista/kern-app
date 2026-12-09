@@ -19,6 +19,7 @@ use verify::{ProcessTracker, RunContext, ServiceSession, ServiceSpec, SessionFai
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::feature_runner::RunnerCommand;
+use crate::port_leases::PortLeases;
 use crate::work_queue::{Halt, WorkPermit, acquire_heavy_with_ports};
 
 /// A session nobody uses for this long closes and gives its slot back.
@@ -59,11 +60,12 @@ pub struct TestSession {
     state: Arc<AsyncMutex<State>>,
     idle_timeout: Duration,
     processes: Option<Arc<dyn ProcessTracker>>,
+    leases: PortLeases,
 }
 
 impl Default for TestSession {
     fn default() -> Self {
-        Self::new(DEFAULT_IDLE_TIMEOUT, None)
+        Self::new(DEFAULT_IDLE_TIMEOUT, None, PortLeases::default())
     }
 }
 
@@ -94,12 +96,22 @@ impl Drop for ReadyServices {
 }
 
 impl TestSession {
-    fn new(idle_timeout: Duration, processes: Option<Arc<dyn ProcessTracker>>) -> Self {
+    fn new(
+        idle_timeout: Duration,
+        processes: Option<Arc<dyn ProcessTracker>>,
+        leases: PortLeases,
+    ) -> Self {
         Self {
             state: Arc::default(),
             idle_timeout,
             processes,
+            leases,
         }
+    }
+
+    /// The ports the services of every feature of this `kernd` listen on.
+    pub(crate) fn leases(&self) -> &PortLeases {
+        &self.leases
     }
 
     /// Who records the processes of this feature, for the next `kernd` to stop them.
@@ -217,6 +229,7 @@ pub(crate) struct TestSessions {
     sessions: Arc<Mutex<HashMap<String, TestSession>>>,
     idle_timeout: Duration,
     processes: Option<Arc<dyn ProcessTracker>>,
+    leases: PortLeases,
 }
 
 #[derive(Debug)]
@@ -239,6 +252,7 @@ impl TestSessions {
             idle_timeout,
             processes: ledger
                 .map(|ledger| Arc::new(LedgerTracker(ledger)) as Arc<dyn ProcessTracker>),
+            leases: PortLeases::default(),
         }
     }
 
@@ -249,15 +263,26 @@ impl TestSessions {
         }
     }
 
+    /// The ports of the services of every feature.
+    pub(crate) fn leases(&self) -> &PortLeases {
+        &self.leases
+    }
+
     pub(crate) fn of(&self, feature_id: &str) -> TestSession {
         self.lock()
             .entry(feature_id.to_owned())
-            .or_insert_with(|| TestSession::new(self.idle_timeout, self.processes.clone()))
+            .or_insert_with(|| TestSession::new(
+                    self.idle_timeout,
+                    self.processes.clone(),
+                    self.leases.clone(),
+                ))
             .clone()
     }
 
     /// Takes the session out of the list. The next runner of the feature starts its own.
     pub(crate) fn take(&self, feature_id: &str) -> Option<TestSession> {
+        // The runner is over: its services are about to close and the ports are free.
+        self.leases.release(feature_id);
         self.lock().remove(feature_id)
     }
 
@@ -375,7 +400,7 @@ mod tests {
         let ctx = RunContext::new(dir.path().join("evidence"), kern_core::Redactor::new());
         let queue = WorkQueue::new(WorkLimits::new(1, 1));
         let ticket = || queue.enqueue_with_ports(WorkKind::Heavy, "f", 1, &[port]);
-        let session = TestSession::new(Duration::from_millis(200), None);
+        let session = TestSession::new(Duration::from_millis(200), None, PortLeases::default());
 
         session.begin_step(ticket().wait().await.unwrap()).await;
         let version = Some("v1".to_owned());
