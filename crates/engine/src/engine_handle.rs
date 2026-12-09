@@ -54,6 +54,8 @@ pub struct EngineConfig {
     pub kern_runner: Arc<dyn KernStepRunner>,
     pub redactor: Redactor,
     pub setter_provider: Option<String>,
+    /// Workflow of the tasks of a confirmed backlog. `None` is the "completo" template.
+    pub backlog_workflow: Option<String>,
     pub crash_hook: Option<CrashHook>,
     pub agent_turns: Arc<dyn AgentTurnObserver>,
     pub data_dir: PathBuf,
@@ -83,6 +85,7 @@ impl EngineConfig {
             kern_runner: Arc::new(DefaultKernStepRunner),
             redactor,
             setter_provider: None,
+            backlog_workflow: None,
             crash_hook: None,
             agent_turns: Arc::new(NoopAgentTurnObserver),
             data_dir: std::env::temp_dir().join("kern-engine-data"),
@@ -107,6 +110,7 @@ pub(crate) struct EngineShared {
     pub(crate) kern_runner: Arc<dyn KernStepRunner>,
     pub(crate) redactor: Redactor,
     pub(crate) setter_provider: Option<String>,
+    pub(crate) backlog_workflow: Option<String>,
     pub(crate) crash_hook: Option<CrashHook>,
     pub(crate) agent_turns: Arc<dyn AgentTurnObserver>,
     lifecycle: Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>,
@@ -327,6 +331,7 @@ impl EngineHandle {
                 kern_runner: config.kern_runner,
                 redactor: config.redactor,
                 setter_provider: config.setter_provider,
+                backlog_workflow: config.backlog_workflow,
                 crash_hook: config.crash_hook,
                 agent_turns: config.agent_turns,
                 lifecycle: Arc::new(Mutex::new(HashMap::new())),
@@ -585,22 +590,39 @@ impl EngineHandle {
 
         // Ensure isolated worktrees for all target git repositories.
         let wt_manager = WorktreeManager::new(self.shared.git_config.clone());
+        let cover = crate::backlog_run::cover_of(&self.shared, feature_id).await?;
         for repo in target_repos {
             let repo_path = PathBuf::from(&repo.path);
             if !repo_path.join(".git").exists() {
                 continue;
             }
-            let wt = wt_manager
-                .ensure_checkout(WorktreeSpec {
-                    workspace_slug: ws.workspace.name.clone(),
-                    feature_readable_id: feature.readable_id.clone(),
-                    feature_id: feature.id.clone(),
-                    feature_slug: feature.title.clone(),
-                    repo_name: repo.name.clone(),
-                    repo_path,
-                    install_cmd: None,
-                })
-                .await?;
+            // A task of a backlog starts from what its session already integrated.
+            let session_branch = match &cover {
+                Some(cover) => {
+                    let branch = crate::backlog_run::integration_branch(&cover.thread_id);
+                    let head = format!("refs/heads/{branch}");
+                    wt_manager
+                        .cli()
+                        .run_raw(&repo_path, ["show-ref", "--verify", "--quiet", &head])
+                        .await?
+                        .success
+                        .then_some(branch)
+                }
+                None => None,
+            };
+            let spec = WorktreeSpec {
+                workspace_slug: ws.workspace.name.clone(),
+                feature_readable_id: feature.readable_id.clone(),
+                feature_id: feature.id.clone(),
+                feature_slug: feature.title.clone(),
+                repo_name: repo.name.clone(),
+                repo_path,
+                install_cmd: None,
+            };
+            let wt = match &session_branch {
+                Some(branch) => wt_manager.ensure_checkout_from(spec, branch).await?,
+                None => wt_manager.ensure_checkout(spec).await?,
+            };
             self.shared
                 .store
                 .upsert_feature_worktree(UpsertFeatureWorktree {
@@ -1237,6 +1259,95 @@ impl EngineHandle {
         version: u32,
     ) -> Result<protocol::Backlog, EngineError> {
         crate::thread_backlog::approve(&self.shared, thread_id, version).await
+    }
+
+    /// Starts, in every session with a confirmed backlog, the tasks that can run
+    /// now. The state is all in the database, so running it again repeats nothing.
+    pub async fn run_backlogs(&self) -> Result<(), EngineError> {
+        for thread_id in self.shared.store.threads_with_confirmed_backlog().await? {
+            if let Err(err) = self.run_backlog(&thread_id).await {
+                tracing::warn!(
+                    error = %self.shared.redactor.redact(&err.to_string()),
+                    "could not start the tasks of a session"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    async fn run_backlog(&self, thread_id: &str) -> Result<(), EngineError> {
+        let _gate = self
+            .shared
+            .lifecycle_gate(&format!("schedule:{thread_id}"))
+            .await;
+        let (tasks, items, decisions) =
+            crate::backlog_run::scheduled_tasks(&self.shared, thread_id).await?;
+        let limit = self.shared.work_queue.limits().agents;
+        for key in kern_core::schedule(&tasks, limit, decisions).start {
+            let Some(feature_id) = items
+                .iter()
+                .find(|item| item.key == key)
+                .and_then(|item| item.feature_id.clone())
+            else {
+                continue;
+            };
+            if self
+                .shared
+                .store
+                .get_feature_workflow(&feature_id)
+                .await?
+                .is_none()
+            {
+                let yaml = self.shared.backlog_workflow.clone();
+                self.apply_workflow(FeatureApplyWorkflowParams {
+                    feature_id: feature_id.clone(),
+                    template_id: yaml.is_none().then(|| "completo".to_owned()),
+                    yaml,
+                    draft_revision: None,
+                })
+                .await?;
+            }
+            self.start_feature(&feature_id).await?;
+        }
+        Ok(())
+    }
+
+    /// Keeps the confirmed backlogs moving.
+    pub fn start_scheduler(&self) {
+        let engine = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+            loop {
+                tick.tick().await;
+                if let Err(err) = engine.run_backlogs().await {
+                    tracing::warn!(
+                        error = %engine.shared.redactor.redact(&err.to_string()),
+                        "backlog scheduler"
+                    );
+                }
+            }
+        });
+    }
+
+    pub async fn thread_delivery(
+        &self,
+        thread_id: &str,
+    ) -> Result<protocol::StageDelivery, EngineError> {
+        crate::stage_delivery::get(&self.shared, thread_id).await
+    }
+
+    pub async fn approve_thread_delivery(
+        &self,
+        params: protocol::ThreadDeliveryApproveParams,
+    ) -> Result<protocol::StageDelivery, EngineError> {
+        crate::stage_delivery::approve(&self.shared, params).await
+    }
+
+    pub async fn reject_thread_delivery(
+        &self,
+        params: protocol::ThreadDeliveryRejectParams,
+    ) -> Result<protocol::StageDelivery, EngineError> {
+        crate::stage_delivery::reject(&self.shared, params).await
     }
 
     pub async fn thread_waves(

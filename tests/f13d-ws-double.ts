@@ -691,6 +691,16 @@ export async function startFollowDouble(
           (project) => project.id !== params.projectId,
         );
         return { movedThreads: 0 };
+      case "thread.waves":
+        return { waves: [], criticalPath: [], held: [], queued: [] };
+      case "thread.delivery_get":
+        return {
+          ready: false,
+          tasks: [],
+          waveSeconds: [],
+          heads: [],
+          prs: [],
+        };
       case "thread.backlog_versions":
         return {
           versions: backlogs.get(String(params.threadId)) ?? [],

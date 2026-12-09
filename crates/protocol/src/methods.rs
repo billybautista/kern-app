@@ -5,8 +5,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
 use crate::backlog::{
-    Backlog, ThreadBacklogApproveParams, ThreadBacklogMessageParams, ThreadBacklogMessageResult,
-    ThreadBacklogResult, ThreadBacklogSaveParams, ThreadBacklogVersionsResult, ThreadWavesResult,
+    Backlog, StageDelivery, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
+    ThreadBacklogMessageResult, ThreadBacklogResult, ThreadBacklogSaveParams,
+    ThreadBacklogVersionsResult, ThreadDeliveryApproveParams, ThreadDeliveryRejectParams,
+    ThreadWavesResult,
 };
 use crate::chat::{
     ChatAckResult, ChatArchiveParams, ChatCreateParams, ChatGetParams, ChatGetResult,
@@ -125,6 +127,9 @@ pub const THREAD_BOARD: &str = "thread.board";
 pub const THREAD_BACKLOG: &str = "thread.backlog";
 pub const THREAD_BACKLOG_SAVE: &str = "thread.backlog_save";
 pub const THREAD_WAVES: &str = "thread.waves";
+pub const THREAD_DELIVERY_GET: &str = "thread.delivery_get";
+pub const THREAD_DELIVERY_APPROVE: &str = "thread.delivery_approve";
+pub const THREAD_DELIVERY_REJECT: &str = "thread.delivery_reject";
 pub const THREAD_BACKLOG_MESSAGE: &str = "thread.backlog_message";
 pub const THREAD_BACKLOG_VERSIONS: &str = "thread.backlog_versions";
 pub const THREAD_BACKLOG_APPROVE: &str = "thread.backlog_approve";
@@ -132,7 +137,7 @@ pub const THREAD_MOVE: &str = "thread.move";
 pub const THREAD_CREATE_TASK: &str = "thread.create_task";
 
 /// Every request method name.
-pub const ALL: [&str; 83] = [
+pub const ALL: [&str; 86] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -211,6 +216,9 @@ pub const ALL: [&str; 83] = [
     THREAD_BACKLOG,
     THREAD_BACKLOG_SAVE,
     THREAD_WAVES,
+    THREAD_DELIVERY_GET,
+    THREAD_DELIVERY_APPROVE,
+    THREAD_DELIVERY_REJECT,
     THREAD_BACKLOG_MESSAGE,
     THREAD_BACKLOG_VERSIONS,
     THREAD_BACKLOG_APPROVE,
@@ -303,6 +311,9 @@ pub struct ThreadBoard;
 pub struct ThreadBacklog;
 pub struct ThreadBacklogSave;
 pub struct ThreadWaves;
+pub struct ThreadDeliveryGet;
+pub struct ThreadDeliveryApprove;
+pub struct ThreadDeliveryReject;
 pub struct ThreadBacklogMessage;
 pub struct ThreadBacklogVersions;
 pub struct ThreadBacklogApprove;
@@ -793,6 +804,24 @@ impl Method for ThreadBacklogApprove {
     const NAME: &'static str = THREAD_BACKLOG_APPROVE;
     type Params = ThreadBacklogApproveParams;
     type Result = Backlog;
+}
+
+impl Method for ThreadDeliveryGet {
+    const NAME: &'static str = THREAD_DELIVERY_GET;
+    type Params = ThreadIdParams;
+    type Result = StageDelivery;
+}
+
+impl Method for ThreadDeliveryApprove {
+    const NAME: &'static str = THREAD_DELIVERY_APPROVE;
+    type Params = ThreadDeliveryApproveParams;
+    type Result = StageDelivery;
+}
+
+impl Method for ThreadDeliveryReject {
+    const NAME: &'static str = THREAD_DELIVERY_REJECT;
+    type Params = ThreadDeliveryRejectParams;
+    type Result = StageDelivery;
 }
 
 impl Method for ThreadMove {

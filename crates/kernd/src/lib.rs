@@ -224,6 +224,8 @@ pub async fn run_with_runtime(
             tracing::warn!(error = %err, "failed to resume features on startup");
         }
     }
+    // After the resume, so a task that was running is not started again.
+    rpc.engine.start_scheduler();
 
     let rpc_for_shutdown = Arc::clone(&rpc);
     let idle_timeout = config.idle_timeout;

@@ -115,6 +115,63 @@ impl Store {
         Ok(usize::try_from(limit.max(1)).unwrap_or(6))
     }
 
+    /// The sessions with a confirmed backlog, for the scheduler.
+    pub async fn threads_with_confirmed_backlog(&self) -> Result<Vec<String>, StoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT DISTINCT thread_id FROM thread_backlogs WHERE approved_at IS NOT NULL",
+        )
+        .fetch_all(self.pool())
+        .await?)
+    }
+
+    pub async fn set_thread_integration_branch(
+        &self,
+        thread_id: &str,
+        branch: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query("UPDATE threads SET integration_branch = ? WHERE id = ?")
+            .bind(branch)
+            .bind(thread_id)
+            .execute(self.pool())
+            .await?;
+        Ok(())
+    }
+
+    /// The pull requests of the approval of exactly these commits, if there was one.
+    pub async fn stage_delivery(
+        &self,
+        thread_id: &str,
+        heads_json: &str,
+    ) -> Result<Option<(String, String)>, StoreError> {
+        Ok(sqlx::query_as(
+            "SELECT prs_json, approved_at FROM thread_stage_deliveries
+             WHERE thread_id = ? AND heads_json = ?",
+        )
+        .bind(thread_id)
+        .bind(heads_json)
+        .fetch_optional(self.pool())
+        .await?)
+    }
+
+    pub async fn save_stage_delivery(
+        &self,
+        thread_id: &str,
+        heads_json: &str,
+        prs_json: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT OR REPLACE INTO thread_stage_deliveries
+             (thread_id, heads_json, prs_json, approved_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(thread_id)
+        .bind(heads_json)
+        .bind(prs_json)
+        .bind(now_rfc3339())
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
     pub async fn thread_integration_branch(
         &self,
         thread_id: &str,

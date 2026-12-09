@@ -509,7 +509,19 @@ async fn run_feature_loop_inner(
                 } else {
                     None
                 };
+                // A task of a confirmed backlog skips what the confirmation covers.
+                let cover = crate::backlog_run::cover_of(shared, feature_id).await?;
+                let covered = match &cover {
+                    Some(cover) => {
+                        crate::backlog_run::covered_step(
+                            shared, feature_id, cover, &workflow, &step, cycle, &run_key, cmd_rx,
+                        )
+                        .await?
+                    }
+                    None => None,
+                };
                 let outcome = match &step.kind {
+                    _ if let Some(outcome) = covered => outcome,
                     StepKind::Agent { .. }
                         if let Some(FailedWork::QaSuites(repos)) =
                             failed_first.as_ref().map(|first| &first.work) =>
@@ -618,6 +630,10 @@ async fn run_feature_loop_inner(
                                 code_after.as_deref(),
                             );
                         }
+                        let covered_version = output
+                            .as_ref()
+                            .and_then(|value| value.get("coveredByBacklog"))
+                            .cloned();
                         let output_json = output
                             .map(|v| serde_json::to_string(&shared.redactor.redact_json(&v)))
                             .transpose()?;
@@ -635,11 +651,15 @@ async fn run_feature_loop_inner(
                             })
                             .await?;
                         clear_persisted_baselines(shared, feature_id, &step_id, cycle).await?;
+                        let mut finished = json!({ "stepId": step_id, "cycle": cycle });
+                        if let Some(version) = covered_version {
+                            finished["coveredByBacklog"] = json!(version);
+                        }
                         emit_feature_event(
                             shared,
                             feature_id,
                             FeatureEventKind::StepFinished,
-                            json!({ "stepId": step_id, "cycle": cycle }),
+                            finished,
                         )
                         .await?;
                         if !run_key.is_empty()
@@ -3224,7 +3244,30 @@ async fn execute_kern_step(
 ) -> Result<InternalStepOutcome, EngineError> {
     match kern {
         KernStepKind::Commit => {
-            execute_commit_step(shared, feature_id, step, cycle, execution_key).await
+            // The work of a confirmed backlog is pushed once, with the whole stage.
+            let cover = crate::backlog_run::cover_of(shared, feature_id).await?;
+            let committed = execute_commit_step(
+                shared,
+                feature_id,
+                step,
+                cycle,
+                execution_key,
+                cover.is_none(),
+            )
+            .await?;
+            match cover {
+                Some(cover)
+                    if matches!(committed, InternalStepOutcome::Passed { .. })
+                        && crate::backlog_run::integration_step(workflow)
+                            == KernStepKind::Commit =>
+                {
+                    crate::backlog_run::integrate(
+                        shared, feature_id, &cover, &step.id, cycle, cmd_rx,
+                    )
+                    .await
+                }
+                _ => Ok(committed),
+            }
         }
         KernStepKind::PullRequest => {
             execute_pr_step(
@@ -3374,6 +3417,7 @@ async fn execute_commit_step(
     step: &Step,
     cycle: u32,
     execution_key: &str,
+    push: bool,
 ) -> Result<InternalStepOutcome, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
     let ws = shared.store.feature_workspace(&feature.id).await?;
@@ -3461,7 +3505,7 @@ async fn execute_commit_step(
         };
 
         let mut pushed_sha = None;
-        if let Some(ref sha) = commit_sha {
+        if push && let Some(ref sha) = commit_sha {
             match delivery.push_ff_only(&wt_info, &wt_info.branch).await {
                 Ok(_) => pushed_sha = Some(sha.clone()),
                 Err(err) => {
@@ -4106,7 +4150,7 @@ async fn ask_service_permission(
     })
 }
 
-async fn evidence_gaps(
+pub(crate) async fn evidence_gaps(
     shared: &EngineShared,
     feature_id: &str,
     workflow: &Workflow,

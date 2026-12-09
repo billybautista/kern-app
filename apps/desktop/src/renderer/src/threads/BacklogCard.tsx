@@ -6,6 +6,7 @@ import { getKerndClient } from "../kernd-connection";
 import { useBacklog } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { boardOpenStore } from "../state/layout-store";
+import { StageDeliveryPanel } from "./StageDeliveryPanel";
 
 const MUTED =
   "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
@@ -260,6 +261,7 @@ export function BacklogCard({
           })}
         </p>
       ) : null}
+      {approved ? <StageDeliveryPanel threadId={threadId} /> : null}
       {notices}
       {change !== null ? (
         <Textarea

@@ -898,6 +898,13 @@ export type QueueLimitsSetParams = {
 	reset?: boolean | null,
 };
 
+/**  Why a task of a confirmed backlog has not started. */
+export type QueuedTask = {
+	key: string,
+	/**  `dependencies`, `blocked`, `zone`, `concurrency` or `pending_decisions`. */
+	reason: string,
+};
+
 export type RepairAttemptInfo = {
 	executionKey: string,
 	repoId: string,
@@ -1046,6 +1053,43 @@ export type SettingsResult = {
 export type SettingsUpdateParams = {
 	workspaceId: string,
 	roles: { [key in string]: RoleSetting },
+};
+
+export type StageDelivery = {
+	/**  Every task is integrated and verified. */
+	ready: boolean,
+	tasks: StageTask[],
+	waveSeconds: number[],
+	heads: StageHead[],
+	/**  Set while the approval matches the current commits. */
+	approvedAt?: string | null,
+	prs: StagePr[],
+};
+
+/**  The commit of the session branch in one repository. */
+export type StageHead = {
+	repo: string,
+	sha: string,
+};
+
+export type StageModelCost = {
+	model: string,
+	costUsd: number | null,
+};
+
+export type StagePr = {
+	repo: string,
+	url: string,
+};
+
+export type StageTask = {
+	key: string,
+	title: string,
+	featureId: string,
+	status: string,
+	criteria: string[],
+	activeSeconds: number,
+	models: StageModelCost[],
 };
 
 export type StepExecutionStatus = "pending" | "running" | "done" | "failed" | "skipped";
@@ -1305,6 +1349,21 @@ export type ThreadCreateTaskResult = {
 	featureId: string,
 };
 
+export type ThreadDeliveryApproveParams = {
+	threadId: string,
+	/**  The commits the user looked at, from `thread.delivery_get`. */
+	heads: StageHead[],
+	/**  The user tried what was integrated. */
+	verified: boolean,
+};
+
+export type ThreadDeliveryRejectParams = {
+	threadId: string,
+	/**  The task the problem is about. */
+	key: string,
+	note: string,
+};
+
 export type ThreadIdParams = {
 	threadId: string,
 };
@@ -1344,6 +1403,7 @@ export type ThreadWavesResult = {
 	criticalPath: string[],
 	/**  Blocked items and everything that waits for them. */
 	held: string[],
+	queued?: QueuedTask[],
 };
 
 /**
@@ -1593,6 +1653,9 @@ export const METHODS = {
 	"thread.backlog": "thread.backlog",
 	"thread.backlog_save": "thread.backlog_save",
 	"thread.waves": "thread.waves",
+	"thread.delivery_get": "thread.delivery_get",
+	"thread.delivery_approve": "thread.delivery_approve",
+	"thread.delivery_reject": "thread.delivery_reject",
 	"thread.backlog_message": "thread.backlog_message",
 	"thread.backlog_versions": "thread.backlog_versions",
 	"thread.backlog_approve": "thread.backlog_approve",
@@ -1680,6 +1743,9 @@ export type MethodMap = {
 	"thread.backlog": { params: ThreadIdParams; result: ThreadBacklogResult };
 	"thread.backlog_save": { params: ThreadBacklogSaveParams; result: Backlog };
 	"thread.waves": { params: ThreadIdParams; result: ThreadWavesResult };
+	"thread.delivery_get": { params: ThreadIdParams; result: StageDelivery };
+	"thread.delivery_approve": { params: ThreadDeliveryApproveParams; result: StageDelivery };
+	"thread.delivery_reject": { params: ThreadDeliveryRejectParams; result: StageDelivery };
 	"thread.backlog_message": { params: ThreadBacklogMessageParams; result: ThreadBacklogMessageResult };
 	"thread.backlog_versions": { params: ThreadIdParams; result: ThreadBacklogVersionsResult };
 	"thread.backlog_approve": { params: ThreadBacklogApproveParams; result: Backlog };

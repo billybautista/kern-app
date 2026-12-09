@@ -305,14 +305,24 @@ pub(crate) async fn waves(
         entries.push(entry(item, state));
     }
     let plan = plan_waves(&entries).map_err(|err| EngineError::InvalidState(err.to_string()))?;
+    let (tasks, _, decisions) = crate::backlog_run::scheduled_tasks(shared, thread_id).await?;
+    let queued = kern_core::schedule(&tasks, shared.work_queue.limits().agents, decisions)
+        .queued
+        .into_iter()
+        .map(|(key, reason)| protocol::QueuedTask {
+            key,
+            reason: reason.as_str().to_owned(),
+        })
+        .collect();
     Ok(ThreadWavesResult {
+        queued,
         waves: plan.waves,
         critical_path: plan.critical_path,
         held: plan.held,
     })
 }
 
-fn state_of(status: &str) -> Result<WorkState, EngineError> {
+pub(crate) fn state_of(status: &str) -> Result<WorkState, EngineError> {
     let status = FeatureStatus::from_str(status)
         .map_err(|err| EngineError::InvalidState(err.to_string()))?;
     Ok(match status {

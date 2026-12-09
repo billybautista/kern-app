@@ -1,6 +1,7 @@
 //! Workflow YAML parsing/validation, step planning, feature execution engine
 //! and built-in read-only Setter.
 
+mod backlog_run;
 pub mod brief_schema;
 pub mod builtin_templates;
 mod checkout_guard;
@@ -22,6 +23,7 @@ pub mod role_assignments;
 mod session_services;
 pub mod setter;
 pub mod setup_flow;
+mod stage_delivery;
 pub mod step_planner;
 pub(crate) mod suggestion;
 pub(crate) mod task_attempts;
