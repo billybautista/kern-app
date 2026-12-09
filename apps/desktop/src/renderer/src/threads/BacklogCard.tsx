@@ -92,14 +92,35 @@ export function BacklogCard({
       </p>
     );
   }
-  const backlog = state.versions.at(-1);
+  const latest = state.versions.at(-1);
+  // While a new version is being prepared (still empty), keep showing the last
+  // one that has something to read instead of making the plan vanish.
+  const backlog =
+    latest !== undefined &&
+    latest.items.length === 0 &&
+    (latest.phase ?? "tasks") === "tasks"
+      ? (state.versions.findLast(
+          (version) =>
+            version.items.length > 0 || (version.phase ?? "tasks") !== "tasks",
+        ) ?? latest)
+      : latest;
+  const stale = backlog !== latest;
   const approved = backlog?.approvedAt != null;
+  const runningKey: I18nKey =
+    backlog === undefined || backlog.phase === "understanding"
+      ? "backlog.running.understanding"
+      : backlog.phase === "workflow" &&
+          (backlog.workflowSteps ?? []).length === 0
+        ? "backlog.running.workflow"
+        : backlog.items.length > 0
+          ? "backlog.running.update"
+          : "backlog.running";
 
   const notices = (
     <>
       {state.running ? (
         <p data-testid="backlog-running" className={MUTED}>
-          {t("backlog.running")}
+          {t(runningKey)}
         </p>
       ) : null}
       {state.error != null ? (
@@ -142,8 +163,22 @@ export function BacklogCard({
     backlog.items.length > BIG_PLAN_TASKS;
   const confirmable =
     !approved &&
+    !stale &&
     (earlyStep || backlog.items.some((item) => item.featureId == null));
-  const previous = state.versions.slice(0, -1).reverse();
+  const previous = state.versions
+    .filter((version) => version.version < backlog.version)
+    .reverse();
+  const before = previous[0];
+  const beforeTitles = new Set(before?.items.map((item) => item.title) ?? []);
+  const nowTitles = new Set(backlog.items.map((item) => item.title));
+  const added = backlog.items
+    .filter((item) => !beforeTitles.has(item.title))
+    .map((item) => item.title);
+  const removed = [...beforeTitles].filter((title) => !nowTitles.has(title));
+  const changed =
+    before !== undefined &&
+    before.items.length > 0 &&
+    (added.length > 0 || removed.length > 0);
   const approve = async () => {
     setApproving(true);
     setApproveFailed(null);
@@ -253,6 +288,19 @@ export function BacklogCard({
               total: board.cards.length,
             })}
           </p>
+        ) : null}
+        {changed ? (
+          <div data-testid="plan-changes" className={MUTED}>
+            <p className="font-medium">
+              {t("plan.changes", { version: before.version })}
+            </p>
+            {added.length > 0 ? (
+              <p>{t("plan.changes.added", { items: added.join("; ") })}</p>
+            ) : null}
+            {removed.length > 0 ? (
+              <p>{t("plan.changes.removed", { items: removed.join("; ") })}</p>
+            ) : null}
+          </div>
         ) : null}
         <PlanSummary backlog={backlog} />
         {notices}
