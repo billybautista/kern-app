@@ -9,6 +9,9 @@ import {
   type WebContents,
 } from "electron";
 import { buildAppMenu } from "./app-menu";
+import { createElectronBrowserDeps } from "./browser-electron";
+import { registerBrowserIpc } from "./browser-ipc";
+import { BrowserViewManager } from "./browser-view";
 import { DEFAULT_CLI_LINK_DIR, registerCliIpc } from "./cli-installer";
 import { createDesktopUpdater } from "./desktop-updater";
 import { registerDiagnosticsIpc } from "./diagnostics-reveal";
@@ -49,6 +52,8 @@ let unregisterKerndIpc: (() => void) | null = null;
 let unregisterFolderDialogIpc: (() => void) | null = null;
 let unregisterDiagnosticsIpc: (() => void) | null = null;
 let unregisterCliIpc: (() => void) | null = null;
+let unregisterBrowserIpc: (() => void) | null = null;
+let browserManager: BrowserViewManager | null = null;
 let isQuitting = false;
 let systemPresence: SystemPresence | null = null;
 let onWindowClose: (
@@ -68,6 +73,10 @@ const kerndShutdown = createKerndShutdown({
     unregisterDiagnosticsIpc = null;
     unregisterCliIpc?.();
     unregisterCliIpc = null;
+    browserManager?.close();
+    browserManager = null;
+    unregisterBrowserIpc?.();
+    unregisterBrowserIpc = null;
     unregisterKerndIpc?.();
     unregisterKerndIpc = null;
     kerndSupervisor = null;
@@ -169,6 +178,15 @@ function createMainWindow(): BrowserWindow {
   });
 
   attachNavigationGuards(window.webContents);
+  // A reload of the app leaves no page behind a view the renderer lost track of.
+  window.webContents.on(
+    "did-start-navigation",
+    (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) {
+        browserManager?.close();
+      }
+    },
+  );
 
   if (
     process.env.ELECTRON_RENDERER_URL !== undefined &&
@@ -257,6 +275,14 @@ if (!gotSingleInstanceLock) {
       ipc: ipcMain,
       linkDir: process.env.KERN_CLI_LINK_DIR ?? DEFAULT_CLI_LINK_DIR,
       bundledBinary: resolveKernBinaryPath(binaryLocation),
+      isAllowed: isAllowedInvoker,
+    });
+    browserManager = new BrowserViewManager(
+      createElectronBrowserDeps(() => mainWindow),
+    );
+    unregisterBrowserIpc = registerBrowserIpc({
+      ipc: ipcMain,
+      manager: browserManager,
       isAllowed: isAllowedInvoker,
     });
     unregisterFolderDialogIpc = registerFolderDialogIpc({

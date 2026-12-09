@@ -1,5 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
+  BrowserBounds,
+  BrowserPick,
+  BrowserState,
   CliInstallStatus,
   KernApi,
   KerndEndpoint,
@@ -49,6 +52,50 @@ const kernApi: KernApi = {
     },
     install(): Promise<CliInstallStatus> {
       return ipcRenderer.invoke("cli:install");
+    },
+  },
+  browser: {
+    open(url: string, bounds: BrowserBounds): Promise<BrowserState> {
+      return ipcRenderer.invoke("browser:open", url, bounds);
+    },
+    navigate(url: string): Promise<BrowserState> {
+      return ipcRenderer.invoke("browser:navigate", url);
+    },
+    back(): Promise<BrowserState> {
+      return ipcRenderer.invoke("browser:back");
+    },
+    forward(): Promise<BrowserState> {
+      return ipcRenderer.invoke("browser:forward");
+    },
+    reload(): Promise<BrowserState> {
+      return ipcRenderer.invoke("browser:reload");
+    },
+    setBounds(bounds: BrowserBounds): void {
+      void ipcRenderer.invoke("browser:set-bounds", bounds);
+    },
+    setVisible(visible: boolean): void {
+      void ipcRenderer.invoke("browser:set-visible", visible);
+    },
+    pickElement(): Promise<BrowserPick | null> {
+      return ipcRenderer.invoke("browser:pick");
+    },
+    cancelPick(): void {
+      void ipcRenderer.invoke("browser:cancel-pick");
+    },
+    async close(): Promise<void> {
+      await ipcRenderer.invoke("browser:close");
+    },
+    onState(listener: (state: BrowserState) => void): () => void {
+      const wrapper = (
+        _event: Electron.IpcRendererEvent,
+        payload: BrowserState,
+      ) => {
+        listener(payload);
+      };
+      ipcRenderer.on("browser:state", wrapper);
+      return () => {
+        ipcRenderer.removeListener("browser:state", wrapper);
+      };
     },
   },
   system: {
