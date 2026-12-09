@@ -1,4 +1,4 @@
-import { Maximize2, PanelRight } from "lucide-react";
+import { ListChecks, Maximize2, PanelRight } from "lucide-react";
 import type { Backlog } from "protocol-ts";
 import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -22,7 +22,7 @@ const CONFIRM_KEYS = {
 } as const;
 
 const MUTED =
-  "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
+  "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
 
 function kindLabel(backlog: Backlog, t: ReturnType<typeof useI18n>["t"]) {
   const count = backlog.items.length;
@@ -174,10 +174,11 @@ export function BacklogCard({
         data-version={backlog.version}
         data-kind={backlog.kind}
         aria-label={t("backlog.title")}
-        className="my-[var(--kern-space-2)] flex w-full flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
+        className="my-[var(--kern-space-3)] flex w-full flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-xl)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-6)] shadow-sm"
       >
         <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
-          <h3 className="text-[length:var(--kern-font-size-sm)] font-medium">
+          <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
+            <ListChecks aria-hidden size={16} strokeWidth={2} />
             {t("backlog.title")}
           </h3>
           <span className="flex items-center gap-[var(--kern-space-2)]">
@@ -218,7 +219,7 @@ export function BacklogCard({
         <div className="flex flex-wrap gap-[var(--kern-space-2)]">
           {confirmable ? (
             <Button
-              size="sm"
+              size="md"
               data-testid="backlog-card-approve"
               disabled={approving || state.running}
               onClick={() => void approve()}

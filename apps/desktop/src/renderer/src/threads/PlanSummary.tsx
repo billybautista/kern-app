@@ -1,9 +1,10 @@
+import { Check } from "lucide-react";
 import type { Backlog } from "protocol-ts";
 import { useI18n } from "../i18n";
 
 const MUTED =
-  "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
-const BODY = "text-[length:var(--kern-font-size-sm)]";
+  "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
+const BODY = "text-[length:var(--kern-font-size-chat)] leading-relaxed";
 
 /**
  * One version of the plan as text that reads on its own: what was understood,
@@ -23,23 +24,51 @@ export function PlanSummary({ backlog }: { backlog: Backlog }) {
     <div
       data-testid="plan-summary"
       data-version={backlog.version}
-      className="flex flex-col gap-[var(--kern-space-2)]"
+      className="flex flex-col gap-[var(--kern-space-3)]"
     >
       {understanding !== null ? (
-        <div data-testid="plan-summary-understanding">
-          <p className={`${BODY} font-medium`}>{understanding.goal}</p>
+        <div
+          data-testid="plan-summary-understanding"
+          className="flex flex-col gap-[var(--kern-space-4)]"
+        >
+          <p className="text-[length:var(--kern-font-size-xl)] font-semibold leading-snug tracking-tight">
+            {understanding.goal}
+          </p>
           {(understanding.scope ?? []).length > 0 ? (
-            <ul className={`list-inside list-disc ${BODY}`}>
+            <ul className="flex flex-col gap-[var(--kern-space-2)]">
               {(understanding.scope ?? []).map((line) => (
-                <li key={line}>{line}</li>
+                <li
+                  key={line}
+                  className={`flex items-start gap-[var(--kern-space-3)] ${BODY}`}
+                >
+                  <span
+                    aria-hidden
+                    className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-[var(--kern-radius-full)] bg-[var(--kern-color-accent-soft)] text-[var(--kern-color-accent-text)]"
+                  >
+                    <Check size={12} strokeWidth={3} />
+                  </span>
+                  {line}
+                </li>
               ))}
             </ul>
           ) : null}
           {(understanding.assumptions ?? []).length > 0 ? (
-            <p className={MUTED}>
-              {t("plan.understanding.assumptions")}:{" "}
-              {(understanding.assumptions ?? []).join("; ")}
-            </p>
+            <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] bg-[var(--kern-color-bg-sunken)] p-[var(--kern-space-4)]">
+              <p className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wider text-[var(--kern-color-text-muted)]">
+                {t("plan.understanding.assumptions")}
+              </p>
+              <ul className="flex flex-col gap-[var(--kern-space-1)]">
+                {(understanding.assumptions ?? []).map((line) => (
+                  <li
+                    key={line}
+                    className={`flex gap-[var(--kern-space-2)] ${MUTED}`}
+                  >
+                    <span aria-hidden>·</span>
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            </div>
           ) : null}
         </div>
       ) : backlog.summary != null && backlog.items.length === 0 ? (
