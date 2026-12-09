@@ -129,6 +129,15 @@ export function App() {
     focusedFeatureId,
     activeChatId,
   );
+  /** The open session is gone: stay in its project, on a new session. */
+  const leaveDeletedThread = (thread: ThreadInfo): void => {
+    const onScreen =
+      (thread.chatId != null && thread.chatId === activeChatStore.get()) ||
+      thread.id === openedThread?.id;
+    if (onScreen) {
+      openNewThread(thread.projectId);
+    }
+  };
   // A single task is followed in its session; with more, the user picks one.
   const taskId =
     focusedFeatureId ??
@@ -474,6 +483,7 @@ export function App() {
           onOpenProject={openProject}
           onNewThread={(project) => openNewThread(project.id)}
           onOpenThread={openThread}
+          onThreadDeleted={leaveDeletedThread}
         />
 
         <div className="mb-[var(--kern-space-2)] mr-[var(--kern-space-2)] mt-[var(--kern-space-2)] flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg)]">
