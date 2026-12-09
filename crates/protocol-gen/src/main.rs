@@ -15,18 +15,18 @@ use protocol::methods::{
     FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate, FeatureFindings, FeatureGet,
     FeatureList, FeaturePause, FeaturePlannedTasks, FeatureRejectCriterion, FeatureReopen,
     FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureSetSize, FeatureSetTaskModel,
-    FeatureStart, FeatureSuggestWorkflow, FeatureUpdateWorkflowDraft, Handshake, InboxList, Method,
-    Ping, ProjectCreate, ProjectDelete, ProjectList, ProjectUpdate, ProtocolVersionMismatchData,
-    ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet, SettingsQueueLimitsGet,
-    SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SystemActivity, SystemInfo, TaskGet,
-    TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize,
-    TerminalWrite, ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave,
-    ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadDelete,
-    ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject, ThreadDeliveryVerify,
-    ThreadList, ThreadMove, ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates,
-    WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList,
-    WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
-    WorktreesCleanup, WorktreesList,
+    FeatureStart, FeatureSuggestWorkflow, FeatureUpdateWorkflowDraft, FilesRead, FilesTree,
+    GitDiff, Handshake, InboxList, Method, Ping, ProjectCreate, ProjectDelete, ProjectList,
+    ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd,
+    RepoRemove, SettingsGet, SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate,
+    Subscribe, SystemActivity, SystemInfo, TaskGet, TaskRespond, TerminalClose, TerminalList,
+    TerminalOpen, TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
+    ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
+    ThreadCreateTask, ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
+    ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadWaves, Unsubscribe, WorkflowSaveTemplate,
+    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
+    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
+    WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -198,6 +198,9 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ThreadCreateTask);
     method!(WorktreesList);
     method!(WorktreesCleanup);
+    method!(GitDiff);
+    method!(FilesTree);
+    method!(FilesRead);
 
     let mut notifications = Vec::new();
     macro_rules! notification {

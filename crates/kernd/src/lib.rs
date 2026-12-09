@@ -19,6 +19,7 @@ pub mod idle;
 pub mod instance;
 pub mod logging;
 pub mod project_rpc;
+pub mod repo_view_rpc;
 pub mod rpc;
 pub mod secrets;
 pub mod server;

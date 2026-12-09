@@ -10,6 +10,7 @@ pub mod error;
 pub mod gh_cli;
 pub mod git_cli;
 pub mod integration;
+pub mod repo_view;
 pub mod worktree;
 pub mod worktree_disk;
 pub mod worktree_snapshot;
@@ -27,6 +28,10 @@ pub use gh_cli::{
 };
 pub use git_cli::{DEFAULT_GIT_TIMEOUT, DEFAULT_INSTALL_TIMEOUT, GitCli, GitConfig, GitOutput};
 pub use integration::{MergeOutcome, ensure_integration_worktree, merge_task, task_changed_files};
+pub use repo_view::{
+    FileContent, FileContentKind, FileReadError, RepoDiffFile, base64_encode, diff_since,
+    list_tree, read_worktree_file,
+};
 pub use worktree::{
     MAX_SLUG_LEN, WorktreeInfo, WorktreeManager, WorktreeSpec, compute_manifest_fingerprint,
     is_manifest_file, slugify,

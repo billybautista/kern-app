@@ -520,10 +520,13 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::TerminalWrite::NAME, "terminal.write");
     assert_eq!(methods::TerminalResize::NAME, "terminal.resize");
     assert_eq!(methods::TerminalClose::NAME, "terminal.close");
+    assert_eq!(methods::GitDiff::NAME, "git.diff");
+    assert_eq!(methods::FilesTree::NAME, "files.tree");
+    assert_eq!(methods::FilesRead::NAME, "files.read");
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 91);
+    assert_eq!(methods::ALL.len(), 94);
     assert_eq!(methods::FeatureSetSize::NAME, "feature.set_size");
     assert_eq!(methods::ProjectCreate::NAME, "project.create");
     assert_eq!(methods::ProjectList::NAME, "project.list");

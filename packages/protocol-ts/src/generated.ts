@@ -357,6 +357,32 @@ export type DiagnosticsReport = {
 };
 
 /**
+ *  One changed file with both sides. A binary or very large file comes with
+ *  empty sides and its flag set.
+ */
+export type DiffFileInfo = {
+	path: string,
+	status: DiffFileStatus,
+	additions: number,
+	deletions: number,
+	binary: boolean,
+	truncated: boolean,
+	original: string,
+	modified: string,
+};
+
+export type DiffFileStatus = "added" | "modified" | "deleted" | "renamed" | "untracked";
+
+/**  What the diff is measured against. */
+export type DiffSource = 
+/**  Everything the feature changed, against the commit it started from. */
+"feature" | 
+/**  Files edited since the latest step started. */
+"last_step" | 
+/**  Changes not committed yet. */
+"uncommitted";
+
+/**
  *  Params of methods that take none. Accepts `null` and `{}` (the caller
  *  treats absent params as `null`) and rejects anything else.
  */
@@ -679,6 +705,48 @@ export type FeatureWorktreeInfo = {
 	state: WorktreeStateInfo,
 };
 
+export type FileContentKindInfo = "text" | "markdown" | "image" | "pdf" | "unsupported";
+
+export type FilesReadParams = {
+	workspaceId: string,
+	repoId: string,
+	/**  Worktree of this feature; without it, the repo checkout. */
+	featureId?: string | null,
+	path: string,
+};
+
+/**
+ *  `content` is text for `text` and `markdown`, base64 for `image` and `pdf`,
+ *  and empty for `unsupported`.
+ */
+export type FilesReadResult = {
+	path: string,
+	kind: FileContentKindInfo,
+	size: number,
+	content: string,
+	mime?: string | null,
+};
+
+/**
+ *  Params of `files.tree`. With `knownVersion` equal to the current one the
+ *  answer carries no paths (`unchanged`).
+ */
+export type FilesTreeParams = {
+	workspaceId: string,
+	repoId: string,
+	/**  Worktree of this feature; without it, the repo checkout. */
+	featureId?: string | null,
+	knownVersion?: string | null,
+};
+
+/**  Paths relative to the worktree, sorted. Files git ignores are left out. */
+export type FilesTreeResult = {
+	version: string,
+	unchanged: boolean,
+	paths: string[],
+	truncated: boolean,
+};
+
 export type FindingInfo = {
 	findingId: string,
 	repoId: string,
@@ -716,6 +784,26 @@ export type FindingResponseInfo = {
 	reproductionTest?: string | null,
 	reproductionResult?: string | null,
 	createdAt: string,
+};
+
+/**
+ *  Params of `git.diff`. With `knownVersion` equal to the current one the
+ *  answer carries no files (`unchanged`), so the app can ask often.
+ */
+export type GitDiffParams = {
+	workspaceId: string,
+	featureId: string,
+	repoId: string,
+	source: DiffSource,
+	knownVersion?: string | null,
+};
+
+export type GitDiffResult = {
+	source: DiffSource,
+	/**  Changes whenever the worktree content or the source changes. */
+	version: string,
+	unchanged: boolean,
+	files: DiffFileInfo[],
 };
 
 export type HandshakeParams = {
@@ -1848,6 +1936,9 @@ export const METHODS = {
 	"thread.create_task": "thread.create_task",
 	"worktrees.list": "worktrees.list",
 	"worktrees.cleanup": "worktrees.cleanup",
+	"git.diff": "git.diff",
+	"files.tree": "files.tree",
+	"files.read": "files.read",
 } as const;
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 
@@ -1943,6 +2034,9 @@ export type MethodMap = {
 	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };
 	"worktrees.list": { params: WorktreesParams; result: WorktreesResult };
 	"worktrees.cleanup": { params: WorktreesParams; result: WorktreesResult };
+	"git.diff": { params: GitDiffParams; result: GitDiffResult };
+	"files.tree": { params: FilesTreeParams; result: FilesTreeResult };
+	"files.read": { params: FilesReadParams; result: FilesReadResult };
 };
 
 export const NOTIFICATIONS = {

@@ -19,6 +19,8 @@ pub mod methods;
 pub mod notifications;
 pub mod projects;
 pub mod providers;
+pub mod repo_diff;
+pub mod repo_files;
 pub mod settings;
 pub mod system;
 pub mod tasks;
@@ -80,19 +82,19 @@ pub use methods::{
     FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeaturePlannedTasks,
     FeatureRejectCriterion, FeatureReopen, FeatureReportMethod, FeatureRequestChange,
     FeatureResume, FeatureSetSize, FeatureSetTaskModel, FeatureStart, FeatureSuggestWorkflow,
-    FeatureUpdateWorkflowDraft, Handshake, HandshakeParams, HandshakeResult, InboxList, Method,
-    Ping, Pong, ProjectCreate, ProjectDelete, ProjectList, ProjectUpdate,
-    ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsGet,
-    SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SubscriptionParams,
-    SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet, TaskRespond,
-    TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite,
-    ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave,
-    ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadDelete,
-    ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject, ThreadDeliveryVerify,
-    ThreadList, ThreadMove, ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates,
-    WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList,
-    WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
-    WorktreesCleanup, WorktreesList,
+    FeatureUpdateWorkflowDraft, FilesRead, FilesTree, GitDiff, Handshake, HandshakeParams,
+    HandshakeResult, InboxList, Method, Ping, Pong, ProjectCreate, ProjectDelete, ProjectList,
+    ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd,
+    RepoRemove, SettingsGet, SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate,
+    Subscribe, SubscriptionParams, SubscriptionResult, SystemActivity, SystemInfo,
+    SystemInfoResult, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen,
+    TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
+    ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
+    ThreadCreateTask, ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
+    ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadWaves, Unsubscribe, WorkflowSaveTemplate,
+    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
+    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
+    WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
@@ -109,6 +111,10 @@ pub use projects::{
 pub use providers::{
     ProviderAuthState, ProviderCapabilitiesInfo, ProviderInfo, ProviderModelInfo,
     ProviderStatusNoteInfo, ProvidersChangedParams, ProvidersListResult, ProvidersRefreshResult,
+};
+pub use repo_diff::{DiffFileInfo, DiffFileStatus, DiffSource, GitDiffParams, GitDiffResult};
+pub use repo_files::{
+    FileContentKindInfo, FilesReadParams, FilesReadResult, FilesTreeParams, FilesTreeResult,
 };
 pub use settings::{
     QueueLimitValues, QueueLimitsResult, QueueLimitsSetParams, RolePermission, RoleSetting,
