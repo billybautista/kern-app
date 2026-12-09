@@ -1234,6 +1234,18 @@ export function createFakeKerndClient(
           }) as MethodMap[M]["result"];
         }
 
+        case "project.knowledge":
+        case "project.context.set":
+        case "project.note.save":
+        case "project.note.delete":
+        case "project.memory.add":
+        case "project.memory.decide":
+          return finish({
+            context: "",
+            notes: [],
+            memories: [],
+          }) as MethodMap[M]["result"];
+
         case "thread.list": {
           const { projectId } = params as { projectId: string };
           return finish({

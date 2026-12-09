@@ -740,6 +740,33 @@ export const messagesEs = {
   "project.changeRepos": "Cambiar repos",
   "project.withoutRepos":
     "Este proyecto no tiene repos. Agregá uno para que los agentes puedan trabajar.",
+  "project.context.title": "Contexto",
+  "project.context.hint":
+    "Lo que cualquier agente debería saber de este proyecto. Lo leen las sesiones nuevas.",
+  "project.context.placeholder":
+    "Qué es, cómo se corre, convenciones, decisiones…",
+  "project.context.save": "Guardar contexto",
+  "project.memory.title": "Memoria",
+  "project.memory.hint":
+    "Los agentes proponen lo que aprenden. Vos decidís qué se queda.",
+  "project.memory.proposed": "Propuesta",
+  "project.memory.keep": "Guardar",
+  "project.memory.discard": "Descartar",
+  "project.memory.remove": "Quitar",
+  "project.memory.empty": "Todavía no hay nada guardado.",
+  "project.memory.placeholder": "Agregar algo que el proyecto deba recordar",
+  "project.memory.add": "Agregar",
+  "project.notes.title": "Notas",
+  "project.notes.new": "Nueva nota",
+  "project.notes.titleLabel": "Título",
+  "project.notes.bodyLabel": "Escribí la nota en markdown",
+  "project.notes.share": "Que los agentes la lean",
+  "project.notes.shared": "Compartida",
+  "project.notes.save": "Guardar nota",
+  "project.notes.cancel": "Cancelar",
+  "project.notes.delete": "Borrar",
+  "project.notes.empty":
+    "Sin notas. Son tuyas; los agentes solo leen las que compartís.",
   "project.sessions": "Sesiones",
   "project.withoutSessions":
     "Todavía no hay sesiones. Abrí una para pedir algo o preguntar.",

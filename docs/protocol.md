@@ -176,6 +176,12 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `project.list` | `{workspaceId}` | `{projects: ProjectInfo[]}` ("General" primero) |
 | `project.update` | `{projectId, name?, goal?, repoIds?, workflowYaml?}` (`goal` vacío lo borra; `repoIds` reemplaza la lista; `workflowYaml` vacío vuelve a "completo" y uno inválido es `WorkflowInvalid` sin cambiar nada) | `ProjectInfo` |
 | `project.delete` | `{projectId}` | `{movedThreads}` |
+| `project.knowledge` | `{projectId}` | `{context, notes[], memories[]}` |
+| `project.context.set` | `{projectId, context}` | knowledge |
+| `project.note.save` | `{projectId, noteId?, title, body, shared}` | knowledge |
+| `project.note.delete` | `{noteId}` | knowledge |
+| `project.memory.add` | `{projectId, text}` | knowledge |
+| `project.memory.decide` | `{memoryId, accept}` | knowledge |
 | `thread.create` | `{projectId, repoId?, provider, model?, permission, title?}` | `ThreadInfo` |
 | `thread.list` | `{projectId, includeArchived?}` | `{threads: ThreadInfo[]}` (el usado más recientemente primero) |
 | `thread.board` | `{threadId}` | `{cards: BoardCard[]}` (las tasks del thread, en orden) |

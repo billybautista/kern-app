@@ -708,6 +708,33 @@ export const messagesEn: Record<I18nKey, string> = {
   "project.changeRepos": "Change repositories",
   "project.withoutRepos":
     "This project has no repositories. Add one so agents can work.",
+  "project.context.title": "Context",
+  "project.context.hint":
+    "What any agent should know about this project. New sessions read it.",
+  "project.context.placeholder":
+    "What it is, how to run it, conventions, decisions…",
+  "project.context.save": "Save context",
+  "project.memory.title": "Memory",
+  "project.memory.hint":
+    "Agents propose what they learn. You decide what stays.",
+  "project.memory.proposed": "Proposed",
+  "project.memory.keep": "Keep",
+  "project.memory.discard": "Discard",
+  "project.memory.remove": "Remove",
+  "project.memory.empty": "Nothing saved yet.",
+  "project.memory.placeholder": "Add something the project should remember",
+  "project.memory.add": "Add",
+  "project.notes.title": "Notes",
+  "project.notes.new": "New note",
+  "project.notes.titleLabel": "Title",
+  "project.notes.bodyLabel": "Write the note in markdown",
+  "project.notes.share": "Let agents read it",
+  "project.notes.shared": "Shared",
+  "project.notes.save": "Save note",
+  "project.notes.cancel": "Cancel",
+  "project.notes.delete": "Delete",
+  "project.notes.empty":
+    "No notes. They are yours; agents only read the ones you share.",
   "project.sessions": "Sessions",
   "project.withoutSessions":
     "There are no sessions yet. Open one to ask for something or ask a question.",

@@ -10,6 +10,10 @@ export { type UseBacklogResult, useBacklog } from "./use-backlog";
 export { type UseBoardResult, useBoard } from "./use-board";
 export { type UseFeaturesResult, useFeatures } from "./use-features";
 export { type UseInboxResult, useInbox } from "./use-inbox";
+export {
+  type UseProjectKnowledgeResult,
+  useProjectKnowledge,
+} from "./use-project-knowledge";
 export { type UseProvidersResult, useProviders } from "./use-providers";
 export { type UseThreadsResult, useThreads } from "./use-threads";
 export { type UseWorkspaceResult, useWorkspace } from "./use-workspace";

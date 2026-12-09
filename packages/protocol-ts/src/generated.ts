@@ -930,6 +930,12 @@ export type PlanStatusInfo = "pending" | "in_progress" | "completed";
 /**  Result of `ping`: the literal `"pong"`. */
 export type Pong = "pong";
 
+/**  An empty `context` clears it. */
+export type ProjectContextSetParams = {
+	projectId: string,
+	context: string,
+};
+
 export type ProjectCreateParams = {
 	workspaceId: string,
 	name: string,
@@ -962,6 +968,12 @@ export type ProjectInfo = {
 	updatedAt: string,
 };
 
+export type ProjectKnowledgeResult = {
+	context: string,
+	notes: ProjectNoteInfo[],
+	memories: ProjectMemoryInfo[],
+};
+
 export type ProjectListParams = {
 	workspaceId: string,
 };
@@ -969,6 +981,50 @@ export type ProjectListParams = {
 /**  General comes first. */
 export type ProjectListResult = {
 	projects: ProjectInfo[],
+};
+
+/**  A memory the user writes is accepted at once. */
+export type ProjectMemoryAddParams = {
+	projectId: string,
+	text: string,
+};
+
+/**  Refusing a proposal, or removing an accepted memory, is `accept: false`. */
+export type ProjectMemoryDecideParams = {
+	memoryId: string,
+	accept: boolean,
+};
+
+export type ProjectMemoryInfo = {
+	id: string,
+	projectId: string,
+	text: string,
+	/**  An agent proposed it and the user has not decided yet. */
+	proposed: boolean,
+	createdAt: string,
+};
+
+export type ProjectNoteIdParams = {
+	noteId: string,
+};
+
+export type ProjectNoteInfo = {
+	id: string,
+	projectId: string,
+	title: string,
+	body: string,
+	/**  The agents of the project read it. */
+	shared: boolean,
+	updatedAt: string,
+};
+
+/**  Without `noteId` it creates a note. */
+export type ProjectNoteSaveParams = {
+	projectId: string,
+	noteId?: string | null,
+	title: string,
+	body: string,
+	shared: boolean,
 };
 
 /**  Only the given fields change. An empty `goal` clears it and `repoIds` replaces the list. */
@@ -1970,6 +2026,12 @@ export const METHODS = {
 	"project.list": "project.list",
 	"project.update": "project.update",
 	"project.delete": "project.delete",
+	"project.knowledge": "project.knowledge",
+	"project.context.set": "project.context.set",
+	"project.note.save": "project.note.save",
+	"project.note.delete": "project.note.delete",
+	"project.memory.add": "project.memory.add",
+	"project.memory.decide": "project.memory.decide",
 	"thread.create": "thread.create",
 	"thread.list": "thread.list",
 	"thread.delete": "thread.delete",
@@ -2071,6 +2133,12 @@ export type MethodMap = {
 	"project.list": { params: ProjectListParams; result: ProjectListResult };
 	"project.update": { params: ProjectUpdateParams; result: ProjectInfo };
 	"project.delete": { params: ProjectIdParams; result: ProjectDeleteResult };
+	"project.knowledge": { params: ProjectIdParams; result: ProjectKnowledgeResult };
+	"project.context.set": { params: ProjectContextSetParams; result: ProjectKnowledgeResult };
+	"project.note.save": { params: ProjectNoteSaveParams; result: ProjectKnowledgeResult };
+	"project.note.delete": { params: ProjectNoteIdParams; result: ProjectKnowledgeResult };
+	"project.memory.add": { params: ProjectMemoryAddParams; result: ProjectKnowledgeResult };
+	"project.memory.decide": { params: ProjectMemoryDecideParams; result: ProjectKnowledgeResult };
 	"thread.create": { params: ThreadCreateParams; result: ThreadInfo };
 	"thread.list": { params: ThreadListParams; result: ThreadListResult };
 	"thread.delete": { params: ThreadIdParams; result: ThreadDeleteResult };
