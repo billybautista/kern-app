@@ -11,7 +11,8 @@ use protocol::{
 };
 use tokio::sync::broadcast;
 
-const BUS_CAPACITY: usize = 512;
+/// Room for a burst of fragments: a subscriber that falls behind loses events.
+const BUS_CAPACITY: usize = 8192;
 
 /// One notification tagged with all topics it targets.
 #[derive(Debug, Clone)]

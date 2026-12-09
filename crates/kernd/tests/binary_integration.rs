@@ -148,15 +148,13 @@ fn token_never_reaches_stdout_or_log_files() {
     let dir = tempfile::tempdir().unwrap();
     let token = "distinctive-token-9f3a1c7e";
     let mut cmd = command(dir.path());
-    cmd.args(["--token", token]).env("RUST_LOG", "debug");
+    // A file and not a pipe: debug logging of the startup alone can fill a pipe
+    // before the ready line, and would block kernd.
+    let stderr = dir.path().join("stderr.txt");
+    cmd.args(["--token", token])
+        .env("RUST_LOG", "debug")
+        .stderr(std::fs::File::create(&stderr).unwrap());
     let mut running = start(cmd);
-    // Read while it runs: debug logging fills the pipe and would block kernd.
-    let mut piped = running.child.stderr.take().unwrap();
-    let draining = std::thread::spawn(move || {
-        let mut text = String::new();
-        piped.read_to_string(&mut text).unwrap();
-        text
-    });
 
     // Touch the server with the token in the query string and with a bad one.
     let port = running.port;
@@ -171,7 +169,7 @@ fn token_never_reaches_stdout_or_log_files() {
     running.stdout.read_to_string(&mut rest).unwrap();
     assert!(!rest.contains(token));
 
-    assert!(!draining.join().unwrap().contains(token));
+    assert!(!std::fs::read_to_string(&stderr).unwrap().contains(token));
 
     let mut log_files = 0;
     for entry in std::fs::read_dir(dir.path().join("logs")).unwrap() {

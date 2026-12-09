@@ -8,6 +8,8 @@ const PATHS: Record<string, string> = {
     "M12 2.5 20.2 7.2v9.6L12 21.5l-8.2-4.7V7.2ZM8.5 9.5l2.5 2.5-2.5 2.5M13 14.5h3",
   // A pointer.
   cursor: "M5 3.5 19.5 11l-6.2 2.3L11 19.5Z",
+  // An arch with nothing under it.
+  antigravity: "M4 20C6 9 9 4 12 4s6 5 8 16M8 14h8",
 };
 
 /** Own drawing for each provider: Kern does not ship their logos. */

@@ -1640,7 +1640,17 @@ pub(crate) async fn execute_agent_step(
                 let mut schema_error: Option<String> = None;
                 let mut input = TurnInput::new(next_prompt);
                 input.output_schema = output_schema.clone();
-                let mut stream = match provider.start_turn(&session, input).await {
+                let mut stream = match crate::turn_watch::WatchedTurn::start(
+                    shared,
+                    feature_id,
+                    &step.id,
+                    &session_key,
+                    std::sync::Arc::clone(&provider),
+                    &session,
+                    input,
+                )
+                .await
+                {
                     Ok(stream) => stream,
                     Err(err) if corrected => {
                         tracing::warn!(feature_id = %feature_id, error = %err, "correction turn did not start");
@@ -1656,6 +1666,7 @@ pub(crate) async fn execute_agent_step(
                             match maybe_cmd {
                                 Some(RunnerCommand::Cancel) | None => {
                                     let _ = provider.interrupt_turn(&session).await;
+                                    stream.stop().await;
                                     if qa_session.is_none() {
                                         let _ = provider.close(session).await;
                                     }
@@ -1663,6 +1674,7 @@ pub(crate) async fn execute_agent_step(
                                 }
                                 Some(RunnerCommand::Pause) => {
                                     let _ = provider.interrupt_turn(&session).await;
+                                    stream.stop().await;
                                     return finish_paused_repo_turn(
                                         shared,
                                         feature_id,
@@ -1681,20 +1693,12 @@ pub(crate) async fn execute_agent_step(
                         }
                         maybe_ev = stream.next() => {
                             let Some(item) = maybe_ev else {
+                                stream.flush().await;
                                 break;
                             };
                             match item {
                                 Ok(ev) => {
-                                    if let Ok(payload) = serde_json::to_value(&ev) {
-                                        shared.events.publish(FeatureNotification::FeatureEvent(
-                                            FeatureEventParams {
-                                                feature_id: feature_id.to_owned(),
-                                                seq: None,
-                                                kind: FeatureEventKind::AgentEvent,
-                                                payload: shared.redactor.redact_json(&payload),
-                                            },
-                                        ));
-                                    }
+                                    stream.record(&ev).await;
                                     match ev {
                                         AgentEvent::Request {
                                             request_id,
@@ -1706,9 +1710,8 @@ pub(crate) async fn execute_agent_step(
                                             if let Some(mut command) = crate::delegated::parse_kern_command(&request_id, &payload) {
  command.request_id = run_request_id(&command.request_id);
                                                 if !is_developer {
-                                                    provider
-                                                        .respond_to_request(
-                                                            &session,
+                                                    stream
+                                                        .respond(
                                                             AgentRequestResponse {
                                                                 request_id,
                                                                 decision: AgentRequestDecision::Deny,
@@ -1745,7 +1748,7 @@ pub(crate) async fn execute_agent_step(
                                                     crate::delegated::FollowUp::Continue(mut response) => {
                                                         // The payload may carry its own id; the provider waits on this one.
                                                         response.request_id = request_id;
-                                                        provider.respond_to_request(&session, response).await?;
+                                                        stream.respond(response).await?;
                                                         continue;
                                                     }
                                                     crate::delegated::FollowUp::HaltPaused => {
@@ -1865,9 +1868,8 @@ pub(crate) async fn execute_agent_step(
                                                     }
                                                     (AgentRequestKind::Question, _) => AgentRequestDecision::Answer,
                                                 };
-                                                provider
-                                                    .respond_to_request(
-                                                        &session,
+                                                stream
+                                                    .respond(
                                                         AgentRequestResponse {
                                                             request_id,
                                                             decision,
@@ -1893,9 +1895,8 @@ pub(crate) async fn execute_agent_step(
                                                             AgentRequestDecision::Answer
                                                         }
                                                     };
-                                                    provider
-                                                        .respond_to_request(
-                                                            &session,
+                                                    stream
+                                                        .respond(
                                                             AgentRequestResponse {
                                                                 request_id,
                                                                 decision,
@@ -2096,6 +2097,7 @@ AgentEvent::Usage {
                                     }
                                 }
                                 Err(err) => {
+                                    stream.flush().await;
                                     let outside = verify_against_baselines(&git_cli, &baselines).await;
                                     if !outside.is_empty() {
                                         return Ok(Some(InternalStepOutcome::Blocked {
@@ -4525,6 +4527,7 @@ pub(crate) async fn emit_feature_event(
             feature_id: feature_id.to_owned(),
             seq: Some(rec.seq),
             kind,
+            turn_id: None,
             payload: safe_payload,
         }));
     Ok(())

@@ -704,6 +704,51 @@ impl Store {
         })
     }
 
+    /// Appends `(kind, payload_json)` events in one transaction, in the given order.
+    pub async fn append_chat_events(
+        &self,
+        chat_id: &str,
+        events: &[(String, String)],
+    ) -> Result<Vec<ChatEventRecord>, StoreError> {
+        if events.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut tx = self.begin_write().await?;
+        let mut seq: i64 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) FROM chat_events WHERE chat_id = ?")
+                .bind(chat_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        let now = now_rfc3339();
+        let mut records = Vec::with_capacity(events.len());
+        for (kind, payload_json) in events {
+            seq += 1;
+            let id = new_ulid();
+            sqlx::query(
+                "INSERT INTO chat_events (id, chat_id, seq, kind, payload_json, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&id)
+            .bind(chat_id)
+            .bind(seq)
+            .bind(kind)
+            .bind(payload_json)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+            records.push(ChatEventRecord {
+                id,
+                chat_id: chat_id.to_owned(),
+                seq,
+                kind: kind.clone(),
+                payload_json: payload_json.clone(),
+                created_at: now.clone(),
+            });
+        }
+        tx.commit().await?;
+        Ok(records)
+    }
+
     pub async fn list_chat_events(
         &self,
         chat_id: &str,

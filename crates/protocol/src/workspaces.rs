@@ -135,6 +135,8 @@ pub struct WorkspaceDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_path: Option<String>,
     pub repositories: Vec<RepositoryConfig>,
+    /// Seconds without agent activity before Kern stops a turn.
+    pub agent_idle_timeout_seconds: u32,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -184,6 +186,9 @@ pub struct WorkspaceUpdateParams {
     pub root_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repositories: Option<Vec<RepositoryUpdate>>,
+    /// Must be above 120. The stored value stays when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_idle_timeout_seconds: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

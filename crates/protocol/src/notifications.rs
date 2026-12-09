@@ -8,6 +8,7 @@ use crate::features::{FeatureEventParams, FeatureUpdatedParams};
 use crate::providers::ProvidersChangedParams;
 use crate::system::{SystemActivityChangedParams, SystemFeatureFinishedParams};
 use crate::tasks::{TaskCreatedParams, TaskResolvedParams};
+use crate::turns::{TurnActivityParams, TurnIdleParams};
 
 pub const SYSTEM_LOG: &str = "system.log";
 pub const TASK_CREATED: &str = "task.created";
@@ -20,8 +21,11 @@ pub const FEATURE_UPDATED: &str = "feature.updated";
 pub const SYSTEM_ACTIVITY_CHANGED: &str = "system.activity_changed";
 pub const SYSTEM_FEATURE_FINISHED: &str = "system.feature_finished";
 
+pub const TURN_ACTIVITY: &str = "turn.activity";
+pub const TURN_IDLE: &str = "turn.idle";
+
 /// Every notification method name.
-pub const ALL: [&str; 10] = [
+pub const ALL: [&str; 12] = [
     SYSTEM_LOG,
     TASK_CREATED,
     TASK_RESOLVED,
@@ -32,6 +36,8 @@ pub const ALL: [&str; 10] = [
     FEATURE_UPDATED,
     SYSTEM_ACTIVITY_CHANGED,
     SYSTEM_FEATURE_FINISHED,
+    TURN_ACTIVITY,
+    TURN_IDLE,
 ];
 
 /// A server notification: its wire name and its params type.
@@ -50,6 +56,18 @@ pub struct FeatureEvent;
 pub struct FeatureUpdated;
 pub struct SystemActivityChanged;
 pub struct FeatureFinished;
+pub struct TurnActivity;
+pub struct TurnIdle;
+
+impl NotificationSpec for TurnActivity {
+    const NAME: &'static str = TURN_ACTIVITY;
+    type Params = TurnActivityParams;
+}
+
+impl NotificationSpec for TurnIdle {
+    const NAME: &'static str = TURN_IDLE;
+    type Params = TurnIdleParams;
+}
 
 impl NotificationSpec for SystemLog {
     const NAME: &'static str = SYSTEM_LOG;
@@ -146,6 +164,10 @@ pub enum ServerNotification {
     ActivityChanged(SystemActivityChangedParams),
     #[serde(rename = "system.feature_finished")]
     FeatureFinished(SystemFeatureFinishedParams),
+    #[serde(rename = "turn.activity")]
+    TurnActivity(TurnActivityParams),
+    #[serde(rename = "turn.idle")]
+    TurnIdle(TurnIdleParams),
 }
 
 impl ServerNotification {
@@ -180,6 +202,10 @@ impl ServerNotification {
             ServerNotification::FeatureFinished(params) => {
                 (SYSTEM_FEATURE_FINISHED, serde_json::to_value(params)?)
             }
+            ServerNotification::TurnActivity(params) => {
+                (TURN_ACTIVITY, serde_json::to_value(params)?)
+            }
+            ServerNotification::TurnIdle(params) => (TURN_IDLE, serde_json::to_value(params)?),
         };
         Ok(crate::envelope::Notification {
             jsonrpc: crate::envelope::JsonRpcVersion::V2,

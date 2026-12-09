@@ -30,7 +30,8 @@ use protocol::methods::{
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
-    ProvidersChanged, SystemActivityChanged, SystemLog, TaskCreated, TaskResolved,
+    ProvidersChanged, SystemActivityChanged, SystemLog, TaskCreated, TaskResolved, TurnActivity,
+    TurnIdle,
 };
 use protocol::{
     ClientInfo, ErrorCode, ErrorResponse, JsonRpcVersion, LogLevel, Notification, PROTOCOL_VERSION,
@@ -214,6 +215,8 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     notification!(FeatureUpdated);
     notification!(SystemActivityChanged);
     notification!(FeatureFinished);
+    notification!(TurnActivity);
+    notification!(TurnIdle);
 
     (types, methods, notifications)
 }

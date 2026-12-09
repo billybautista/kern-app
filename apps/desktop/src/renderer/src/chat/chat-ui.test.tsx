@@ -29,6 +29,7 @@ function workspace(): WorkspaceDetail {
     id: "ws-1",
     name: "Proyecto Demo",
     rootPath: "/tmp/demo",
+    agentIdleTimeoutSeconds: 600,
     repositories: [
       {
         id: "repo-1",
@@ -798,5 +799,69 @@ describe("composer and chat session", () => {
     expect(
       await screen.findByRole("heading", { name: "¿Qué querés hacer?" }),
     ).toBeTruthy();
+  });
+});
+
+describe("live activity of a chat turn", () => {
+  it("shows the clock of the daemon, the summary and the plan, and ignores other turns", async () => {
+    const { fake } = renderChat();
+    const textarea = await openNewChat();
+    fireEvent.change(textarea, { target: { value: "Mirá" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    await waitFor(() => {
+      expect(requests(fake, "chat.send")).toHaveLength(1);
+    });
+    const clock = (turnId: string, elapsedSeconds: number) => ({
+      chatId: "chat-1",
+      turnId,
+      startedAt: NOW,
+      lastEventAt: NOW,
+      elapsedSeconds,
+      idleSeconds: 0,
+    });
+    const indicator = () => screen.queryByTestId("turn-indicator");
+
+    act(() => {
+      fake.emit("turn.activity", { ...clock("t1", 7), state: "running" });
+    });
+    expect(indicator()?.textContent).toBe("Trabajando · 7 s");
+
+    act(() => {
+      fake.emit("chat.event", {
+        chatId: "chat-1",
+        turnId: "t1",
+        event: { type: "reasoning_delta", text: "Reviso." },
+      });
+      fake.emit("chat.event", {
+        chatId: "chat-1",
+        turnId: "t1",
+        event: {
+          type: "plan_updated",
+          entries: [{ text: "Leer", status: "in_progress" }],
+        },
+      });
+      fake.emit("chat.event", {
+        chatId: "chat-1",
+        turnId: "otro",
+        event: { type: "reasoning_delta", text: "INTRUSO" },
+      });
+      fake.emit("turn.activity", { ...clock("otro", 99), state: "running" });
+    });
+    const reasoning = screen.getByTestId("reasoning-summary");
+    expect(reasoning.hasAttribute("open")).toBe(false);
+    expect(reasoning.textContent).toContain("Reviso.");
+    expect(screen.getByTestId("turn-plan").textContent).toContain("Leer");
+    expect(screen.queryByText(/INTRUSO/)).toBeNull();
+    expect(indicator()?.textContent).toBe("Trabajando · 7 s");
+
+    act(() => {
+      fake.emit("turn.idle", { ...clock("t1", 130), idleSeconds: 120 });
+    });
+    expect(indicator()?.textContent).toBe("Sin actividad hace 2 min 0 s");
+
+    act(() => {
+      fake.emit("turn.activity", { ...clock("t1", 131), state: "finished" });
+    });
+    expect(indicator()).toBeNull();
   });
 });

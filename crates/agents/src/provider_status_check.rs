@@ -271,6 +271,8 @@ pub fn classify_provider_error(
         || combined.contains("usage limit")
         || combined.contains("usagelimit")
         || combined.contains("limit reached")
+        || combined.contains("resource_exhausted")
+        || combined.contains("resource exhausted")
     {
         let reset = explicit_reset_at.or_else(|| extract_iso_timestamp(message));
         return (ErrorClass::RateLimit, reset);

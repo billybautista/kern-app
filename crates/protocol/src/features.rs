@@ -640,6 +640,9 @@ pub struct FeatureEventParams {
     #[specta(type = Option<Number>)]
     pub seq: Option<i64>,
     pub kind: FeatureEventKind,
+    /// Set on `agent_event`: the turn that produced it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
     #[specta(type = Unknown)]
     pub payload: Value,
 }

@@ -28,7 +28,8 @@ use crate::contract::{
 };
 use crate::error::{AgentError, ErrorClass};
 use crate::events::{
-    AgentEvent, AgentRequestKind, FileChangeKind, MessageRole, RedactedEventSender,
+    AgentEvent, AgentRequestKind, FileChangeKind, MessageRole, PlanEntry, PlanStatus,
+    RedactedEventSender,
 };
 use crate::model_discovery::{ModelCatalog, discover_claude_models, fallback_model};
 use crate::provider_status_check::{classify_provider_error, run_passive_status};
@@ -68,6 +69,7 @@ pub fn build_claude_launch_plan(
         "--output-format".to_owned(),
         "stream-json".to_owned(),
         "--verbose".to_owned(),
+        "--include-partial-messages".to_owned(),
         "--permission-prompt-tool".to_owned(),
         "stdio".to_owned(),
         "--setting-sources".to_owned(),
@@ -219,6 +221,10 @@ struct ActiveClaudeTurn {
     expected_schema: Option<Value>,
     session_started_emitted: bool,
     accumulated_text: String,
+    /// Text streamed in parts that no complete message closed yet.
+    streamed_text: String,
+    streamed_reasoning: bool,
+    last_reasoning: Option<String>,
     final_text: Option<String>,
     emitted_final_message: bool,
     tool_calls: HashMap<String, (String, Value)>,
@@ -481,6 +487,13 @@ impl AgentProvider for ClaudeProvider {
                     .or_else(|| state.request.output_schema.clone());
                 let effective_timeout = input.timeout.unwrap_or(state.request.timeout);
 
+                // Checked before anything else: respawning would kill the live turn.
+                if let Some(live) = &state.live
+                    && live.active_turn.lock().await.is_some()
+                {
+                    return Err(AgentError::TurnAlreadyActive(session_id.clone()));
+                }
+
                 // Sync any provider-assigned session id discovered during prior turns.
                 if let Some(live) = &state.live {
                     let latest_sid = lock_opt(&live.provider_session_id);
@@ -523,9 +536,7 @@ impl AgentProvider for ClaudeProvider {
                 {
                     let mut turn_guard = live.active_turn.lock().await;
                     if turn_guard.is_some() {
-                        return Err(AgentError::InvalidRequest(
-                            "a turn is already active on this Claude session".to_owned(),
-                        ));
+                        return Err(AgentError::TurnAlreadyActive(session_id.clone()));
                     }
                     *turn_guard = Some(ActiveClaudeTurn {
                         turn_seq,
@@ -533,6 +544,9 @@ impl AgentProvider for ClaudeProvider {
                         expected_schema: effective_schema,
                         session_started_emitted: false,
                         accumulated_text: String::new(),
+                        streamed_text: String::new(),
+                        streamed_reasoning: false,
+                        last_reasoning: None,
                         final_text: None,
                         emitted_final_message: false,
                         tool_calls: HashMap::new(),
@@ -1017,6 +1031,15 @@ async fn process_claude_line(
     let Some(turn) = turn_guard.as_mut() else {
         return;
     };
+    // A tool input being written produces no event but is work; a ping is not.
+    if obj
+        .get("event")
+        .and_then(|e| e.get("type"))
+        .and_then(Value::as_str)
+        != Some("ping")
+    {
+        turn.sender.touch();
+    }
 
     match event_type {
         "system" => {
@@ -1162,21 +1185,113 @@ async fn handle_claude_stream_event(
     if ev_type == "content_block_delta" || obj.get("delta").is_some() {
         ensure_claude_session_started(turn, provider_session_id, model_slot, fallback_session_id)
             .await;
-        if let Some(text) = obj
-            .get("delta")
-            .and_then(|d| d.get("text"))
-            .and_then(Value::as_str)
-            && !text.is_empty()
+        let Some(delta) = obj.get("delta") else {
+            return;
+        };
+        if let Some(text) = delta.get("text").and_then(Value::as_str) {
+            push_claude_text(turn, text).await;
+        }
+        // `thinking_delta` carries the summary Claude shows to its clients.
+        if let Some(thinking) = delta.get("thinking").and_then(Value::as_str)
+            && !thinking.is_empty()
         {
-            turn.accumulated_text.push_str(text);
+            turn.streamed_reasoning = true;
             let _ = turn
                 .sender
-                .send(AgentEvent::MessageDelta {
-                    text: text.to_owned(),
+                .send(AgentEvent::ReasoningDelta {
+                    text: thinking.to_owned(),
                 })
                 .await;
         }
     }
+}
+
+async fn push_claude_text(turn: &mut ActiveClaudeTurn, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    turn.streamed_text.push_str(text);
+    turn.accumulated_text.push_str(text);
+    let _ = turn
+        .sender
+        .send(AgentEvent::MessageDelta {
+            text: text.to_owned(),
+        })
+        .await;
+}
+
+/// Closes one text of the reply. The CLI repeats in full what it already streamed
+/// in parts, and sometimes repeats the whole message.
+async fn close_claude_text(turn: &mut ActiveClaudeTurn, text: String) {
+    if text.is_empty() {
+        return;
+    }
+    let streamed = !std::mem::take(&mut turn.streamed_text).is_empty();
+    if !streamed && turn.final_text.as_deref() == Some(text.as_str()) {
+        return;
+    }
+    if !streamed {
+        let _ = turn
+            .sender
+            .send(AgentEvent::MessageDelta { text: text.clone() })
+            .await;
+    }
+    turn.accumulated_text.clone_from(&text);
+    turn.final_text = Some(text.clone());
+    if turn.expected_schema.is_none() {
+        turn.emitted_final_message = true;
+        let _ = turn
+            .sender
+            .send(AgentEvent::Message {
+                role: MessageRole::Assistant,
+                text,
+                structured_output: None,
+            })
+            .await;
+    }
+}
+
+async fn close_claude_reasoning(turn: &mut ActiveClaudeTurn, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if !std::mem::take(&mut turn.streamed_reasoning) {
+        if turn.last_reasoning.as_deref() == Some(text) {
+            return;
+        }
+        let _ = turn
+            .sender
+            .send(AgentEvent::ReasoningDelta {
+                text: text.to_owned(),
+            })
+            .await;
+    }
+    turn.last_reasoning = Some(text.to_owned());
+    let _ = turn
+        .sender
+        .send(AgentEvent::Reasoning {
+            text: text.to_owned(),
+        })
+        .await;
+}
+
+/// `TodoWrite` is how Claude keeps its plan.
+fn claude_plan(input: &Value) -> Option<Vec<PlanEntry>> {
+    let todos = input.get("todos")?.as_array()?;
+    Some(
+        todos
+            .iter()
+            .filter_map(|todo| {
+                let text = todo.get("content").and_then(Value::as_str)?.to_owned();
+                let status = match todo.get("status").and_then(Value::as_str) {
+                    Some("completed") => PlanStatus::Completed,
+                    Some("in_progress") => PlanStatus::InProgress,
+                    _ => PlanStatus::Pending,
+                };
+                Some(PlanEntry { text, status })
+            })
+            .collect(),
+    )
 }
 
 async fn handle_claude_assistant(
@@ -1186,16 +1301,8 @@ async fn handle_claude_assistant(
 ) {
     let is_delta = obj.get("delta").and_then(Value::as_bool).unwrap_or(false) || subtype == "delta";
     if is_delta {
-        if let Some(text) = obj.get("text").and_then(Value::as_str)
-            && !text.is_empty()
-        {
-            turn.accumulated_text.push_str(text);
-            let _ = turn
-                .sender
-                .send(AgentEvent::MessageDelta {
-                    text: text.to_owned(),
-                })
-                .await;
+        if let Some(text) = obj.get("text").and_then(Value::as_str) {
+            push_claude_text(turn, text).await;
         }
         return;
     }
@@ -1214,7 +1321,14 @@ async fn handle_claude_assistant(
                         combined_text.push_str(text);
                     }
                 }
+                "thinking" => {
+                    if let Some(text) = block.get("thinking").and_then(Value::as_str) {
+                        close_claude_reasoning(turn, text).await;
+                    }
+                }
                 "tool_use" => {
+                    // What was said before the tool closes before the tool starts.
+                    close_claude_text(turn, std::mem::take(&mut combined_text)).await;
                     let call_id = block
                         .get("id")
                         .and_then(Value::as_str)
@@ -1228,6 +1342,7 @@ async fn handle_claude_assistant(
                     let input = block.get("input").cloned().unwrap_or(Value::Null);
                     turn.tool_calls
                         .insert(call_id.clone(), (name.clone(), input.clone()));
+                    let plan = (name == "TodoWrite").then(|| claude_plan(&input)).flatten();
                     let _ = turn
                         .sender
                         .send(AgentEvent::ToolStarted {
@@ -1236,37 +1351,18 @@ async fn handle_claude_assistant(
                             input,
                         })
                         .await;
+                    if let Some(entries) = plan {
+                        let _ = turn.sender.send(AgentEvent::PlanUpdated { entries }).await;
+                    }
                 }
                 _ => {}
             }
         }
-        if !combined_text.is_empty() {
-            if turn.accumulated_text.is_empty() {
-                let _ = turn
-                    .sender
-                    .send(AgentEvent::MessageDelta {
-                        text: combined_text.clone(),
-                    })
-                    .await;
-            }
-            turn.accumulated_text = combined_text.clone();
-            turn.final_text = Some(combined_text.clone());
-            if turn.expected_schema.is_none() {
-                turn.emitted_final_message = true;
-                let _ = turn
-                    .sender
-                    .send(AgentEvent::Message {
-                        role: MessageRole::Assistant,
-                        text: combined_text,
-                        structured_output: None,
-                    })
-                    .await;
-            }
-        }
+        close_claude_text(turn, combined_text).await;
     } else if let Some(text) = obj.get("text").and_then(Value::as_str)
         && !text.is_empty()
     {
-        if turn.accumulated_text.is_empty() {
+        if std::mem::take(&mut turn.streamed_text).is_empty() {
             let _ = turn
                 .sender
                 .send(AgentEvent::MessageDelta {

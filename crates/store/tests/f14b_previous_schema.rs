@@ -96,6 +96,8 @@ async fn opening_a_previous_schema_migrates_and_keeps_rows() {
 
     let store = Store::open(&db_path).await.unwrap();
     assert_eq!(user_version(store.pool()).await, SUPPORTED_SCHEMA_VERSION);
+    let kept = store.get_workspace("ws-kept").await.unwrap().workspace;
+    assert_eq!(kept.agent_idle_timeout_seconds, 600);
 
     let applied: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations")
         .fetch_one(store.pool())

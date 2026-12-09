@@ -21,6 +21,9 @@ import {
 import { WorkspacePreferences } from "./WorkspacePreferences";
 import { WorktreesSection } from "./WorktreesSection";
 
+/** The silence warning comes at this point, so a limit has to be above it. */
+const IDLE_WARNING_SECONDS = 120;
+
 export interface WorkspaceSettingsViewProps {
   workspaceId: string;
   onOpenShortcuts: () => void;
@@ -40,12 +43,14 @@ export function WorkspaceSettingsView({
 
   const [name, setName] = useState("");
   const [repos, setRepos] = useState<RepoFormDraft[]>([]);
+  const [idleText, setIdleText] = useState("");
   const [saving, setSaving] = useState(false);
   const [errorKey, setErrorKey] = useState<I18nKey | null>(null);
 
   useEffect(() => {
     if (workspace !== null) {
       setName(workspace.name);
+      setIdleText(String(workspace.agentIdleTimeoutSeconds));
       setRepos(workspace.repositories.map(draftFromConfig));
       setErrorKey(null);
     }
@@ -62,6 +67,12 @@ export function WorkspaceSettingsView({
     const trimmedName = name.trim();
     if (trimmedName.length === 0) {
       setErrorKey("workspace.create.nameRequired");
+      return;
+    }
+
+    const idleSeconds = Number(idleText);
+    if (!Number.isInteger(idleSeconds) || idleSeconds <= IDLE_WARNING_SECONDS) {
+      setErrorKey("workspace.settings.idleTimeoutInvalid");
       return;
     }
 
@@ -84,7 +95,8 @@ export function WorkspaceSettingsView({
     }
 
     const nameChanged = trimmedName !== workspace.name;
-    if (!nameChanged && repoUpdates.length === 0) {
+    const idleChanged = idleSeconds !== workspace.agentIdleTimeoutSeconds;
+    if (!nameChanged && !idleChanged && repoUpdates.length === 0) {
       toast.show({
         title: t("workspace.settings.noChanges"),
         tone: "info",
@@ -95,6 +107,7 @@ export function WorkspaceSettingsView({
     const params: WorkspaceUpdateParams = {
       id: workspace.id,
       ...(nameChanged ? { name: trimmedName } : {}),
+      ...(idleChanged ? { agentIdleTimeoutSeconds: idleSeconds } : {}),
       ...(repoUpdates.length > 0 ? { repositories: repoUpdates } : {}),
     };
 
@@ -177,6 +190,28 @@ export function WorkspaceSettingsView({
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
+        </div>
+
+        <div className="flex flex-col gap-[var(--kern-space-1)]">
+          <label
+            htmlFor="workspace-settings-idle-timeout"
+            className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]"
+          >
+            {t("workspace.settings.idleTimeoutLabel")}
+          </label>
+          <Input
+            id="workspace-settings-idle-timeout"
+            inputMode="numeric"
+            aria-describedby="workspace-settings-idle-timeout-help"
+            value={idleText}
+            onChange={(event) => setIdleText(event.target.value)}
+          />
+          <p
+            id="workspace-settings-idle-timeout-help"
+            className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+          >
+            {t("workspace.settings.idleTimeoutHelp")}
+          </p>
         </div>
 
         <div className="flex flex-col gap-[var(--kern-space-4)]">
