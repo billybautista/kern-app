@@ -927,4 +927,5 @@ export const messagesEs = {
     "Se puede adjuntar cuando la task está en la entrega.",
   "browser.invalidUrl": "Esa dirección no es válida (solo http y https).",
   "browser.loadFailed": "No se pudo cargar la página: {reason}",
+  "chat.changes.open": "Ver los cambios",
 } as const;

@@ -8,6 +8,7 @@ import {
   setRightPanelWidth,
   useRightPanelWidth,
 } from "../state/layout-store";
+import { selectPanelTab, usePanelFocus } from "../state/right-panel-focus";
 import { useSurfaces } from "./surface-registry";
 
 export interface RightPanelProps {
@@ -34,6 +35,10 @@ export function RightPanel({ "data-testid": testId }: RightPanelProps) {
   const width = useRightPanelWidth();
   const surfaces = useSurfaces();
   const firstSurface = surfaces[0];
+  const focus = usePanelFocus();
+  const activeTab =
+    surfaces.find((surface) => surface.id === focus.tabId)?.id ??
+    firstSurface?.id;
 
   return (
     <ResizablePanel
@@ -47,7 +52,8 @@ export function RightPanel({ "data-testid": testId }: RightPanelProps) {
     >
       {firstSurface !== undefined ? (
         <Tabs.Root
-          defaultValue={firstSurface.id}
+          value={activeTab ?? firstSurface.id}
+          onValueChange={selectPanelTab}
           className="h-full min-h-0 gap-0"
         >
           <div className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-2)] border-b border-[var(--kern-color-border)] px-[var(--kern-space-3)]">
