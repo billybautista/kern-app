@@ -192,6 +192,13 @@ export async function startFollowDouble(
   let templates: unknown[] = [];
   // F-18c: once set, the tasks the app creates have a sized brief to start.
   let taskSize: FeatureSizeInfo | undefined;
+  // F-14d: opt-in worktrees with a diff per repo and the files they hold.
+  let repoView:
+    | {
+        diffs: Record<string, unknown[]>;
+        files: Record<string, string>;
+      }
+    | undefined;
 
   /** The guarantee kernd keeps: nothing is committed without the approval. */
   function workflowIssues(yaml: string): WorkflowIssue[] {
@@ -218,6 +225,7 @@ export async function startFollowDouble(
   function reset(): void {
     templates = [];
     taskSize = undefined;
+    repoView = undefined;
     requests = [];
     tasks = [];
     status = "running";
@@ -296,7 +304,15 @@ export async function startFollowDouble(
         status: stepStatus[id] ?? "pending",
         cycle: 1,
       })),
-      worktrees: [],
+      worktrees:
+        repoView === undefined
+          ? []
+          : Object.keys(repoView.diffs).map((repoId) => ({
+              repoId,
+              path: `/worktrees/${repoId}`,
+              branch: "kern/f-1",
+              state: "active" as const,
+            })),
       deliveries: [],
       durations: {
         executionMs: executionMs(),
@@ -935,6 +951,34 @@ export async function startFollowDouble(
           featureId: thread.features.at(-1)?.id ?? "",
         };
       }
+      case "git.diff": {
+        const files = repoView?.diffs[String(params.repoId)] ?? [];
+        return {
+          source: params.source,
+          version: `${String(params.repoId)}:${String(params.source)}`,
+          unchanged: params.knownVersion === `${String(params.repoId)}:${String(params.source)}`,
+          files:
+            params.knownVersion === `${String(params.repoId)}:${String(params.source)}`
+              ? []
+              : files,
+        };
+      }
+      case "files.tree": {
+        const paths = Object.keys(repoView?.files ?? {}).sort();
+        return {
+          version: "tree-1",
+          unchanged: params.knownVersion === "tree-1",
+          truncated: false,
+          paths: params.knownVersion === "tree-1" ? [] : paths,
+        };
+      }
+      case "files.read": {
+        const content = repoView?.files[String(params.path)];
+        if (content === undefined) {
+          throw new Error("file not found");
+        }
+        return { path: params.path, kind: "text", size: content.length, content };
+      }
       case "terminal.list":
         return { sessions: [] };
       case "settings.get":
@@ -998,6 +1042,8 @@ export async function startFollowDouble(
             : "running",
         );
         announceFeature();
+        return detail();
+      case "feature.request_change":
         return detail();
       case "feature.cancel":
         setStatus("cancelled");
@@ -1149,6 +1195,13 @@ export async function startFollowDouble(
     if (req.method === "POST" && url.pathname === "/__control/templates") {
       const body = (await readJsonBody(req)) as { templates?: unknown[] };
       templates = body.templates ?? [];
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/repo-view") {
+      repoView = (await readJsonBody(req)) as NonNullable<typeof repoView>;
+      updatedAt = new Date().toISOString();
+      announceFeature();
       sendJson(res, 200, { ok: true });
       return;
     }
