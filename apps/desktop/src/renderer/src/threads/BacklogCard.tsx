@@ -58,6 +58,7 @@ export function BacklogCard({
   onOpenPanel,
   onClosePanel,
   onOpenLarge,
+  onOpenFeature,
 }: {
   threadId: string;
   chatRunning: boolean;
@@ -68,6 +69,8 @@ export function BacklogCard({
   onClosePanel: () => void;
   /** Open the plan as a subpage of the session. */
   onOpenLarge: () => void;
+  /** Open one task of the session. */
+  onOpenFeature: (featureId: string) => void;
 }) {
   const { t } = useI18n();
   const { state, error, reload } = useBacklog(threadId, chatRunning);
@@ -196,6 +199,52 @@ export function BacklogCard({
             ) : null}
           </span>
         </div>
+        {approved && board.cards.length > 0 ? (
+          <ul
+            data-testid="backlog-tasks"
+            className="flex flex-col gap-[var(--kern-space-1)]"
+          >
+            {board.cards.map((card) => (
+              <li key={card.feature.id}>
+                <button
+                  type="button"
+                  data-testid="backlog-task"
+                  data-column={card.column}
+                  onClick={() => onOpenFeature(card.feature.id)}
+                  className="kern-focus-ring flex w-full cursor-pointer items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-left text-[length:var(--kern-font-size-sm)] hover:bg-[var(--kern-color-surface)]"
+                >
+                  <span className="min-w-0 truncate">{card.feature.title}</span>
+                  <span className="flex shrink-0 items-center gap-[var(--kern-space-2)]">
+                    {card.stepLabel != null && card.column !== "done" ? (
+                      <span className={MUTED}>{card.stepLabel}</span>
+                    ) : null}
+                    <Badge
+                      tone={
+                        card.waitingFor === "user"
+                          ? "warning"
+                          : card.column === "done"
+                            ? "success"
+                            : "info"
+                      }
+                    >
+                      {card.waitingFor === "user"
+                        ? t("board.wait.user")
+                        : t(
+                            card.column === "done"
+                              ? "board.column.done"
+                              : card.column === "review"
+                                ? "board.column.review"
+                                : card.column === "in_progress"
+                                  ? "board.column.inProgress"
+                                  : "board.column.todo",
+                          )}
+                    </Badge>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {approved && board.cards.length > 0 ? (
           <p data-testid="backlog-progress" className={MUTED}>
             {t("plan.progress", {
