@@ -3,11 +3,7 @@ import { Fragment } from "react";
 import { Toggle } from "ui";
 import { formatShortcutForDisplay } from "../commands/shortcut-parser";
 import { type I18nKey, useI18n } from "../i18n";
-import {
-  setRightPanelOpen,
-  useRightPanelOpen,
-  useSidebarCollapsed,
-} from "../state/layout-store";
+import { setRightPanelOpen, useRightPanelOpen } from "../state/layout-store";
 
 export type ShellView =
   | "welcome"
@@ -44,7 +40,6 @@ export function TopBar({
 }: TopBarProps) {
   const { t } = useI18n();
   const rightPanelOpen = useRightPanelOpen();
-  const collapsed = useSidebarCollapsed();
 
   const showWorkspaceInBreadcrumb =
     activeWorkspaceName !== null &&
@@ -57,16 +52,7 @@ export function TopBar({
 
   return (
     <header className="app-drag-region flex h-11 shrink-0 items-center border-b border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)]">
-      <div
-        className={`flex h-full shrink-0 items-center pl-20 ${collapsed ? "w-20" : "w-64"}`}
-      >
-        <h1
-          className={`text-[length:var(--kern-font-size-lg)] font-medium text-[var(--kern-color-text)] ${collapsed ? "sr-only" : ""}`}
-        >
-          {t("app.name")}
-        </h1>
-      </div>
-      <div className="flex min-w-0 flex-1 items-center justify-between gap-[var(--kern-space-3)] pl-[var(--kern-space-6)] pr-[var(--kern-space-3)]">
+      <div className="flex min-w-0 flex-1 items-center justify-between gap-[var(--kern-space-3)] pl-[var(--kern-space-4)] pr-[var(--kern-space-3)]">
         <nav
           aria-label={t("shell.breadcrumbAria")}
           className="app-no-drag flex min-w-0 items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"

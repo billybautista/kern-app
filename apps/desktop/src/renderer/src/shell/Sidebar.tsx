@@ -189,8 +189,9 @@ export function Sidebar({
       <aside
         data-testid={testId}
         data-collapsed="true"
-        className="flex w-14 shrink-0 flex-col items-center gap-[var(--kern-space-1)] bg-[var(--kern-color-bg-elevated)] py-[var(--kern-space-2)]"
+        className="flex w-20 shrink-0 flex-col items-center gap-[var(--kern-space-1)] bg-[var(--kern-color-bg-elevated)] pb-[var(--kern-space-2)]"
       >
+        <div className="app-drag-region h-11 w-full shrink-0" />
         <RailButton
           icon={PanelLeft}
           label={t("shell.sidebar.expand")}
@@ -238,6 +239,11 @@ export function Sidebar({
       data-testid={testId}
       className="flex w-64 shrink-0 flex-col bg-[var(--kern-color-bg-elevated)]"
     >
+      <div className="app-drag-region flex h-11 shrink-0 items-center pl-20">
+        <h1 className="text-[length:var(--kern-font-size-lg)] font-medium text-[var(--kern-color-text)]">
+          {t("app.name")}
+        </h1>
+      </div>
       <div className="flex items-center gap-[var(--kern-space-1)] p-[var(--kern-space-2)]">
         <Menu.Root>
           <Menu.Trigger asChild>
