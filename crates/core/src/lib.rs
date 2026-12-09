@@ -8,6 +8,7 @@ pub mod board;
 pub mod clock;
 pub mod env_policy;
 pub mod human_task;
+pub mod integration_rules;
 pub mod redactor;
 pub mod state_machine;
 pub mod waves;
@@ -34,6 +35,7 @@ pub use state_machine::{
 };
 
 /// Version of the Kern core crate.
+pub use integration_rules::{files_outside_zone, renumber_migrations};
 pub use waves::{WavePlan, plan_waves};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

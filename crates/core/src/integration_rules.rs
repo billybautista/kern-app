@@ -1,0 +1,93 @@
+//! What Kern checks and fixes before the work of a task joins the rest of its
+//! session: files outside its zone, and migrations that took the same number.
+
+use crate::backlog::Zone;
+use crate::waves::path_within;
+
+/// The changed files of `repo` that no zone of the task covers.
+pub fn files_outside_zone<'a>(zones: &[Zone], repo: &str, changed: &'a [String]) -> Vec<&'a str> {
+    changed
+        .iter()
+        .filter(|file| {
+            !zones.iter().any(|zone| {
+                zone.repo == repo
+                    && (zone.paths.is_empty()
+                        || zone.paths.iter().any(|path| path_within(file, path)))
+            })
+        })
+        .map(String::as_str)
+        .collect()
+}
+
+/// The new names for the `incoming` migrations whose number is already taken by
+/// `existing`. Names are `<number><separator><rest>` and keep their width.
+pub fn renumber_migrations(existing: &[String], incoming: &[String]) -> Vec<(String, String)> {
+    let mut taken: Vec<u64> = existing
+        .iter()
+        .filter_map(|name| split_number(name).map(|(number, _)| number))
+        .collect();
+    let mut incoming: Vec<&String> = incoming.iter().collect();
+    incoming.sort_by_key(|name| split_number(name).map(|(number, _)| number));
+    let mut renames = Vec::new();
+    for name in incoming {
+        let Some((number, rest)) = split_number(name) else {
+            continue;
+        };
+        if !taken.contains(&number) {
+            taken.push(number);
+            continue;
+        }
+        let next = taken.iter().max().map_or(number, |highest| highest + 1);
+        let width = name.len() - rest.len();
+        renames.push((name.clone(), format!("{next:0width$}{rest}")));
+        taken.push(next);
+    }
+    renames
+}
+
+fn split_number(name: &str) -> Option<(u64, &str)> {
+    let digits = name.find(|c: char| !c.is_ascii_digit())?;
+    Some((name[..digits].parse().ok()?, &name[digits..]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn only_files_of_the_zone_are_inside() {
+        let zones = [Zone {
+            repo: "app".to_owned(),
+            paths: names(&["src/reports", "docs/*.md"]),
+        }];
+        let changed = names(&[
+            "src/reports/csv.rs",
+            "src/reports_old.rs",
+            "docs/a.md",
+            "Cargo.toml",
+        ]);
+        assert_eq!(
+            files_outside_zone(&zones, "app", &changed),
+            ["src/reports_old.rs", "Cargo.toml"]
+        );
+        assert_eq!(files_outside_zone(&zones, "web", &changed).len(), 4);
+    }
+
+    #[test]
+    fn a_migration_with_a_taken_number_gets_the_next_free_one() {
+        let existing = names(&["0001_a.sql", "0002_b.sql"]);
+        let incoming = names(&["0002_c.sql", "0003_d.sql"]);
+        assert_eq!(
+            renumber_migrations(&existing, &incoming),
+            [
+                ("0002_c.sql".to_owned(), "0003_c.sql".to_owned()),
+                ("0003_d.sql".to_owned(), "0004_d.sql".to_owned()),
+            ]
+        );
+        assert!(renumber_migrations(&existing, &names(&["0003_d.sql"])).is_empty());
+    }
+}

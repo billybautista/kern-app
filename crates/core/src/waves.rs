@@ -133,6 +133,13 @@ fn overlap(left: &[Zone], right: &[Zone]) -> bool {
     })
 }
 
+/// Whether `file` is `zone` or is inside it.
+pub(crate) fn path_within(file: &str, zone: &str) -> bool {
+    let file = segments(file);
+    let zone = segments(zone);
+    zone.len() <= file.len() && zone.iter().zip(&file).all(|(a, b)| a == b)
+}
+
 /// A path as folders, cut at the first wildcard: when in doubt two zones overlap.
 fn segments(path: &str) -> Vec<&str> {
     path.trim()
