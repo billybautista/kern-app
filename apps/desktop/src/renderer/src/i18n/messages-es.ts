@@ -896,8 +896,6 @@ export const messagesEs = {
   "shell.sidebar.projects": "Proyectos",
   "shell.sidebar.showMore": "Ver más ({count})",
   "shell.sidebar.showLess": "Ver menos",
-  "composer.tip.send": "envía",
-  "composer.tip.newline": "agrega línea",
   "home.suggestion.explain": "Explicar el proyecto",
   "home.suggestion.explain.prompt":
     "Explicame cómo está organizado este proyecto y dónde vive cada parte.",

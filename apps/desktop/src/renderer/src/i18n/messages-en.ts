@@ -864,8 +864,6 @@ export const messagesEn: Record<I18nKey, string> = {
   "shell.sidebar.projects": "Projects",
   "shell.sidebar.showMore": "Show more ({count})",
   "shell.sidebar.showLess": "Show less",
-  "composer.tip.send": "sends",
-  "composer.tip.newline": "adds a line",
   "home.suggestion.explain": "Explain the project",
   "home.suggestion.explain.prompt":
     "Explain how this project is organized and where each part lives.",

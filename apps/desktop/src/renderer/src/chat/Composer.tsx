@@ -492,7 +492,7 @@ export const Composer = memo(function Composer({
     // The composer surface is the drop target for files the user drags in.
     // biome-ignore lint/a11y/noStaticElementInteractions: drop target for user-provided files
     <div
-      className="relative mx-auto w-full max-w-3xl px-[var(--kern-space-6)] pb-[var(--kern-space-5)] pt-[var(--kern-space-2)]"
+      className="relative mx-auto w-full max-w-3xl px-[var(--kern-space-6)] pb-[var(--kern-space-3)] pt-[var(--kern-space-2)]"
       onDragEnter={(event) => {
         event.preventDefault();
         setDragging(true);
@@ -555,7 +555,7 @@ export const Composer = memo(function Composer({
         <div className="px-[var(--kern-space-5)]">
           <Textarea
             data-testid="composer-chat-textarea"
-            className="font-[family-name:var(--kern-font-chat)] max-h-72 min-h-16! resize-none border-0! bg-transparent! p-0! text-[length:var(--kern-font-size-chat)]! outline-none! [field-sizing:content]"
+            className="font-[family-name:var(--kern-font-chat)] max-h-72 min-h-10! resize-none border-0! bg-transparent! p-0! text-[length:var(--kern-font-size-chat)]! outline-none! [field-sizing:content]"
             aria-label={t("composer.chat.inputAria")}
             value={draft}
             disabled={disabled}
@@ -810,18 +810,6 @@ export const Composer = memo(function Composer({
           )}
         </div>
       ) : null}
-      <p
-        data-testid="composer-key-tip"
-        className="mt-[var(--kern-space-2)] text-center text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
-      >
-        <kbd className={KEY_CAP}>Enter</kbd> {t("composer.tip.send")}
-        {" · "}
-        <kbd className={KEY_CAP}>Shift</kbd>+
-        <kbd className={KEY_CAP}>Enter</kbd> {t("composer.tip.newline")}
-      </p>
     </div>
   );
 });
-
-const KEY_CAP =
-  "rounded-[var(--kern-radius-sm)] border border-[var(--kern-color-border)] px-[var(--kern-space-1)] font-[family-name:var(--kern-font-sans)]";
