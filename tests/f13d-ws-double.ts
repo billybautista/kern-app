@@ -585,6 +585,15 @@ export async function startFollowDouble(
       ...(typeof params.message === "string"
         ? [item("csv", params.message, ["web"])]
         : []),
+      // A big plan has more tasks than the chat shows comfortably.
+      ...(params.many === true ||
+      (backlogs.get(threadId)?.at(-1)?.items.length ?? 0) > 4
+        ? [
+            item("x1", "Filtros", []),
+            item("x2", "Exportar", []),
+            item("x3", "Permisos", []),
+          ]
+        : []),
     ];
     addBacklog(threadId, items, {
       route: "short",

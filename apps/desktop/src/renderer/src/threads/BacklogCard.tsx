@@ -8,12 +8,18 @@ import { getKerndClient } from "../kernd-connection";
 import { useBacklog } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { boardOpenStore } from "../state/layout-store";
+import { PlanSummary } from "./PlanSummary";
 import { PlanView } from "./PlanView";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
 
-/** A request this small is approved from the card: opening the plan is optional. */
-const SMALL_FEATURE_TASKS = 4;
-const CARD_TASKS_SHOWN = 4;
+/** Up to this many tasks the plan reads in the chat; more also opens apart. */
+const BIG_PLAN_TASKS = 4;
+
+const CONFIRM_KEYS = {
+  understanding: "plan.confirm.understanding",
+  workflow: "plan.confirm.workflow",
+  tasks: "backlog.confirm",
+} as const;
 
 const MUTED =
   "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
@@ -40,8 +46,9 @@ function kindLabel(backlog: Backlog, t: ReturnType<typeof useI18n>["t"]) {
 }
 
 /**
- * The plan of a session inside the conversation: a short card. The whole plan
- * opens beside the chat or on a large screen.
+ * The plan of a session inside the conversation, as text. It is changed by
+ * talking in the chat and confirmed with the button or by saying so. Only a big
+ * plan also opens beside the chat or on a large screen.
  */
 export function BacklogCard({
   threadId,
@@ -117,11 +124,15 @@ export function BacklogCard({
       }}
     />
   );
-  const small =
-    !earlyStep &&
-    backlog.kind === "set" &&
-    backlog.items.length <= SMALL_FEATURE_TASKS &&
-    (backlog.stages?.length ?? 0) === 0;
+  // Only a big plan needs another screen: many tasks or stages.
+  const big =
+    backlog.kind === "stages" ||
+    (backlog.stages?.length ?? 0) > 0 ||
+    backlog.items.length > BIG_PLAN_TASKS;
+  const confirmable =
+    !approved &&
+    (earlyStep || backlog.items.some((item) => item.featureId == null));
+  const previous = state.versions.slice(0, -1).reverse();
   const approve = async () => {
     setApproving(true);
     setApproveFailed(null);
@@ -172,21 +183,7 @@ export function BacklogCard({
             </span>
           </span>
         </div>
-        {backlog.summary != null ? (
-          <p className="line-clamp-2 text-[length:var(--kern-font-size-sm)]">
-            {backlog.summary}
-          </p>
-        ) : null}
-        {small && !approved ? (
-          <ul
-            data-testid="backlog-card-tasks"
-            className="list-inside list-disc text-[length:var(--kern-font-size-sm)]"
-          >
-            {backlog.items.slice(0, CARD_TASKS_SHOWN).map((item) => (
-              <li key={item.key}>{item.title}</li>
-            ))}
-          </ul>
-        ) : null}
+        <PlanSummary backlog={backlog} />
         {notices}
         {approveFailed !== null ? (
           <p
@@ -198,35 +195,60 @@ export function BacklogCard({
         ) : null}
         {approved ? <StageDeliveryPanel threadId={threadId} /> : null}
         <div className="flex flex-wrap gap-[var(--kern-space-2)]">
-          {small && !approved ? (
+          {confirmable ? (
             <Button
               size="sm"
               data-testid="backlog-card-approve"
               disabled={approving || state.running}
               onClick={() => void approve()}
             >
-              {t("backlog.confirm")}
+              {t(CONFIRM_KEYS[backlog.phase ?? "tasks"])}
             </Button>
           ) : null}
-          <Button
-            size="sm"
-            variant={approved || small ? "ghost" : "primary"}
-            data-testid="plan-open"
-            onClick={() => (panelOpen ? onClosePanel() : onOpenPanel())}
-          >
-            <PanelRight aria-hidden size={14} strokeWidth={1.75} />
-            {panelOpen ? t("plan.close") : t("plan.open")}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            data-testid="plan-open-large"
-            onClick={onOpenLarge}
-          >
-            <Maximize2 aria-hidden size={14} strokeWidth={1.75} />
-            {t("plan.large")}
-          </Button>
+          {big ? (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="plan-open"
+                onClick={() => (panelOpen ? onClosePanel() : onOpenPanel())}
+              >
+                <PanelRight aria-hidden size={14} strokeWidth={1.75} />
+                {panelOpen ? t("plan.close") : t("plan.open")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="plan-open-large"
+                onClick={onOpenLarge}
+              >
+                <Maximize2 aria-hidden size={14} strokeWidth={1.75} />
+                {t("plan.large")}
+              </Button>
+            </>
+          ) : null}
         </div>
+        {confirmable ? <p className={MUTED}>{t("plan.chat.hint")}</p> : null}
+        {previous.length > 0 ? (
+          <div
+            data-testid="plan-previous"
+            className="flex flex-col gap-[var(--kern-space-1)]"
+          >
+            {previous.map((version) => (
+              <details
+                key={version.version}
+                data-testid="plan-previous-version"
+              >
+                <summary className={`cursor-pointer ${MUTED}`}>
+                  {t("plan.chat.previous", { version: version.version })}
+                </summary>
+                <div className="pt-[var(--kern-space-1)]">
+                  <PlanSummary backlog={version} />
+                </div>
+              </details>
+            ))}
+          </div>
+        ) : null}
       </section>
       {panelOpen && panelSlot !== null ? createPortal(plan, panelSlot) : null}
     </>

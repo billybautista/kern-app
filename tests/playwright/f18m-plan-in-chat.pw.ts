@@ -1,0 +1,112 @@
+import { expect, type Page, test } from "@playwright/test";
+import { controlPost } from "./double-control.ts";
+
+const PROVIDER = {
+  id: "codex",
+  name: "Codex",
+  installed: true,
+  version: "1.0.0",
+  authenticated: "authenticated",
+  statusNote: null,
+  capabilities: {
+    liveSession: true,
+    resume: true,
+    structuredOutput: true,
+    steer: true,
+    interrupt: true,
+    interactivePermissions: true,
+    tokenUsage: true,
+    cost: false,
+  },
+  models: [{ id: "gpt", name: "GPT", isDefault: true, efforts: [] }],
+  checkedAt: "2026-01-01T00:00:00Z",
+};
+
+test.beforeEach(async () => {
+  await controlPost("/__control/reset");
+  await controlPost("/__control/providers", { providers: [PROVIDER] });
+});
+
+async function openSession(page: Page, request: string): Promise<void> {
+  await page.goto("/");
+  await expect(page.getByText("Conectado")).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId("sidebar-new-project").click();
+  const dialog = page.getByTestId("project-dialog");
+  await dialog.getByRole("textbox", { name: "Nombre" }).fill("Tienda");
+  await dialog.getByTestId("project-add-folder").click();
+  const folder = page.getByRole("dialog", { name: "Elegir una carpeta" });
+  await folder.getByRole("textbox").fill("/tmp/api");
+  await folder.getByRole("button", { name: "Usar carpeta" }).click();
+  await dialog.getByTestId("project-save").click();
+  await page.getByTestId("project-new-thread").click();
+  const composer = page.getByTestId("composer-chat-textarea");
+  await composer.fill(request);
+  await composer.press("Enter");
+}
+
+test("a small plan reads in the chat and offers no other screen @AC-2", async ({
+  page,
+}) => {
+  await openSession(page, "Quiero varias tasks de reportes");
+  const card = page.getByTestId("backlog-card");
+  await expect(
+    card.getByTestId("plan-summary-tasks").getByRole("listitem"),
+  ).toHaveCount(2);
+  await expect(card.getByTestId("plan-open")).toHaveCount(0);
+  await expect(card.getByTestId("plan-open-large")).toHaveCount(0);
+});
+
+test("a change asked in the chat brings a new version and the old one collapses @AC-3", async ({
+  page,
+}) => {
+  await openSession(page, "Quiero varias tasks de reportes");
+  const card = page.getByTestId("backlog-card");
+  await expect(card).toHaveAttribute("data-version", "1");
+
+  const composer = page.getByTestId("composer-chat-textarea");
+  await composer.fill("Agregá exportar a CSV");
+  await composer.press("Enter");
+
+  await expect(card).toHaveAttribute("data-version", "2");
+  await expect(
+    card.getByTestId("plan-summary-tasks").getByRole("listitem"),
+  ).toHaveCount(3);
+  const old = card.getByTestId("plan-previous-version");
+  await expect(old).toHaveCount(1);
+  await expect(old).not.toHaveAttribute("open", "");
+});
+
+test("saying so in the chat confirms the plan like the button @AC-4", async ({
+  page,
+}) => {
+  await openSession(page, "Quiero varias tasks de reportes");
+  const card = page.getByTestId("backlog-card");
+  await expect(card.getByTestId("backlog-card-approve")).toHaveText(
+    "Aprobar y empezar",
+  );
+
+  const composer = page.getByTestId("composer-chat-textarea");
+  await composer.fill("dale");
+  await composer.press("Enter");
+
+  await expect(card).toContainText("Confirmadas");
+  await expect(card.getByTestId("backlog-card-approve")).toHaveCount(0);
+});
+
+test("only a big plan offers the plan screen @AC-5", async ({ page }) => {
+  await openSession(page, "Quiero varias tasks de reportes (muchas)");
+
+  const card = page.getByTestId("backlog-card");
+  await expect(
+    card.getByTestId("plan-summary-tasks").getByRole("listitem"),
+  ).toHaveCount(5);
+  await card.getByTestId("plan-open").click();
+  const plan = page.getByTestId("plan-panel").getByTestId("plan-view");
+  // The classification editor stays in the plan screen.
+  await expect(
+    plan.getByRole("combobox", { name: "Clasificación del pedido" }),
+  ).toBeVisible();
+  await expect(plan.getByTestId("backlog-confirm")).toHaveText(
+    "Aprobar y empezar",
+  );
+});
