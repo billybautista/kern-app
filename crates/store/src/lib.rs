@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod backlogs;
+pub mod chat_waits;
 pub mod chats;
 pub mod db;
 pub mod deliveries;
