@@ -32,11 +32,12 @@ pub mod workspaces;
 pub mod worktrees;
 
 pub use backlog::{
-    Backlog, BacklogItem, BacklogKind, BacklogStage, BacklogZone, QueuedTask, StageDelivery,
-    StageHead, StageModelCost, StagePr, StageTask, StepAdvice, ThreadBacklogApproveParams,
-    ThreadBacklogMessageParams, ThreadBacklogMessageResult, ThreadBacklogResult,
-    ThreadBacklogSaveParams, ThreadBacklogVersionsResult, ThreadDeliveryApproveParams,
-    ThreadDeliveryRejectParams, ThreadWavesResult,
+    Backlog, BacklogItem, BacklogKind, BacklogStage, BacklogZone, PlanEdit, QueuedTask,
+    StageDelivery, StageHead, StageModelCost, StagePr, StageTask, StepAdvice,
+    ThreadBacklogApproveParams, ThreadBacklogMessageParams, ThreadBacklogMessageResult,
+    ThreadBacklogResult, ThreadBacklogSaveParams, ThreadBacklogVersionsResult,
+    ThreadDeliveryApproveParams, ThreadDeliveryRejectParams, ThreadPlanAdviseParams,
+    ThreadPlanClassifyParams, ThreadWavesResult,
 };
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
@@ -92,10 +93,11 @@ pub use methods::{
     TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
     ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
     ThreadCreateTask, ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
-    ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadWaves, Unsubscribe, WorkflowSaveTemplate,
-    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
-    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
-    WorkspaceUpdate, WorktreesCleanup, WorktreesList,
+    ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadPlanAdvise, ThreadPlanClassify,
+    ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
+    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
+    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup,
+    WorktreesList,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,

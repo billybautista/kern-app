@@ -1,14 +1,18 @@
 import type {
   Backlog,
   BacklogItem,
+  BacklogKind,
+  PlanEdit,
   ThreadBacklogVersionsResult,
   ThreadWavesResult,
 } from "protocol-ts";
 import { useEffect, useState } from "react";
-import { Badge, Button, Textarea } from "ui";
+import { Badge, Button, Select, Textarea } from "ui";
+import { ProviderModelPicker } from "../features/ProviderModelPicker";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
+import { useProviders } from "../kernd-data/use-providers";
 import { boardOpenStore } from "../state/layout-store";
 
 const MUTED =
@@ -28,6 +32,28 @@ function changeOf(
   const shape = ({ featureId: _, ...rest }: BacklogItem) =>
     JSON.stringify(rest);
   return shape(before) === shape(item) ? null : "backlog.item.changed";
+}
+
+const KIND_KEYS: Record<BacklogKind, I18nKey> = {
+  task: "plan.kindName.task",
+  set: "plan.kindName.set",
+  stages: "plan.kindName.stages",
+};
+
+function describeEdit(
+  edit: PlanEdit,
+  t: ReturnType<typeof useI18n>["t"],
+): string {
+  if (edit.type === "classified") {
+    return t("plan.edit.classified", {
+      from: t(KIND_KEYS[edit.from]),
+      to: t(KIND_KEYS[edit.to]),
+    });
+  }
+  return t("plan.edit.advised", {
+    step: edit.step,
+    setup: [edit.provider, edit.model].filter(Boolean).join(" · "),
+  });
 }
 
 /**
@@ -53,6 +79,7 @@ export function PlanView({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<I18nKey | null>(null);
   const [waves, setWaves] = useState<ThreadWavesResult | null>(null);
+  const providers = useProviders().data ?? [];
 
   const backlog = state.versions.at(-1);
   const previous = state.versions.at(-2);
@@ -95,11 +122,32 @@ export function PlanView({
   const save = (items: BacklogItem[]) =>
     act(() => client.request("thread.backlog_save", { threadId, items }));
 
+  const classify = (kind: BacklogKind) =>
+    act(() =>
+      client.request("thread.plan_classify", {
+        threadId,
+        version: backlog.version,
+        kind,
+      }),
+    );
+  const advise = (step: string, provider: string, model: string) =>
+    act(() =>
+      client.request("thread.plan_advise", {
+        threadId,
+        version: backlog.version,
+        step,
+        provider,
+        model: model === "" ? null : model,
+      }),
+    );
+
   const approved = backlog.approvedAt != null;
   const pending = backlog.items.filter((item) => item.featureId == null).length;
   const questions = backlog.questions ?? [];
   const stages = backlog.stages ?? [];
   const advice = backlog.advice ?? [];
+  const editable = !approved && !state.running && !busy;
+  const kind: BacklogKind = backlog.kind ?? "set";
   const removed =
     previous?.items.filter(
       (item) => !backlog.items.some((other) => other.key === item.key),
@@ -117,6 +165,44 @@ export function PlanView({
       data-version={backlog.version}
       className="flex flex-col gap-[var(--kern-space-4)]"
     >
+      <div
+        data-testid="plan-classify"
+        className="flex flex-col gap-[var(--kern-space-1)]"
+      >
+        <div className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
+          <span className="text-[length:var(--kern-font-size-sm)] font-medium">
+            {t("plan.classify.label")}
+          </span>
+          {approved ? (
+            <Badge tone="neutral">{t(KIND_KEYS[kind])}</Badge>
+          ) : (
+            <Select
+              aria-label={t("plan.classify.aria")}
+              value={kind}
+              disabled={!editable}
+              options={(["task", "set", "stages"] as const).map((option) => ({
+                value: option,
+                label: t(KIND_KEYS[option]),
+                // Stages are proposed by the orchestrator, never invented here.
+                disabled: option === "stages" && kind !== "stages",
+              }))}
+              onValueChange={(next) => {
+                if (next !== kind) {
+                  void classify(next as BacklogKind);
+                }
+              }}
+            />
+          )}
+        </div>
+        {!approved && kind === "set" && backlog.items.length > 1 ? (
+          <p className={MUTED}>{t("plan.classify.hint")}</p>
+        ) : null}
+      </div>
+      {backlog.edit != null ? (
+        <p data-testid="plan-edit" className={MUTED}>
+          {describeEdit(backlog.edit, t)}
+        </p>
+      ) : null}
       {backlog.summary != null ? (
         <p className="text-[length:var(--kern-font-size-sm)]">
           {backlog.summary}
@@ -256,6 +342,25 @@ export function PlanView({
                   {[step.provider, step.model].filter(Boolean).join(" · ")}
                 </span>
                 {step.note !== "" ? <p className={MUTED}>{step.note}</p> : null}
+                {!approved ? (
+                  <ProviderModelPicker
+                    compact
+                    value={{ provider: step.provider, model: step.model ?? "" }}
+                    providers={providers}
+                    disabled={!editable}
+                    providerAriaLabel={t("plan.advice.providerAria", {
+                      step: step.step,
+                    })}
+                    modelAriaLabel={t("plan.advice.modelAria", {
+                      step: step.step,
+                    })}
+                    onChange={(next) => {
+                      if (next !== null) {
+                        void advise(step.step, next.provider, next.model);
+                      }
+                    }}
+                  />
+                ) : null}
               </li>
             ))}
           </ul>

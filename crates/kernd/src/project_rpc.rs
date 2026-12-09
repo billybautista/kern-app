@@ -301,6 +301,32 @@ pub async fn handle_thread_backlog_save(
     to_value(&backlog)
 }
 
+pub async fn handle_thread_plan_classify(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::ThreadPlanClassifyParams = parse_params(params)?;
+    let backlog = ctx
+        .engine
+        .classify_thread_plan(params)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&backlog)
+}
+
+pub async fn handle_thread_plan_advise(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::ThreadPlanAdviseParams = parse_params(params)?;
+    let backlog = ctx
+        .engine
+        .advise_thread_plan(params)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&backlog)
+}
+
 pub async fn handle_thread_waves(
     params: Option<Value>,
     ctx: &RpcContext,

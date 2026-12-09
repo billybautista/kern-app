@@ -7,7 +7,8 @@ use kern_core::{BacklogEntry, FeatureStatus, WorkState, Zone, plan_waves, valida
 use protocol::{
     Backlog, BacklogItem, BacklogStage, Brief, BriefAcceptanceCriterion, BriefAffectedRepo,
     BriefUseCase, TaskSizeInfo, ThreadBacklogResult, ThreadBacklogSaveParams,
-    ThreadBacklogVersionsResult, ThreadWavesResult, VerificationMethod,
+    ThreadBacklogVersionsResult, ThreadPlanAdviseParams, ThreadPlanClassifyParams,
+    ThreadWavesResult, VerificationMethod,
 };
 use serde::{Deserialize, Serialize};
 use store::{BacklogRecord, TaskTarget};
@@ -29,11 +30,23 @@ pub(crate) struct Notes {
     pub stages: Vec<BacklogStage>,
     #[serde(default)]
     pub advice: Vec<protocol::StepAdvice>,
+    /// The user's classification, when it differs from what the tasks say.
+    #[serde(default)]
+    pub kind: Option<protocol::BacklogKind>,
+    /// The change of the user that produced this version.
+    #[serde(default)]
+    pub edit: Option<protocol::PlanEdit>,
 }
 
 /// One item is a task, stages are stages, anything else is a set of tasks.
-fn kind_of(items: &[BacklogItem], stages: &[BacklogStage]) -> protocol::BacklogKind {
-    if !stages.is_empty() {
+fn kind_of(
+    items: &[BacklogItem],
+    stages: &[BacklogStage],
+    chosen: Option<protocol::BacklogKind>,
+) -> protocol::BacklogKind {
+    if let Some(kind) = chosen {
+        kind
+    } else if !stages.is_empty() {
         protocol::BacklogKind::Stages
     } else if items.len() == 1 {
         protocol::BacklogKind::Task
@@ -107,6 +120,7 @@ pub(crate) async fn save(
         None => Notes::default(),
     };
     notes.questions.clear();
+    notes.edit = None;
     store_version(shared, &params.thread_id, &params.items, &notes).await
 }
 
@@ -117,6 +131,16 @@ pub(crate) async fn store_version(
     notes: &Notes,
 ) -> Result<Backlog, EngineError> {
     let _gate = shared.lifecycle_gate(thread_id).await;
+    store_version_locked(shared, thread_id, items, notes).await
+}
+
+/// `store_version` for a caller that already holds the lifecycle gate.
+async fn store_version_locked(
+    shared: &EngineShared,
+    thread_id: &str,
+    items: &[BacklogItem],
+    notes: &Notes,
+) -> Result<Backlog, EngineError> {
     let mut items = items.to_vec();
     if let Some(confirmed) = latest_confirmed(shared, thread_id).await? {
         for item in confirmed
@@ -144,6 +168,162 @@ pub(crate) async fn store_version(
         .await?;
     let branch = shared.store.thread_integration_branch(thread_id).await?;
     backlog(record, branch)
+}
+
+/// The latest version of an unconfirmed plan, as the user was looking at it.
+async fn editable_plan(
+    shared: &EngineShared,
+    thread_id: &str,
+    version: u32,
+) -> Result<(Vec<BacklogItem>, Notes), EngineError> {
+    if shared.proposals.state(thread_id).0 {
+        return Err(EngineError::InvalidState(
+            "el orquestador está preparando una versión nueva".to_owned(),
+        ));
+    }
+    let Some(record) = shared.store.latest_thread_backlog(thread_id).await? else {
+        return Err(EngineError::NotFound(
+            "la sesión no tiene backlog".to_owned(),
+        ));
+    };
+    if u32::try_from(record.version).ok() != Some(version) {
+        return Err(EngineError::BriefVersionStale(format!(
+            "la versión {version} del backlog ya no es la última"
+        )));
+    }
+    if record.approved_at.is_some() {
+        return Err(EngineError::FeatureNotReady(
+            "el plan ya está confirmado".to_owned(),
+        ));
+    }
+    let items: Vec<BacklogItem> = serde_json::from_str(&record.items_json)?;
+    let notes: Notes = serde_json::from_str(&record.notes_json)?;
+    Ok((items, notes))
+}
+
+/// Replaces the classification of the request. Choosing one task merges the
+/// tasks into one; choosing a set drops the stages. Stages cannot be invented.
+pub(crate) async fn classify(
+    shared: &EngineShared,
+    params: ThreadPlanClassifyParams,
+) -> Result<Backlog, EngineError> {
+    let thread_id = params.thread_id.as_str();
+    let _gate = shared.lifecycle_gate(thread_id).await;
+    let (mut items, mut notes) = editable_plan(shared, thread_id, params.version).await?;
+    let from = kind_of(&items, &notes.stages, notes.kind);
+    if from == params.kind {
+        return Err(EngineError::InvalidInput(
+            "el pedido ya tiene esa clasificación".to_owned(),
+        ));
+    }
+    if items.iter().any(|item| item.feature_id.is_some()) {
+        return Err(EngineError::InvalidInput(
+            "hay tasks ya creadas: no se puede cambiar la clasificación".to_owned(),
+        ));
+    }
+    match params.kind {
+        protocol::BacklogKind::Stages => {
+            return Err(EngineError::InvalidInput(
+                "las etapas las propone el orquestador".to_owned(),
+            ));
+        }
+        protocol::BacklogKind::Task => {
+            items = vec![merge_items(&items)];
+            notes.stages.clear();
+            notes.kind = None;
+        }
+        protocol::BacklogKind::Set => {
+            notes.stages.clear();
+            for item in &mut items {
+                item.stage = None;
+            }
+            notes.kind = Some(protocol::BacklogKind::Set);
+        }
+    }
+    notes.questions.clear();
+    notes.edit = Some(protocol::PlanEdit::Classified {
+        from,
+        to: params.kind,
+    });
+    store_version_locked(shared, thread_id, &items, &notes).await
+}
+
+/// Replaces the agent and model suggested for one step of the workflow.
+pub(crate) async fn advise(
+    shared: &EngineShared,
+    params: ThreadPlanAdviseParams,
+) -> Result<Backlog, EngineError> {
+    let thread_id = params.thread_id.as_str();
+    let _gate = shared.lifecycle_gate(thread_id).await;
+    let (items, mut notes) = editable_plan(shared, thread_id, params.version).await?;
+    if shared.providers.get(&params.provider).is_none() {
+        return Err(EngineError::InvalidInput(format!(
+            "'{}' no es un proveedor conocido",
+            params.provider
+        )));
+    }
+    let model = params.model.filter(|model| !model.trim().is_empty());
+    let Some(step) = notes
+        .advice
+        .iter_mut()
+        .find(|advice| advice.step == params.step)
+    else {
+        return Err(EngineError::InvalidInput(format!(
+            "el workflow no tiene el paso '{}'",
+            params.step
+        )));
+    };
+    step.provider = params.provider.clone();
+    step.model = model.clone();
+    notes.edit = Some(protocol::PlanEdit::Advised {
+        step: params.step,
+        provider: params.provider,
+        model,
+    });
+    store_version_locked(shared, thread_id, &items, &notes).await
+}
+
+/// The tasks of a set as one: what each one asks for, added together.
+fn merge_items(items: &[BacklogItem]) -> BacklogItem {
+    let mut merged = items[0].clone();
+    for item in &items[1..] {
+        merged.summary = format!("{} {}", merged.summary, item.summary)
+            .trim()
+            .to_owned();
+        for criterion in &item.criteria {
+            if !merged.criteria.contains(criterion) {
+                merged.criteria.push(criterion.clone());
+            }
+        }
+        for zone in &item.zones {
+            match merged.zones.iter_mut().find(|own| own.repo == zone.repo) {
+                // An empty list of paths is the whole repository.
+                Some(own) if own.paths.is_empty() || zone.paths.is_empty() => own.paths.clear(),
+                Some(own) => {
+                    for path in &zone.paths {
+                        if !own.paths.contains(path) {
+                            own.paths.push(path.clone());
+                        }
+                    }
+                }
+                None => merged.zones.push(zone.clone()),
+            }
+        }
+        if size_weight(item.size) > size_weight(merged.size) {
+            merged.size = item.size;
+        }
+    }
+    merged.depends_on.clear();
+    merged.stage = None;
+    merged
+}
+
+fn size_weight(size: TaskSizeInfo) -> u8 {
+    match size {
+        TaskSizeInfo::Small => 1,
+        TaskSizeInfo::Normal => 2,
+        TaskSizeInfo::Delicate => 3,
+    }
 }
 
 pub(crate) async fn versions(
@@ -436,8 +616,9 @@ fn backlog(record: BacklogRecord, branch: Option<String>) -> Result<Backlog, Eng
     let notes: Notes = serde_json::from_str(&record.notes_json)?;
     let items: Vec<BacklogItem> = serde_json::from_str(&record.items_json)?;
     Ok(Backlog {
-        kind: kind_of(&items, &notes.stages),
+        kind: kind_of(&items, &notes.stages, notes.kind),
         advice: notes.advice,
+        edit: notes.edit,
         summary: notes.summary,
         questions: notes.questions,
         stages: notes.stages,
@@ -448,4 +629,66 @@ fn backlog(record: BacklogRecord, branch: Option<String>) -> Result<Backlog, Eng
         approved_at: record.approved_at,
         integration_branch: branch,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::BacklogZone;
+
+    fn item(key: &str, paths: &[&str], size: TaskSizeInfo) -> BacklogItem {
+        BacklogItem {
+            key: key.to_owned(),
+            title: format!("Task {key}"),
+            summary: format!("Does {key}."),
+            criteria: vec!["Works".to_owned(), format!("{key} works")],
+            zones: vec![BacklogZone {
+                repo: "app".to_owned(),
+                paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+            }],
+            depends_on: if key == "b" {
+                vec!["a".to_owned()]
+            } else {
+                vec![]
+            },
+            size,
+            stage: Some("one".to_owned()),
+            feature_id: None,
+        }
+    }
+
+    #[test]
+    fn merging_a_set_keeps_what_every_task_asks_for() {
+        let merged = merge_items(&[
+            item("a", &["src"], TaskSizeInfo::Small),
+            item("b", &["docs"], TaskSizeInfo::Delicate),
+        ]);
+        assert_eq!(merged.key, "a");
+        assert_eq!(merged.summary, "Does a. Does b.");
+        assert_eq!(merged.criteria, ["Works", "a works", "b works"]);
+        assert_eq!(merged.zones.len(), 1);
+        assert_eq!(merged.zones[0].paths, ["src", "docs"]);
+        assert_eq!(merged.size, TaskSizeInfo::Delicate);
+        assert!(merged.depends_on.is_empty());
+        assert!(merged.stage.is_none());
+    }
+
+    #[test]
+    fn a_whole_repository_zone_wins_when_merging() {
+        let merged = merge_items(&[
+            item("a", &["src"], TaskSizeInfo::Normal),
+            item("b", &[], TaskSizeInfo::Normal),
+        ]);
+        assert!(merged.zones[0].paths.is_empty());
+    }
+
+    #[test]
+    fn the_chosen_classification_beats_the_one_the_tasks_imply() {
+        let one = [item("a", &[], TaskSizeInfo::Normal)];
+        assert_eq!(kind_of(&one, &[], None), protocol::BacklogKind::Task);
+        assert_eq!(
+            kind_of(&one, &[], Some(protocol::BacklogKind::Set)),
+            protocol::BacklogKind::Set
+        );
+    }
 }

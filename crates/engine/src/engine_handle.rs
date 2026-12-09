@@ -1376,6 +1376,20 @@ impl EngineHandle {
         crate::thread_backlog::save(&self.shared, params).await
     }
 
+    pub async fn classify_thread_plan(
+        &self,
+        params: protocol::ThreadPlanClassifyParams,
+    ) -> Result<protocol::Backlog, EngineError> {
+        crate::thread_backlog::classify(&self.shared, params).await
+    }
+
+    pub async fn advise_thread_plan(
+        &self,
+        params: protocol::ThreadPlanAdviseParams,
+    ) -> Result<protocol::Backlog, EngineError> {
+        crate::thread_backlog::advise(&self.shared, params).await
+    }
+
     /// Asks the orchestrator for a new version of the backlog, in the background.
     pub async fn propose_backlog(
         &self,

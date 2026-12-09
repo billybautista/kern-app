@@ -1250,12 +1250,50 @@ async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
         "nothing exists before confirming"
     );
 
+    // The user swaps the agent of one step: a version records the change.
+    let advised = ok!(
+        "thread.plan_advise",
+        json!({ "threadId": thread_id, "version": 2, "step": "developer",
+                "provider": "fake", "model": "modelo-x" })
+    );
+    assert_eq!(advised["version"], json!(3));
+    assert_eq!(
+        advised["edit"],
+        json!({ "type": "advised", "step": "developer", "provider": "fake",
+                "model": "modelo-x" })
+    );
+    let developer = advised["advice"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["step"] == json!("developer"))
+        .unwrap()
+        .clone();
+    assert_eq!(developer["model"], json!("modelo-x"));
+    // A change on a version that is no longer the latest is refused.
+    let stale = send_rpc(
+        &mut conn,
+        &ctx,
+        &json!({ "jsonrpc": "2.0", "id": 10, "method": "thread.plan_classify",
+                 "params": { "threadId": thread_id, "version": 2, "kind": "task" } }),
+    )
+    .await;
+    assert!(stale["error"].is_object(), "{stale}");
+
     let approved = ok!(
         "thread.backlog_approve",
-        json!({ "threadId": thread_id, "version": 2 })
+        json!({ "threadId": thread_id, "version": 3 })
     );
     assert!(approved["approvedAt"].is_string());
     assert!(approved["items"][2]["featureId"].is_null(), "next stage");
+    let after_approval = send_rpc(
+        &mut conn,
+        &ctx,
+        &json!({ "jsonrpc": "2.0", "id": 11, "method": "thread.plan_classify",
+                 "params": { "threadId": thread_id, "version": 3, "kind": "set" } }),
+    )
+    .await;
+    assert!(after_approval["error"].is_object(), "{after_approval}");
     let board = ok!("thread.board", json!({ "threadId": thread_id }));
     let cards = board["cards"].as_array().unwrap();
     assert_eq!(cards.len(), 2);
@@ -1268,7 +1306,7 @@ async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
     // Confirming twice does not create the tasks again.
     let _ = ok!(
         "thread.backlog_approve",
-        json!({ "threadId": thread_id, "version": 2 })
+        json!({ "threadId": thread_id, "version": 3 })
     );
     let board = ok!("thread.board", json!({ "threadId": thread_id }));
     assert_eq!(board["cards"].as_array().unwrap().len(), 2);
