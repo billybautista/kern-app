@@ -2,8 +2,8 @@ import type { Backlog } from "protocol-ts";
 import { useI18n } from "../i18n";
 
 const MUTED =
-  "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
-const BODY = "text-[length:var(--kern-font-size-sm)]";
+  "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
+const BODY = "text-[length:var(--kern-font-size-chat)] leading-relaxed";
 
 /**
  * One version of the plan as text that reads on its own: what was understood,
@@ -23,7 +23,7 @@ export function PlanSummary({ backlog }: { backlog: Backlog }) {
     <div
       data-testid="plan-summary"
       data-version={backlog.version}
-      className="flex flex-col gap-[var(--kern-space-2)]"
+      className="flex flex-col gap-[var(--kern-space-3)]"
     >
       {understanding !== null ? (
         <div data-testid="plan-summary-understanding">
