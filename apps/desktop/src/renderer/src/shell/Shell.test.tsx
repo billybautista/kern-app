@@ -114,29 +114,4 @@ describe("Shell layout, theme, and right panel @AC-2", () => {
       expect(document.documentElement.getAttribute("data-theme")).toBe("light");
     });
   });
-
-  it("updates breadcrumb for active workspace and settings view", async () => {
-    renderShellWithFakeKernd({
-      workspaces: [WORKSPACE],
-    });
-
-    const nav = screen.getByRole("navigation", {
-      name: "Ruta de navegación",
-    });
-
-    await waitFor(() => {
-      expect(nav.textContent).toContain("Proyecto Norte");
-      expect(nav.textContent).toContain("Inicio");
-    });
-
-    const sidebar = screen.getByTestId("sidebar");
-    fireEvent.click(
-      within(sidebar).getByRole("button", { name: "Ajustes del workspace" }),
-    );
-
-    await waitFor(() => {
-      expect(nav.textContent).toContain("Proyecto Norte");
-      expect(nav.textContent).toContain("Ajustes");
-    });
-  });
 });

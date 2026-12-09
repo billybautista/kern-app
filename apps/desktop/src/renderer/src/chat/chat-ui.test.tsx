@@ -178,12 +178,10 @@ describe("composer and chat session", () => {
     fireEvent.keyDown(textarea, { key: "Escape" });
 
     fireEvent.click(await screen.findByTestId("sidebar-thread"));
-    const config = await screen.findByTestId("composer-existing-config");
-    expect(config.textContent).toContain("Codex");
-    expect(config.textContent).toContain("GPT Fast");
-    expect(config.textContent).toContain("sample-repo");
-    expect(config.textContent).toContain("Escribir en worktree");
-    expect(screen.queryByTestId("composer-model")).toBeNull();
+    expect((await screen.findByTestId("composer-model")).textContent).toContain(
+      "GPT Fast",
+    );
+    expect(screen.queryByTestId("composer-existing-config")).toBeNull();
     expect(
       fake.requests.some((request) => request.method === "chat.create"),
     ).toBe(false);

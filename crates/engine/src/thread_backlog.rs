@@ -30,6 +30,11 @@ pub(crate) struct Notes {
     pub stages: Vec<BacklogStage>,
     #[serde(default)]
     pub advice: Vec<protocol::StepAdvice>,
+    /// Missing in versions saved before the plan had steps: those are about tasks.
+    #[serde(default)]
+    pub phase: protocol::BacklogPhase,
+    #[serde(default)]
+    pub understanding: Option<protocol::Understanding>,
     /// The user's classification, when it differs from what the tasks say.
     #[serde(default)]
     pub kind: Option<protocol::BacklogKind>,
@@ -384,6 +389,9 @@ pub(crate) async fn approve(
             "respondé las preguntas antes de confirmar".to_owned(),
         ));
     }
+    if current.phase != protocol::BacklogPhase::Tasks {
+        return advance(shared, thread_id, current).await;
+    }
     let stage = current_stage(&current.stages, &current.items);
     if let Some(previous) = latest_confirmed(shared, thread_id).await? {
         let pending = current.items.iter().any(|item| item.feature_id.is_none());
@@ -427,6 +435,35 @@ pub(crate) async fn approve(
         .await?
         .backlog
         .ok_or_else(|| EngineError::NotFound("la sesión no tiene backlog".to_owned()))
+}
+
+/// Confirms the step the plan is in: what was understood, then the workflow.
+/// The caller starts the orchestrator on the next one.
+async fn advance(
+    shared: &EngineShared,
+    thread_id: &str,
+    current: Backlog,
+) -> Result<Backlog, EngineError> {
+    if shared.proposals.state(thread_id).0 {
+        return Err(EngineError::InvalidState(
+            "el orquestador está preparando una versión nueva".to_owned(),
+        ));
+    }
+    let next = match current.phase {
+        protocol::BacklogPhase::Understanding => protocol::BacklogPhase::Workflow,
+        _ => protocol::BacklogPhase::Tasks,
+    };
+    let notes = Notes {
+        summary: current.summary,
+        questions: Vec::new(),
+        stages: Vec::new(),
+        advice: current.advice,
+        phase: next,
+        understanding: current.understanding,
+        kind: None,
+        edit: None,
+    };
+    store_version_locked(shared, thread_id, &[], &notes).await
 }
 
 async fn record(
@@ -618,6 +655,8 @@ fn backlog(record: BacklogRecord, branch: Option<String>) -> Result<Backlog, Eng
     Ok(Backlog {
         kind: kind_of(&items, &notes.stages, notes.kind),
         advice: notes.advice,
+        phase: notes.phase,
+        understanding: notes.understanding,
         edit: notes.edit,
         summary: notes.summary,
         questions: notes.questions,
@@ -654,6 +693,7 @@ mod tests {
             size,
             stage: Some("one".to_owned()),
             feature_id: None,
+            developer_plan: Vec::new(),
         }
     }
 

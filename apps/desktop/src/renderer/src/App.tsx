@@ -16,7 +16,7 @@ import { RepoDiffSurface } from "./repo-view/RepoDiffSurface";
 import { RightPanel } from "./shell/RightPanel";
 import { Sidebar } from "./shell/Sidebar";
 import { registerSurface } from "./shell/surface-registry";
-import { type ShellView, TopBar } from "./shell/TopBar";
+import type { ShellView } from "./shell/TopBar";
 import {
   activeChatStore,
   requestChatHistoryReset,
@@ -361,19 +361,6 @@ export function App() {
     };
   }, [effectiveWorkspaceId, openNewThread, openWorkspace, workspaces]);
 
-  const openProjectName = work.projects.find(
-    (project) => project.id === openedThread?.projectId,
-  )?.name;
-  const trail =
-    currentView === "project" && focusedProject !== null
-      ? [focusedProject.name]
-      : currentView === "thread" && openedThread !== null
-        ? [
-            ...(openProjectName !== undefined ? [openProjectName] : []),
-            openedThread.title,
-          ]
-        : [];
-
   const noWorkspace = (
     <div className="flex h-full flex-col items-center justify-center gap-[var(--kern-space-4)] p-[var(--kern-space-6)] text-center">
       <p className="text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]">
@@ -466,15 +453,8 @@ export function App() {
   return (
     <div
       data-app="Kern"
-      className="flex h-full min-h-0 flex-col bg-[var(--kern-color-bg)] text-[var(--kern-color-text)]"
+      className="flex h-full min-h-0 flex-col bg-[var(--kern-color-sidebar)] text-[var(--kern-color-text)]"
     >
-      <TopBar
-        activeWorkspaceName={activeWorkspace?.name ?? null}
-        view={currentView}
-        trail={trail}
-        onOpenPalette={() => setPaletteOpen(true)}
-      />
-
       <div className="flex min-h-0 flex-1">
         <Sidebar
           data-testid="sidebar"
@@ -496,18 +476,20 @@ export function App() {
           onOpenThread={openThread}
         />
 
-        <main
-          data-testid="center-panel"
-          className={`min-h-0 min-w-0 flex-1 bg-[var(--kern-color-bg)] ${
-            currentView === "thread" || currentView === "workspace-home"
-              ? "flex flex-col overflow-hidden"
-              : "overflow-y-auto"
-          }`}
-        >
-          {renderCenterView()}
-        </main>
+        <div className="mb-[var(--kern-space-2)] mr-[var(--kern-space-2)] mt-[var(--kern-space-2)] flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg)]">
+          <main
+            data-testid="center-panel"
+            className={`min-h-0 min-w-0 flex-1 bg-[var(--kern-color-bg)] ${
+              currentView === "thread" || currentView === "workspace-home"
+                ? "flex flex-col overflow-hidden"
+                : "overflow-y-auto"
+            }`}
+          >
+            {renderCenterView()}
+          </main>
 
-        {rightPanelOpen ? <RightPanel data-testid="right-panel" /> : null}
+          {rightPanelOpen ? <RightPanel data-testid="right-panel" /> : null}
+        </div>
       </div>
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

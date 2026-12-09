@@ -120,15 +120,29 @@ h2 {
 }
 
 .kern-markdown table {
-  border-collapse: collapse;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--kern-color-border);
+  border-collapse: separate;
+  border-radius: var(--kern-radius-md);
+  border-spacing: 0;
   font-size: var(--kern-font-size-sm);
 }
 
 .kern-markdown th,
 .kern-markdown td {
-  padding: var(--kern-space-1) var(--kern-space-3);
-  border: 1px solid var(--kern-color-border);
+  padding: var(--kern-space-3) var(--kern-space-4);
   text-align: left;
+}
+
+.kern-markdown th {
+  background: var(--kern-color-bg-sunken);
+  color: var(--kern-color-text-muted);
+  font-weight: 400;
+}
+
+.kern-markdown tr + tr td {
+  border-top: 1px solid var(--kern-color-border);
 }
 
 .kern-markdown .hljs-keyword,

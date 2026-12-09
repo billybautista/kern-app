@@ -227,6 +227,14 @@ pub struct ChatSummary {
 pub struct ChatSendParams {
     pub chat_id: String,
     pub text: String,
+    /// Switches the agent of the chat before this turn. When set, `model` and
+    /// `effort` are applied together with it (`None` means the provider default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

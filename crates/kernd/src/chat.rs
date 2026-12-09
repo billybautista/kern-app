@@ -49,9 +49,17 @@ struct ChatTaskEntry {
     handle: JoinHandle<()>,
 }
 
+/// The agent a `chat.send` asks the chat to use from this turn on.
+struct AgentSwitch {
+    provider: String,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
 enum ChatCommand {
     Send {
         text: String,
+        agent: Option<AgentSwitch>,
         reply: oneshot::Sender<Result<ChatSendResult, RpcError>>,
     },
     Steer {
@@ -81,6 +89,31 @@ struct ChatShared {
     git_config: GitConfig,
     data_dir: PathBuf,
     engine: Option<engine::EngineHandle>,
+    /// What each running turn waits for the user to answer. Only lives while the turn does.
+    waiting: Arc<Mutex<HashMap<String, AgentRequestKindInfo>>>,
+}
+
+impl ChatShared {
+    fn waiting_for(&self, chat_id: &str) -> Option<AgentRequestKindInfo> {
+        let map = self.waiting.lock().unwrap_or_else(|p| p.into_inner());
+        map.get(chat_id).copied()
+    }
+
+    /// Records the change and tells the clients, so lists of chats can redraw.
+    async fn set_waiting(&self, chat_id: &str, kind: Option<AgentRequestKindInfo>) {
+        let changed = {
+            let mut map = self.waiting.lock().unwrap_or_else(|p| p.into_inner());
+            let before = map.get(chat_id).copied();
+            match kind {
+                Some(kind) => map.insert(chat_id.to_owned(), kind),
+                None => map.remove(chat_id),
+            };
+            before != kind
+        };
+        if changed && let Ok(chat) = self.store.get_chat(chat_id).await {
+            publish_chat_updated(&self.events, chat_summary_from_store(chat, &self.secrets));
+        }
+    }
 }
 
 /// Manages active live chat sessions, isolating each chat in its own tokio task.
@@ -120,6 +153,7 @@ impl ChatService {
                 git_config,
                 data_dir,
                 engine: None,
+                waiting: Arc::new(Mutex::new(HashMap::new())),
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -262,6 +296,11 @@ impl ChatService {
         Ok(summary)
     }
 
+    /// What the chat waits for the user to answer, if anything.
+    pub fn waiting(&self, chat_id: &str) -> Option<AgentRequestKindInfo> {
+        self.shared.waiting_for(chat_id)
+    }
+
     pub async fn send(&self, params: ChatSendParams) -> Result<ChatSendResult, RpcError> {
         let chat = self
             .shared
@@ -275,8 +314,14 @@ impl ChatService {
 
         let tx = self.ensure_task(&chat.id);
         let (reply_tx, reply_rx) = oneshot::channel();
+        let agent = params.provider.map(|provider| AgentSwitch {
+            provider,
+            model: params.model,
+            effort: params.effort,
+        });
         tx.send(ChatCommand::Send {
             text: params.text,
+            agent,
             reply: reply_tx,
         })
         .await
@@ -625,14 +670,14 @@ async fn run_chat_task(
                     break;
                 };
                 match cmd {
-                    ChatCommand::Send { text, reply } => {
+                    ChatCommand::Send { text, agent, reply } => {
                         if active_turn.is_some() {
                             let _ = reply.send(Err(RpcError::chat_busy(
                                 "a turn is already running in this chat; use chat.steer instead",
                             )));
                             continue;
                         }
-                        let res = handle_send(&shared, &chat_id, &mut session, text).await;
+                        let res = handle_send(&shared, &chat_id, &mut session, text, agent).await;
                         match res {
                             Ok((send_result, turn_state)) => {
                                 active_turn = Some(turn_state);
@@ -954,14 +999,48 @@ async fn handle_send(
     chat_id: &str,
     session_slot: &mut Option<SessionHandle>,
     text: String,
+    agent: Option<AgentSwitch>,
 ) -> Result<(ChatSendResult, ActiveTurnState), RpcError> {
-    let chat = shared
+    let mut chat = shared
         .store
         .get_chat(chat_id)
         .await
         .map_err(|e| map_store_err(e, &shared.secrets))?;
     if chat.status == StoreChatStatus::Archived {
         return Err(RpcError::invalid_state("chat is archived"));
+    }
+
+    if let Some(agent) = agent
+        && (agent.provider != chat.provider
+            || agent.model != chat.model
+            || agent.effort != chat.effort)
+    {
+        if shared.providers.get(&agent.provider).is_none() {
+            return Err(RpcError::not_found(format!(
+                "provider '{}' not found",
+                agent.provider
+            )));
+        }
+        if agent.provider != chat.provider
+            && let Some(handle) = session_slot.take()
+            && let Some(old) = shared.providers.get(&chat.provider)
+        {
+            let _ = old.close(handle).await;
+        }
+        chat = shared
+            .store
+            .update_chat_agent(
+                chat_id,
+                &agent.provider,
+                agent.model.as_deref(),
+                agent.effort.as_deref(),
+            )
+            .await
+            .map_err(|e| map_store_err(e, &shared.secrets))?;
+        publish_chat_updated(
+            &shared.events,
+            chat_summary_from_store(chat.clone(), &shared.secrets),
+        );
     }
 
     let provider = shared
@@ -1177,6 +1256,7 @@ async fn handle_respond(
     }
     .map_err(|e| RpcError::internal_error(shared.secrets.redact(&e.to_string())))?;
 
+    shared.set_waiting(chat_id, None).await;
     Ok(ChatAckResult {})
 }
 
@@ -1251,6 +1331,14 @@ async fn handle_stream_event(
     if matches!(info, AgentEventInfo::TurnCompleted { .. }) {
         propose_if_asked(shared, chat_id).await;
         remember_proposals(shared, chat_id).await;
+    }
+
+    match &info {
+        AgentEventInfo::Request { kind, .. } => shared.set_waiting(chat_id, Some(*kind)).await,
+        AgentEventInfo::TurnCompleted { .. } | AgentEventInfo::TurnFailed { .. } => {
+            shared.set_waiting(chat_id, None).await;
+        }
+        _ => {}
     }
 
     let waits = matches!(
@@ -1731,7 +1819,7 @@ fn permission_from_store(p: StoreChatPermission) -> ChatPermission {
     }
 }
 
-fn status_from_store(s: StoreChatStatus) -> ChatStatus {
+pub(crate) fn status_from_store(s: StoreChatStatus) -> ChatStatus {
     match s {
         StoreChatStatus::Idle => ChatStatus::Idle,
         StoreChatStatus::Running => ChatStatus::Running,

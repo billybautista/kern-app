@@ -13,6 +13,12 @@ const MUTED =
 
 function kindLabel(backlog: Backlog, t: ReturnType<typeof useI18n>["t"]) {
   const count = backlog.items.length;
+  if (backlog.phase === "understanding") {
+    return t("plan.step.understanding");
+  }
+  if (backlog.phase === "workflow") {
+    return t("plan.step.workflow");
+  }
   switch (backlog.kind) {
     case "task":
       return t("plan.kind.task");

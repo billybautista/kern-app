@@ -2,6 +2,7 @@ import type {
   Backlog,
   BacklogItem,
   BacklogKind,
+  BacklogPhase,
   PlanEdit,
   ThreadBacklogVersionsResult,
   ThreadWavesResult,
@@ -54,6 +55,106 @@ function describeEdit(
     step: edit.step,
     setup: [edit.provider, edit.model].filter(Boolean).join(" · "),
   });
+}
+
+const CONFIRM_KEYS: Record<BacklogPhase, I18nKey> = {
+  understanding: "plan.confirm.understanding",
+  workflow: "plan.confirm.workflow",
+  tasks: "backlog.confirm",
+};
+
+const PHASES: readonly BacklogPhase[] = ["understanding", "workflow", "tasks"];
+
+const PHASE_KEYS: Record<BacklogPhase, I18nKey> = {
+  understanding: "plan.step.understanding",
+  workflow: "plan.step.workflow",
+  tasks: "plan.step.tasks",
+};
+
+/** Where the plan is: what to do, how the team works, then the tasks. */
+function PlanSteps({ phase, done }: { phase: BacklogPhase; done: boolean }) {
+  const { t } = useI18n();
+  const current = PHASES.indexOf(phase);
+  return (
+    <ol
+      data-testid="plan-steps"
+      data-phase={phase}
+      className="flex flex-wrap items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)]"
+    >
+      {PHASES.map((step, index) => {
+        const finished = done || index < current;
+        const active = !done && index === current;
+        return (
+          <li
+            key={step}
+            aria-current={active ? "step" : undefined}
+            className={`flex items-center gap-[var(--kern-space-2)] ${
+              active
+                ? "font-semibold text-[var(--kern-color-text)]"
+                : "text-[var(--kern-color-text-muted)]"
+            }`}
+          >
+            <span
+              className={`flex size-5 items-center justify-center rounded-[var(--kern-radius-full)] text-[length:var(--kern-font-size-xs)] ${
+                finished
+                  ? "bg-[var(--kern-color-success)] text-[var(--kern-color-text-inverse)]"
+                  : active
+                    ? "bg-[var(--kern-color-accent)] text-[var(--kern-color-accent-fg)]"
+                    : "border border-[var(--kern-color-border-strong)]"
+              }`}
+            >
+              {finished ? "✓" : index + 1}
+            </span>
+            {t(PHASE_KEYS[step])}
+            {index < PHASES.length - 1 ? (
+              <span
+                aria-hidden
+                className="text-[var(--kern-color-border-strong)]"
+              >
+                ―
+              </span>
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function UnderstandingBlock({
+  understanding,
+}: {
+  understanding: NonNullable<Backlog["understanding"]>;
+}) {
+  const { t } = useI18n();
+  const lists: [I18nKey, string[]][] = [
+    ["plan.understanding.scope", understanding.scope ?? []],
+    ["plan.understanding.outOfScope", understanding.outOfScope ?? []],
+    ["plan.understanding.assumptions", understanding.assumptions ?? []],
+  ];
+  return (
+    <section
+      data-testid="plan-understanding"
+      className="flex flex-col gap-[var(--kern-space-2)]"
+    >
+      <p>
+        <span className="font-semibold">{t("plan.understanding.goal")}: </span>
+        {understanding.goal}
+      </p>
+      {lists.map(([label, entries]) =>
+        entries.length > 0 ? (
+          <div key={label}>
+            <h4 className="font-semibold">{t(label)}</h4>
+            <ul className={`list-inside list-disc ${MUTED}`}>
+              {entries.map((entry) => (
+                <li key={entry}>{entry}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null,
+      )}
+    </section>
+  );
 }
 
 /**
@@ -142,6 +243,8 @@ export function PlanView({
     );
 
   const approved = backlog.approvedAt != null;
+  const phase: BacklogPhase = backlog.phase ?? "tasks";
+  const understanding = backlog.understanding ?? null;
   const pending = backlog.items.filter((item) => item.featureId == null).length;
   const questions = backlog.questions ?? [];
   const stages = backlog.stages ?? [];
@@ -165,44 +268,50 @@ export function PlanView({
       data-version={backlog.version}
       className="flex flex-col gap-[var(--kern-space-4)] font-[family-name:var(--kern-font-plan)] text-[length:var(--kern-font-size-lg)] leading-6"
     >
-      <div
-        data-testid="plan-classify"
-        className="flex flex-col gap-[var(--kern-space-1)]"
-      >
-        <div className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
-          <span className="font-semibold">{t("plan.classify.label")}</span>
-          {approved ? (
-            <Badge tone="neutral">{t(KIND_KEYS[kind])}</Badge>
-          ) : (
-            <Select
-              aria-label={t("plan.classify.aria")}
-              value={kind}
-              disabled={!editable}
-              options={(["task", "set", "stages"] as const).map((option) => ({
-                value: option,
-                label: t(KIND_KEYS[option]),
-                // Stages are proposed by the orchestrator, never invented here.
-                disabled: option === "stages" && kind !== "stages",
-              }))}
-              onValueChange={(next) => {
-                if (next !== kind) {
-                  void classify(next as BacklogKind);
-                }
-              }}
-            />
-          )}
+      <PlanSteps phase={phase} done={approved} />
+      {phase === "tasks" ? (
+        <div
+          data-testid="plan-classify"
+          className="flex flex-col gap-[var(--kern-space-1)]"
+        >
+          <div className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
+            <span className="font-semibold">{t("plan.classify.label")}</span>
+            {approved ? (
+              <Badge tone="neutral">{t(KIND_KEYS[kind])}</Badge>
+            ) : (
+              <Select
+                aria-label={t("plan.classify.aria")}
+                value={kind}
+                disabled={!editable}
+                options={(["task", "set", "stages"] as const).map((option) => ({
+                  value: option,
+                  label: t(KIND_KEYS[option]),
+                  // Stages are proposed by the orchestrator, never invented here.
+                  disabled: option === "stages" && kind !== "stages",
+                }))}
+                onValueChange={(next) => {
+                  if (next !== kind) {
+                    void classify(next as BacklogKind);
+                  }
+                }}
+              />
+            )}
+          </div>
+          {!approved && kind === "set" && backlog.items.length > 1 ? (
+            <p className={MUTED}>{t("plan.classify.hint")}</p>
+          ) : null}
         </div>
-        {!approved && kind === "set" && backlog.items.length > 1 ? (
-          <p className={MUTED}>{t("plan.classify.hint")}</p>
-        ) : null}
-      </div>
+      ) : null}
       {backlog.edit != null ? (
         <p data-testid="plan-edit" className={MUTED}>
           {describeEdit(backlog.edit, t)}
         </p>
       ) : null}
       {backlog.summary != null ? <p>{backlog.summary}</p> : null}
-      {stages.length > 0 ? (
+      {phase === "understanding" && understanding !== null ? (
+        <UnderstandingBlock understanding={understanding} />
+      ) : null}
+      {phase === "tasks" && stages.length > 0 ? (
         <ol className={`list-inside list-decimal ${MUTED}`}>
           {stages.map((stage) => (
             <li key={stage.name}>
@@ -218,7 +327,11 @@ export function PlanView({
           ))}
         </ul>
       ) : null}
-      <ol className="flex flex-col gap-[var(--kern-space-3)]">
+      <ol
+        className={`flex flex-col gap-[var(--kern-space-3)] ${
+          phase === "tasks" ? "" : "hidden"
+        }`}
+      >
         {backlog.items.map((item, index) => {
           const changed = changeOf(item, previous);
           const wave = waveOf(item.key);
@@ -288,6 +401,18 @@ export function PlanView({
                   ))}
                 </ul>
               ) : null}
+              {(item.developerPlan ?? []).length > 0 ? (
+                <div data-testid="plan-developer-steps">
+                  <h4 className="font-semibold">
+                    {t("plan.developerPlan.title")}
+                  </h4>
+                  <ol className={`list-inside list-decimal ${MUTED}`}>
+                    {(item.developerPlan ?? []).map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ol>
+                </div>
+              ) : null}
               <p className={MUTED}>
                 {[
                   item.zones.map((zone) => zone.repo).join(", "),
@@ -306,14 +431,14 @@ export function PlanView({
           );
         })}
       </ol>
-      {removed.length > 0 ? (
+      {phase === "tasks" && removed.length > 0 ? (
         <p className={MUTED}>
           {t("backlog.removed", {
             tasks: removed.map((item) => item.title).join(", "),
           })}
         </p>
       ) : null}
-      {advice.length > 0 ? (
+      {advice.length > 0 && phase !== "understanding" ? (
         <section
           data-testid="plan-advice"
           aria-label={t("plan.advice.title")}
@@ -394,7 +519,9 @@ export function PlanView({
           </>
         ) : (
           <>
-            {!approved && questions.length === 0 && pending > 0 ? (
+            {!approved &&
+            questions.length === 0 &&
+            (phase !== "tasks" || pending > 0) ? (
               <Button
                 size="sm"
                 data-testid="backlog-confirm"
@@ -405,12 +532,14 @@ export function PlanView({
                       threadId,
                       version: backlog.version,
                     });
-                    boardOpenStore.set(true);
-                    onConfirmed();
+                    if (phase === "tasks") {
+                      boardOpenStore.set(true);
+                      onConfirmed();
+                    }
                   })
                 }
               >
-                {t("backlog.confirm")}
+                {t(CONFIRM_KEYS[phase])}
               </Button>
             ) : null}
             <Button

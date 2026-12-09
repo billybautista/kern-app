@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use agents::{AgentEvent, AgentProvider, PermissionMode, SessionRequest, TurnInput};
 use git::{CheckoutSnapshot, GitCli};
 use kern_core::{EnvPolicy, WorkState, validate_backlog};
-use protocol::{Backlog, BacklogItem, BacklogStage};
+use protocol::{Backlog, BacklogItem, BacklogPhase, BacklogStage, Understanding};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use store::Repository;
@@ -134,6 +134,7 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
         .map(|text| shared.redactor.redact(&text));
     let repo_names: Vec<String> = job.repos.iter().map(|repo| repo.name.clone()).collect();
     let steps = workflow_steps(shared, &job.project_id).await;
+    let phase = phase_of(current.as_ref());
     let prompt = build_prompt(
         &job.repos,
         max_criteria,
@@ -141,7 +142,13 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
         current.as_ref(),
         job.message.as_deref(),
         &steps,
+        phase,
     )?;
+    // The plan of a step the user confirmed: the developer needs it spelled out.
+    let wants_plan = phase == BacklogPhase::Tasks
+        && current.as_ref().is_some_and(|backlog| {
+            backlog.approved_at.is_none() && backlog.understanding.is_some()
+        });
 
     let git_cli = GitCli::new(shared.git_config.clone());
     let mut before = Vec::new();
@@ -163,7 +170,7 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
         env_policy: EnvPolicy::minimal(),
         env_overrides: Default::default(),
         instructions: PROMPT_ORCHESTRATOR_MD.to_owned(),
-        output_schema: Some(proposal_schema()),
+        output_schema: Some(proposal_schema(phase)),
         model: job.model.clone(),
         effort: None,
         timeout: agents::DEFAULT_TURN_TIMEOUT,
@@ -172,28 +179,36 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
     let policy = shared.idle_policy_of_workspace(&job.workspace_id).await;
     let session = job.provider.open_session(request).await?;
     let answered = async {
-        let first = turn(Arc::clone(&job.provider), policy, &session, prompt).await?;
-        match parse(&first, &repo_names) {
-            Ok(proposal) if proposal.fits(max_criteria) => Ok(proposal),
+        let first = turn(Arc::clone(&job.provider), policy, &session, prompt, phase).await?;
+        match parse(&first, &repo_names, phase) {
+            Ok(proposal)
+                if proposal.fits(max_criteria) && !(wants_plan && proposal.lacks_plan()) =>
+            {
+                Ok(proposal)
+            }
             outcome => {
                 let problems = match &outcome {
-                    Ok(_) => vec![format!(
+                    Ok(proposal) if !proposal.fits(max_criteria) => vec![format!(
                         "a task has more than {max_criteria} acceptance criteria: split it"
                     )],
+                    Ok(_) => vec!["every task needs a developerPlan with its steps".to_owned()],
                     Err(errors) => errors.clone(),
                 };
                 let repair = format!(
                     "Fix your answer and return the whole JSON again:\n- {}",
                     problems.join("\n- ")
                 );
-                let second = turn(Arc::clone(&job.provider), policy, &session, repair).await?;
+                let second =
+                    turn(Arc::clone(&job.provider), policy, &session, repair, phase).await?;
                 // A task that is still too big is split below.
-                parse(&second, &repo_names).or(outcome).map_err(|errors| {
-                    EngineError::InvalidState(format!(
-                        "el orquestador no devolvió un backlog válido: {}",
-                        errors.join("; ")
-                    ))
-                })
+                parse(&second, &repo_names, phase)
+                    .or(outcome)
+                    .map_err(|errors| {
+                        EngineError::InvalidState(format!(
+                            "el orquestador no devolvió un backlog válido: {}",
+                            errors.join("; ")
+                        ))
+                    })
             }
         }
     }
@@ -211,29 +226,53 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
     }
 
     let mut proposal = answered?;
+    // Understanding answers with tasks only for a request that is one small task:
+    // that one skips the steps.
+    let reached = match phase {
+        BacklogPhase::Understanding if proposal.tasks.is_empty() => BacklogPhase::Understanding,
+        BacklogPhase::Workflow => BacklogPhase::Workflow,
+        _ => BacklogPhase::Tasks,
+    };
+    if reached != BacklogPhase::Tasks {
+        proposal.tasks.clear();
+        proposal.stages.clear();
+    }
     split_large(&mut proposal.tasks, max_criteria);
     let items = keep_created(current.as_ref(), proposal.tasks);
     check_graph(&items).map_err(EngineError::InvalidState)?;
-    let advice = steps
-        .iter()
-        .map(|step| protocol::StepAdvice {
-            step: step.id.clone(),
-            agent: step.agent.clone(),
-            provider: step.provider.clone(),
-            model: step.model.clone(),
-            note: proposal
-                .advice
-                .iter()
-                .find(|note| note.step == step.id)
-                .map(|note| note.note.trim().to_owned())
-                .unwrap_or_default(),
-        })
-        .collect();
+    let chosen = current
+        .as_ref()
+        .filter(|backlog| backlog.phase == BacklogPhase::Workflow && reached == BacklogPhase::Tasks)
+        .map(|backlog| backlog.advice.clone());
+    let advice = chosen.unwrap_or_else(|| {
+        steps
+            .iter()
+            .map(|step| protocol::StepAdvice {
+                step: step.id.clone(),
+                agent: step.agent.clone(),
+                provider: step.provider.clone(),
+                model: step.model.clone(),
+                note: proposal
+                    .advice
+                    .iter()
+                    .find(|note| note.step == step.id)
+                    .map(|note| note.note.trim().to_owned())
+                    .unwrap_or_default(),
+            })
+            .collect()
+    });
+    let understanding = proposal.understanding.or_else(|| {
+        current
+            .as_ref()
+            .and_then(|backlog| backlog.understanding.clone())
+    });
     let notes = Notes {
         summary: Some(proposal.summary).filter(|text| !text.trim().is_empty()),
         questions: proposal.questions,
         stages: proposal.stages,
         advice,
+        phase: reached,
+        understanding,
         kind: None,
         edit: None,
     };
@@ -241,6 +280,7 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
     // One task is not worth a confirmation: it starts by itself. A change asked
     // for afterwards, or a question to answer, still waits for the user.
     if current.is_none()
+        && stored.phase == BacklogPhase::Tasks
         && stored.kind == protocol::BacklogKind::Task
         && stored.questions.is_empty()
         && let Err(err) = thread_backlog::approve(shared, &job.thread_id, stored.version).await
@@ -296,9 +336,10 @@ async fn turn(
     policy: agents::IdlePolicy,
     session: &agents::SessionHandle,
     prompt: String,
+    phase: BacklogPhase,
 ) -> Result<(Option<Value>, String), EngineError> {
     let mut input = TurnInput::new(prompt);
-    input.output_schema = Some(proposal_schema());
+    input.output_schema = Some(proposal_schema(phase));
     let supervision = agents::Supervision::new(ulid::Ulid::generate().to_string(), policy);
     let mut stream = agents::SupervisedTurn::start(provider, session, input, supervision).await?;
     let mut text = String::new();
@@ -342,6 +383,7 @@ fn build_prompt(
     current: Option<&Backlog>,
     message: Option<&str>,
     steps: &[WorkflowStep],
+    phase: BacklogPhase,
 ) -> Result<String, EngineError> {
     let mut text = String::from("Repositories of the project:");
     for repo in repos {
@@ -368,6 +410,23 @@ fn build_prompt(
     if let Some(conversation) = conversation {
         text.push_str(&format!("\n\nConversation of the session:\n{conversation}"));
     }
+    text.push_str(phase_instructions(phase));
+    if let Some(understanding) = current.and_then(|backlog| backlog.understanding.as_ref())
+        && phase != BacklogPhase::Understanding
+    {
+        text.push_str(&format!(
+            "\n\nUnderstanding the user confirmed:\n{}",
+            serde_json::to_string(understanding)?
+        ));
+    }
+    if phase == BacklogPhase::Tasks
+        && let Some(chosen) = current.filter(|backlog| backlog.phase == BacklogPhase::Workflow)
+    {
+        text.push_str(&format!(
+            "\n\nWorkflow the user chose:\n{}",
+            serde_json::to_string(&chosen.advice)?
+        ));
+    }
     if let Some(current) = current {
         let created: Vec<&str> = current
             .items
@@ -388,8 +447,34 @@ fn build_prompt(
     Ok(text)
 }
 
+/// Where a plan stands, from what is saved: nothing yet is the start, a confirmed
+/// one is changed as tasks, and an open one continues in its own step.
+fn phase_of(current: Option<&Backlog>) -> BacklogPhase {
+    match current {
+        None => BacklogPhase::Understanding,
+        Some(backlog) if backlog.approved_at.is_some() => BacklogPhase::Tasks,
+        Some(backlog) => backlog.phase,
+    }
+}
+
+fn phase_instructions(phase: BacklogPhase) -> &'static str {
+    match phase {
+        BacklogPhase::Understanding => {
+            "\n\nPhase: understanding. Say what you understood of the request in `understanding`, and ask what you cannot deduce. Return no tasks. Only when the whole request is one small task with nothing to ask, return that one task, with its developerPlan, and skip the other phases."
+        }
+        BacklogPhase::Workflow => {
+            "\n\nPhase: workflow. The understanding is confirmed. Return no tasks and no questions: only `advice` for the steps of the workflow."
+        }
+        BacklogPhase::Tasks => {
+            "\n\nPhase: tasks. The understanding and the workflow are confirmed. Propose the tasks. Each one has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks."
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Proposal {
+    #[serde(default)]
+    understanding: Option<Understanding>,
     summary: String,
     questions: Vec<String>,
     stages: Vec<BacklogStage>,
@@ -405,6 +490,10 @@ struct RawAdvice {
 }
 
 impl Proposal {
+    fn lacks_plan(&self) -> bool {
+        self.tasks.iter().any(|task| task.developer_plan.is_empty())
+    }
+
     fn fits(&self, max_criteria: usize) -> bool {
         self.tasks
             .iter()
@@ -412,7 +501,7 @@ impl Proposal {
     }
 }
 
-fn proposal_schema() -> Value {
+fn proposal_schema(phase: BacklogPhase) -> Value {
     let text = json!({ "type": "string", "minLength": 1 });
     let object = |required: &[&str], properties: Value| {
         json!({ "type": "object", "additionalProperties": false,
@@ -440,11 +529,26 @@ fn proposal_schema() -> Value {
             "dependsOn": { "type": "array", "items": text },
             "size": { "type": "string", "enum": ["small", "normal", "delicate"] },
             "stage": { "type": "string" },
+            "developerPlan": { "type": "array", "items": text },
         }),
     );
-    object(
-        &["summary", "questions", "stages", "tasks", "advice"],
+    let understanding = object(
+        &["goal", "scope", "outOfScope", "assumptions"],
         json!({
+            "goal": text,
+            "scope": { "type": "array", "items": text },
+            "outOfScope": { "type": "array", "items": text },
+            "assumptions": { "type": "array", "items": text },
+        }),
+    );
+    let mut required = vec!["summary", "questions", "stages", "tasks", "advice"];
+    if phase == BacklogPhase::Understanding {
+        required.push("understanding");
+    }
+    object(
+        &required,
+        json!({
+            "understanding": understanding,
             "advice": { "type": "array",
                         "items": object(&["step", "note"], json!({ "step": text, "note": text })) },
             "summary": { "type": "string" },
@@ -459,11 +563,13 @@ fn proposal_schema() -> Value {
 fn parse(
     (structured, text): &(Option<Value>, String),
     repo_names: &[String],
+    phase: BacklogPhase,
 ) -> Result<Proposal, Vec<String>> {
-    // Advice is welcome but a proposal without it is still a proposal.
-    let mut schema = proposal_schema();
+    // Advice is welcome but a proposal without it is still a proposal. So is one
+    // that does not tell what it understood: it can be one small task.
+    let mut schema = proposal_schema(phase);
     if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
-        required.retain(|name| name != "advice");
+        required.retain(|name| name != "advice" && name != "understanding");
     }
     let value = match structured {
         Some(value) => {
@@ -478,8 +584,15 @@ fn parse(
         task.stage = task.stage.take().filter(|stage| !stage.trim().is_empty());
         task.feature_id = None;
     }
-    if proposal.tasks.is_empty() && proposal.questions.is_empty() {
-        return Err(vec!["return at least one task or a question".to_owned()]);
+    let says_something = !proposal.questions.is_empty()
+        || (phase == BacklogPhase::Understanding && proposal.understanding.is_some());
+    if proposal.tasks.is_empty() && !says_something && phase != BacklogPhase::Workflow {
+        return Err(vec![match phase {
+            BacklogPhase::Understanding => {
+                "say what you understood in `understanding`, or ask a question".to_owned()
+            }
+            _ => "return at least one task or a question".to_owned(),
+        }]);
     }
     let unknown: BTreeSet<&str> = proposal
         .tasks
@@ -593,6 +706,7 @@ mod tests {
         let mut proposal = parse(
             &answer(vec![task("big", 5, &[]), task("after", 1, &["big"])]),
             &repos,
+            BacklogPhase::Tasks,
         )
         .unwrap();
         split_large(&mut proposal.tasks, 2);
@@ -618,8 +732,15 @@ mod tests {
         let repos = ["app".to_owned()];
         let mut nowhere = task("a", 1, &[]);
         nowhere["zones"] = json!([]);
-        assert!(parse(&answer(vec![nowhere]), &repos).is_err());
-        assert!(parse(&answer(vec![task("a", 1, &[])]), &["otro".to_owned()]).is_err());
-        assert!(parse(&answer(vec![]), &repos).is_err());
+        assert!(parse(&answer(vec![nowhere]), &repos, BacklogPhase::Tasks).is_err());
+        assert!(
+            parse(
+                &answer(vec![task("a", 1, &[])]),
+                &["otro".to_owned()],
+                BacklogPhase::Tasks
+            )
+            .is_err()
+        );
+        assert!(parse(&answer(vec![]), &repos, BacklogPhase::Tasks).is_err());
     }
 }

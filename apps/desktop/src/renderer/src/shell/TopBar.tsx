@@ -52,12 +52,7 @@ export function TopBar({
 
   return (
     <header className="app-drag-region flex h-11 shrink-0 items-center border-b border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)]">
-      <div className="flex h-full w-64 shrink-0 items-center border-r border-[var(--kern-color-border)] pl-20">
-        <h1 className="text-[length:var(--kern-font-size-lg)] font-medium text-[var(--kern-color-text)]">
-          {t("app.name")}
-        </h1>
-      </div>
-      <div className="flex min-w-0 flex-1 items-center justify-between gap-[var(--kern-space-3)] pl-[var(--kern-space-6)] pr-[var(--kern-space-3)]">
+      <div className="flex min-w-0 flex-1 items-center justify-between gap-[var(--kern-space-3)] pl-[var(--kern-space-4)] pr-[var(--kern-space-3)]">
         <nav
           aria-label={t("shell.breadcrumbAria")}
           className="app-no-drag flex min-w-0 items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
