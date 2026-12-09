@@ -1685,7 +1685,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-18g Repos en el proyecto y sesiones con varias tasks (fase 4b) | ✅ | #48 | | | |
 | F-18h Sesiones y su tablero en la app (fase 4b) | ✅ | #49 | | | |
 | F-16a Backlog y olas (fase 4b) | 🟡 | | | | |
-| F-16b Orquestador y aprobación de la división (fase 4b) | ⬜ | | | | |
+| F-16b Orquestador y aprobación de la división (fase 4b) | 🟡 | | | | |
 | F-16d Integración de la sesión (fase 4b) | ⬜ | | | | |
 | F-16c Planificador de ejecución de la sesión (fase 4b) | ⬜ | | | | |
 | F-16e La fábrica en la app (fase 4b) | ⬜ | | | | |

@@ -29,6 +29,7 @@ import { getKerndClient } from "../kernd-connection";
 import { useProviders, useWorkspace } from "../kernd-data";
 import { boardOpenStore } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
+import { BacklogCard } from "./BacklogCard";
 import { HomeWork } from "./HomeWork";
 import { SessionBoard } from "./SessionBoard";
 
@@ -407,6 +408,18 @@ export function ThreadView({
             )}
             <div className="mx-auto w-full max-w-3xl px-[var(--kern-space-6)]">
               {isNew ? null : activity}
+              {!isNew && threadId !== null && thread?.chatId != null ? (
+                <BacklogCard
+                  key={threadId}
+                  threadId={threadId}
+                  chatRunning={running}
+                  canPropose={
+                    !archived &&
+                    repositories.length > 0 &&
+                    session.messages.length > 0
+                  }
+                />
+              ) : null}
             </div>
           </>
         )}

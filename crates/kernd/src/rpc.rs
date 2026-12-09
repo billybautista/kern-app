@@ -112,6 +112,7 @@ impl RpcContext {
         );
         engine_cfg.qa_runner = engine::PlaywrightQaRunner::new(store.clone(), secrets.redactor());
         let engine = engine::EngineHandle::new(engine_cfg);
+        let chats = chats.with_engine(engine.clone());
 
         Self {
             info,
@@ -934,6 +935,15 @@ impl Connection {
                 project_rpc::handle_thread_backlog_save(params, ctx).await?
             }
             methods::THREAD_WAVES => project_rpc::handle_thread_waves(params, ctx).await?,
+            methods::THREAD_BACKLOG_MESSAGE => {
+                project_rpc::handle_thread_backlog_message(params, ctx).await?
+            }
+            methods::THREAD_BACKLOG_VERSIONS => {
+                project_rpc::handle_thread_backlog_versions(params, ctx).await?
+            }
+            methods::THREAD_BACKLOG_APPROVE => {
+                project_rpc::handle_thread_backlog_approve(params, ctx).await?
+            }
             methods::THREAD_MOVE => project_rpc::handle_thread_move(params, ctx).await?,
             methods::THREAD_CREATE_TASK => {
                 project_rpc::handle_thread_create_task(params, ctx).await?

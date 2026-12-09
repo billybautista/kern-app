@@ -28,8 +28,9 @@ pub mod workflows;
 pub mod workspaces;
 
 pub use backlog::{
-    Backlog, BacklogItem, BacklogZone, ThreadBacklogResult, ThreadBacklogSaveParams,
-    ThreadWavesResult,
+    Backlog, BacklogItem, BacklogStage, BacklogZone, ThreadBacklogApproveParams,
+    ThreadBacklogMessageParams, ThreadBacklogMessageResult, ThreadBacklogResult,
+    ThreadBacklogSaveParams, ThreadBacklogVersionsResult, ThreadWavesResult,
 };
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
@@ -80,10 +81,11 @@ pub use methods::{
     SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SubscriptionParams,
     SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet, TaskRespond,
     TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite,
-    ThreadBacklog, ThreadBacklogSave, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadList,
-    ThreadMove, ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates,
-    WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList,
-    WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
+    ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave,
+    ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadList, ThreadMove,
+    ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
+    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
+    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,

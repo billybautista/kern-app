@@ -65,6 +65,9 @@ enum ChatCommand {
     },
 }
 
+/// A reply with this line asks Kern to propose the tasks of the session.
+const PROPOSE_MARKER: &str = "[[kern:tasks]]";
+
 #[derive(Clone)]
 struct ChatShared {
     store: Store,
@@ -73,6 +76,7 @@ struct ChatShared {
     providers: ProviderRegistry,
     git_config: GitConfig,
     data_dir: PathBuf,
+    engine: Option<engine::EngineHandle>,
 }
 
 /// Manages active live chat sessions, isolating each chat in its own tokio task.
@@ -111,9 +115,16 @@ impl ChatService {
                 providers,
                 git_config,
                 data_dir,
+                engine: None,
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Lets a session that was asked for work get its tasks proposed.
+    pub fn with_engine(mut self, engine: engine::EngineHandle) -> Self {
+        self.shared.engine = Some(engine);
+        self
     }
 
     /// Marks any chats left in `running` status after an abrupt daemon restart
@@ -699,6 +710,13 @@ fn chat_instructions(chat: &ChatRecord, project: Option<&(Project, Vec<Repositor
             };
             text.push_str(&format!("\n- {} ({}{note}): {path}", repo.name, repo.stack));
         }
+        text.push_str(&format!(
+            "\n\nWhen the user asks for work on the product (a feature, a fix, a refactor), \
+             do not build it here and do not write a task list: say in two or three sentences \
+             what you understood, tell them Kern will propose the tasks for them to confirm, \
+             and end your reply with a line that says only {PROPOSE_MARKER}. Never write that \
+             line when they only ask a question, or when they tell you to do it yourself here."
+        ));
     }
     text
 }
@@ -1047,8 +1065,45 @@ async fn handle_stream_event(
         _ => {}
     }
 
+    // Once the reply is saved: the orchestrator reads it with the conversation.
+    if matches!(info, AgentEventInfo::TurnCompleted { .. }) {
+        propose_if_asked(shared, chat_id).await;
+    }
+
     let kind = event_info_kind(&info);
     persist_and_publish_event(shared, chat_id, kind, info).await;
+}
+
+/// The agent says a message asked for work; Kern decides what happens with it.
+async fn propose_if_asked(shared: &ChatShared, chat_id: &str) {
+    let Some(engine) = &shared.engine else {
+        return;
+    };
+    let Ok(page) = shared
+        .store
+        .list_chat_messages_page(chat_id, None, 10)
+        .await
+    else {
+        return;
+    };
+    let asked = page
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == StoreMessageRole::Assistant)
+        .is_some_and(|reply| reply.text.lines().any(|line| line.trim() == PROPOSE_MARKER));
+    if !asked {
+        return;
+    }
+    let Ok(thread) = shared.store.thread_of_chat(chat_id).await else {
+        return;
+    };
+    if let Err(err) = engine.propose_backlog(&thread.id, None).await {
+        tracing::warn!(
+            error = %shared.secrets.redact(&err.to_string()),
+            "could not start the orchestrator"
+        );
+    }
 }
 
 async fn finish_turn_or_start_queued(

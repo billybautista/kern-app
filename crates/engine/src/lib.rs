@@ -10,6 +10,7 @@ pub mod error;
 pub mod events;
 pub mod evidence;
 pub mod feature_runner;
+mod orchestrator;
 pub mod plan_schema;
 pub(crate) mod plan_tasks;
 pub mod qa_session;

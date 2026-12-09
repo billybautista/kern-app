@@ -272,6 +272,20 @@ impl Store {
             .try_into()
     }
 
+    /// What was said in the session, without its oldest messages when it is too long.
+    pub async fn thread_conversation(&self, thread_id: &str) -> Result<Option<String>, StoreError> {
+        let messages: Vec<(String, String)> = sqlx::query_as(
+            "SELECT m.role, m.text FROM chat_messages m
+             JOIN threads t ON t.chat_id = m.chat_id
+             WHERE t.id = ? AND m.state != 'queued' AND m.role IN ('user', 'assistant')
+             ORDER BY m.seq ASC",
+        )
+        .bind(thread_id)
+        .fetch_all(self.pool())
+        .await?;
+        Ok(conversation_text(&messages))
+    }
+
     pub async fn thread_of_chat(&self, chat_id: &str) -> Result<Thread, StoreError> {
         sqlx::query_as::<_, ThreadRow>(select_threads!("WHERE t.chat_id = ?"))
             .bind(chat_id)

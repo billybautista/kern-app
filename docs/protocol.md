@@ -180,6 +180,9 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `thread.backlog` | `{threadId}` | `{backlog?: Backlog}` (la última versión) |
 | `thread.backlog_save` | `{threadId, items}` | `Backlog` (versión nueva) |
 | `thread.waves` | `{threadId}` | `{waves: string[][], criticalPath, held}` |
+| `thread.backlog_message` | `{threadId, message?}` | `{started}` (el orquestador sigue en segundo plano) |
+| `thread.backlog_versions` | `{threadId}` | `{versions: Backlog[], running, error?}` |
+| `thread.backlog_approve` | `{threadId, version}` | `Backlog` (con el `featureId` de las tasks creadas) |
 | `thread.move` | `{threadId, projectId}` | `ThreadInfo` |
 | `thread.create_task` | `{threadId?, projectId?, title, description, attachments?}` (exactamente uno de los dos ids) | `{thread: ThreadInfo, featureId}` |
 
@@ -201,6 +204,14 @@ Cada sesión puede tener un backlog versionado. Cada `BacklogItem` trae `key`, `
 
 - **`thread.backlog_save`** rechaza con `-32602`: identificadores vacíos o repetidos, dependencias inexistentes o en círculo, tasks sin zona o con un repo que no es del proyecto, y un `featureId` de otra sesión.
 - **`thread.waves`** se calcula al pedirlo con el estado de las tasks. Una ola reúne tasks sin dependencias pendientes y con zonas que no se pisan. Las completadas salen; las bloqueadas, fallidas o canceladas van en `held` junto con lo que depende de ellas.
+
+### Orquestador y confirmación (F-16b)
+
+El orquestador es un agente de solo lectura, con el proveedor de la sesión. Propone una versión del backlog con `summary`, `questions` y `stages`.
+
+- Arranca con `thread.backlog_message`, o solo cuando la respuesta del chat trae la línea `[[kern:tasks]]` (el agente de la sesión la escribe si el usuario pidió trabajo). El renderer la oculta.
+- Kern valida la propuesta, parte las tasks que pasan el máximo de criterios del workspace (6) y no cambia las ya creadas.
+- **`thread.backlog_approve`** exige la última versión y sin preguntas abiertas. Crea las tasks de la etapa que toca, con su brief aprobado, en "Por hacer". Nada empieza a correr.
 
 ### Modelo según la task, límites de uso y cola (F-12e)
 
