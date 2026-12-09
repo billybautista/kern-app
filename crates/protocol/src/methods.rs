@@ -124,6 +124,12 @@ pub const PROJECT_CREATE: &str = "project.create";
 pub const PROJECT_LIST: &str = "project.list";
 pub const PROJECT_UPDATE: &str = "project.update";
 pub const PROJECT_DELETE: &str = "project.delete";
+pub const PROJECT_KNOWLEDGE: &str = "project.knowledge";
+pub const PROJECT_CONTEXT_SET: &str = "project.context.set";
+pub const PROJECT_NOTE_SAVE: &str = "project.note.save";
+pub const PROJECT_NOTE_DELETE: &str = "project.note.delete";
+pub const PROJECT_MEMORY_ADD: &str = "project.memory.add";
+pub const PROJECT_MEMORY_DECIDE: &str = "project.memory.decide";
 pub const THREAD_CREATE: &str = "thread.create";
 pub const THREAD_LIST: &str = "thread.list";
 pub const THREAD_DELETE: &str = "thread.delete";
@@ -149,7 +155,7 @@ pub const FILES_TREE: &str = "files.tree";
 pub const FILES_READ: &str = "files.read";
 
 /// Every request method name.
-pub const ALL: [&str; 97] = [
+pub const ALL: [&str; 103] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -224,6 +230,12 @@ pub const ALL: [&str; 97] = [
     PROJECT_LIST,
     PROJECT_UPDATE,
     PROJECT_DELETE,
+    PROJECT_KNOWLEDGE,
+    PROJECT_CONTEXT_SET,
+    PROJECT_NOTE_SAVE,
+    PROJECT_NOTE_DELETE,
+    PROJECT_MEMORY_ADD,
+    PROJECT_MEMORY_DECIDE,
     THREAD_CREATE,
     THREAD_LIST,
     THREAD_DELETE,
@@ -330,6 +342,12 @@ pub struct ProjectCreate;
 pub struct ProjectList;
 pub struct ProjectUpdate;
 pub struct ProjectDelete;
+pub struct ProjectKnowledge;
+pub struct ProjectContextSet;
+pub struct ProjectNoteSave;
+pub struct ProjectNoteDelete;
+pub struct ProjectMemoryAdd;
+pub struct ProjectMemoryDecide;
 pub struct ThreadCreate;
 pub struct ThreadList;
 pub struct ThreadDelete;
@@ -826,6 +844,42 @@ impl Method for ProjectDelete {
     const NAME: &'static str = PROJECT_DELETE;
     type Params = ProjectIdParams;
     type Result = ProjectDeleteResult;
+}
+
+impl Method for ProjectKnowledge {
+    const NAME: &'static str = PROJECT_KNOWLEDGE;
+    type Params = ProjectIdParams;
+    type Result = crate::project_knowledge::ProjectKnowledgeResult;
+}
+
+impl Method for ProjectContextSet {
+    const NAME: &'static str = PROJECT_CONTEXT_SET;
+    type Params = crate::project_knowledge::ProjectContextSetParams;
+    type Result = crate::project_knowledge::ProjectKnowledgeResult;
+}
+
+impl Method for ProjectNoteSave {
+    const NAME: &'static str = PROJECT_NOTE_SAVE;
+    type Params = crate::project_knowledge::ProjectNoteSaveParams;
+    type Result = crate::project_knowledge::ProjectKnowledgeResult;
+}
+
+impl Method for ProjectNoteDelete {
+    const NAME: &'static str = PROJECT_NOTE_DELETE;
+    type Params = crate::project_knowledge::ProjectNoteIdParams;
+    type Result = crate::project_knowledge::ProjectKnowledgeResult;
+}
+
+impl Method for ProjectMemoryAdd {
+    const NAME: &'static str = PROJECT_MEMORY_ADD;
+    type Params = crate::project_knowledge::ProjectMemoryAddParams;
+    type Result = crate::project_knowledge::ProjectKnowledgeResult;
+}
+
+impl Method for ProjectMemoryDecide {
+    const NAME: &'static str = PROJECT_MEMORY_DECIDE;
+    type Params = crate::project_knowledge::ProjectMemoryDecideParams;
+    type Result = crate::project_knowledge::ProjectKnowledgeResult;
 }
 
 impl Method for ThreadCreate {

@@ -66,12 +66,13 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
   await expect(plan.getByTestId("backlog-item").last()).toContainText("Nueva");
   await expect(page.getByTestId("session-board")).toHaveCount(0);
 
-  // The same plan opens on a large screen.
+  // The same plan opens as a subpage of the session, and the session crumb
+  // goes back to the chat.
   await summary.getByTestId("plan-open-large").click();
-  const large = page.getByRole("dialog").getByTestId("plan-view");
+  const large = page.getByTestId("session-subpage").getByTestId("plan-view");
   await expect(large.getByTestId("backlog-item")).toHaveCount(3);
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByTestId("subpage-back").click();
+  await expect(page.getByTestId("session-subpage")).toHaveCount(0);
 
   await plan.getByTestId("backlog-confirm").click();
   await expect(page.getByTestId("session-board")).toBeVisible();

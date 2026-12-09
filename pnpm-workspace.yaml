@@ -4,6 +4,7 @@ packages:
 
 catalog:
   "@fontsource/dm-sans": 5.3.1
+  "@fontsource/inter": 5.3.1
   "@fontsource/roboto": 5.3.1
   lucide-react: 1.89.0
   "@xterm/xterm": 5.5.0

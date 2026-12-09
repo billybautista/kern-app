@@ -36,6 +36,7 @@ use ulid::Ulid;
 
 use crate::chat_intake::{INTAKE_INSTRUCTIONS, IntakeDecision, intake_decision};
 use crate::events::EventBus;
+use crate::project_knowledge::{MEMORY_INSTRUCTIONS, knowledge_prompt, memory_proposals};
 use crate::secrets::SecretRegistry;
 
 const DEFAULT_PAGE_LIMIT: u32 = 50;
@@ -822,7 +823,11 @@ async fn chat_project(
     Ok(Some((project, repos)))
 }
 
-fn chat_instructions(chat: &ChatRecord, project: Option<&(Project, Vec<Repository>)>) -> String {
+fn chat_instructions(
+    chat: &ChatRecord,
+    project: Option<&(Project, Vec<Repository>)>,
+    knowledge: &str,
+) -> String {
     let mut text = "You are a helpful engineering assistant inside Kern Chat.".to_owned();
     let Some((project, repos)) = project else {
         return text;
@@ -854,6 +859,11 @@ fn chat_instructions(chat: &ChatRecord, project: Option<&(Project, Vec<Repositor
         text.push_str("\n\n");
         text.push_str(INTAKE_INSTRUCTIONS);
     }
+    text.push_str(knowledge);
+    if !project.is_general {
+        text.push_str("\n\n");
+        text.push_str(MEMORY_INSTRUCTIONS);
+    }
     text
 }
 
@@ -879,6 +889,10 @@ async fn build_session_request(
         .await
         .map_err(|err| map_store_err(err, &shared.secrets))?;
     let repos = project.as_ref().map_or(&[][..], |(_, repos)| repos);
+    let knowledge = match &project {
+        Some((project, _)) => knowledge_prompt(&shared.store, &project.id).await,
+        None => String::new(),
+    };
     let env_files: Vec<PathBuf> = repos
         .iter()
         .flat_map(|repo| {
@@ -926,7 +940,7 @@ async fn build_session_request(
         env_overrides: BTreeMap::new(),
         instructions: shared
             .secrets
-            .redact(&chat_instructions(chat, project.as_ref())),
+            .redact(&chat_instructions(chat, project.as_ref(), &knowledge)),
         output_schema: None,
         model: chat.model.clone(),
         effort: chat.effort.clone(),
@@ -1236,6 +1250,7 @@ async fn handle_stream_event(
     // Once the reply is saved: the orchestrator reads it with the conversation.
     if matches!(info, AgentEventInfo::TurnCompleted { .. }) {
         propose_if_asked(shared, chat_id).await;
+        remember_proposals(shared, chat_id).await;
     }
 
     let waits = matches!(
@@ -1282,6 +1297,40 @@ async fn propose_if_asked(shared: &ChatShared, chat_id: &str) {
                 propose_backlog(shared, chat_id).await;
             }
         }
+    }
+}
+
+/// Memories the agent proposed in its last reply wait for the user in the project.
+async fn remember_proposals(shared: &ChatShared, chat_id: &str) {
+    let Ok(thread) = shared.store.thread_of_chat(chat_id).await else {
+        return;
+    };
+    let Ok(page) = shared
+        .store
+        .list_chat_messages_page(chat_id, None, 10)
+        .await
+    else {
+        return;
+    };
+    let Some(reply) = page
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == StoreMessageRole::Assistant)
+    else {
+        return;
+    };
+    for text in memory_proposals(&reply.text) {
+        let text = shared.secrets.redact(&text);
+        let _ = shared
+            .store
+            .add_project_memory(
+                &thread.project_id,
+                &text,
+                store::MemoryStatus::Proposed,
+                Some(chat_id),
+            )
+            .await;
     }
 }
 

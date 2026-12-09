@@ -1140,7 +1140,8 @@ Objetivo: que el usuario vea una sola cosa, la **task**, y que un pedido grande 
 | 4 | F-16c · Planificador de ejecución de la sesión | F-16b, F-16d |
 | 5 | F-18i · Pedido clasificado y plan en el chat | F-18c, F-16b, F-18h |
 | 5 | F-18j · El chat clasifica y hace la task sola | F-18i |
-| 5 | F-18k · El plan crece con el pedido | F-18i, F-18j, F-18c |
+| 5 | F-18k · Contexto, memoria y notas del proyecto | F-18g |
+| 5 | F-18l · El plan crece con el pedido | F-18i, F-18j, F-18c |
 | 5 | F-16e · La fábrica en la app | F-16b, F-16c, F-16d |
 | 6 | F-18e · Review mientras se desarrolla | F-12f |
 | 6 | F-18c · Workflow por proyecto y tamaños de task | F-18a, F-16b |
@@ -1506,7 +1507,7 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 
 **Depende de:** F-18i.
 
-### F-18k · El plan crece con el pedido
+### F-18l · El plan crece con el pedido
 
 **Toca:** `prompts/intake.md`, `prompts/orchestrator.md`, `crates/engine` (propuesta de workflow y su validación), `crates/protocol`, `docs/protocol.md` y el renderer de `apps/desktop` (chat, tarjeta y vista del plan).
 
@@ -1546,6 +1547,26 @@ Arranca después de **H4b**, con la fábrica funcionando. Mismas reglas de traba
 > **Decisiones son código:** en toda esta fase y en F-16 la IA propone (tareas, backlog, estimaciones) y `crates/core` decide (asignación, olas, cola, orden de merge) con funciones puras y testeadas. Toda decisión se guarda como evento con su motivo.
 
 ---
+
+
+### F-18k · Contexto, memoria y notas del proyecto
+
+**Toca:** `crates/store` (migración 0026, `project_knowledge`), `crates/protocol` (`project.knowledge`, `project.context.set`, `project.note.*`, `project.memory.*`), `crates/kernd` (`project_knowledge`, `project_knowledge_rpc`, instrucciones del chat), `prompts/memory.md` (nuevo) y la pantalla del proyecto en `apps/desktop`.
+
+**Pedido para Kern:**
+> **Contexto.** Cada proyecto tiene un texto que escribe el usuario (qué es, cómo se corre, convenciones). Las sesiones nuevas lo reciben en sus instrucciones.
+>
+> **Memoria.** Un agente puede proponer algo durable con una línea `[[kern:remember: …]]` al final de su respuesta (hasta dos por respuesta). La propuesta queda esperando: el usuario la guarda o la descarta. Solo las guardadas llegan a las sesiones siguientes. Un texto repetido no se vuelve a proponer y hay un tope de propuestas pendientes.
+>
+> **Notas.** Notas libres del usuario. Los agentes solo leen las que él marca como compartidas.
+>
+> Todo texto pasa por el redactor de secretos antes de guardarse y antes de mostrarse. La lista de repos del proyecto ya estaba en su pantalla.
+
+**Criterios de aceptación:**
+- AC-1: guardar el contexto lo recorta y uno vacío lo borra.
+- AC-2: una propuesta de memoria espera; repetirla no la duplica; guardarla la acepta y descartarla la borra.
+- AC-3: una nota compartida entra en las instrucciones y una no compartida no.
+- AC-4: el marcador `[[kern:remember: …]]` no se ve en el chat.
 
 ### F-15a · Catálogo de modelos y cuota
 
@@ -1778,6 +1799,8 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-16c Planificador de ejecución de la sesión (fase 4b) | 🟡 | #56, #55, #58 | | | Faltan pruebas de reinicio y un límite propio de tasks en paralelo |
 | F-18i Pedido clasificado y plan en el chat (fase 4b) | 🟡 | #64, #65, #80 | | | Se puede cambiar la clasificación y el consejo desde el plan, con su evento (`thread.plan_classify`, `thread.plan_advise`); falta probarlo con un agente real |
 | F-18j El chat clasifica y hace la task sola (fase 4b) | 🟡 | #70, #74, #73 | | | Hecho: `prompts/intake.md` con marcadores, la task sola se hace en la branch actual sin worktree ni tarjeta de plan, aviso de cambios sin commitear, y la sesión de un proyecto escribe en todos sus repos (#74). #73 suma las filas de trabajo y los archivos editados en el chat. La espera de la respuesta sobre cambios sin commitear se guarda en SQLite (migración 0025) y sobrevive a un reinicio de `kernd`; se borra al responder o al borrar la sesión. Escritos pero **no corridos**: los tests con provider falso de AC-1, AC-2 y AC-3 y de la espera persistida (`crates/kernd/tests/f18j_solo_task.rs`). Faltan: correr esos tests, que la respuesta sobre cambios sin commitear la lee el agente, y probarlo con un agente real |
+| F-18k Contexto, memoria y notas del proyecto (fase 4b) | 🟡 | | | | Hecho: migración 0026, métodos `project.*` de conocimiento, instrucciones del chat con contexto, memorias y notas compartidas, propuestas por marcador y la sección en la pantalla del proyecto. Tests del store y del parser corridos. **Falta:** que una sesión ya abierta vea los cambios (solo las nuevas los leen), probarlo con un agente real y un test del chat con provider falso |
+| F-18l El plan crece con el pedido (fase 4b) | 🟡 | #88 | | | Hecho: preguntas del agente en el chat con botones de opciones, la tarjeta y el plan solo existen con tasks, aprobación con un botón desde la tarjeta de un feature chico, propuesta de workflow (ruta y excepciones) validada por el engine y aplicada al arrancar las tasks. Escritos pero **no corridos**: tests de `workflow_proposal`, de `splitReplyOptions`, ajustes de `chat_rpc.rs` y `tests/playwright/f18k-plan-scales.pw.ts`. Faltan: correrlos y probarlo con un agente real (que pregunte bien y que el Orquestador elija bien la ruta) |
 | F-16e La fábrica en la app (fase 4b) | ⬜ | | | | |
 | F-15a Catálogo de modelos y cuota (ola 5) | ⬜ | | | | |
 | F-15b Asignador de modelos y reglas de gobierno (ola 6) | ⬜ | | | | |

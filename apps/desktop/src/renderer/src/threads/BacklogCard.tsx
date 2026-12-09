@@ -2,7 +2,7 @@ import { Maximize2, PanelRight } from "lucide-react";
 import type { Backlog } from "protocol-ts";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
-import { Badge, Button, Dialog } from "ui";
+import { Badge, Button } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { useBacklog } from "../kernd-data";
@@ -44,6 +44,7 @@ export function BacklogCard({
   panelSlot,
   onOpenPanel,
   onClosePanel,
+  onOpenLarge,
 }: {
   threadId: string;
   chatRunning: boolean;
@@ -52,10 +53,11 @@ export function BacklogCard({
   panelSlot: HTMLElement | null;
   onOpenPanel: () => void;
   onClosePanel: () => void;
+  /** Open the plan as a subpage of the session. */
+  onOpenLarge: () => void;
 }) {
   const { t } = useI18n();
   const { state, error, reload } = useBacklog(threadId, chatRunning);
-  const [large, setLarge] = useState(false);
   const [approving, setApproving] = useState(false);
   const [approveFailed, setApproveFailed] = useState<I18nKey | null>(null);
 
@@ -102,7 +104,6 @@ export function BacklogCard({
       state={state}
       reload={reload}
       onConfirmed={() => {
-        setLarge(false);
         onClosePanel();
       }}
     />
@@ -208,7 +209,7 @@ export function BacklogCard({
             size="sm"
             variant="ghost"
             data-testid="plan-open-large"
-            onClick={() => setLarge(true)}
+            onClick={onOpenLarge}
           >
             <Maximize2 aria-hidden size={14} strokeWidth={1.75} />
             {t("plan.large")}
@@ -216,13 +217,6 @@ export function BacklogCard({
         </div>
       </section>
       {panelOpen && panelSlot !== null ? createPortal(plan, panelSlot) : null}
-      <Dialog.Root open={large} onOpenChange={setLarge}>
-        <Dialog.Content className="max-h-[85vh] max-w-3xl overflow-y-auto">
-          <Dialog.Title>{t("backlog.title")}</Dialog.Title>
-          <Dialog.Description>{kindLabel(backlog, t)}</Dialog.Description>
-          <div className="mt-[var(--kern-space-4)]">{plan}</div>
-        </Dialog.Content>
-      </Dialog.Root>
     </>
   );
 }

@@ -17,6 +17,7 @@ pub mod features;
 pub mod incoming;
 pub mod methods;
 pub mod notifications;
+pub mod project_knowledge;
 pub mod projects;
 pub mod providers;
 pub mod repo_diff;
@@ -103,6 +104,11 @@ pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
     NotificationSpec, ProvidersChanged, ServerNotification, SystemActivityChanged, SystemLog,
     SystemLogParams, TaskCreated, TaskResolved, TurnActivity, TurnIdle,
+};
+pub use project_knowledge::{
+    ProjectContextSetParams, ProjectKnowledgeResult, ProjectMemoryAddParams,
+    ProjectMemoryDecideParams, ProjectMemoryInfo, ProjectNoteIdParams, ProjectNoteInfo,
+    ProjectNoteSaveParams,
 };
 pub use projects::{
     BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, ProjectCreateParams,

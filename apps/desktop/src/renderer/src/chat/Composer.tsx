@@ -518,7 +518,7 @@ export const Composer = memo(function Composer({
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg-sunken)] pt-[var(--kern-space-3)] shadow-[var(--kern-shadow-sm)] transition-colors focus-within:border-[var(--kern-color-text-muted)]">
+      <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg-sunken)] pt-[var(--kern-space-3)] transition-colors focus-within:border-[var(--kern-color-text-muted)]">
         {attachments.length > 0 ? (
           <ul
             aria-label={t("composer.attach.listAria")}

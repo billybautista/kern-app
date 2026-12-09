@@ -15,6 +15,7 @@ import {
 } from "../threads/thread-state";
 import { DeleteProjectDialog } from "./DeleteProjectDialog";
 import { ProjectDialog } from "./ProjectDialog";
+import { ProjectKnowledge } from "./ProjectKnowledge";
 import { ProjectWorkflow } from "./ProjectWorkflow";
 
 const MUTED =
@@ -184,6 +185,8 @@ export function ProjectView({
           <p className={MUTED}>{t("project.withoutRepos")}</p>
         ) : null}
       </section>
+
+      <ProjectKnowledge key={project.id} projectId={project.id} />
 
       <ProjectWorkflow
         key={project.id}
