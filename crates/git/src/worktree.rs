@@ -99,27 +99,7 @@ impl WorktreeManager {
     /// Ensures a worktree and branch exist for `spec`, reusing an existing worktree
     /// at the expected path or creating a fresh one from the updated base branch.
     pub async fn ensure(&self, spec: WorktreeSpec) -> Result<WorktreeInfo, GitError> {
-        let ws_slug = slugify(&spec.workspace_slug, MAX_SLUG_LEN);
-        let feat_dir = sanitize_path_segment(&spec.feature_readable_id, "FEAT");
-        let repo_dir = slugify(&spec.repo_name, MAX_SLUG_LEN);
-
-        let feat_id_part = slugify(
-            if spec.feature_readable_id.trim().is_empty() {
-                &spec.feature_id
-            } else {
-                &spec.feature_readable_id
-            },
-            24,
-        );
-        let slug_part = slugify(&spec.feature_slug, 32);
-        let branch = format!("kern/{feat_id_part}-{slug_part}");
-
-        let target_path = self
-            .config()
-            .worktrees_root
-            .join(ws_slug)
-            .join(feat_dir)
-            .join(repo_dir);
+        let (branch, target_path) = self.location(&spec);
 
         self.ensure_at_path(
             &spec.repo_path,
@@ -150,6 +130,58 @@ impl WorktreeManager {
         } else {
             Ok(Some(current))
         }
+    }
+
+    /// The branch and folder of the worktree of one repository of a task.
+    fn location(&self, spec: &WorktreeSpec) -> (String, PathBuf) {
+        let ws_slug = slugify(&spec.workspace_slug, MAX_SLUG_LEN);
+        let feat_dir = sanitize_path_segment(&spec.feature_readable_id, "FEAT");
+        let repo_dir = slugify(&spec.repo_name, MAX_SLUG_LEN);
+
+        let feat_id_part = slugify(
+            if spec.feature_readable_id.trim().is_empty() {
+                &spec.feature_id
+            } else {
+                &spec.feature_readable_id
+            },
+            24,
+        );
+        let slug_part = slugify(&spec.feature_slug, 32);
+        let branch = format!("kern/{feat_id_part}-{slug_part}");
+
+        let target_path = self
+            .config()
+            .worktrees_root
+            .join(ws_slug)
+            .join(feat_dir)
+            .join(repo_dir);
+
+        (branch, target_path)
+    }
+
+    /// Like [`Self::ensure_checkout`], starting at the local branch `start` instead of
+    /// the base: a task that depends on others sees their work.
+    pub async fn ensure_checkout_from(
+        &self,
+        spec: WorktreeSpec,
+        start: &str,
+    ) -> Result<WorktreeInfo, GitError> {
+        let (branch, target) = self.location(&spec);
+        let (base_branch, _, _) = resolve_base_ref(&self.cli, &spec.repo_path).await?;
+        let start_ref = format!("refs/heads/{start}");
+        let head = self
+            .cli
+            .run(&spec.repo_path, ["rev-parse", "--verify", &start_ref])
+            .await?;
+        let sha = head.stdout_lossy().trim().to_owned();
+        self.ensure_from_base(
+            &spec.repo_path,
+            &target,
+            &branch,
+            (base_branch, start_ref, sha),
+            None,
+        )
+        .await
     }
 
     /// Ensures a dedicated worktree for a Chat session (`kern/chat-<id>`).

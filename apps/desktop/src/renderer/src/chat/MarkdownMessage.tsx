@@ -343,7 +343,11 @@ function RemarkMessage({ text }: { text: string }) {
   );
 }
 
-export function MarkdownMessage({ text }: { text: string }) {
+/** A line the agent writes for `kernd`, not for the reader. */
+const KERN_MARKERS = /^[ \t]*\[\[kern:tasks\]\][ \t]*$/gm;
+
+export function MarkdownMessage({ text: written }: { text: string }) {
+  const text = written.replace(KERN_MARKERS, "").trimEnd();
   const { t } = useI18n();
   const imageLabel = useMemo<ImageLabel>(
     () => (alt) => t("chat.markdown.remoteImageBlocked", { alt }),

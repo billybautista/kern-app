@@ -1,0 +1,76 @@
+import type { ThreadBacklogVersionsResult } from "protocol-ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { I18nKey } from "../i18n";
+import { getKerndClient } from "../kernd-connection";
+import { mapKerndErrorToI18nKey } from "./error-mapping";
+import { onWorkChanged } from "./live-reload";
+
+const POLL_MS = 1500;
+
+export interface UseBacklogResult {
+  state: ThreadBacklogVersionsResult | null;
+  error: I18nKey | null;
+  reload: () => Promise<void>;
+}
+
+/**
+ * The versions of the backlog of a session. `kernd` prepares them in the
+ * background, so this asks again while it does.
+ */
+export function useBacklog(
+  threadId: string,
+  chatRunning: boolean,
+): UseBacklogResult {
+  const client = getKerndClient();
+  const [loaded, setLoaded] = useState<{
+    threadId: string;
+    state: ThreadBacklogVersionsResult;
+  } | null>(null);
+  const [error, setError] = useState<I18nKey | null>(null);
+  const requestRef = useRef(0);
+
+  const reload = useCallback(async () => {
+    requestRef.current += 1;
+    const current = requestRef.current;
+    try {
+      const state = await client.request("thread.backlog_versions", {
+        threadId,
+      });
+      if (requestRef.current === current) {
+        setLoaded({ threadId, state });
+        setError(null);
+      }
+    } catch (err: unknown) {
+      if (requestRef.current === current) {
+        setError(mapKerndErrorToI18nKey(err));
+      }
+    }
+  }, [client, threadId]);
+
+  useEffect(() => {
+    setError(null);
+    const stop = onWorkChanged(client, () => void reload());
+    return () => {
+      requestRef.current += 1;
+      stop();
+    };
+  }, [client, reload]);
+
+  // The end of a turn is when a reply may have asked for tasks.
+  useEffect(() => {
+    if (!chatRunning) {
+      void reload();
+    }
+  }, [chatRunning, reload]);
+
+  const state = loaded?.threadId === threadId ? loaded.state : null;
+  useEffect(() => {
+    if (state?.running !== true) {
+      return;
+    }
+    const timer = setTimeout(() => void reload(), POLL_MS);
+    return () => clearTimeout(timer);
+  }, [reload, state]);
+
+  return { state, error, reload };
+}

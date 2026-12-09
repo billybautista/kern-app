@@ -12,6 +12,7 @@ pub const TEMPLATE_HOTFIX_YAML: &str = include_str!("../../../templates/hotfix.y
 pub const TEMPLATE_INVESTIGAR_YAML: &str = include_str!("../../../templates/investigar.yaml");
 pub const TEMPLATE_RAPIDO_YAML: &str = include_str!("../../../templates/rapido.yaml");
 
+pub const PROMPT_ORCHESTRATOR_MD: &str = include_str!("../../../prompts/orchestrator.md");
 pub const PROMPT_SETTER_MD: &str = include_str!("../../../prompts/setter.md");
 pub const PROMPT_DEFAULT_MD: &str = include_str!("../../../prompts/default.md");
 pub const PROMPT_ARCHITECT_MD: &str = include_str!("../../../prompts/architect.md");

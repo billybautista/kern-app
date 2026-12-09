@@ -113,6 +113,7 @@ impl RpcContext {
         );
         engine_cfg.qa_runner = engine::PlaywrightQaRunner::new(store.clone(), secrets.redactor());
         let engine = engine::EngineHandle::new(engine_cfg);
+        let chats = chats.with_engine(engine.clone());
 
         Self {
             info,
@@ -930,6 +931,29 @@ impl Connection {
             methods::THREAD_CREATE => project_rpc::handle_thread_create(params, ctx).await?,
             methods::THREAD_LIST => project_rpc::handle_thread_list(params, ctx).await?,
             methods::THREAD_BOARD => project_rpc::handle_thread_board(params, ctx).await?,
+            methods::THREAD_BACKLOG => project_rpc::handle_thread_backlog(params, ctx).await?,
+            methods::THREAD_BACKLOG_SAVE => {
+                project_rpc::handle_thread_backlog_save(params, ctx).await?
+            }
+            methods::THREAD_WAVES => project_rpc::handle_thread_waves(params, ctx).await?,
+            methods::THREAD_DELIVERY_GET => {
+                project_rpc::handle_thread_delivery_get(params, ctx).await?
+            }
+            methods::THREAD_DELIVERY_APPROVE => {
+                project_rpc::handle_thread_delivery_approve(params, ctx).await?
+            }
+            methods::THREAD_DELIVERY_REJECT => {
+                project_rpc::handle_thread_delivery_reject(params, ctx).await?
+            }
+            methods::THREAD_BACKLOG_MESSAGE => {
+                project_rpc::handle_thread_backlog_message(params, ctx).await?
+            }
+            methods::THREAD_BACKLOG_VERSIONS => {
+                project_rpc::handle_thread_backlog_versions(params, ctx).await?
+            }
+            methods::THREAD_BACKLOG_APPROVE => {
+                project_rpc::handle_thread_backlog_approve(params, ctx).await?
+            }
             methods::THREAD_MOVE => project_rpc::handle_thread_move(params, ctx).await?,
             methods::THREAD_CREATE_TASK => {
                 project_rpc::handle_thread_create_task(params, ctx).await?

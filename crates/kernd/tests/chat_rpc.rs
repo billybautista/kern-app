@@ -1105,3 +1105,172 @@ async fn a_session_knows_its_project_and_reads_its_repositories() {
     assert_eq!(work.readable_roots, [PathBuf::from(&web.path)]);
     assert_eq!(work.writable_roots, [PathBuf::from(&api.path)]);
 }
+
+#[tokio::test]
+async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let store = Store::open(&data_dir.join("kern.db")).await.unwrap();
+    let repo = init_temp_repo(dir.path(), "app");
+    let workspace = store
+        .create_workspace(NewWorkspace {
+            name: "WS".to_owned(),
+            root_path: None,
+            repositories: vec![NewRepository {
+                name: "app".to_owned(),
+                path: repo.to_string_lossy().into_owned(),
+                stack: RepoStack::Rust,
+                package_manager: None,
+                commands: RepoCommands::default(),
+                port: None,
+                env_files: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+    let task = |key: &str, depends_on: &[&str], stage: &str| {
+        json!({ "key": key, "title": format!("Task {key}"), "summary": "Hace algo",
+                "criteria": ["Funciona"], "zones": [{ "repo": "app", "paths": [key] }],
+                "dependsOn": depends_on, "size": "normal", "stage": stage })
+    };
+    let proposal = |questions: &[&str], tasks: Vec<Value>| ScriptedTurn::QuickReply {
+        reply_text: json!({
+            "summary": "Reportes", "questions": questions,
+            "stages": [{ "name": "Base", "summary": "Lo primero" },
+                       { "name": "Extra", "summary": "Después" }],
+            "tasks": tasks,
+        })
+        .to_string(),
+    };
+    let provider = ControlledProvider::new(
+        "fake",
+        true,
+        vec![
+            ScriptedTurn::QuickReply {
+                reply_text: "Entendido: reportes.\n[[kern:tasks]]".to_owned(),
+            },
+            proposal(&["¿En PDF?"], vec![]),
+            proposal(
+                &[],
+                vec![
+                    task("api", &[], "Base"),
+                    task("web", &["api"], "Base"),
+                    task("export", &["web"], "Extra"),
+                ],
+            ),
+        ],
+    );
+    let ctx = RpcContext::new(
+        ServerInfo {
+            data_dir: data_dir.clone(),
+            logs_dir: data_dir.join("logs"),
+        },
+        store.clone(),
+        EventBus::new(),
+        SecretRegistry::new(),
+        ProviderRegistry::new(vec![Arc::new(provider.clone())]),
+        git::GitConfig::new(dir.path().join("worktrees")),
+    );
+    let mut conn = handshaken(&ctx).await;
+    macro_rules! ok {
+        ($method:expr, $params:expr) => {{
+            let response = send_rpc(
+                &mut conn,
+                &ctx,
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": $method, "params": $params }),
+            )
+            .await;
+            assert!(response["error"].is_null(), "{}: {response}", $method);
+            response["result"].clone()
+        }};
+    }
+    macro_rules! version {
+        ($thread:expr, $count:expr) => {{
+            let started = std::time::Instant::now();
+            loop {
+                let state = ok!("thread.backlog_versions", json!({ "threadId": $thread }));
+                assert!(state["error"].is_null(), "{state}");
+                if state["versions"].as_array().unwrap().len() == $count
+                    && state["running"] == json!(false)
+                {
+                    break state["versions"][$count - 1].clone();
+                }
+                assert!(started.elapsed() < Duration::from_secs(20), "{state}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }};
+    }
+    let project = ok!(
+        "project.create",
+        json!({ "workspaceId": workspace.workspace.id, "name": "Tienda",
+                "repoIds": [workspace.repositories[0].id] })
+    );
+    let thread = ok!(
+        "thread.create",
+        json!({ "projectId": project["id"], "provider": "fake",
+                "permission": "read_only", "title": "Charla" })
+    );
+    let thread_id = thread["id"].clone();
+    let _ = ok!(
+        "chat.send",
+        json!({ "chatId": thread["chatId"], "text": "Quiero reportes" })
+    );
+
+    // The marker in the reply starts the orchestrator, read-only.
+    let asked = version!(thread_id, 1);
+    assert_eq!(asked["questions"], json!(["¿En PDF?"]));
+    let orchestrator = provider.inner.opened.lock().unwrap()[1].clone();
+    assert_eq!(orchestrator.role, "orchestrator");
+    assert_eq!(
+        orchestrator.permission_mode,
+        agents::PermissionMode::ReadOnly
+    );
+    assert!(orchestrator.writable_roots.is_empty());
+    assert!(provider.prompts()[1].contains("Quiero reportes"));
+    let early = send_rpc(
+        &mut conn,
+        &ctx,
+        &json!({ "jsonrpc": "2.0", "id": 9, "method": "thread.backlog_approve",
+                 "params": { "threadId": thread_id, "version": 1 } }),
+    )
+    .await;
+    assert!(early["error"].is_object(), "{early}");
+
+    let _ = ok!(
+        "thread.backlog_message",
+        json!({ "threadId": thread_id, "message": "Solo en CSV" })
+    );
+    let adjusted = version!(thread_id, 2);
+    assert_eq!(adjusted["items"].as_array().unwrap().len(), 3);
+    let board = ok!("thread.board", json!({ "threadId": thread_id }));
+    assert_eq!(
+        board["cards"],
+        json!([]),
+        "nothing exists before confirming"
+    );
+
+    let approved = ok!(
+        "thread.backlog_approve",
+        json!({ "threadId": thread_id, "version": 2 })
+    );
+    assert!(approved["approvedAt"].is_string());
+    assert!(approved["items"][2]["featureId"].is_null(), "next stage");
+    let board = ok!("thread.board", json!({ "threadId": thread_id }));
+    let cards = board["cards"].as_array().unwrap();
+    assert_eq!(cards.len(), 2);
+    for card in cards {
+        assert_eq!(card["column"], json!("todo"), "{card}");
+        let feature = card["feature"]["id"].clone();
+        let brief = ok!("feature.brief", json!({ "featureId": feature }));
+        assert!(brief.to_string().contains("approvedAt"), "{brief}");
+    }
+    // Confirming twice does not create the tasks again.
+    let _ = ok!(
+        "thread.backlog_approve",
+        json!({ "threadId": thread_id, "version": 2 })
+    );
+    let board = ok!("thread.board", json!({ "threadId": thread_id }));
+    assert_eq!(board["cards"].as_array().unwrap().len(), 2);
+    assert_eq!(provider.inner.opened.lock().unwrap().len(), 3);
+}

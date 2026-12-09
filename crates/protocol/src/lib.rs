@@ -7,6 +7,7 @@
 //!
 //! It is a pure library: no IO and no runtime dependencies.
 
+pub mod backlog;
 pub mod chat;
 pub mod diagnostics;
 pub mod endpoint;
@@ -27,6 +28,13 @@ pub mod workflows;
 pub mod workspaces;
 pub mod worktrees;
 
+pub use backlog::{
+    Backlog, BacklogItem, BacklogStage, BacklogZone, QueuedTask, StageDelivery, StageHead,
+    StageModelCost, StagePr, StageTask, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
+    ThreadBacklogMessageResult, ThreadBacklogResult, ThreadBacklogSaveParams,
+    ThreadBacklogVersionsResult, ThreadDeliveryApproveParams, ThreadDeliveryRejectParams,
+    ThreadWavesResult,
+};
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
     ChatArchiveParams, ChatCreateParams, ChatEventParams, ChatGetParams, ChatGetResult,
@@ -76,7 +84,9 @@ pub use methods::{
     SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SubscriptionParams,
     SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet, TaskRespond,
     TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite,
-    ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadList, ThreadMove, Unsubscribe,
+    ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave,
+    ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadDeliveryApprove,
+    ThreadDeliveryGet, ThreadDeliveryReject, ThreadList, ThreadMove, ThreadWaves, Unsubscribe,
     WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect,
     WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
     WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup, WorktreesList,

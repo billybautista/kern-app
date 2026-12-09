@@ -9,6 +9,7 @@ pub mod delivery;
 pub mod error;
 pub mod gh_cli;
 pub mod git_cli;
+pub mod integration;
 pub mod worktree;
 pub mod worktree_disk;
 pub mod worktree_snapshot;
@@ -25,6 +26,7 @@ pub use gh_cli::{
     upsert_delimited_block, upsert_related_prs_block,
 };
 pub use git_cli::{DEFAULT_GIT_TIMEOUT, DEFAULT_INSTALL_TIMEOUT, GitCli, GitConfig, GitOutput};
+pub use integration::{MergeOutcome, ensure_integration_worktree, merge_task, task_changed_files};
 pub use worktree::{
     MAX_SLUG_LEN, WorktreeInfo, WorktreeManager, WorktreeSpec, compute_manifest_fingerprint,
     is_manifest_file, slugify,
