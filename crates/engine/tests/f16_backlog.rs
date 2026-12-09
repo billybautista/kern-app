@@ -354,6 +354,16 @@ async fn confirmed(
     runner: impl FnOnce(Store) -> Arc<dyn KernStepRunner>,
     items: Vec<protocol::BacklogItem>,
 ) -> Session {
+    confirmed_in(None, dev, runner, items).await
+}
+
+/// Same, in a project that has its own workflow.
+async fn confirmed_in(
+    project_workflow: Option<String>,
+    dev: ProgrammableProvider,
+    runner: impl FnOnce(Store) -> Arc<dyn KernStepRunner>,
+    items: Vec<protocol::BacklogItem>,
+) -> Session {
     let dir = tempfile::tempdir().unwrap();
     let repo_path = init_temp_repo(dir.path(), "app");
     let wt_root = dir.path().join("worktrees");
@@ -396,6 +406,13 @@ async fn confirmed(
         )
         .await
         .unwrap();
+    if project_workflow.is_some() {
+        let update = store::ProjectUpdate {
+            workflow_yaml: project_workflow,
+            ..store::ProjectUpdate::default()
+        };
+        store.update_project(&project.id, update).await.unwrap();
+    }
     let chat = store
         .create_chat_in_project(
             NewChat {
@@ -487,6 +504,22 @@ async fn all_completed(store: &Store, features: &[String]) -> bool {
 
 #[tokio::test]
 async fn a_confirmed_backlog_runs_in_order_and_is_delivered_once() {
+    delivered_once(None).await;
+}
+
+#[tokio::test]
+async fn ac_7_the_workflow_of_the_project_is_delivered_once_per_stage() {
+    delivered_once(Some(
+        WORKFLOW.replace("name: Backlog flow", "name: Del proyecto"),
+    ))
+    .await;
+}
+
+async fn delivered_once(project_workflow: Option<String>) {
+    let expected = match project_workflow {
+        Some(_) => "Del proyecto",
+        None => "Backlog flow",
+    };
     // The second task must find the work of the first one in its worktree.
     let saw_first = Arc::new(AtomicBool::new(false));
     let saw = Arc::clone(&saw_first);
@@ -504,7 +537,8 @@ async fn a_confirmed_backlog_runs_in_order_and_is_delivered_once() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "done\n").unwrap();
     });
-    let session = confirmed(
+    let session = confirmed_in(
+        project_workflow,
         dev,
         passing,
         vec![item("api", &[], "api"), item("web", &["api"], "web")],
@@ -525,6 +559,11 @@ async fn a_confirmed_backlog_runs_in_order_and_is_delivered_once() {
     drive(&session, || all_completed(store, features)).await;
 
     assert!(saw_first.load(Ordering::SeqCst));
+    for feature in features {
+        let detail = engine.get_feature(feature).await.unwrap();
+        assert_eq!(detail.workflow.unwrap().name, expected);
+        assert!(detail.size.is_none());
+    }
     // No approval was asked, and nothing left the machine.
     for feature in features {
         assert_eq!(store.count_pending_human_tasks(feature).await.unwrap(), 0);
@@ -659,4 +698,119 @@ async fn risks_and_files_outside_the_zone_stop_and_a_broken_merge_goes_back() {
     // The broken merge sent the Developer back, with the log.
     let prompts = dev.turns_for_role("developer");
     assert!(prompts.len() == 2 && prompts[1].contains("se rompió el reporte"));
+}
+
+fn writing_developer() -> ProgrammableProvider {
+    ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(simple_turn_jsonl("Done")).with_id("dev_p"),
+    )
+    .with_on_turn(|_, working_dir, count| {
+        let path = working_dir.join(format!("web/{count}.txt"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "done\n").unwrap();
+    })
+}
+
+async fn pending_of(session: &Session, feature: &str, step: &str) -> bool {
+    session
+        .store
+        .find_pending_task(feature, step)
+        .await
+        .unwrap()
+        .is_some()
+}
+
+#[tokio::test]
+async fn ac_7_the_workflow_of_the_project_still_stops_on_risk_before_writing() {
+    let mut risky = item("db", &[], "db");
+    risky.summary = "Add a migration".to_owned();
+    stops_on_risk_before_writing(risky).await;
+}
+
+#[tokio::test]
+async fn ac_7_a_risk_only_in_the_zone_also_stops_before_writing() {
+    // Nothing in the summary or the criteria: only the folders it may touch.
+    let risky = item("db", &[], "db/migrations");
+    stops_on_risk_before_writing(risky).await;
+}
+
+async fn stops_on_risk_before_writing(risky: protocol::BacklogItem) {
+    let workflow = WORKFLOW.replace("name: Backlog flow", "name: Del proyecto");
+    let dev = writing_developer();
+    let session = confirmed_in(
+        Some(workflow),
+        dev.clone(),
+        passing,
+        vec![
+            risky,
+            item("report", &["db"], "db"),
+            item("web", &[], "web"),
+        ],
+    )
+    .await;
+    let (db, report, web) = (
+        session.features[0].clone(),
+        session.features[1].clone(),
+        session.features[2].clone(),
+    );
+    drive(&session, || async {
+        pending_of(&session, &db, "developer").await
+            && all_completed(&session.store, std::slice::from_ref(&web)).await
+    })
+    .await;
+
+    // Only the independent task wrote.
+    assert_eq!(dev.turns_for_role("developer").len(), 1);
+    let started = session.engine.get_feature(&web).await.unwrap();
+    assert_eq!(started.workflow.unwrap().name, "Del proyecto");
+
+    let question = session
+        .store
+        .find_pending_task(&db, "developer")
+        .await
+        .unwrap()
+        .unwrap();
+    session
+        .store
+        .respond_human_task(
+            &question.id,
+            HumanTaskResponse {
+                selected_option: Some("reject".to_owned()),
+                text: None,
+                data: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    session.engine.notify_task_resolved(&db, &question.id);
+    drive(&session, || async {
+        session.store.get_feature(&db).await.unwrap().status == "blocked"
+    })
+    .await;
+    assert_eq!(dev.turns_for_role("developer").len(), 1);
+    let dependent = session.store.get_feature(&report).await.unwrap();
+    assert!(dependent.workflow_started_at.is_none());
+}
+
+#[tokio::test]
+async fn ac_7_missing_evidence_stops_the_task_and_its_dependents() {
+    let mut unproven = item("web", &[], "web");
+    unproven.criteria = vec!["The report passes `never-run`".to_owned()];
+    let session = confirmed_in(
+        Some(WORKFLOW.to_owned()),
+        writing_developer(),
+        passing,
+        vec![unproven, item("chart", &["web"], "web")],
+    )
+    .await;
+    let (web, chart) = (session.features[0].clone(), session.features[1].clone());
+    drive(&session, || async {
+        session.store.get_feature(&web).await.unwrap().status == "blocked"
+    })
+    .await;
+    let dependent = session.store.get_feature(&chart).await.unwrap();
+    assert!(dependent.workflow_started_at.is_none());
+    let bare = session.dir.path().join("app.git");
+    assert_eq!(git_ok(&bare, &["branch", "--list", "kern/*"]), "");
 }

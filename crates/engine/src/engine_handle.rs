@@ -13,13 +13,13 @@ use kern_core::{
 use protocol::{
     AttachmentKindInfo, Brief, BriefVersion, FeatureApplyWorkflowParams, FeatureAttachmentInput,
     FeatureCreateParams, FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo,
-    FeatureEventKind, FeatureStepInfo, FeatureSummary, FeatureWorktreeInfo, StepExecutionStatus,
-    WorktreeStateInfo,
+    FeatureEventKind, FeatureStepInfo, FeatureSummary, FeatureWorktreeInfo, ScopeSizeInfo,
+    StepExecutionStatus, WorktreeStateInfo,
 };
 use serde_json::json;
 use store::{
-    AttachmentKind, NewFeatureAttachment, StepStatus, Store, TaskTarget, UpsertFeatureStep,
-    UpsertFeatureWorktree, WorktreeState,
+    AttachmentKind, NewFeatureAttachment, StartWorkflow, StepStatus, Store, TaskTarget,
+    UpsertFeatureStep, UpsertFeatureWorktree, WorktreeState,
 };
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio::task::JoinHandle;
@@ -54,7 +54,8 @@ pub struct EngineConfig {
     pub kern_runner: Arc<dyn KernStepRunner>,
     pub redactor: Redactor,
     pub setter_provider: Option<String>,
-    /// Workflow of the tasks of a confirmed backlog. `None` is the "completo" template.
+    /// Workflow of the tasks of a confirmed backlog whose project has none. `None` is
+    /// the "completo" template.
     pub backlog_workflow: Option<String>,
     pub crash_hook: Option<CrashHook>,
     pub agent_turns: Arc<dyn AgentTurnObserver>,
@@ -438,6 +439,12 @@ impl EngineHandle {
             ));
         }
         if let Some(revision) = params.draft_revision {
+            let feature = self.shared.store.get_feature(&params.feature_id).await?;
+            if feature.workflow_started_at.is_some() {
+                return Err(EngineError::InvalidState(
+                    "la task ya empezó: su workflow no se puede cambiar".to_owned(),
+                ));
+            }
             crate::suggestion::apply_draft(&self.shared, &params.feature_id, revision).await?;
             return self.get_feature(&params.feature_id).await;
         }
@@ -455,7 +462,22 @@ impl EngineHandle {
             }
         };
 
+        let _gate = self.shared.lifecycle_gate(&params.feature_id).await;
         let feature = self.shared.store.get_feature(&params.feature_id).await?;
+        // The workflow of a started task is fixed.
+        if feature.workflow_started_at.is_some() {
+            let current = self
+                .shared
+                .store
+                .get_feature_workflow(&params.feature_id)
+                .await?;
+            if current.is_some_and(|current| current.yaml == yaml) {
+                return self.get_feature(&params.feature_id).await;
+            }
+            return Err(EngineError::InvalidState(
+                "la task ya empezó: su workflow no se puede cambiar".to_owned(),
+            ));
+        }
         let ws = self.shared.store.feature_workspace(&feature.id).await?;
         let known_repos: BTreeSet<String> =
             ws.repositories.iter().map(|r| r.name.clone()).collect();
@@ -509,22 +531,62 @@ impl EngineHandle {
             .ok_or_else(|| {
                 EngineError::FeatureNotReady("el brief todavía no fue generado".to_owned())
             })?;
-        if brief_rec.approved_at.is_none() {
-            return Err(EngineError::FeatureNotReady(
-                "el brief debe estar aprobado antes de iniciar el workflow".to_owned(),
-            ));
+
+        // A repeated start reuses the snapshot: nothing is resolved or rebuilt again.
+        if feature.workflow_started_at.is_some() {
+            let receipt = self
+                .shared
+                .store
+                .enable_workflow_execution(
+                    feature_id,
+                    &StartWorkflow::default(),
+                    Some(&self.shared.redactor),
+                )
+                .await?;
+            self.publish_workflow_gate_resolution(receipt);
+            self.ensure_runner_spawned(feature_id);
+            self.send_cmd(feature_id, RunnerCommand::Resume);
+            return self.get_feature(feature_id).await;
         }
 
-        let wf_rec = self
-            .shared
-            .store
-            .get_feature_workflow(feature_id)
-            .await?
-            .ok_or_else(|| {
-                EngineError::FeatureNotReady("la feature no tiene un workflow aplicado".to_owned())
-            })?;
-        let workflow: Workflow = serde_json::from_str(&wf_rec.model_json)?;
         let brief: Brief = serde_json::from_str(&brief_rec.brief_json)?;
+        let cover = crate::backlog_run::cover_of(&self.shared, feature_id).await?;
+        // Decided here, before any agent can write.
+        crate::task_size::record_promotion(&self.shared, feature_id).await?;
+        let size = crate::task_size::size_of(&self.shared, feature_id)
+            .await?
+            .map(|(_, size)| size.effective);
+        let unapproved = brief_rec.approved_at.is_none();
+        if unapproved {
+            if size.is_none() {
+                return Err(EngineError::FeatureNotReady(
+                    "el brief debe estar aprobado antes de iniciar el workflow".to_owned(),
+                ));
+            }
+            if !brief.questions.is_empty()
+                || self
+                    .shared
+                    .store
+                    .pending_brief_adjustment(feature_id)
+                    .await?
+                    .is_some()
+            {
+                return Err(EngineError::FeatureNotReady(
+                    "respondé las preguntas y esperá el brief nuevo antes de iniciar".to_owned(),
+                ));
+            }
+        }
+        let short = size == Some(ScopeSizeInfo::Small);
+        let resolved =
+            crate::workflow_resolution::resolve(&self.shared, feature_id, short, cover.is_some())
+                .await?;
+        let workflow: Workflow = resolved.workflow;
+        if cover.is_some() && !crate::backlog_run::can_integrate(&workflow) {
+            return Err(EngineError::FeatureNotReady(
+                "el workflow no hace commit: las tasks de un backlog no se podrían integrar"
+                    .to_owned(),
+            ));
+        }
         let ws = self.shared.store.feature_workspace(&feature.id).await?;
 
         // Determine target repositories from explicit workflow repos or Setter brief.
@@ -538,32 +600,29 @@ impl EngineHandle {
         };
 
         // The project may have dropped a repository after the brief was approved.
-        if feature.workflow_started_at.is_none() {
-            let all = self
-                .shared
-                .store
-                .list_repositories(&feature.workspace_id)
-                .await?;
-            let dropped = all.iter().find(|repo| {
-                target_repo_names.contains(&repo.name)
-                    && !ws.repositories.iter().any(|kept| kept.id == repo.id)
-            });
-            if let Some(repo) = dropped {
-                return Err(EngineError::FeatureNotReady(format!(
-                    "el proyecto ya no tiene el repositorio '{}' que necesita esta task",
-                    repo.name
-                )));
-            }
+        let all = self
+            .shared
+            .store
+            .list_repositories(&feature.workspace_id)
+            .await?;
+        let dropped = all.iter().find(|repo| {
+            target_repo_names.contains(&repo.name)
+                && !ws.repositories.iter().any(|kept| kept.id == repo.id)
+        });
+        if let Some(repo) = dropped {
+            return Err(EngineError::FeatureNotReady(format!(
+                "el proyecto ya no tiene el repositorio '{}' que necesita esta task",
+                repo.name
+            )));
         }
 
-        if feature.workflow_started_at.is_none() && !target_repo_names.is_empty() {
-            let resolved = target_repo_names.iter().cloned().collect();
+        if !target_repo_names.is_empty() {
             let ctx = WorkflowValidationContext {
                 known_repos: None,
                 known_providers: None,
-                resolved_repos: Some(resolved),
+                resolved_repos: Some(target_repo_names.iter().cloned().collect()),
             };
-            parse_and_validate_workflow(&wf_rec.yaml, Some(&ctx))
+            parse_and_validate_workflow(&resolved.yaml, Some(&ctx))
                 .map_err(EngineError::WorkflowInvalid)?;
         }
 
@@ -575,22 +634,8 @@ impl EngineHandle {
             })
             .collect();
 
-        // A repeated start must not rebuild worktrees or rewrite completed prelude steps.
-        if feature.workflow_started_at.is_some() {
-            let receipt = self
-                .shared
-                .store
-                .enable_workflow_execution(feature_id, &[], Some(&self.shared.redactor))
-                .await?;
-            self.publish_workflow_gate_resolution(receipt);
-            self.ensure_runner_spawned(feature_id);
-            self.send_cmd(feature_id, RunnerCommand::Resume);
-            return self.get_feature(feature_id).await;
-        }
-
         // Ensure isolated worktrees for all target git repositories.
         let wt_manager = WorktreeManager::new(self.shared.git_config.clone());
-        let cover = crate::backlog_run::cover_of(&self.shared, feature_id).await?;
         for repo in target_repos {
             let repo_path = PathBuf::from(&repo.path);
             if !repo_path.join(".git").exists() {
@@ -652,7 +697,11 @@ impl EngineHandle {
         }
 
         // Mark setter + approval: brief steps as done only the first time start is accepted.
-        let start_idx = post_brief_start_index(&workflow);
+        // A normal task still has to approve its brief, with the plan.
+        let start_idx = match post_brief_start_index(&workflow) {
+            start if unapproved && !short => start.min(1),
+            start => start,
+        };
         let prelude: Vec<UpsertFeatureStep> = workflow
             .steps
             .iter()
@@ -669,10 +718,16 @@ impl EngineHandle {
                 findings_json: None,
             })
             .collect();
+        let start = StartWorkflow {
+            prelude_steps: prelude,
+            snapshot: resolved.snapshot,
+            approve_brief: (unapproved && short).then_some(brief_rec.version),
+            answer_brief_task: unapproved,
+        };
         let receipt = self
             .shared
             .store
-            .enable_workflow_execution(feature_id, &prelude, Some(&self.shared.redactor))
+            .enable_workflow_execution(feature_id, &start, Some(&self.shared.redactor))
             .await?;
         self.publish_workflow_gate_resolution(receipt);
 
@@ -683,7 +738,7 @@ impl EngineHandle {
     }
 
     fn publish_workflow_gate_resolution(&self, receipt: store::EnableWorkflowReceipt) {
-        if let Some(resolved) = receipt.resolved_task {
+        for resolved in receipt.brief_task.into_iter().chain(receipt.resolved_task) {
             self.shared
                 .events
                 .publish(FeatureNotification::TaskResolved {
@@ -691,12 +746,61 @@ impl EngineHandle {
                     feature_status: core_status_to_protocol(resolved.feature_status),
                     remaining_pending_tasks: resolved.remaining_pending_tasks,
                 });
-            self.shared
-                .events
-                .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
-                    &receipt.feature,
-                )));
         }
+        self.shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &receipt.feature,
+            )));
+    }
+
+    /// Changes the size of a task that has not started.
+    pub async fn set_task_size(
+        &self,
+        params: protocol::FeatureSetSizeParams,
+    ) -> Result<FeatureDetail, EngineError> {
+        let feature_id = params.feature_id.as_str();
+        let _gate = self.shared.lifecycle_gate(feature_id).await;
+        let feature = self.shared.store.get_feature(feature_id).await?;
+        if feature.workflow_started_at.is_some() {
+            return Err(EngineError::InvalidState(
+                "la task ya empezó: su tamaño no se puede cambiar".to_owned(),
+            ));
+        }
+        if crate::backlog_run::cover_of(&self.shared, feature_id)
+            .await?
+            .is_some()
+        {
+            return Err(EngineError::InvalidState(
+                "las tasks de un backlog no cambian de recorrido por su tamaño".to_owned(),
+            ));
+        }
+        let latest = self
+            .shared
+            .store
+            .get_feature_brief(feature_id, None)
+            .await?
+            .ok_or_else(|| {
+                EngineError::FeatureNotReady("el brief todavía no fue generado".to_owned())
+            })?;
+        if latest.version != params.brief_version {
+            return Err(EngineError::BriefVersionStale(format!(
+                "el brief v{} ya no es el último",
+                params.brief_version
+            )));
+        }
+        self.shared
+            .store
+            .choose_task_size(feature_id, crate::task_size::size_name(params.size))
+            .await?;
+        crate::task_size::record_promotion(&self.shared, feature_id).await?;
+        let detail = self.get_feature(feature_id).await?;
+        self.shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &feature,
+            )));
+        Ok(detail)
     }
 
     pub async fn pause_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
@@ -1136,6 +1240,9 @@ impl EngineHandle {
                         .map(|reset_at| protocol::LimitWaitInfo { provider, reset_at })
                 },
             ),
+            size: crate::task_size::size_of(&self.shared, feature_id)
+                .await?
+                .map(|(_, size)| size),
         })
     }
 
@@ -1264,6 +1371,66 @@ impl EngineHandle {
         crate::orchestrator::start(&self.shared, thread_id, message).await
     }
 
+    /// Asks for a backlog that replaces one task of the session that has not started.
+    pub async fn propose_split(
+        &self,
+        thread_id: &str,
+        feature_id: &str,
+        message: Option<String>,
+    ) -> Result<(), EngineError> {
+        let _gate = self.shared.lifecycle_gate(feature_id).await;
+        let thread = self.shared.store.get_thread(thread_id).await?;
+        let feature = self.shared.store.get_feature(feature_id).await?;
+        if !thread.feature_ids.iter().any(|id| id == feature_id) {
+            return Err(EngineError::InvalidInput(
+                "la task no es de esta sesión".to_owned(),
+            ));
+        }
+        if feature.workflow_started_at.is_some()
+            || matches!(
+                feature.status.as_str(),
+                "completed" | "failed" | "cancelled"
+            )
+        {
+            return Err(EngineError::InvalidState(
+                "solo se puede dividir una task que no empezó".to_owned(),
+            ));
+        }
+        let mut scope = format!(
+            "Split this task into the tasks of a backlog. It replaces the task.\n\n# {}\n{}\n",
+            feature.title, feature.description
+        );
+        if let Some(brief) = self
+            .shared
+            .store
+            .get_feature_brief(feature_id, None)
+            .await?
+        {
+            scope.push_str(&format!("\n# Brief\n{}\n", brief.brief_json));
+        }
+        if let Some(message) = message {
+            scope.push_str(&format!("\n# Request\n{message}\n"));
+        }
+        let version = self
+            .shared
+            .store
+            .latest_thread_backlog(thread_id)
+            .await?
+            .map_or(0, |record| record.version);
+        crate::orchestrator::start(&self.shared, thread_id, Some(scope)).await?;
+        self.shared
+            .store
+            .request_task_split(feature_id, version)
+            .await?;
+        // The app shows the proposal where the task is.
+        self.shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &feature,
+            )));
+        Ok(())
+    }
+
     pub async fn thread_backlog_versions(
         &self,
         thread_id: &str,
@@ -1277,7 +1444,20 @@ impl EngineHandle {
         thread_id: &str,
         version: u32,
     ) -> Result<protocol::Backlog, EngineError> {
-        crate::thread_backlog::approve(&self.shared, thread_id, version).await
+        let backlog = crate::thread_backlog::approve(&self.shared, thread_id, version).await?;
+        // The tasks that this backlog replaces must not run as well.
+        for feature_id in self.shared.store.get_thread(thread_id).await?.feature_ids {
+            let split = self.shared.store.task_size(&feature_id).await?;
+            let replaced = split
+                .split_after_version
+                .is_some_and(|before| before < i64::from(version));
+            let feature = self.shared.store.get_feature(&feature_id).await?;
+            if replaced && feature.workflow_started_at.is_none() && feature.status != "cancelled" {
+                self.cancel_feature(&feature_id, Some("dividida en un backlog".to_owned()))
+                    .await?;
+            }
+        }
+        Ok(backlog)
     }
 
     /// Starts, in every session with a confirmed backlog, the tasks that can run
@@ -1310,23 +1490,14 @@ impl EngineHandle {
             else {
                 continue;
             };
-            if self
-                .shared
-                .store
-                .get_feature_workflow(&feature_id)
-                .await?
-                .is_none()
-            {
-                let yaml = self.shared.backlog_workflow.clone();
-                self.apply_workflow(FeatureApplyWorkflowParams {
-                    feature_id: feature_id.clone(),
-                    template_id: yaml.is_none().then(|| "completo".to_owned()),
-                    yaml,
-                    draft_revision: None,
-                })
-                .await?;
+            // One task with a workflow that cannot start does not hold the rest.
+            if let Err(err) = self.start_feature(&feature_id).await {
+                tracing::warn!(
+                    feature_id = %feature_id,
+                    error = %self.shared.redactor.redact(&err.to_string()),
+                    "could not start a task of a backlog"
+                );
             }
-            self.start_feature(&feature_id).await?;
         }
         Ok(())
     }

@@ -110,6 +110,10 @@ export type Brief = {
 	acceptanceCriteria: BriefAcceptanceCriterion[],
 	questions: BriefQuestion[],
 	suggestedTemplate?: string | null,
+	/**  Briefs written before task sizes have none of these three. */
+	suggestedSize?: ScopeSizeInfo | null,
+	sizeReason?: string | null,
+	scopeRisks?: ScopeRiskInfo[] | null,
 };
 
 export type BriefAcceptanceCriterion = {
@@ -436,6 +440,8 @@ export type FeatureDetail = {
 	 *  `feature.updated` is published when it starts and stops waiting.
 	 */
 	limitWait?: LimitWaitInfo | null,
+	/**  Absent for the tasks of a backlog and for briefs without a size. */
+	size?: FeatureSizeInfo | null,
 };
 
 export type FeatureDurationsInfo = {
@@ -446,7 +452,9 @@ export type FeatureDurationsInfo = {
 
 export type FeatureEventKind = "step_started" | "step_finished" | "step_failed" | "agent_event" | "brief_version" | "delivery" | "worktree" | "setup" | "escalation" | 
 /**  A Reviewer corrected small findings, or its correction was discarded. */
-"review_fix";
+"review_fix" | 
+/**  A small task became normal: `from`, `to`, `reasonCodes` and `briefVersion`. */
+"taskSizePromoted";
 
 /**  Params of `feature.event` (published on `feature:<id>`). */
 export type FeatureEventParams = {
@@ -530,6 +538,12 @@ export type FeatureRevisionParams = {
 	revision: number,
 };
 
+export type FeatureSetSizeParams = {
+	featureId: string,
+	briefVersion: number,
+	size: ScopeSizeInfo,
+};
+
 /**
  *  Params of `feature.set_task_model`. Without `provider` the choice is cleared
  *  and the task goes back to the model of its size.
@@ -548,6 +562,19 @@ export type FeatureSetTaskModelResult = {
 	appliesToNextAttempt: boolean,
 	/**  Text to show the user. */
 	message: string,
+};
+
+export type FeatureSizeInfo = {
+	suggested?: ScopeSizeInfo | null,
+	reason?: string | null,
+	/**  What the user picked instead of the suggestion. */
+	chosen?: ScopeSizeInfo | null,
+	/**  What Kern runs. */
+	effective: ScopeSizeInfo,
+	/**  Why a small task became normal. Empty when it did not. */
+	promotionReasons: ScopeRiskInfo[],
+	/**  The user asked to split it into a backlog and has not confirmed yet. */
+	splitRequested: boolean,
 };
 
 export type FeatureStatus = "running" | "waiting_for_user" | "paused" | "blocked" | "interrupted" | "completed" | "failed" | "cancelled";
@@ -777,6 +804,8 @@ export type ProjectInfo = {
 	isGeneral: boolean,
 	/**  The only repositories its chats and tasks see. One can be in several projects. */
 	repoIds: string[],
+	/**  The workflow of the project. Absent while it uses the default. */
+	workflowYaml?: string | null,
 	createdAt: string,
 	updatedAt: string,
 };
@@ -796,6 +825,11 @@ export type ProjectUpdateParams = {
 	name?: string | null,
 	goal?: string | null,
 	repoIds?: string[] | null,
+	/**
+	 *  Validated against the repositories the project ends up with. Empty goes
+	 *  back to the default.
+	 */
+	workflowYaml?: string | null,
 };
 
 /**  Returned in the `data` of the version-mismatch error. */
@@ -1042,6 +1076,16 @@ export type RpcError = {
 	message: string,
 	data?: unknown,
 };
+
+/**  Why a task cannot take the short route. */
+export type ScopeRiskInfo = "product_decision" | "schema_change" | "cross_repo_contract" | "permissions" | "payments" | "new_configuration" | 
+/**  A criterion can only be proven with the app running. Set by Kern. */
+"services_required" | 
+/**  A criterion is for the user to test. Set by Kern. */
+"manual_criteria";
+
+/**  How much a whole task asks for. Not the size of a plan step (`TaskSizeInfo`). */
+export type ScopeSizeInfo = "small" | "normal" | "large";
 
 /**  Every server notification as one tagged union. */
 export type ServerNotification = { method: "system.log"; params: SystemLogParams } | { method: "task.created"; params: TaskCreatedParams } | { method: "task.resolved"; params: TaskResolvedParams } | { method: "providers.changed"; params: ProvidersChangedParams } | { method: "chat.event"; params: ChatEventParams } | { method: "chat.updated"; params: ChatUpdatedParams } | { method: "feature.event"; params: FeatureEventParams } | { method: "feature.updated"; params: FeatureUpdatedParams } | { method: "system.activity_changed"; params: SystemActivityChangedParams } | { method: "system.feature_finished"; params: SystemFeatureFinishedParams };
@@ -1320,6 +1364,8 @@ export type ThreadBacklogMessageParams = {
 	threadId: string,
 	/**  What to change. Without it the orchestrator works from the conversation. */
 	message?: string | null,
+	/**  A task of the session to split. Confirming the backlog cancels it. */
+	splitFeatureId?: string | null,
 };
 
 export type ThreadBacklogMessageResult = {
@@ -1660,6 +1706,7 @@ export const METHODS = {
 	"feature.suggest_workflow": "feature.suggest_workflow",
 	"feature.update_workflow_draft": "feature.update_workflow_draft",
 	"feature.start": "feature.start",
+	"feature.set_size": "feature.set_size",
 	"feature.pause": "feature.pause",
 	"feature.resume": "feature.resume",
 	"feature.cancel": "feature.cancel",
@@ -1752,6 +1799,7 @@ export type MethodMap = {
 	"feature.suggest_workflow": { params: FeatureIdParams; result: FeatureSuggestWorkflowResult };
 	"feature.update_workflow_draft": { params: FeatureUpdateWorkflowDraftParams; result: FeatureUpdateWorkflowDraftResult };
 	"feature.start": { params: FeatureIdParams; result: FeatureDetail };
+	"feature.set_size": { params: FeatureSetSizeParams; result: FeatureDetail };
 	"feature.pause": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.resume": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.cancel": { params: FeatureCancelParams; result: FeatureDetail };

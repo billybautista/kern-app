@@ -20,6 +20,7 @@ pub mod projects;
 pub mod repositories;
 pub mod review_state;
 pub mod role_settings;
+pub mod task_sizes;
 pub mod threads;
 pub mod transition;
 pub mod workspace_toml;
@@ -37,7 +38,8 @@ pub use deliveries::{FeatureDeliveryRecord, UpsertFeatureDelivery};
 pub use engine_recovery::{
     BeginRepoTurn, BriefAdjustmentReceipt, BriefApprovalReceipt, CycleCapResumeReceipt,
     EnableWorkflowReceipt, FeatureStepRepoTurnRecord, PublishedBrief, RepoTurnStatus,
-    RepoTurnUpdate, StepFailureAction, StepFailureReceipt, TechnicalBlockReceipt,
+    RepoTurnUpdate, StartSnapshot, StartWorkflow, StepFailureAction, StepFailureReceipt,
+    TechnicalBlockReceipt,
 };
 pub use engine_state::{
     AgentSessionRecord, AttachmentKind, FeatureAttachmentRecord, FeatureBriefMessageRecord,
@@ -63,6 +65,7 @@ pub use models::{
 };
 pub use projects::{GENERAL_PROJECT_NAME, Project, ProjectUpdate};
 pub use role_settings::{FeatureRoleAssignment, RoleSettingRecord};
+pub use task_sizes::{PlanReviewRecord, TaskSizeRecord};
 pub use threads::{TaskTarget, Thread};
 pub use transition::{
     DomainTransitionReceipt, OrphanRecoveryRecord, StateTransition, TransitionReceipt,

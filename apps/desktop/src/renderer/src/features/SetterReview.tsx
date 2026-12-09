@@ -15,6 +15,10 @@ import type { RepoMismatch } from "./use-feature-session";
 
 export interface SetterReviewProps {
   approved: boolean;
+  /** The task started and its brief is approved together with the plan. */
+  planning?: boolean;
+  /** A sized task starts from its size panel; approving only picks a workflow. */
+  sized?: boolean;
   workspaceRepoNames: readonly string[];
   versions: readonly BriefVersion[];
   tasks: readonly HumanTaskItem[];
@@ -53,6 +57,8 @@ function verificationKey(method: string): I18nKey {
 
 export function SetterReview({
   approved,
+  planning = false,
+  sized = false,
   workspaceRepoNames,
   versions,
   tasks,
@@ -323,14 +329,18 @@ export function SetterReview({
                 ? t("setter.adjust.pending")
                 : t("setter.adjust.submit")}
             </Button>
-            <Button
-              variant="primary"
-              data-testid="setter-ready"
-              disabled={readyDisabled}
-              onClick={() => void onApprove()}
-            >
-              {approving ? t("setter.ready.pending") : t("setter.ready")}
-            </Button>
+            {planning ? null : (
+              <Button
+                variant={sized ? "ghost" : "primary"}
+                data-testid="setter-ready"
+                disabled={readyDisabled}
+                onClick={() => void onApprove()}
+              >
+                {approving
+                  ? t("setter.ready.pending")
+                  : t(sized ? "setter.otherWorkflow" : "setter.ready")}
+              </Button>
+            )}
           </div>
         </section>
       )}

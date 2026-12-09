@@ -23,6 +23,7 @@ fn project_info(project: Project, ctx: &RpcContext) -> ProjectInfo {
         goal: project.goal.map(|goal| ctx.secrets.redact(&goal)),
         is_general: project.is_general,
         repo_ids: project.repo_ids,
+        workflow_yaml: project.workflow_yaml.map(|yaml| ctx.secrets.redact(&yaml)),
         created_at: project.created_at,
         updated_at: project.updated_at,
     }
@@ -81,10 +82,14 @@ pub async fn handle_list(params: Option<Value>, ctx: &RpcContext) -> Result<Valu
 
 pub async fn handle_update(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
     let params: ProjectUpdateParams = parse_params(params)?;
+    let workflow_yaml = params.workflow_yaml.map(|yaml| ctx.secrets.redact(&yaml));
+    let repo_ids = params.repo_ids.as_deref();
+    check_workflow(&params.project_id, workflow_yaml.as_deref(), repo_ids, ctx).await?;
     let update = ProjectUpdate {
         name: params.name.map(|name| ctx.secrets.redact(&name)),
         goal: params.goal.map(|goal| ctx.secrets.redact(&goal)),
         repo_ids: params.repo_ids,
+        workflow_yaml,
     };
     let project = ctx
         .store
@@ -92,6 +97,45 @@ pub async fn handle_update(params: Option<Value>, ctx: &RpcContext) -> Result<Va
         .await
         .map_err(|err| store_error(err, ctx))?;
     to_value(&project_info(project, ctx))
+}
+
+/// Rejects a new workflow that breaks a guarantee, or that names a repository the
+/// project will not have after this change. Nothing is written when it fails.
+async fn check_workflow(
+    project_id: &str,
+    yaml: Option<&str>,
+    new_repo_ids: Option<&[String]>,
+    ctx: &RpcContext,
+) -> Result<(), RpcError> {
+    // Empty goes back to the default template.
+    let Some(yaml) = yaml.filter(|yaml| !yaml.trim().is_empty()) else {
+        return Ok(());
+    };
+    let project = ctx
+        .store
+        .get_project(project_id)
+        .await
+        .map_err(|err| store_error(err, ctx))?;
+    let repo_ids = new_repo_ids.unwrap_or(&project.repo_ids);
+    let known_repos = ctx
+        .store
+        .list_repositories(&project.workspace_id)
+        .await
+        .map_err(|err| store_error(err, ctx))?
+        .into_iter()
+        .filter(|repo| repo_ids.contains(&repo.id))
+        .map(|repo| repo.name)
+        .collect();
+    let context = engine::WorkflowValidationContext {
+        known_repos: Some(known_repos),
+        known_providers: None,
+        resolved_repos: None,
+    };
+    engine::parse_and_validate_workflow(yaml, Some(&context))
+        .map(drop)
+        .map_err(|errors| {
+            map_engine_error(engine::EngineError::WorkflowInvalid(errors), &ctx.secrets)
+        })
 }
 
 pub async fn handle_delete(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
@@ -225,10 +269,19 @@ pub async fn handle_thread_backlog_message(
     ctx: &RpcContext,
 ) -> Result<Value, RpcError> {
     let params: ThreadBacklogMessageParams = parse_params(params)?;
-    ctx.engine
-        .propose_backlog(&params.thread_id, params.message)
-        .await
-        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    match &params.split_feature_id {
+        Some(feature_id) => {
+            ctx.engine
+                .propose_split(&params.thread_id, feature_id, params.message)
+                .await
+        }
+        None => {
+            ctx.engine
+                .propose_backlog(&params.thread_id, params.message)
+                .await
+        }
+    }
+    .map_err(|err| map_engine_error(err, &ctx.secrets))?;
     to_value(&ThreadBacklogMessageResult { started: true })
 }
 

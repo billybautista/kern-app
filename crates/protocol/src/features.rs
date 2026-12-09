@@ -279,6 +279,62 @@ pub struct FeatureDetail {
     /// `feature.updated` is published when it starts and stops waiting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_wait: Option<LimitWaitInfo>,
+    /// Absent for the tasks of a backlog and for briefs without a size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<FeatureSizeInfo>,
+}
+
+// --- Task size ---
+
+/// How much a whole task asks for. Not the size of a plan step (`TaskSizeInfo`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ScopeSizeInfo {
+    Small,
+    Normal,
+    Large,
+}
+
+/// Why a task cannot take the short route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ScopeRiskInfo {
+    ProductDecision,
+    SchemaChange,
+    CrossRepoContract,
+    Permissions,
+    Payments,
+    NewConfiguration,
+    /// A criterion can only be proven with the app running. Set by Kern.
+    ServicesRequired,
+    /// A criterion is for the user to test. Set by Kern.
+    ManualCriteria,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureSizeInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<ScopeSizeInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// What the user picked instead of the suggestion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<ScopeSizeInfo>,
+    /// What Kern runs.
+    pub effective: ScopeSizeInfo,
+    /// Why a small task became normal. Empty when it did not.
+    pub promotion_reasons: Vec<ScopeRiskInfo>,
+    /// The user asked to split it into a backlog and has not confirmed yet.
+    pub split_requested: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureSetSizeParams {
+    pub feature_id: String,
+    pub brief_version: u32,
+    pub size: ScopeSizeInfo,
 }
 
 // --- Setter Brief types ---
@@ -338,6 +394,13 @@ pub struct Brief {
     pub questions: Vec<BriefQuestion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_template: Option<String>,
+    /// Briefs written before task sizes have none of these three.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_size: Option<ScopeSizeInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_risks: Option<Vec<ScopeRiskInfo>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -629,6 +692,9 @@ pub enum FeatureEventKind {
     Escalation,
     /// A Reviewer corrected small findings, or its correction was discarded.
     ReviewFix,
+    /// A small task became normal: `from`, `to`, `reasonCodes` and `briefVersion`.
+    #[serde(rename = "taskSizePromoted")]
+    TaskSizePromoted,
 }
 
 /// Params of `feature.event` (published on `feature:<id>`).

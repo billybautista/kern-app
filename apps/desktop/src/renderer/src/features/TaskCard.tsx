@@ -7,7 +7,7 @@ import { DeliveryApprovalCard } from "./DeliveryApprovalCard";
 import { taskPresentation } from "./follow-model";
 import { ManualVerificationCard } from "./ManualVerificationCard";
 import { PlanApprovalCard } from "./PlanApprovalCard";
-import { AnswerField, optionNeedsReason } from "./task-fields";
+import { AnswerField, optionNeedsReason, optionNeedsText } from "./task-fields";
 import type { FeatureActions } from "./use-feature-actions";
 
 export interface TaskCardProps {
@@ -48,7 +48,7 @@ function GenericBody({
             data-option-id={option.id}
             title={option.description ?? undefined}
             disabled={
-              disabled || (optionNeedsReason(option.id) && trimmed.length === 0)
+              disabled || (optionNeedsText(option.id) && trimmed.length === 0)
             }
             onClick={() =>
               void actions.respond(task, {

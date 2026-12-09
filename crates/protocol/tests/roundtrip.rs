@@ -523,7 +523,8 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 88);
+    assert_eq!(methods::ALL.len(), 89);
+    assert_eq!(methods::FeatureSetSize::NAME, "feature.set_size");
     assert_eq!(methods::ProjectCreate::NAME, "project.create");
     assert_eq!(methods::ProjectList::NAME, "project.list");
     assert_eq!(methods::ProjectUpdate::NAME, "project.update");
@@ -1585,6 +1586,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             tasks: vec![],
             waiting_for: None,
             limit_wait: None,
+            size: None,
         },
         json!({
             "id": "f1",
@@ -1633,6 +1635,9 @@ fn chat_workflow_and_feature_messages_roundtrip() {
                 options: Some(vec!["JWT".into()]),
             }],
             suggested_template: Some("solo-back".into()),
+            suggested_size: None,
+            size_reason: None,
+            scope_risks: None,
         },
         created_at: "2026-12-03T10:00:00.000Z".into(),
         approved_at: None,

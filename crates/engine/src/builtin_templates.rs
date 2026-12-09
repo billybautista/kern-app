@@ -11,6 +11,8 @@ pub const TEMPLATE_SOLO_FRONT_YAML: &str = include_str!("../../../templates/solo
 pub const TEMPLATE_HOTFIX_YAML: &str = include_str!("../../../templates/hotfix.yaml");
 pub const TEMPLATE_INVESTIGAR_YAML: &str = include_str!("../../../templates/investigar.yaml");
 pub const TEMPLATE_RAPIDO_YAML: &str = include_str!("../../../templates/rapido.yaml");
+/// The route of a small task. It is not in the catalog: Kern picks it.
+pub const TEMPLATE_CORTO_YAML: &str = include_str!("../../../templates/corto.yaml");
 
 pub const PROMPT_ORCHESTRATOR_MD: &str = include_str!("../../../prompts/orchestrator.md");
 pub const PROMPT_SETTER_MD: &str = include_str!("../../../prompts/setter.md");

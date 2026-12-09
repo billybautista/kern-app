@@ -369,6 +369,9 @@ mod tests {
             }],
             questions: Vec::new(),
             suggested_template: None,
+            suggested_size: None,
+            size_reason: None,
+            scope_risks: None,
         }
     }
 

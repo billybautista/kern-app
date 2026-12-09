@@ -22,7 +22,7 @@ use crate::features::{
     FeatureBriefVersionsResult, FeatureCancelParams, FeatureCreateParams, FeatureDetail,
     FeatureFindingsParams, FeatureFindingsResult, FeatureIdParams, FeatureListParams,
     FeatureListResult, FeatureReasonParams, FeatureRejectCriterionParams, FeatureReport,
-    FeatureReportParams, FeatureRequestChangeParams, FeatureRevisionParams,
+    FeatureReportParams, FeatureRequestChangeParams, FeatureRevisionParams, FeatureSetSizeParams,
     FeatureSuggestWorkflowResult, FeatureUpdateWorkflowDraftParams,
     FeatureUpdateWorkflowDraftResult,
 };
@@ -86,6 +86,7 @@ pub const WORKSPACE_TEST_USERS_SET: &str = "workspace.test_users.set";
 pub const WORKSPACE_TEST_USERS_LIST: &str = "workspace.test_users.list";
 pub const WORKSPACE_TEST_USERS_REMOVE: &str = "workspace.test_users.remove";
 pub const FEATURE_START: &str = "feature.start";
+pub const FEATURE_SET_SIZE: &str = "feature.set_size";
 pub const FEATURE_PAUSE: &str = "feature.pause";
 pub const FEATURE_RESUME: &str = "feature.resume";
 pub const FEATURE_CANCEL: &str = "feature.cancel";
@@ -139,7 +140,7 @@ pub const WORKTREES_LIST: &str = "worktrees.list";
 pub const WORKTREES_CLEANUP: &str = "worktrees.cleanup";
 
 /// Every request method name.
-pub const ALL: [&str; 88] = [
+pub const ALL: [&str; 89] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -173,6 +174,7 @@ pub const ALL: [&str; 88] = [
     FEATURE_SUGGEST_WORKFLOW,
     FEATURE_UPDATE_WORKFLOW_DRAFT,
     FEATURE_START,
+    FEATURE_SET_SIZE,
     FEATURE_PAUSE,
     FEATURE_RESUME,
     FEATURE_CANCEL,
@@ -270,6 +272,7 @@ pub struct FeatureApplyWorkflow;
 pub struct FeatureSuggestWorkflow;
 pub struct FeatureUpdateWorkflowDraft;
 pub struct FeatureStart;
+pub struct FeatureSetSize;
 pub struct FeaturePause;
 pub struct FeatureResume;
 pub struct FeatureCancel;
@@ -521,6 +524,12 @@ impl Method for FeatureUpdateWorkflowDraft {
 impl Method for FeatureStart {
     const NAME: &'static str = FEATURE_START;
     type Params = FeatureIdParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureSetSize {
+    const NAME: &'static str = FEATURE_SET_SIZE;
+    type Params = FeatureSetSizeParams;
     type Result = FeatureDetail;
 }
 

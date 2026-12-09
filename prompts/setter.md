@@ -20,6 +20,9 @@ Return **only** valid JSON matching the provided Brief JSON Schema:
 - `acceptanceCriteria`: non-empty list of `{ id: "AC-1".., statement, verification }`.
 - `questions`: array of 0 to 2 items `{ id, question, why, options? }`.
 - `suggestedTemplate`: optional workflow template id (`completo`, `solo-back`, `solo-front`, `hotfix`, or `investigar`).
+- `suggestedSize`: `small` (a fix or a text change, nothing to decide), `normal` (several criteria or product decisions), or `large` (a big feature that should be split into several tasks).
+- `sizeReason`: one sentence, in the language of the request, saying why that size.
+- `scopeRisks`: every one that applies, or `[]`: `product_decision`, `schema_change` (database or stored data), `cross_repo_contract` (an API or format shared between repositories), `permissions` (authentication, authorization, sandboxing, credentials), `payments`, `new_configuration` (a new environment variable, setting or service). Report them even for a `small` task: Kern turns it into `normal`.
 
 ## Revisions
 

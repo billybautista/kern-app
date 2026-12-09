@@ -87,9 +87,35 @@ pub fn brief_json_schema() -> Value {
             },
             "suggestedTemplate": {
                 "type": ["string", "null"]
+            },
+            "suggestedSize": { "type": "string", "enum": ["small", "normal", "large"] },
+            "sizeReason": { "type": "string", "minLength": 1 },
+            "scopeRisks": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                    "enum": [
+                        "product_decision",
+                        "schema_change",
+                        "cross_repo_contract",
+                        "permissions",
+                        "payments",
+                        "new_configuration"
+                    ]
+                }
             }
         }
     })
+}
+
+/// What the Setter is asked for: the size is required. Reading stays lenient so
+/// briefs written before sizes, and answers without them, are still valid.
+pub fn setter_output_schema() -> Value {
+    let mut schema = brief_json_schema();
+    if let Some(required) = schema["required"].as_array_mut() {
+        required.extend(["suggestedSize", "sizeReason", "scopeRisks"].map(Value::from));
+    }
+    schema
 }
 
 /// Validates a Setter output (`structured_output` or raw assistant text) against
@@ -204,6 +230,20 @@ mod tests {
             {"title": "Check", "description": "Returns ok", "edgeCase": false}
         ]);
         assert!(validate_brief_output(Some(&no_edge), "", &["api".to_owned()]).is_err());
+
+        let mut sized = valid.clone();
+        sized["suggestedSize"] = json!("small");
+        sized["sizeReason"] = json!("Only a label.");
+        sized["scopeRisks"] = json!([]);
+        assert!(validate_brief_output(Some(&sized), "", &["api".to_owned()]).is_ok());
+        sized["scopeRisks"] = json!(["services_required"]);
+        assert!(validate_brief_output(Some(&sized), "", &["api".to_owned()]).is_err());
+        assert!(
+            setter_output_schema()["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("scopeRisks"))
+        );
 
         let mut multi_paragraph = valid.clone();
         multi_paragraph["summary"] = json!("First paragraph.\n\nSecond paragraph.");

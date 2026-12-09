@@ -6,7 +6,7 @@ import { useI18n } from "../i18n";
 import { useProviders } from "../kernd-data";
 import { type PlanRepoView, parsePlanView } from "./follow-model";
 import { TaskModelControl } from "./TaskModelControl";
-import { AnswerField, optionNeedsReason } from "./task-fields";
+import { AnswerField, optionNeedsReason, optionNeedsText } from "./task-fields";
 import { plannedTaskKey, plannedTaskLookup } from "./task-models";
 import type { FeatureActions } from "./use-feature-actions";
 import { usePlannedTasks } from "./use-planned-tasks";
@@ -167,11 +167,17 @@ export function PlanApprovalCard({
           <Button
             key={option.id}
             size="sm"
-            variant={optionNeedsReason(option.id) ? "danger" : "primary"}
+            variant={
+              optionNeedsReason(option.id)
+                ? "danger"
+                : optionNeedsText(option.id)
+                  ? "secondary"
+                  : "primary"
+            }
             data-testid="task-option"
             data-option-id={option.id}
             disabled={
-              disabled || (optionNeedsReason(option.id) && trimmed.length === 0)
+              disabled || (optionNeedsText(option.id) && trimmed.length === 0)
             }
             onClick={() =>
               void actions.respond(task, {
