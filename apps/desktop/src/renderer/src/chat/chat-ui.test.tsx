@@ -784,10 +784,24 @@ describe("composer and chat session", () => {
       title: "Conversación previa",
       description: "",
     });
-    const toggle = await screen.findByTestId("thread-conversation");
-    expect(screen.queryByText("Lo que hablamos")).toBeNull();
-    fireEvent.click(toggle);
-    expect(await screen.findByText("Lo que hablamos")).toBeTruthy();
+    const chat = screen.getByTestId("chat-view");
+    const taskPanel = await screen.findByRole("complementary", {
+      name: "Detalle de la task",
+    });
+    expect(chat.contains(screen.getByText("Lo que hablamos"))).toBe(true);
+    expect(chat.contains(taskPanel)).toBe(false);
+    expect(taskPanel.contains(screen.getByTestId("feature-focus"))).toBe(true);
+
+    const draft = screen.getByTestId(
+      "composer-chat-textarea",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(draft, { target: { value: "Un mensaje nuevo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar detalle" }));
+    expect(screen.queryByTestId("feature-focus")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ver task" }));
+    await screen.findByTestId("feature-focus");
+    expect(draft.value).toBe("Un mensaje nuevo");
+    expect(chat.contains(screen.getByText("Lo que hablamos"))).toBe(true);
   });
 
   it("goes back to a new thread when the stored chat is gone", async () => {

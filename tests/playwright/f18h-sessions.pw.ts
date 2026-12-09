@@ -254,26 +254,32 @@ test("answers a decision of a task opened from the board and goes back to the sa
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill("Y también un mail de bienvenida");
   await column(page, "in_progress").getByTestId("board-card").click();
-  await expect(page.getByTestId("session-board")).toBeVisible();
-  await expect(composer).toBeHidden();
-  const card = page.getByTestId("task-card");
+  await expect(page.getByTestId("task-thread")).toBeVisible();
+  await expect(page.getByTestId("session-board")).toHaveCount(0);
+  await expect(composer).toBeVisible();
+  await expect(composer).toHaveValue("Y también un mail de bienvenida");
+  await expect(page.getByTestId("chat-message-row")).toBeVisible();
+  const card = page.getByTestId("task-thread").getByTestId("task-card");
   await expect(card).toContainText("¿Qué proveedor usamos?");
   await card.getByTestId("task-answer").fill("El de siempre");
   await card.getByTestId("task-send-answer").click();
   await expect(card).toHaveCount(0);
-  await expect(waits).toHaveCount(0);
 
   await page.getByTestId("session-back-to-chat").click();
+  await expect(page.getByTestId("session-board")).toBeVisible();
+  await expect(waits).toHaveCount(0);
   await expect(composer).toBeVisible();
   await expect(composer).toHaveValue("Y también un mail de bienvenida");
   await expect(page.getByTestId("chat-message-row")).toBeVisible();
 });
 
-test("with one task the chat goes on below it @AC-2", async ({ page }) => {
+test("one task opens beside the existing chat @AC-2", async ({ page }) => {
   await startSession(page, "Cambiar el color del mail");
   await page.getByTestId("composer-create-task").click();
   await expect(page.getByTestId("feature-focus")).toBeVisible();
-  await expect(page.getByTestId("chat-message-row")).toHaveCount(0);
+  const panel = page.getByRole("complementary", { name: "Detalle de la task" });
+  await expect(panel.getByTestId("feature-focus")).toBeVisible();
+  await expect(page.getByTestId("chat-message-row")).toHaveCount(1);
 
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill("Que sea verde");

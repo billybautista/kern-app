@@ -148,12 +148,20 @@ test("shows the suggested size and keeps the one the user picks @AC-6", async ({
 }) => {
   await createSizedTask(page, "small");
   const panel = page.getByTestId("task-size");
+  await expect(
+    page.getByTestId("chat-view").getByTestId("task-size"),
+  ).toBeVisible();
+  await expect(page.getByTestId("task-thread")).toHaveCount(0);
+  await expect(page.getByTestId("feature-brief-section")).toHaveCount(0);
   await expect(page.getByTestId("task-size-reason")).toContainText(
     "Por lo que toca.",
   );
   await panel.getByRole("combobox", { name: "Tamaño" }).click();
   await page.getByRole("option", { name: "Normal" }).click();
   await expect(panel).toHaveAttribute("data-effective-size", "normal");
+  await expect(
+    page.getByTestId("task-thread").getByTestId("task-size"),
+  ).toBeVisible();
   expect((await sent("feature.set_size")).at(-1)).toMatchObject({
     briefVersion: 1,
     size: "normal",
