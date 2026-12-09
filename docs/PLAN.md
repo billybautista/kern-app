@@ -1670,7 +1670,7 @@ Completar al cerrar cada feature (`kern feature report`). El plan pasó de 47 a 
 | F-12c Reviewer, verificación manual y reporte (ola 3) | ✅ | #35 | | | |
 | F-13c Builder en la app: composer, Setter y editor de workflow (ola 3) | ✅ | #34 | | | |
 | F-14c Recuperación, diagnóstico y CLI (ola 3) | ✅ | #41 | | | |
-| F-10b Actividad en vivo de los agentes y Antigravity (ola 3) | ⬜ | | | | |
+| F-10b Actividad en vivo de los agentes y Antigravity (ola 3) | 🟡 | | | | Migración 0023. Faltan probar turnos reales (Antigravity y parciales de Cursor se basan en el protocolo documentado), el test de Playwright en una máquina con navegador y elegir modelo en Antigravity |
 | F-13d Tablero, inbox, documentos, evidencia, entrega y performance (ola 4) | 🟡 | #38 | | | Parte 1. Faltan steer, documentos, evidencia, reporte y performance |
 | F-14d Diff, archivos y navegador integrado (ola 4) | ⬜ | | | | |
 | F-12d Tasks y cola de trabajo (ola 4) | ✅ | #40 | | | |

@@ -130,6 +130,7 @@ pub fn build_cursor_turn_plan(
         "-p".to_owned(),
         "--output-format".to_owned(),
         "stream-json".to_owned(),
+        "--stream-partial-output".to_owned(),
     ];
 
     match request.permission_mode {
@@ -392,6 +393,7 @@ impl AgentProvider for CursorProvider {
         let session_id = session.id.clone();
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
+            // The reservation and the check happen under the same lock.
             let (request, resume_id, turn_cancel) = {
                 let mut sessions = match inner.sessions.lock() {
                     Ok(g) => g,
@@ -400,6 +402,9 @@ impl AgentProvider for CursorProvider {
                 let state = sessions
                     .get_mut(&session_id)
                     .ok_or_else(|| AgentError::SessionNotFound(session_id.clone()))?;
+                if state.active_cancel.is_some() {
+                    return Err(AgentError::TurnAlreadyActive(session_id.clone()));
+                }
                 let cancel = CancelHandle::new();
                 state.active_cancel = Some(cancel.clone());
                 (
@@ -896,6 +901,9 @@ async fn run_cursor_process_attempt(
         model: request.model.clone(),
         session_started_emitted: false,
         accumulated_text: String::new(),
+        segment: String::new(),
+        closed_text: String::new(),
+        last_message: None,
         final_text: None,
         emitted_final_message: false,
         failure: None,
@@ -1041,11 +1049,18 @@ async fn run_cursor_process_attempt(
                 .final_text
                 .unwrap_or_else(|| state.accumulated_text.clone());
 
-            if !state.defer_message_emit && !state.emitted_final_message && !final_text.is_empty() {
+            // What was streamed after the last complete message, or the whole reply
+            // when the CLI never sent one.
+            let unclosed = if !state.emitted_final_message {
+                final_text.clone()
+            } else {
+                state.segment
+            };
+            if !state.defer_message_emit && !unclosed.is_empty() {
                 let _ = sender
                     .send(AgentEvent::Message {
                         role: MessageRole::Assistant,
-                        text: final_text.clone(),
+                        text: unclosed,
                         structured_output: None,
                     })
                     .await;
@@ -1080,10 +1095,68 @@ struct StreamParseState {
     model: Option<String>,
     session_started_emitted: bool,
     accumulated_text: String,
+    /// Text streamed in parts that no complete message closed yet.
+    segment: String,
+    /// Everything complete messages already closed.
+    closed_text: String,
+    last_message: Option<String>,
     final_text: Option<String>,
     emitted_final_message: bool,
     failure: Option<ParsedFailure>,
     defer_message_emit: bool,
+}
+
+async fn push_cursor_text(
+    state: &mut StreamParseState,
+    sender: &mut RedactedEventSender,
+    text: String,
+) {
+    state.segment.push_str(&text);
+    state.accumulated_text.push_str(&text);
+    let _ = sender.send(AgentEvent::MessageDelta { text }).await;
+}
+
+/// A complete message. With partial output the CLI repeats what it streamed, once
+/// per part before a tool and once more at the end of the turn.
+async fn close_cursor_text(
+    state: &mut StreamParseState,
+    sender: &mut RedactedEventSender,
+    text: String,
+) {
+    let segment = std::mem::take(&mut state.segment);
+    if segment.is_empty()
+        && (state.last_message.as_deref() == Some(text.as_str()) || state.closed_text == text)
+    {
+        return;
+    }
+    let repeats_everything =
+        !state.closed_text.is_empty() && text == format!("{}{segment}", state.closed_text);
+    let message = if repeats_everything {
+        segment.clone()
+    } else {
+        text.clone()
+    };
+    if segment.is_empty() {
+        let _ = sender
+            .send(AgentEvent::MessageDelta {
+                text: message.clone(),
+            })
+            .await;
+    }
+    state.closed_text.push_str(&message);
+    state.accumulated_text.clone_from(&text);
+    state.final_text = Some(text);
+    state.last_message = Some(message.clone());
+    if !state.defer_message_emit {
+        state.emitted_final_message = true;
+        let _ = sender
+            .send(AgentEvent::Message {
+                role: MessageRole::Assistant,
+                text: message,
+                structured_output: None,
+            })
+            .await;
+    }
 }
 
 async fn process_cursor_json_line(
@@ -1105,6 +1178,7 @@ async fn process_cursor_json_line(
 
     let event_type = obj.get("type").and_then(Value::as_str).unwrap_or("");
     let subtype = obj.get("subtype").and_then(Value::as_str).unwrap_or("");
+    sender.touch();
 
     match event_type {
         "system" => {
@@ -1126,33 +1200,17 @@ async fn process_cursor_json_line(
         "assistant" => {
             ensure_session_started(state, sender).await;
             let text = extract_assistant_text(obj);
-            let is_delta =
-                obj.get("delta").and_then(Value::as_bool).unwrap_or(false) || subtype == "delta";
+            // `--stream-partial-output`: a new fragment is dated and has no model call.
+            let is_delta = obj.get("delta").and_then(Value::as_bool).unwrap_or(false)
+                || subtype == "delta"
+                || (obj.contains_key("timestamp_ms") && !obj.contains_key("model_call_id"));
             if let Some(text) = text
                 && !text.is_empty()
             {
                 if is_delta {
-                    state.accumulated_text.push_str(&text);
-                    let _ = sender.send(AgentEvent::MessageDelta { text }).await;
+                    push_cursor_text(state, sender, text).await;
                 } else {
-                    // Non-delta assistant message: emit as delta if nothing was streamed yet.
-                    if state.accumulated_text.is_empty() {
-                        let _ = sender
-                            .send(AgentEvent::MessageDelta { text: text.clone() })
-                            .await;
-                    }
-                    state.accumulated_text = text.clone();
-                    state.final_text = Some(text.clone());
-                    if !state.defer_message_emit {
-                        state.emitted_final_message = true;
-                        let _ = sender
-                            .send(AgentEvent::Message {
-                                role: MessageRole::Assistant,
-                                text,
-                                structured_output: None,
-                            })
-                            .await;
-                    }
+                    close_cursor_text(state, sender, text).await;
                 }
             }
         }
@@ -1164,12 +1222,7 @@ async fn process_cursor_json_line(
                 .and_then(Value::as_str)
                 && !text.is_empty()
             {
-                state.accumulated_text.push_str(text);
-                let _ = sender
-                    .send(AgentEvent::MessageDelta {
-                        text: text.to_owned(),
-                    })
-                    .await;
+                push_cursor_text(state, sender, text.to_owned()).await;
             }
         }
         "tool_call" => {

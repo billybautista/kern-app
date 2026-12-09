@@ -259,6 +259,16 @@ impl FakeProvider {
     }
 }
 
+fn release_turn(inner: &FakeProviderInner, session_id: &str) {
+    let mut sessions = match inner.sessions.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some(state) = sessions.get_mut(session_id) {
+        state.active_cancel = None;
+    }
+}
+
 impl AgentProvider for FakeProvider {
     fn id(&self) -> &str {
         &self.inner.id
@@ -363,6 +373,10 @@ impl AgentProvider for FakeProvider {
                     .get_mut(&session_id)
                     .ok_or_else(|| AgentError::SessionNotFound(session_id.clone()))?;
 
+                if state.active_cancel.is_some() {
+                    return Err(AgentError::TurnAlreadyActive(session_id.clone()));
+                }
+
                 let turn_index = if inner.share_turns.load(Ordering::SeqCst) {
                     inner.shared_turn.fetch_add(1, Ordering::SeqCst)
                 } else {
@@ -410,6 +424,15 @@ impl AgentProvider for FakeProvider {
                             }
                             match serde_json::from_str::<AgentEvent>(trimmed) {
                                 Ok(event) => {
+                                    // Free the session before the consumer sees the end, so
+                                    // it can start the next turn right away.
+                                    if matches!(
+                                        event,
+                                        AgentEvent::TurnCompleted { .. }
+                                            | AgentEvent::TurnFailed { .. }
+                                    ) {
+                                        release_turn(&inner_cleanup, &sid_cleanup);
+                                    }
                                     if sender.send(event).await.is_err() {
                                         break;
                                     }
@@ -429,14 +452,8 @@ impl AgentProvider for FakeProvider {
                     }
                 }
 
+                release_turn(&inner_cleanup, &sid_cleanup);
                 sender.finish().await;
-                let mut sessions = match inner_cleanup.sessions.lock() {
-                    Ok(g) => g,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
-                if let Some(state) = sessions.get_mut(&sid_cleanup) {
-                    state.active_cancel = None;
-                }
             });
 
             Ok(stream)

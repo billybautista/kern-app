@@ -37,6 +37,9 @@ pub enum AgentError {
     #[error("session not found: {0}")]
     SessionNotFound(String),
 
+    #[error("a turn is already active on session {0}")]
+    TurnAlreadyActive(String),
+
     #[error("invalid request: {0}")]
     InvalidRequest(String),
 
@@ -102,7 +105,8 @@ impl AgentError {
             | Self::InvalidRequest(_)
             | Self::InvalidRecording { .. }
             | Self::UnsupportedCapability { .. }
-            | Self::SessionNotFound(_) => ErrorClass::Environment,
+            | Self::SessionNotFound(_)
+            | Self::TurnAlreadyActive(_) => ErrorClass::Environment,
             Self::SchemaValidation(_) => ErrorClass::Agent,
             Self::LineTooLong { .. }
             | Self::TransportClosed(_)

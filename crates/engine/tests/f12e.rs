@@ -177,12 +177,13 @@ fn brief_turn() -> String {
 // --- the hub that wakes the tests ---
 
 #[derive(Default)]
-struct Hub(Notify);
+struct Hub(Notify, Mutex<Vec<FeatureNotification>>);
 
 struct HubEvents(Arc<Hub>);
 
 impl EngineEvents for HubEvents {
-    fn publish(&self, _notification: FeatureNotification) {
+    fn publish(&self, notification: FeatureNotification) {
+        self.0.1.lock().unwrap().push(notification);
         self.0.0.notify_waiters();
     }
 }
@@ -257,6 +258,8 @@ struct ScriptInner {
     session_roles: Mutex<HashMap<String, String>>,
     turns: Mutex<Vec<(String, String, String)>>,
     in_flight: AtomicUsize,
+    /// Turns that started while another one of this provider was still running.
+    overlapped: AtomicUsize,
     gate: Semaphore,
     interrupted: Notify,
 }
@@ -278,6 +281,7 @@ impl ScriptProvider {
             session_roles: Mutex::new(HashMap::new()),
             turns: Mutex::new(Vec::new()),
             in_flight: AtomicUsize::new(0),
+            overlapped: AtomicUsize::new(0),
             gate: Semaphore::new(0),
             interrupted: Notify::new(),
         }))
@@ -429,7 +433,9 @@ impl AgentProvider for ScriptProvider {
                 .lock()
                 .unwrap()
                 .push((role, session_id, input.prompt));
-            inner.in_flight.fetch_add(1, Ordering::SeqCst);
+            if inner.in_flight.fetch_add(1, Ordering::SeqCst) > 0 {
+                inner.overlapped.fetch_add(1, Ordering::SeqCst);
+            }
             inner.hub.0.notify_waiters();
             let (mut sender, stream) = RedactedEventSender::channel(kern_core::Redactor::new(), 16);
             tokio::spawn(async move {
@@ -1811,4 +1817,154 @@ async fn ac_5_new_sessions_get_the_process_limits_of_the_current_number_of_agent
         assert_eq!(two, (cores / 2).max(1));
         assert_eq!(one, cores);
     }
+}
+
+// --- F-10b: silence and usage limits ---
+
+/// An engine of the same environment whose turns give up after a short silence.
+fn with_short_silence(env: &mut Env) {
+    let mut cfg = engine_config(&env.root, &env.store, env.providers.clone());
+    cfg.events = Arc::new(HubEvents(Arc::clone(&env.hub)));
+    cfg.kern_runner = Arc::new(SharedRunner(Arc::clone(&env.runner)));
+    cfg.clock = env.clock.clone();
+    cfg.idle_policy = Some(agents::IdlePolicy {
+        warn_after: Duration::from_millis(200),
+        timeout: Duration::from_millis(600),
+        tick: Duration::from_millis(20),
+    });
+    env.engine = EngineHandle::new(cfg);
+}
+
+#[tokio::test]
+async fn f10b_a_silent_turn_is_interrupted_and_retried_once_it_left_nothing_running() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let scripts = Scripts {
+        dev: Box::new(move |call| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Behavior::Hold
+            } else {
+                reply(call)
+            }
+        }),
+        cheap: Box::new(reply),
+        top: Box::new(reply),
+    };
+    let mut env = environment(WorkLimits::new(2, 1), scripts).await;
+    with_short_silence(&mut env);
+    let id = approved_feature(&env, "Silencio", &single_task_plan("normal")).await;
+    env.engine.start_feature(&id).await.unwrap();
+    until_status(&env, &id, FeatureStatus::Completed).await;
+
+    assert_eq!(env.dev.tasks(), ["t1", "t1"]);
+    assert_eq!(env.dev.0.overlapped.load(Ordering::SeqCst), 0);
+    assert!(env.dev.prompts("developer")[1].contains("without activity"));
+    assert_eq!(task_info(&env, &id, "t1").await.attempts, 1);
+
+    let seen = env.hub.1.lock().unwrap().clone();
+    let idle: Vec<_> = seen
+        .iter()
+        .filter_map(|item| match item {
+            FeatureNotification::TurnIdle(params) => Some(params),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(idle.len(), 1, "one warning per period of silence");
+    assert_eq!(idle[0].feature_id.as_deref(), Some(id.as_str()));
+    assert_eq!(idle[0].step_id.as_deref(), Some("developer"));
+    let turn_of_events: std::collections::BTreeSet<_> = seen
+        .iter()
+        .filter_map(|item| match item {
+            FeatureNotification::FeatureEvent(params) => params.turn_id.clone(),
+            _ => None,
+        })
+        .collect();
+    assert!(turn_of_events.len() >= 2, "each attempt is another turn");
+
+    let stored: Vec<String> = env
+        .store
+        .list_feature_events(&id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "agent_event")
+        .map(|event| event.payload_json)
+        .collect();
+    assert!(stored.iter().any(|payload| payload.contains("turn_failed")));
+    assert!(
+        stored
+            .iter()
+            .any(|payload| payload.contains("turn_completed"))
+    );
+}
+
+async fn setter_at_its_limit(reset_in: Option<i64>) {
+    let clock = new_clock();
+    let limited = Arc::clone(&clock);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let scripts = Scripts {
+        dev: Box::new(move |call| {
+            assert_eq!(call.role, "setter");
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                match reset_in {
+                    Some(seconds) => limit_in(&limited, seconds),
+                    None => limit_without_time(),
+                }
+            } else {
+                let brief: AgentEvent = serde_json::from_str(&brief_turn()).unwrap();
+                match brief {
+                    AgentEvent::TurnCompleted { final_text, .. } => Behavior::Reply(final_text),
+                    _ => unreachable!(),
+                }
+            }
+        }),
+        cheap: Box::new(reply),
+        top: Box::new(reply),
+    };
+    let mut env = environment_at(WorkLimits::new(2, 1), clock, scripts).await;
+    let mut cfg = engine_config(&env.root, &env.store, env.providers.clone());
+    cfg.setter_provider = Some("dev_p".to_owned());
+    cfg.events = Arc::new(HubEvents(Arc::clone(&env.hub)));
+    cfg.clock = env.clock.clone();
+    env.engine = EngineHandle::new(cfg);
+
+    let feature = env
+        .engine
+        .create_feature(FeatureCreateParams {
+            workspace_id: env.workspace_id.clone(),
+            title: "Setter limitado".to_owned(),
+            description: "Feature de prueba.".to_owned(),
+            attachments: None,
+        })
+        .await
+        .unwrap();
+    let wait = until_limit_wait(&env, &feature.id).await;
+    assert_eq!(wait.provider, "dev_p");
+    // Without a reset time Kern waits five minutes.
+    let expected = reset_in.unwrap_or(300);
+    assert_eq!(
+        wait.reset_at,
+        format_rfc3339_ms(START_MS + expected * 1_000).unwrap()
+    );
+    assert_eq!(env.dev.turn_count(), 1, "no immediate retry");
+
+    advance(&env, expected + 1);
+    until(&env.hub, || async {
+        env.store
+            .find_pending_task(&feature.id, "brief")
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    assert_eq!(env.dev.turn_count(), 2);
+}
+
+#[tokio::test]
+async fn f10b_a_limit_of_the_setter_waits_until_the_reset_time() {
+    setter_at_its_limit(Some(1_800)).await;
+}
+
+#[tokio::test]
+async fn f10b_a_limit_of_the_setter_without_a_time_waits_too() {
+    setter_at_its_limit(None).await;
 }

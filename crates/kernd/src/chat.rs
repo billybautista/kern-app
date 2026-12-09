@@ -6,11 +6,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use agents::{
     AgentError, AgentEvent, AgentProvider, AgentRequestDecision, AgentRequestKind,
-    AgentRequestResponse, ErrorClass, FileChangeKind, MessageRole, PermissionMode,
-    ProviderRegistry, SessionHandle, SessionRequest, TurnInput, TurnStream,
+    AgentRequestResponse, ErrorClass, FileChangeKind, IdlePolicy, MessageRole, PermissionMode,
+    PlanStatus, ProviderRegistry, SessionHandle, SessionRequest, SupervisedTurn, Supervision,
+    TurnClock, TurnInput, TurnMonitor,
 };
 use git::{GitConfig, WorktreeManager};
 use kern_core::EnvPolicy;
@@ -20,7 +22,7 @@ use protocol::{
     ChatInterruptParams, ChatListParams, ChatListResult, ChatMessage, ChatMessageRole,
     ChatMessageState, ChatPermission, ChatRespondDecision, ChatRespondParams, ChatSendParams,
     ChatSendResult, ChatStatus, ChatSteerDelivery, ChatSteerParams, ChatSteerResult, ChatSummary,
-    ChatUpdatedParams, RpcError, ServerNotification, Topic,
+    ChatUpdatedParams, PlanEntryInfo, PlanStatusInfo, RpcError, ServerNotification, Topic,
 };
 use store::{
     ChatMessageRecord, ChatMessageRole as StoreMessageRole, ChatMessageState as StoreMessageState,
@@ -36,6 +38,8 @@ use crate::secrets::SecretRegistry;
 
 const DEFAULT_PAGE_LIMIT: u32 = 50;
 const MAX_PAGE_LIMIT: u32 = 200;
+/// Durable events written together at most.
+const EVENT_BATCH_LIMIT: usize = 64;
 
 struct ChatTaskEntry {
     cmd_tx: mpsc::Sender<ChatCommand>,
@@ -479,9 +483,69 @@ async fn archive_in_store(shared: &ChatShared, chat_id: &str) -> Result<ChatSumm
 }
 
 struct ActiveTurnState {
-    stream: TurnStream,
+    turn: SupervisedTurn,
     turn_id: String,
     saw_assistant_message: bool,
+    /// Durable events of a burst, not stored yet.
+    pending: Vec<AgentEventInfo>,
+}
+
+struct ChatTurnMonitor {
+    events: EventBus,
+    owner: engine::TurnOwner,
+    topic: Topic,
+}
+
+impl TurnMonitor for ChatTurnMonitor {
+    fn activity(&self, clock: &TurnClock) {
+        self.events.publish(
+            vec![self.topic.clone()],
+            ServerNotification::TurnActivity(engine::turn_activity_params(clock, &self.owner)),
+        );
+    }
+
+    fn idle(&self, clock: &TurnClock) {
+        self.events.publish(
+            vec![self.topic.clone()],
+            ServerNotification::TurnIdle(engine::turn_idle_params(clock, &self.owner)),
+        );
+    }
+}
+
+/// Starts a turn of `chat` under the silence limit of its workspace.
+async fn start_chat_turn(
+    shared: &ChatShared,
+    chat: &ChatRecord,
+    provider: Arc<dyn AgentProvider>,
+    session: &SessionHandle,
+    turn_id: String,
+    prompt: String,
+) -> Result<ActiveTurnState, AgentError> {
+    let mut policy = IdlePolicy::default();
+    if let Some(workspace_id) = &chat.workspace_id
+        && let Ok(found) = shared.store.get_workspace(workspace_id).await
+    {
+        policy = IdlePolicy::with_timeout(Duration::from_secs(u64::from(
+            found.workspace.agent_idle_timeout_seconds,
+        )));
+    }
+    let mut supervision = Supervision::new(turn_id.clone(), policy);
+    supervision.monitor = Some(Arc::new(ChatTurnMonitor {
+        events: shared.events.clone(),
+        owner: engine::TurnOwner {
+            chat_id: Some(chat.id.clone()),
+            ..engine::TurnOwner::default()
+        },
+        topic: Topic::Chat(chat.id.clone()),
+    }));
+    let turn =
+        SupervisedTurn::start(provider, session, TurnInput::new(prompt), supervision).await?;
+    Ok(ActiveTurnState {
+        turn,
+        turn_id,
+        saw_assistant_message: false,
+        pending: Vec::new(),
+    })
 }
 
 async fn run_chat_task(
@@ -542,6 +606,7 @@ async fn run_chat_task(
                             &shared,
                             &chat_id,
                             session.as_ref(),
+                            active_turn.as_ref(),
                             request_id,
                             decision,
                             text,
@@ -554,8 +619,10 @@ async fn run_chat_task(
                             && let Ok(chat) = shared.store.get_chat(&chat_id).await
                             && let Some(provider) = shared.providers.get(&chat.provider)
                         {
-                            if active_turn.is_some() {
+                            if let Some(mut state) = active_turn.take() {
                                 let _ = provider.interrupt_turn(handle).await;
+                                flush_events(&shared, &chat_id, &mut state).await;
+                                state.turn.stop().await;
                             }
                             let _ = provider.close(handle.clone()).await;
                         }
@@ -580,6 +647,10 @@ async fn run_chat_task(
                         )
                         .await;
                         if is_terminal {
+                            // Silence ended it: that session is closed already.
+                            if active_turn.as_ref().is_some_and(|state| state.turn.timed_out()) {
+                                session = None;
+                            }
                             active_turn = finish_turn_or_start_queued(
                                 &shared,
                                 &chat_id,
@@ -595,7 +666,10 @@ async fn run_chat_task(
                             reset_at: None,
                             exit_code: None,
                         };
-                        persist_and_publish_event(&shared, &chat_id, "turn_failed", err_event).await;
+                        if let Some(state) = active_turn.as_mut() {
+                            state.pending.push(err_event);
+                            flush_events(&shared, &chat_id, state).await;
+                        }
                         active_turn = finish_turn_or_start_queued(
                             &shared,
                             &chat_id,
@@ -604,6 +678,9 @@ async fn run_chat_task(
                         .await;
                     }
                     None => {
+                        if let Some(state) = active_turn.as_mut() {
+                            flush_events(&shared, &chat_id, state).await;
+                        }
                         active_turn = finish_turn_or_start_queued(
                             &shared,
                             &chat_id,
@@ -621,7 +698,7 @@ async fn next_active_event(
     active_turn: &mut Option<ActiveTurnState>,
 ) -> Option<Result<AgentEvent, AgentError>> {
     match active_turn {
-        Some(state) => state.stream.next().await,
+        Some(state) => state.turn.next().await,
         None => None,
     }
 }
@@ -823,38 +900,32 @@ async fn handle_send(
         chat_summary_from_store(updated_chat, &shared.secrets),
     );
 
-    let stream = match provider
-        .start_turn(&handle, TurnInput::new(safe_text))
-        .await
-    {
-        Ok(s) => s,
-        Err(err) => {
-            if let Ok(idle_chat) = shared
-                .store
-                .update_chat_status(chat_id, StoreChatStatus::Idle)
-                .await
-            {
-                publish_chat_updated(
-                    &shared.events,
-                    chat_summary_from_store(idle_chat, &shared.secrets),
-                );
+    let state =
+        match start_chat_turn(shared, &chat, provider, &handle, turn_id.clone(), safe_text).await {
+            Ok(state) => state,
+            Err(err) => {
+                if let Ok(idle_chat) = shared
+                    .store
+                    .update_chat_status(chat_id, StoreChatStatus::Idle)
+                    .await
+                {
+                    publish_chat_updated(
+                        &shared.events,
+                        chat_summary_from_store(idle_chat, &shared.secrets),
+                    );
+                }
+                return Err(RpcError::internal_error(
+                    shared.secrets.redact(&err.to_string()),
+                ));
             }
-            return Err(RpcError::internal_error(
-                shared.secrets.redact(&err.to_string()),
-            ));
-        }
-    };
+        };
 
     Ok((
         ChatSendResult {
             message_id: msg.id,
-            turn_id: turn_id.clone(),
-        },
-        ActiveTurnState {
-            stream,
             turn_id,
-            saw_assistant_message: false,
         },
+        state,
     ))
 }
 
@@ -929,20 +1000,23 @@ async fn handle_interrupt(
         .await
         .map_err(|e| map_store_err(e, &shared.secrets))?;
 
-    if active_turn.is_some() {
+    if let Some(mut state) = active_turn.take() {
         if let Some(session) = session_opt
             && let Some(provider) = shared.providers.get(&chat.provider)
         {
             let _ = provider.interrupt_turn(session).await;
         }
-        *active_turn = None;
+        flush_events(shared, chat_id, &mut state).await;
+        let turn_id = state.turn_id.clone();
+        // The next turn only starts once this one left nothing running.
+        state.turn.stop().await;
         let failed = AgentEventInfo::TurnFailed {
             error_class: "fatal".to_owned(),
             message: "turn interrupted by user".to_owned(),
             reset_at: None,
             exit_code: None,
         };
-        persist_and_publish_event(shared, chat_id, "turn_failed", failed).await;
+        persist_and_publish_event(shared, chat_id, Some(&turn_id), failed).await;
     }
 
     let updated = shared
@@ -961,6 +1035,7 @@ async fn handle_respond(
     shared: &ChatShared,
     chat_id: &str,
     session_opt: Option<&SessionHandle>,
+    active_turn: Option<&ActiveTurnState>,
     request_id: String,
     decision: ChatRespondDecision,
     text: Option<String>,
@@ -982,18 +1057,18 @@ async fn handle_respond(
         ChatRespondDecision::Deny => AgentRequestDecision::Deny,
     };
     let safe_text = text.map(|t| shared.secrets.redact(&t));
-    provider
-        .respond_to_request(
-            session,
-            AgentRequestResponse {
-                request_id,
-                decision: agent_decision,
-                text: safe_text,
-                payload: None,
-            },
-        )
-        .await
-        .map_err(|e| RpcError::internal_error(shared.secrets.redact(&e.to_string())))?;
+    let response = AgentRequestResponse {
+        request_id,
+        decision: agent_decision,
+        text: safe_text,
+        payload: None,
+    };
+    // Through the turn when there is one, so the silence clock starts again.
+    match active_turn {
+        Some(state) => state.turn.respond(response).await,
+        None => provider.respond_to_request(session, response).await,
+    }
+    .map_err(|e| RpcError::internal_error(shared.secrets.redact(&e.to_string())))?;
 
     Ok(ChatAckResult {})
 }
@@ -1004,12 +1079,19 @@ async fn handle_stream_event(
     active_turn: Option<&mut ActiveTurnState>,
     event: AgentEvent,
 ) {
+    let Some(active_turn) = active_turn else {
+        return;
+    };
     let info = agent_event_to_protocol(event, &shared.secrets);
 
     match &info {
-        AgentEventInfo::MessageDelta { .. } => {
-            // Deltas are streamed live without persisting each fragment.
-            publish_chat_event(&shared.events, chat_id, None, info);
+        AgentEventInfo::MessageDelta { .. }
+        | AgentEventInfo::ReasoningDelta { .. }
+        | AgentEventInfo::CommandOutputDelta { .. } => {
+            // Fragments are streamed live without persisting each one.
+            flush_events(shared, chat_id, active_turn).await;
+            let turn_id = Some(active_turn.turn_id.as_str());
+            publish_chat_event(&shared.events, chat_id, None, turn_id, info);
             return;
         }
         AgentEventInfo::SessionStarted { session_id, .. } => {
@@ -1020,7 +1102,6 @@ async fn handle_stream_event(
         }
         AgentEventInfo::Message { role, text, .. } => {
             if *role == ChatMessageRole::Assistant && !text.is_empty() {
-                let turn_id = active_turn.as_ref().map(|t| t.turn_id.as_str());
                 let _ = shared
                     .store
                     .append_chat_message(
@@ -1028,12 +1109,10 @@ async fn handle_stream_event(
                         StoreMessageRole::Assistant,
                         text,
                         StoreMessageState::Final,
-                        turn_id,
+                        Some(&active_turn.turn_id),
                     )
                     .await;
-                if let Some(t) = active_turn {
-                    t.saw_assistant_message = true;
-                }
+                active_turn.saw_assistant_message = true;
             }
         }
         AgentEventInfo::TurnCompleted {
@@ -1045,11 +1124,7 @@ async fn handle_stream_event(
                 .store
                 .update_chat_session_id(chat_id, Some(session_id))
                 .await;
-            let already_saved = active_turn
-                .as_ref()
-                .is_some_and(|t| t.saw_assistant_message);
-            if !already_saved && !final_text.is_empty() {
-                let turn_id = active_turn.as_ref().map(|t| t.turn_id.as_str());
+            if !active_turn.saw_assistant_message && !final_text.is_empty() {
                 let _ = shared
                     .store
                     .append_chat_message(
@@ -1057,7 +1132,7 @@ async fn handle_stream_event(
                         StoreMessageRole::Assistant,
                         final_text,
                         StoreMessageState::Final,
-                        turn_id,
+                        Some(&active_turn.turn_id),
                     )
                     .await;
             }
@@ -1070,8 +1145,16 @@ async fn handle_stream_event(
         propose_if_asked(shared, chat_id).await;
     }
 
-    let kind = event_info_kind(&info);
-    persist_and_publish_event(shared, chat_id, kind, info).await;
+    let waits = matches!(
+        info,
+        AgentEventInfo::Request { .. }
+            | AgentEventInfo::TurnCompleted { .. }
+            | AgentEventInfo::TurnFailed { .. }
+    );
+    active_turn.pending.push(info);
+    if waits || !active_turn.turn.has_ready() || active_turn.pending.len() >= EVENT_BATCH_LIMIT {
+        flush_events(shared, chat_id, active_turn).await;
+    }
 }
 
 /// The agent says a message asked for work; Kern decides what happens with it.
@@ -1137,17 +1220,17 @@ async fn finish_turn_or_start_queued(
             .await
             .is_ok()
         {
-            match provider
-                .start_turn(&handle, TurnInput::new(combined_prompt))
-                .await
+            match start_chat_turn(
+                shared,
+                &chat,
+                provider,
+                &handle,
+                turn_id.clone(),
+                combined_prompt,
+            )
+            .await
             {
-                Ok(stream) => {
-                    return Some(ActiveTurnState {
-                        stream,
-                        turn_id,
-                        saw_assistant_message: false,
-                    });
-                }
+                Ok(state) => return Some(state),
                 Err(err) => {
                     let err_event = AgentEventInfo::TurnFailed {
                         error_class: error_class_to_str(err.error_class()).to_owned(),
@@ -1155,7 +1238,7 @@ async fn finish_turn_or_start_queued(
                         reset_at: None,
                         exit_code: None,
                     };
-                    persist_and_publish_event(shared, chat_id, "turn_failed", err_event).await;
+                    persist_and_publish_event(shared, chat_id, Some(&turn_id), err_event).await;
                 }
             }
         }
@@ -1174,32 +1257,71 @@ async fn finish_turn_or_start_queued(
     None
 }
 
+fn stored_event(shared: &ChatShared, info: &AgentEventInfo) -> (String, String) {
+    let payload = serde_json::to_value(info).unwrap_or(serde_json::Value::Null);
+    let safe = shared.secrets.redact_json(&payload);
+    let payload_json = serde_json::to_string(&safe).unwrap_or_else(|_| "{}".to_owned());
+    (event_info_kind(info).to_owned(), payload_json)
+}
+
+/// Stores the buffered events in one transaction and publishes them in order.
+async fn flush_events(shared: &ChatShared, chat_id: &str, state: &mut ActiveTurnState) {
+    if state.pending.is_empty() {
+        return;
+    }
+    let infos = std::mem::take(&mut state.pending);
+    let rows: Vec<(String, String)> = infos
+        .iter()
+        .map(|info| stored_event(shared, info))
+        .collect();
+    let mut sequences = shared
+        .store
+        .append_chat_events(chat_id, &rows)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| row.seq);
+    for info in infos {
+        publish_chat_event(
+            &shared.events,
+            chat_id,
+            sequences.next(),
+            Some(&state.turn_id),
+            info,
+        );
+    }
+}
+
 async fn persist_and_publish_event(
     shared: &ChatShared,
     chat_id: &str,
-    kind: &str,
+    turn_id: Option<&str>,
     info: AgentEventInfo,
 ) {
-    let payload_val = serde_json::to_value(&info).unwrap_or(serde_json::Value::Null);
-    let safe_val = shared.secrets.redact_json(&payload_val);
-    let payload_json = serde_json::to_string(&safe_val).unwrap_or_else(|_| "{}".to_owned());
-
+    let (kind, payload_json) = stored_event(shared, &info);
     let seq = shared
         .store
-        .append_chat_event(chat_id, kind, &payload_json)
+        .append_chat_event(chat_id, &kind, &payload_json)
         .await
         .ok()
         .map(|row| row.seq);
 
-    publish_chat_event(&shared.events, chat_id, seq, info);
+    publish_chat_event(&shared.events, chat_id, seq, turn_id, info);
 }
 
-fn publish_chat_event(events: &EventBus, chat_id: &str, seq: Option<i64>, event: AgentEventInfo) {
+fn publish_chat_event(
+    events: &EventBus,
+    chat_id: &str,
+    seq: Option<i64>,
+    turn_id: Option<&str>,
+    event: AgentEventInfo,
+) {
     events.publish(
         vec![Topic::Chat(chat_id.to_owned())],
         ServerNotification::ChatEvent(ChatEventParams {
             chat_id: chat_id.to_owned(),
             seq,
+            turn_id: turn_id.map(str::to_owned),
             event,
         }),
     );
@@ -1227,6 +1349,29 @@ pub fn agent_event_to_protocol(event: AgentEvent, secrets: &SecretRegistry) -> A
         },
         AgentEvent::MessageDelta { text } => AgentEventInfo::MessageDelta {
             text: r.redact(&text),
+        },
+        AgentEvent::ReasoningDelta { text } => AgentEventInfo::ReasoningDelta {
+            text: r.redact(&text),
+        },
+        AgentEvent::Reasoning { text } => AgentEventInfo::Reasoning {
+            text: r.redact(&text),
+        },
+        AgentEvent::CommandOutputDelta { call_id, text } => AgentEventInfo::CommandOutputDelta {
+            call_id: r.redact(&call_id),
+            text: r.redact(&text),
+        },
+        AgentEvent::PlanUpdated { entries } => AgentEventInfo::PlanUpdated {
+            entries: entries
+                .into_iter()
+                .map(|entry| PlanEntryInfo {
+                    text: r.redact(&entry.text),
+                    status: match entry.status {
+                        PlanStatus::Pending => PlanStatusInfo::Pending,
+                        PlanStatus::InProgress => PlanStatusInfo::InProgress,
+                        PlanStatus::Completed => PlanStatusInfo::Completed,
+                    },
+                })
+                .collect(),
         },
         AgentEvent::Message {
             role,
@@ -1326,6 +1471,10 @@ fn event_info_kind(info: &AgentEventInfo) -> &'static str {
     match info {
         AgentEventInfo::SessionStarted { .. } => "session_started",
         AgentEventInfo::MessageDelta { .. } => "message_delta",
+        AgentEventInfo::ReasoningDelta { .. } => "reasoning_delta",
+        AgentEventInfo::Reasoning { .. } => "reasoning",
+        AgentEventInfo::CommandOutputDelta { .. } => "command_output_delta",
+        AgentEventInfo::PlanUpdated { .. } => "plan_updated",
         AgentEventInfo::Message { .. } => "message",
         AgentEventInfo::ToolStarted { .. } => "tool_started",
         AgentEventInfo::ToolFinished { .. } => "tool_finished",

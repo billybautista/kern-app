@@ -27,12 +27,14 @@ import {
 } from "../state/active-chat-store";
 import type { ComposerSubmit } from "./Composer";
 import {
+  applyTurnClock,
   emptyLiveTurn,
   type LiveTurn,
   liveTurnHasDetail,
   markPermissionDecision,
   markPermissionError,
   reduceLiveTurn,
+  reduceTurnEvent,
 } from "./live-turn";
 import { mergeMessages } from "./message-merge";
 import { titleFromText } from "./thread-title";
@@ -283,6 +285,15 @@ export function useChatSession(
       if (params.chatId !== chatIdRef.current) {
         return;
       }
+      // A late event of a turn that is no longer in view changes nothing.
+      const followed = liveRef.current.turnId;
+      if (
+        params.turnId != null &&
+        followed !== null &&
+        params.turnId !== followed
+      ) {
+        return;
+      }
       if (params.event.type === "message_delta") {
         markTurnActive(true);
         enqueueDelta(params.event.text, params.chatId);
@@ -296,6 +307,7 @@ export function useChatSession(
       flushDelta();
       if (
         params.event.type === "tool_started" ||
+        params.event.type === "reasoning_delta" ||
         params.event.type === "request" ||
         params.event.type === "file_changed"
       ) {
@@ -307,7 +319,9 @@ export function useChatSession(
       ) {
         markTurnActive(false);
       }
-      setLive((current) => reduceLiveTurn(current, params.event));
+      setLive((current) =>
+        reduceTurnEvent(current, params.event, params.turnId),
+      );
       if (
         params.event.type === "turn_completed" ||
         params.event.type === "turn_failed"
@@ -317,6 +331,20 @@ export function useChatSession(
           void fetchPage(id, null, generationRef.current, "latest");
         }
       }
+    });
+    const offActivity = client.on("turn.activity", (params) => {
+      if (params.chatId !== chatIdRef.current) {
+        return;
+      }
+      setLive((current) => applyTurnClock(current, params));
+    });
+    const offIdle = client.on("turn.idle", (params) => {
+      if (params.chatId !== chatIdRef.current) {
+        return;
+      }
+      setLive((current) =>
+        applyTurnClock(current, { ...params, state: "idle" }),
+      );
     });
     const offUpdated = client.on("chat.updated", ({ chat: updated }) => {
       if (updated.id !== chatIdRef.current) {
@@ -329,6 +357,8 @@ export function useChatSession(
     });
     return () => {
       offEvent();
+      offActivity();
+      offIdle();
       offUpdated();
       if (frameRef.current !== null) {
         cancelAnimationFrame(frameRef.current);

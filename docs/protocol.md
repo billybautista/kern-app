@@ -128,7 +128,7 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `workspace.create` | `{name, rootPath?, repositories?}` | `WorkspaceDetail` |
 | `workspace.list` | ausentes, `null` o `{}` | `{workspaces: WorkspaceSummary[]}` |
 | `workspace.get` | `{id}` | `WorkspaceDetail` |
-| `workspace.update` | `{id, name?, rootPath?, repositories?}` | `WorkspaceDetail` |
+| `workspace.update` | `{id, name?, rootPath?, repositories?, agentIdleTimeoutSeconds?}` | `WorkspaceDetail` (ver Actividad en vivo) |
 | `repo.add` | `{workspaceId, projectId?, path, name?, stack?, packageManager?, commands?, port?, envFiles?}` | `RepositoryConfig` |
 | `repo.remove` | `{workspaceId, repoId}` | `{workspaceId, repoId, removed}` |
 | `inbox.list` | ausentes, `null`, `{}` o `{workspaceId?, featureId?}` | `{tasks: HumanTaskItem[]}` (pendientes, de la más vieja a la más nueva) |
@@ -248,12 +248,24 @@ El orquestador es un agente de solo lectura, con el proveedor de la sesión. Pro
 | `task.created` | `system`, `feature:<id>` | `{task: HumanTaskItem}` |
 | `task.resolved` | `system`, `feature:<id>` | `{task: HumanTaskItem, featureStatus, remainingPendingTasks}` |
 | `providers.changed` | `system` | `{providers: ProviderInfo[], checkedAt}` |
-| `chat.event` | `chat:<id>` | `{chatId, seq?, event: AgentEventInfo}` (`seq` ausente en deltas; redactado) |
+| `chat.event` | `chat:<id>` | `{chatId, seq?, turnId?, event: AgentEventInfo}` (`seq` ausente en deltas; redactado) |
 | `chat.updated` | `chat:<id>` | `{chat: ChatSummary}` |
-| `feature.event` | `feature:<id>` | `{featureId, seq?, kind, payload}` (redactado) |
+| `feature.event` | `feature:<id>` | `{featureId, seq?, kind, turnId?, payload}` (redactado) |
+| `turn.activity` | `chat:<id>` o `feature:<id>` | `{turnId, chatId?, featureId?, stepId?, startedAt, lastEventAt, elapsedSeconds, idleSeconds, state: "running"\|"idle"\|"finished"}` |
+| `turn.idle` | `chat:<id>` o `feature:<id>` | igual que `turn.activity`, sin `state` |
 | `feature.updated` | `feature:<id>` | `{feature: FeatureSummary}` |
 
 Todo texto saliente de `kernd` en avisos (`system.log`, `task.created`, `task.resolved`, `providers.changed`, `chat.event`, `chat.updated`, `feature.event`, `feature.updated`) pasa por el redactor de secretos antes de enviarse por WebSocket.
+
+### Actividad en vivo de los agentes (F-10b)
+
+- **Eventos de un turno.** `AgentEventInfo` suma `reasoning_delta {text}`, `reasoning {text}` (resumen público completo de un bloque; nunca el razonamiento crudo), `command_output_delta {callId, text}` y `plan_updated {entries: [{text, status: "pending"|"in_progress"|"completed"}]}` (siempre el plan entero).
+- **Qué se guarda.** `message_delta`, `reasoning_delta` y `command_output_delta` solo viajan en vivo, sin `seq`. El resto se guarda en orden (en tandas cortas) y sale con `seq`: en un chat en `chat_events`, en una feature como `feature.event` de tipo `agent_event`.
+- **Payload en features.** El `payload` de un `agent_event` tiene los mismos tipos que `AgentEventInfo`, con los campos en snake_case (`call_id`, `is_error`, `final_text`, `error_class`, `reset_at`, …).
+- **Reloj del turno.** `turn.activity` sale al empezar, cada segundo, cuando vuelve la actividad y al terminar (`finished`). `turn.idle` sale una vez por período de silencio, a los 120 s. Ninguno se guarda. Los tiempos son RFC 3339 en UTC y los contadores los calcula `kernd`. Cada intento es otro `turnId`.
+- **Silencio.** Un turno sin señales durante `agentIdleTimeoutSeconds` (por workspace, 600 por defecto, mayor que 120; los chats sin workspace usan 600) se interrumpe, se limpian sus procesos y termina con `turn_failed` de clase `transient`; el motor aplica su política de reintento. Mientras hay un pedido esperando al usuario no cuenta. Un cambio del valor vale desde el próximo turno. Un valor de 120 o menos responde `invalid params` y queda el anterior.
+- **Un turno a la vez.** Una sesión no admite un segundo turno mientras hay uno activo, y el motor no empieza el siguiente intento de un paso hasta que el anterior liberó sus recursos.
+- **Límite de uso.** `429` o `RESOURCE_EXHAUSTED` es `rate_limit`: la feature espera hasta `resetAt` (o el tiempo estimado de F-12e) sin reintentar enseguida, también en el Setter.
 
 ### Privacidad en estado de providers
 

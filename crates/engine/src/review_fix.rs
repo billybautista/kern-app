@@ -14,7 +14,7 @@ use agents::{
 };
 use git::{GitCli, WorktreeSnapshot, changed_paths, restore_snapshot, snapshot_worktree};
 use kern_core::{EnvPolicy, HumanTaskKind, HumanTaskOption};
-use protocol::{FeatureEventKind, FeatureEventParams};
+use protocol::FeatureEventKind;
 use serde_json::{Value, json};
 use store::{NewHumanTask, ReviewFixRecord, ReviewFixRef, ReviewFixStatus, WorktreeState};
 use tokio::sync::mpsc;
@@ -355,7 +355,17 @@ pub(crate) async fn fix_small_findings(
             );
             let mut input = TurnInput::new(fix_prompt(findings));
             input.output_schema = Some(fixed_schema());
-            match provider.start_turn(&session, input).await {
+            match crate::turn_watch::WatchedTurn::start(
+                shared,
+                feature_id,
+                &run.step.id,
+                run.repo_id,
+                std::sync::Arc::clone(&provider),
+                &session,
+                input,
+            )
+            .await
+            {
                 Err(err) => Turn::Failed(err.to_string()),
                 Ok(mut stream) => {
                     let mut text = String::new();
@@ -365,30 +375,29 @@ pub(crate) async fn fix_small_findings(
                             command = cmd_rx.recv() => match command {
                                 Some(RunnerCommand::Cancel) | None => {
                                     let _ = provider.interrupt_turn(&session).await;
+                                    stream.stop().await;
                                     break Turn::Halted(InternalStepOutcome::Cancelled);
                                 }
                                 Some(RunnerCommand::Pause) => {
                                     let _ = provider.interrupt_turn(&session).await;
+                                    stream.stop().await;
                                     break Turn::Halted(InternalStepOutcome::Paused);
                                 }
                                 Some(_) => {}
                             },
                             item = stream.next() => {
                                 let event = match item {
-                                    None => break Turn::Answered { text, structured },
-                                    Some(Err(err)) => break Turn::Failed(err.to_string()),
+                                    None => {
+                                        stream.flush().await;
+                                        break Turn::Answered { text, structured };
+                                    }
+                                    Some(Err(err)) => {
+                                        stream.flush().await;
+                                        break Turn::Failed(err.to_string());
+                                    }
                                     Some(Ok(event)) => event,
                                 };
-                                if let Ok(payload) = serde_json::to_value(&event) {
-                                    shared.events.publish(FeatureNotification::FeatureEvent(
-                                        FeatureEventParams {
-                                            feature_id: feature_id.to_owned(),
-                                            seq: None,
-                                            kind: FeatureEventKind::AgentEvent,
-                                            payload: shared.redactor.redact_json(&payload),
-                                        },
-                                    ));
-                                }
+                                stream.record(&event).await;
                                 match event {
                                     // An edit of a finding's file is the user's to allow, like
                                     // any other write. Everything else is refused.
@@ -414,9 +423,8 @@ pub(crate) async fn fix_small_findings(
                                                 }
                                             }
                                         };
-                                        provider
-                                            .respond_to_request(
-                                                &session,
+                                        stream
+                                            .respond(
                                                 AgentRequestResponse {
                                                     request_id,
                                                     decision: if allowed {

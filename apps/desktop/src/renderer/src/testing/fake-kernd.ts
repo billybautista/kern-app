@@ -682,6 +682,7 @@ export function createFakeKerndClient(
             id: workspaceId,
             name: createParams.name,
             rootPath: normalizedRoot,
+            agentIdleTimeoutSeconds: 600,
             repositories: repos,
             createdAt: now,
             updatedAt: now,
@@ -767,6 +768,9 @@ export function createFakeKerndClient(
             ...existing,
             name: updatedName,
             rootPath: updatedRoot,
+            agentIdleTimeoutSeconds:
+              updateParams.agentIdleTimeoutSeconds ??
+              existing.agentIdleTimeoutSeconds,
             repositories: updatedRepos,
             updatedAt: now,
           };

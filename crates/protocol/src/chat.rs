@@ -67,6 +67,20 @@ pub enum AgentRequestKindInfo {
     Question,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatusInfo {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PlanEntryInfo {
+    pub text: String,
+    pub status: PlanStatusInfo,
+}
+
 /// Serializable wire mirror of normalized agent events (always redacted).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -80,6 +94,18 @@ pub enum AgentEventInfo {
     },
     #[serde(rename_all = "camelCase")]
     MessageDelta { text: String },
+    /// A piece of the public summary of the reasoning, never persisted.
+    #[serde(rename_all = "camelCase")]
+    ReasoningDelta { text: String },
+    /// The whole summary of one block of reasoning.
+    #[serde(rename_all = "camelCase")]
+    Reasoning { text: String },
+    /// A piece of the output of a running command, never persisted.
+    #[serde(rename_all = "camelCase")]
+    CommandOutputDelta { call_id: String, text: String },
+    /// The whole plan the agent keeps, each time it changes.
+    #[serde(rename_all = "camelCase")]
+    PlanUpdated { entries: Vec<PlanEntryInfo> },
     #[serde(rename_all = "camelCase")]
     Message {
         role: ChatMessageRole,
@@ -305,6 +331,9 @@ pub struct ChatEventParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(type = Option<Number>)]
     pub seq: Option<i64>,
+    /// The turn that produced the event, to match it with `turn.activity`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
     pub event: AgentEventInfo,
 }
 

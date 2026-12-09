@@ -71,6 +71,8 @@ pub struct EngineConfig {
     pub test_session_idle: std::time::Duration,
     /// Time source for the usage-limit waits.
     pub clock: Arc<dyn kern_core::Clock>,
+    /// Replaces the silence limits of every workspace. Only tests set it.
+    pub idle_policy: Option<agents::IdlePolicy>,
 }
 
 impl EngineConfig {
@@ -96,6 +98,7 @@ impl EngineConfig {
             process_ledger: None,
             test_session_idle: crate::test_session::DEFAULT_IDLE_TIMEOUT,
             clock: Arc::new(agents::SystemClock),
+            idle_policy: None,
         }
     }
 }
@@ -125,6 +128,8 @@ pub(crate) struct EngineShared {
     pub(crate) test_sessions: crate::test_session::TestSessions,
     pub(crate) usage_limits: crate::usage_limits::UsageLimits,
     pub(crate) clock: Arc<dyn kern_core::Clock>,
+    pub(crate) turn_gates: crate::turn_watch::TurnGates,
+    pub(crate) idle_policy: Option<agents::IdlePolicy>,
 }
 
 impl EngineShared {
@@ -348,6 +353,8 @@ impl EngineHandle {
                 process_ledger: config.process_ledger,
                 usage_limits: crate::usage_limits::UsageLimits::default(),
                 clock: config.clock,
+                turn_gates: Default::default(),
+                idle_policy: config.idle_policy,
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
         }

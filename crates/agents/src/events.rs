@@ -1,5 +1,9 @@
 //! Normalized agent events and the mandatory crate-boundary redaction sender.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use kern_core::{Redactor, StreamRedactor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,6 +39,22 @@ pub enum AgentRequestKind {
     Question,
 }
 
+/// Progress of one entry of the agent's plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+/// One entry of [`AgentEvent::PlanUpdated`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanEntry {
+    pub text: String,
+    pub status: PlanStatus,
+}
+
 /// Normalized events emitted by every [`crate::AgentProvider`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -53,6 +73,23 @@ pub enum AgentEvent {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         structured_output: Option<Value>,
+    },
+    /// Live fragment of the public reasoning summary of the provider.
+    ReasoningDelta {
+        text: String,
+    },
+    /// The complete reasoning summary, once it closes.
+    Reasoning {
+        text: String,
+    },
+    /// Live output of a running command.
+    CommandOutputDelta {
+        call_id: String,
+        text: String,
+    },
+    /// The whole plan of the agent, as of now.
+    PlanUpdated {
+        entries: Vec<PlanEntry>,
     },
     ToolStarted {
         call_id: String,
@@ -133,6 +170,25 @@ pub fn redact_agent_event(event: AgentEvent, redactor: &Redactor) -> AgentEvent 
             text: redactor.redact(&text),
             structured_output: structured_output.map(|v| redactor.redact_json(&v)),
         },
+        AgentEvent::ReasoningDelta { text } => AgentEvent::ReasoningDelta {
+            text: redactor.redact(&text),
+        },
+        AgentEvent::Reasoning { text } => AgentEvent::Reasoning {
+            text: redactor.redact(&text),
+        },
+        AgentEvent::CommandOutputDelta { call_id, text } => AgentEvent::CommandOutputDelta {
+            call_id: redactor.redact(&call_id),
+            text: redactor.redact(&text),
+        },
+        AgentEvent::PlanUpdated { entries } => AgentEvent::PlanUpdated {
+            entries: entries
+                .into_iter()
+                .map(|entry| PlanEntry {
+                    text: redactor.redact(&entry.text),
+                    status: entry.status,
+                })
+                .collect(),
+        },
         AgentEvent::ToolStarted {
             call_id,
             name,
@@ -195,25 +251,42 @@ pub fn redact_agent_event(event: AgentEvent, redactor: &Redactor) -> AgentEvent 
 }
 
 /// Mandatory crate-boundary event sender that enforces redaction on every
-/// outgoing [`AgentEvent`], including secrets split across consecutive
-/// [`AgentEvent::MessageDelta`] chunks via [`StreamRedactor`].
+/// outgoing [`AgentEvent`], including secrets split across consecutive deltas.
+///
+/// Reply, reasoning and the output of each command are redacted as separate
+/// streams. A stream is only flushed when its own content closes, so an event of
+/// another kind in between never releases half a secret.
 pub struct RedactedEventSender {
     tx: mpsc::Sender<Result<AgentEvent, AgentError>>,
     redactor: Redactor,
-    delta_stream: Option<StreamRedactor>,
+    message: Option<StreamRedactor>,
+    reasoning: Option<StreamRedactor>,
+    /// Reasoning already streamed that no [`AgentEvent::Reasoning`] closed yet.
+    reasoning_text: String,
+    commands: BTreeMap<String, StreamRedactor>,
+    activity: Arc<AtomicU64>,
+}
+
+fn receiver_dropped() -> AgentError {
+    AgentError::TransportClosed("turn stream receiver dropped".to_owned())
 }
 
 impl RedactedEventSender {
     /// Creates a bounded `(RedactedEventSender, TurnStream)` channel pair.
     pub fn channel(redactor: Redactor, capacity: usize) -> (Self, TurnStream) {
         let (tx, rx) = mpsc::channel(capacity.max(1));
+        let activity = Arc::new(AtomicU64::new(0));
         (
             Self {
                 tx,
                 redactor,
-                delta_stream: None,
+                message: None,
+                reasoning: None,
+                reasoning_text: String::new(),
+                commands: BTreeMap::new(),
+                activity: Arc::clone(&activity),
             },
-            TurnStream::from_receiver(rx),
+            TurnStream::from_receiver(rx, activity),
         )
     }
 
@@ -221,47 +294,158 @@ impl RedactedEventSender {
         &self.redactor
     }
 
-    /// Redacts and emits `event`. Consecutive [`AgentEvent::MessageDelta`] events
-    /// are streamed through [`StreamRedactor`] and flushed before any non-delta event.
+    /// Records that the provider is working, even if nothing can be emitted yet.
+    pub fn touch(&self) {
+        self.activity.fetch_add(1, Ordering::Relaxed);
+    }
+
+    async fn forward(&self, event: AgentEvent) -> Result<(), AgentError> {
+        self.tx
+            .send(Ok(event))
+            .await
+            .map_err(|_| receiver_dropped())
+    }
+
+    /// Redacts and emits `event`. Deltas may be held back until they are safe.
     pub async fn send(&mut self, event: AgentEvent) -> Result<(), AgentError> {
+        self.touch();
         match event {
             AgentEvent::MessageDelta { text } => {
-                let stream = self
-                    .delta_stream
-                    .get_or_insert_with(|| self.redactor.stream());
-                let safe_chunk = stream.push(&text);
-                if !safe_chunk.is_empty() {
-                    self.tx
-                        .send(Ok(AgentEvent::MessageDelta { text: safe_chunk }))
-                        .await
-                        .map_err(|_| {
-                            AgentError::TransportClosed("turn stream receiver dropped".to_owned())
-                        })?;
+                let safe = self
+                    .message
+                    .get_or_insert_with(|| self.redactor.stream())
+                    .push(&text);
+                if safe.is_empty() {
+                    return Ok(());
                 }
-                Ok(())
+                self.forward(AgentEvent::MessageDelta { text: safe }).await
+            }
+            AgentEvent::ReasoningDelta { text } => {
+                let safe = self
+                    .reasoning
+                    .get_or_insert_with(|| self.redactor.stream())
+                    .push(&text);
+                if safe.is_empty() {
+                    return Ok(());
+                }
+                self.reasoning_text.push_str(&safe);
+                self.forward(AgentEvent::ReasoningDelta { text: safe })
+                    .await
+            }
+            AgentEvent::CommandOutputDelta { call_id, text } => {
+                let safe = self
+                    .commands
+                    .entry(call_id.clone())
+                    .or_insert_with(|| self.redactor.stream())
+                    .push(&text);
+                if safe.is_empty() {
+                    return Ok(());
+                }
+                let call_id = self.redactor.redact(&call_id);
+                self.forward(AgentEvent::CommandOutputDelta {
+                    call_id,
+                    text: safe,
+                })
+                .await
+            }
+            AgentEvent::Reasoning { text } => {
+                self.flush_reasoning_tail().await?;
+                let streamed = std::mem::take(&mut self.reasoning_text);
+                let text = if text.is_empty() {
+                    streamed
+                } else {
+                    self.redactor.redact(&text)
+                };
+                if text.is_empty() {
+                    return Ok(());
+                }
+                self.forward(AgentEvent::Reasoning { text }).await
             }
             other => {
-                self.flush_deltas().await?;
+                match &other {
+                    AgentEvent::Message { .. } => self.flush_message().await?,
+                    AgentEvent::ToolFinished { call_id, .. } => {
+                        self.flush_command(call_id).await?;
+                    }
+                    AgentEvent::TurnCompleted { .. } | AgentEvent::TurnFailed { .. } => {
+                        self.flush_deltas().await?;
+                    }
+                    _ => {}
+                }
+                // Keeps the order of the turn: what was safe before this event
+                // goes out before it.
+                self.pause_streams().await?;
                 let redacted = redact_agent_event(other, &self.redactor);
-                self.tx.send(Ok(redacted)).await.map_err(|_| {
-                    AgentError::TransportClosed("turn stream receiver dropped".to_owned())
-                })
+                self.forward(redacted).await
             }
         }
     }
 
-    /// Flushes any buffered [`AgentEvent::MessageDelta`] tail immediately.
-    pub async fn flush_deltas(&mut self) -> Result<(), AgentError> {
-        if let Some(stream) = self.delta_stream.take() {
-            let tail = stream.finish();
-            if !tail.is_empty() {
-                self.tx
-                    .send(Ok(AgentEvent::MessageDelta { text: tail }))
-                    .await
-                    .map_err(|_| {
-                        AgentError::TransportClosed("turn stream receiver dropped".to_owned())
-                    })?;
+    async fn pause_streams(&mut self) -> Result<(), AgentError> {
+        if let Some(text) = self.message.as_mut().map(StreamRedactor::pause)
+            && !text.is_empty()
+        {
+            self.forward(AgentEvent::MessageDelta { text }).await?;
+        }
+        if let Some(text) = self.reasoning.as_mut().map(StreamRedactor::pause)
+            && !text.is_empty()
+        {
+            self.reasoning_text.push_str(&text);
+            self.forward(AgentEvent::ReasoningDelta { text }).await?;
+        }
+        let held: Vec<(String, String)> = self
+            .commands
+            .iter_mut()
+            .map(|(call_id, stream)| (call_id.clone(), stream.pause()))
+            .filter(|(_, text)| !text.is_empty())
+            .collect();
+        for (call_id, text) in held {
+            let call_id = self.redactor.redact(&call_id);
+            self.forward(AgentEvent::CommandOutputDelta { call_id, text })
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn flush_message(&mut self) -> Result<(), AgentError> {
+        match self.message.take().map(StreamRedactor::finish) {
+            Some(text) if !text.is_empty() => self.forward(AgentEvent::MessageDelta { text }).await,
+            _ => Ok(()),
+        }
+    }
+
+    async fn flush_reasoning_tail(&mut self) -> Result<(), AgentError> {
+        match self.reasoning.take().map(StreamRedactor::finish) {
+            Some(text) if !text.is_empty() => {
+                self.reasoning_text.push_str(&text);
+                self.forward(AgentEvent::ReasoningDelta { text }).await
             }
+            _ => Ok(()),
+        }
+    }
+
+    async fn flush_command(&mut self, call_id: &str) -> Result<(), AgentError> {
+        match self.commands.remove(call_id).map(StreamRedactor::finish) {
+            Some(text) if !text.is_empty() => {
+                let call_id = self.redactor.redact(call_id);
+                self.forward(AgentEvent::CommandOutputDelta { call_id, text })
+                    .await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Flushes every buffered tail and closes the reasoning no provider closed.
+    pub async fn flush_deltas(&mut self) -> Result<(), AgentError> {
+        self.flush_message().await?;
+        self.flush_reasoning_tail().await?;
+        let calls: Vec<String> = self.commands.keys().cloned().collect();
+        for call_id in calls {
+            self.flush_command(&call_id).await?;
+        }
+        let text = std::mem::take(&mut self.reasoning_text);
+        if !text.is_empty() {
+            self.forward(AgentEvent::Reasoning { text }).await?;
         }
         Ok(())
     }
@@ -354,6 +538,77 @@ mod tests {
             let decoded: AgentEvent = serde_json::from_str(&serialized).unwrap();
             assert_eq!(decoded, event);
         }
+    }
+
+    #[tokio::test]
+    async fn secrets_split_around_other_events_stay_hidden_in_every_delta_stream() {
+        let secret = runtime_secret("env_", "split_secret_", "val_5521");
+        let (head, tail) = secret.split_at(secret.len() / 2);
+        let mut builder = RedactorBuilder::new();
+        builder.add_secret(&secret);
+        let (mut sender, stream) = RedactedEventSender::channel(builder.build(), 64);
+
+        let output = |call: &str, text: String| AgentEvent::CommandOutputDelta {
+            call_id: call.to_owned(),
+            text,
+        };
+        let events = [
+            AgentEvent::MessageDelta {
+                text: format!("reply {head}"),
+            },
+            AgentEvent::ReasoningDelta {
+                text: format!("thought {head}"),
+            },
+            output("a", format!("out {head}")),
+            output("b", "unrelated ".to_owned()),
+            AgentEvent::ToolStarted {
+                call_id: "other".to_owned(),
+                name: "read".to_owned(),
+                input: json!({}),
+            },
+            AgentEvent::MessageDelta {
+                text: format!("{tail} end"),
+            },
+            AgentEvent::ReasoningDelta {
+                text: format!("{tail} end"),
+            },
+            output("a", format!("{tail} end")),
+            AgentEvent::TurnCompleted {
+                session_id: "s".to_owned(),
+                final_text: String::new(),
+                structured_output: None,
+            },
+        ];
+        for event in events {
+            sender.send(event).await.unwrap();
+        }
+        sender.finish().await;
+
+        let events = stream.collect_all().await.unwrap();
+        let (mut reply, mut thought, mut out, mut whole) =
+            (String::new(), String::new(), String::new(), Vec::new());
+        for event in &events {
+            match event {
+                AgentEvent::MessageDelta { text } => reply.push_str(text),
+                AgentEvent::ReasoningDelta { text } => thought.push_str(text),
+                AgentEvent::CommandOutputDelta { call_id, text } if call_id == "a" => {
+                    out.push_str(text);
+                }
+                AgentEvent::Reasoning { text } => whole.push(text.clone()),
+                _ => {}
+            }
+        }
+        assert_eq!(reply, format!("reply {REDACTED} end"));
+        assert_eq!(thought, format!("thought {REDACTED} end"));
+        assert_eq!(out, format!("out {REDACTED} end"));
+        // Nobody closed the summary: the sender does, once, before the turn ends.
+        assert_eq!(whole, [format!("thought {REDACTED} end")]);
+        assert!(matches!(
+            events.last(),
+            Some(AgentEvent::TurnCompleted { .. })
+        ));
+        let json = serde_json::to_string(&events).unwrap();
+        assert!(!json.contains(head) && !json.contains(tail), "{json}");
     }
 
     #[tokio::test]

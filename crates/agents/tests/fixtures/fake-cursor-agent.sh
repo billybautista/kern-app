@@ -88,6 +88,18 @@ case "$PROMPT" in
     printf '{"type":"result","subtype":"success","is_error":false,"session_id":"cursor-sess-secret","result":"Done %s%s"}\n' "$SECRET_PART_A" "$SECRET_PART_B"
     exit 0
     ;;
+  *"SCENARIO_ACTIVITY"*)
+    printf '%s\n' '{"type":"system","subtype":"init","session_id":"cursor-sess-activity","model":"m"}'
+    printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reading "}]},"timestamp_ms":1}'
+    printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"now. "}]},"timestamp_ms":2}'
+    printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reading now. "}]},"timestamp_ms":3,"model_call_id":"c1"}'
+    printf '%s\n' '{"type":"tool_call","subtype":"started","call_id":"tc","tool_call":{"editToolCall":{"args":{"path":"src/lib.rs"}}}}'
+    printf '%s\n' '{"type":"tool_call","subtype":"completed","call_id":"tc","tool_call":{"editToolCall":{"args":{"path":"src/lib.rs"},"result":{"ok":true}}}}'
+    printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"All done."}]},"timestamp_ms":4}'
+    printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reading now. All done."}]}}'
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"cursor-sess-activity","result":"Reading now. All done."}'
+    exit 0
+    ;;
   *"Your previous response did not match the required JSON Schema"*)
     if [ "$RESUME_ID" = "cursor-sess-fixable" ]; then
       cat "$SCRIPT_DIR/cursor_structured_repaired.jsonl"

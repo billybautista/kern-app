@@ -10,9 +10,10 @@ import {
 } from "protocol-ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  applyTurnClock,
   emptyLiveTurn,
   type LiveTurn,
-  reduceLiveTurn,
+  reduceTurnEvent,
 } from "../chat/live-turn";
 import type { I18nKey } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
@@ -67,7 +68,13 @@ function agentEventFromPayload(payload: unknown): AgentEventInfo | null {
     "type" in payload &&
     typeof payload.type === "string"
   ) {
-    return payload as AgentEventInfo;
+    // The engine sends the events with snake_case fields.
+    return Object.fromEntries(
+      Object.entries(payload).map(([key, value]) => [
+        key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()),
+        value,
+      ]),
+    ) as AgentEventInfo;
   }
   return null;
 }
@@ -100,7 +107,8 @@ export function useFeatureSession(featureId: string): FeatureSession {
   const client = getKerndClient();
   const [feature, setFeatureState] = useState<FeatureDetail | null>(null);
   const [syncedAt, setSyncedAt] = useState(() => Date.now());
-  const [live, setLive] = useState<LiveTurn>(emptyLiveTurn);
+  const [live, setLiveState] = useState<LiveTurn>(emptyLiveTurn);
+  const liveRef = useRef(live);
   const [missing, setMissing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [versions, setVersions] = useState<BriefVersion[]>([]);
@@ -130,6 +138,11 @@ export function useFeatureSession(featureId: string): FeatureSession {
     },
     [],
   );
+  // The ref moves at once: several events can arrive before the next render.
+  const setLive = useCallback((change: (current: LiveTurn) => LiveTurn) => {
+    liveRef.current = change(liveRef.current);
+    setLiveState(liveRef.current);
+  }, []);
   const detailSeqRef = useRef(0);
   const detailBusyRef = useRef(false);
   const detailAgainRef = useRef(false);
@@ -292,7 +305,7 @@ export function useFeatureSession(featureId: string): FeatureSession {
   useEffect(() => {
     featureRef.current = null;
     setFeature(null);
-    setLive(emptyLiveTurn());
+    setLive(emptyLiveTurn);
     setMissing(false);
     setLoading(true);
     setVersions([]);
@@ -304,7 +317,7 @@ export function useFeatureSession(featureId: string): FeatureSession {
     setViewVersion(null);
     setErrorKey(null);
     void reload();
-  }, [reload, setFeature]);
+  }, [reload, setFeature, setLive]);
 
   useEffect(() => {
     const currentId = featureId;
@@ -324,6 +337,15 @@ export function useFeatureSession(featureId: string): FeatureSession {
         return;
       }
       if (params.kind === "agent_event") {
+        // An event of a turn that is not in view changes nothing.
+        const followed = liveRef.current.turnId;
+        if (
+          params.turnId != null &&
+          followed !== null &&
+          params.turnId !== followed
+        ) {
+          return;
+        }
         const delta = deltaTextFromAgentPayload(params.payload);
         if (delta !== null && delta.length > 0) {
           setStreamText((current) => `${current}${delta}`);
@@ -334,7 +356,7 @@ export function useFeatureSession(featureId: string): FeatureSession {
           setLive((current) => {
             try {
               return {
-                ...reduceLiveTurn(current, agentEvent),
+                ...reduceTurnEvent(current, agentEvent, params.turnId),
                 permissions: [],
               };
             } catch {
@@ -346,10 +368,22 @@ export function useFeatureSession(featureId: string): FeatureSession {
         return;
       }
       if (params.kind === "step_started") {
-        setLive(emptyLiveTurn());
+        setLive(emptyLiveTurn);
       }
       if (DETAIL_EVENT_KINDS.has(params.kind)) {
         void refreshDetail();
+      }
+    });
+    const unsubscribeActivity = client.on("turn.activity", (params) => {
+      if (params.featureId === currentId) {
+        setLive((current) => applyTurnClock(current, params));
+      }
+    });
+    const unsubscribeIdle = client.on("turn.idle", (params) => {
+      if (params.featureId === currentId) {
+        setLive((current) =>
+          applyTurnClock(current, { ...params, state: "idle" }),
+        );
       }
     });
     const unsubscribeUpdated = client.on("feature.updated", (params) => {
@@ -421,18 +455,30 @@ export function useFeatureSession(featureId: string): FeatureSession {
       ) {
         sawDisconnect = false;
         setStreamText("");
+        // The end of the turn in view may have been missed.
+        setLive(emptyLiveTurn);
         void reload();
       }
     });
     return () => {
       unsubscribeEvent();
+      unsubscribeActivity();
+      unsubscribeIdle();
       unsubscribeUpdated();
       unsubscribeCreated();
       unsubscribeResolved();
       unsubscribeStatus();
       unsubscribeTopic();
     };
-  }, [applyVersion, client, featureId, refreshDetail, reload, setFeature]);
+  }, [
+    applyVersion,
+    client,
+    featureId,
+    refreshDetail,
+    reload,
+    setFeature,
+    setLive,
+  ]);
 
   const sendRepoSelection = useCallback(
     async (names: readonly string[]): Promise<boolean> => {

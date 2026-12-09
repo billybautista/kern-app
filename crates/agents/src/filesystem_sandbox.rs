@@ -58,6 +58,7 @@ fn is_strictly_inside(path: &Path, root: &Path) -> bool {
 pub enum CliState {
     Claude,
     Cursor,
+    Antigravity,
 }
 
 /// Adds to a [`provider_profile`] the login and state files of one CLI.
@@ -88,6 +89,15 @@ pub fn with_cli_state(profile: &str, cli: CliState) -> io::Result<String> {
                 &PathBuf::from(format!("/private/tmp/claude-{}", owner.uid())),
             )?;
         }
+    }
+    if cli == CliState::Antigravity {
+        // Login, settings and conversations of `agy`.
+        path_rule(
+            &mut policy,
+            "allow file-read* file-write*",
+            "subpath",
+            &home.join(".gemini"),
+        )?;
     }
     for (directory, name) in state {
         let directory = path_filter("subpath", &directory)?;

@@ -25,6 +25,7 @@ const WORKSPACE_ALPHA: WorkspaceDetail = {
   id: "ws-alpha",
   name: "Alpha",
   rootPath: "/projects/alpha",
+  agentIdleTimeoutSeconds: 600,
   repositories: [
     {
       id: "repo-api",
@@ -61,12 +62,47 @@ const WORKSPACE_BETA: WorkspaceDetail = {
   id: "ws-beta",
   name: "Beta",
   rootPath: "/projects/beta",
+  agentIdleTimeoutSeconds: 600,
   repositories: [],
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
 };
 
 describe("WorkspaceSettingsView and workspace switching @AC-3", () => {
+  it("saves a silence limit above 120 s and keeps the previous one otherwise", async () => {
+    const { fake } = renderShellWithFakeKernd({
+      workspaces: [WORKSPACE_ALPHA],
+    });
+    fireEvent.click(
+      await within(screen.getByTestId("sidebar")).findByRole("button", {
+        name: "Ajustes del workspace",
+      }),
+    );
+    const input = (await screen.findByLabelText(
+      "Tiempo máximo sin actividad del agente (segundos)",
+    )) as HTMLInputElement;
+    expect(input.value).toBe("600");
+    const save = screen.getByRole("button", { name: "Guardar cambios" });
+    const updates = () =>
+      fake.requests.filter((req) => req.method === "workspace.update");
+
+    fireEvent.change(input, { target: { value: "120" } });
+    fireEvent.click(save);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "mayor que 120",
+    );
+    expect(updates()).toHaveLength(0);
+
+    fireEvent.change(input, { target: { value: "900" } });
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(updates()[0]?.params).toEqual({
+        id: "ws-alpha",
+        agentIdleTimeoutSeconds: 900,
+      });
+    });
+  });
+
   it("persists edited repo command via workspace.update, shows toast, and reloads updated value @AC-3", async () => {
     const { fake, view } = renderShellWithFakeKernd({
       workspaces: [WORKSPACE_ALPHA],

@@ -446,6 +446,7 @@ fn workspace_detail_from_store(detail: store::WorkspaceWithRepos) -> WorkspaceDe
             .into_iter()
             .map(repo_from_store)
             .collect(),
+        agent_idle_timeout_seconds: detail.workspace.agent_idle_timeout_seconds,
         created_at: detail.workspace.created_at,
         updated_at: detail.workspace.updated_at,
     }
@@ -681,6 +682,7 @@ impl Connection {
                         store::UpdateWorkspace {
                             name: params.name,
                             root_path: params.root_path,
+                            agent_idle_timeout_seconds: params.agent_idle_timeout_seconds,
                             repositories: params
                                 .repositories
                                 .map(|repos| repos.into_iter().map(repo_update_to_store).collect()),

@@ -69,6 +69,7 @@ function workspace(names: readonly string[]): WorkspaceDetail {
     id: "ws-1",
     name: "Proyecto Demo",
     rootPath: "/tmp/demo",
+    agentIdleTimeoutSeconds: 600,
     repositories: names.map((name, index) => ({
       id: `repo-${index + 1}`,
       workspaceId: "ws-1",

@@ -14,9 +14,14 @@ struct WorkspaceRow {
     name: String,
     root_path: Option<String>,
     next_feature_seq: i64,
+    agent_idle_timeout_seconds: u32,
     created_at: String,
     updated_at: String,
 }
+
+/// The silence warning is sent at this point, so a shorter limit makes no sense.
+const IDLE_WARNING_SECONDS: u32 = 120;
+const DEFAULT_IDLE_TIMEOUT_SECONDS: u32 = 600;
 
 impl From<WorkspaceRow> for Workspace {
     fn from(row: WorkspaceRow) -> Self {
@@ -25,6 +30,7 @@ impl From<WorkspaceRow> for Workspace {
             name: row.name,
             root_path: row.root_path,
             next_feature_seq: row.next_feature_seq,
+            agent_idle_timeout_seconds: row.agent_idle_timeout_seconds,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -105,6 +111,7 @@ impl Store {
                 name: input.name,
                 root_path: input.root_path,
                 next_feature_seq: 1,
+                agent_idle_timeout_seconds: DEFAULT_IDLE_TIMEOUT_SECONDS,
                 created_at: now.clone(),
                 updated_at: now,
             },
@@ -129,7 +136,8 @@ impl Store {
 
     pub async fn get_workspace(&self, id: &str) -> Result<WorkspaceWithRepos, StoreError> {
         let row = sqlx::query_as::<_, WorkspaceRow>(
-            "SELECT id, name, root_path, next_feature_seq, created_at, updated_at
+            "SELECT id, name, root_path, next_feature_seq, agent_idle_timeout_seconds,
+                    created_at, updated_at
              FROM workspaces
              WHERE id = ?",
         )
@@ -152,7 +160,8 @@ impl Store {
     ) -> Result<WorkspaceWithRepos, StoreError> {
         let mut tx = self.begin_write().await?;
         let row = sqlx::query_as::<_, WorkspaceRow>(
-            "SELECT id, name, root_path, next_feature_seq, created_at, updated_at
+            "SELECT id, name, root_path, next_feature_seq, agent_idle_timeout_seconds,
+                    created_at, updated_at
              FROM workspaces
              WHERE id = ?",
         )
@@ -175,15 +184,29 @@ impl Store {
         if let Some(root_path) = update.root_path {
             workspace.root_path = Some(root_path);
         }
+        if let Some(seconds) = update.agent_idle_timeout_seconds {
+            if seconds <= IDLE_WARNING_SECONDS {
+                let _ = tx.rollback().await;
+                return Err(StoreError::InvalidData(format!(
+                    "the agent idle timeout must be above {IDLE_WARNING_SECONDS} seconds"
+                )));
+            }
+            workspace.agent_idle_timeout_seconds = seconds;
+        }
 
         let now = now_rfc3339();
-        sqlx::query("UPDATE workspaces SET name = ?, root_path = ?, updated_at = ? WHERE id = ?")
-            .bind(&workspace.name)
-            .bind(&workspace.root_path)
-            .bind(&now)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE workspaces
+             SET name = ?, root_path = ?, agent_idle_timeout_seconds = ?, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(&workspace.name)
+        .bind(&workspace.root_path)
+        .bind(workspace.agent_idle_timeout_seconds)
+        .bind(&now)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         workspace.updated_at = now;
 
         if let Some(repo_updates) = update.repositories {
@@ -287,6 +310,7 @@ mod tests {
             .update_workspace(
                 &created.workspace.id,
                 UpdateWorkspace {
+                    agent_idle_timeout_seconds: None,
                     name: Some("Kern Main".to_owned()),
                     root_path: None,
                     repositories: Some(vec![UpdateRepository {
