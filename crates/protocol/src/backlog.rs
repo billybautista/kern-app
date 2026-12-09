@@ -76,6 +76,22 @@ pub struct StepAdvice {
     pub model: Option<String>,
     /// Why this setup fits the request, or what to change.
     pub note: String,
+    /// Rules for this step in this feature, replacing the ones of the project
+    /// workflow. Empty keeps the project's. `provider` is empty for a step
+    /// that has no agent (the pull request) and is only given rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
+}
+
+/// A step of the workflow a plan will run, with the rules the project gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanStepInfo {
+    pub id: String,
+    /// Name of the agent, or of the Kern step when it has none.
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
 }
 
 /// Where a plan is: first what to do is understood, then the workflow is chosen,
@@ -128,6 +144,10 @@ pub struct Backlog {
     /// the project workflow runs as it is.
     #[serde(default)]
     pub advice: Vec<StepAdvice>,
+    /// The steps the plan will run, to show and edit their rules. Filled when
+    /// the plan is read, not stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflow_steps: Vec<PlanStepInfo>,
     /// The route the proposal takes; absent in plans made before it existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<WorkflowRoute>,
@@ -157,6 +177,8 @@ pub enum PlanEdit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    /// The rules of one step were rewritten for this feature.
+    Ruled { step: String },
 }
 
 /// A part of a very large request. Only one is detailed and built at a time.
@@ -240,6 +262,24 @@ pub struct ThreadPlanAdviseParams {
     /// None means the default model of the provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPlanRulesParams {
+    pub thread_id: String,
+    /// The version the user was looking at; it must still be the latest.
+    pub version: u32,
+    pub step: String,
+    /// The rules of the step for this feature. Empty goes back to the project's.
+    pub rules: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPlanSaveWorkflowParams {
+    pub thread_id: String,
+    pub version: u32,
 }
 
 /// Computed from the latest backlog and the current state of its tasks.

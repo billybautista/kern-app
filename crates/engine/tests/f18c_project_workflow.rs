@@ -498,7 +498,7 @@ impl World {
     fn remote_branches(&self) -> String {
         git_ok(
             &self.dir.path().join("app.git"),
-            &["branch", "--list", "kern/*"],
+            &["branch", "--list", "kern/*", "feat/*"],
         )
     }
 }

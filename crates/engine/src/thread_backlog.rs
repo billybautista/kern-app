@@ -71,7 +71,11 @@ pub(crate) async fn get(
 ) -> Result<ThreadBacklogResult, EngineError> {
     let branch = shared.store.thread_integration_branch(thread_id).await?;
     let backlog = match shared.store.latest_thread_backlog(thread_id).await? {
-        Some(record) => Some(backlog(record, branch)?),
+        Some(record) => {
+            let mut plan = backlog(record, branch)?;
+            fill_steps(shared, &mut plan).await;
+            Some(plan)
+        }
         None => None,
     };
     Ok(ThreadBacklogResult { backlog })
@@ -177,7 +181,31 @@ async fn store_version_locked(
         .save_thread_backlog(thread_id, &items_json, &notes_json)
         .await?;
     let branch = shared.store.thread_integration_branch(thread_id).await?;
-    backlog(record, branch)
+    let mut plan = backlog(record, branch)?;
+    fill_steps(shared, &mut plan).await;
+    Ok(plan)
+}
+
+/// Adds the steps of the workflow the plan will run, so their rules can be
+/// shown and edited. An unreadable project workflow leaves the list empty.
+async fn fill_steps(shared: &EngineShared, plan: &mut Backlog) {
+    if plan.approved_at.is_some() {
+        return;
+    }
+    let Ok(thread) = shared.store.get_thread(&plan.thread_id).await else {
+        return;
+    };
+    let route = plan.route.unwrap_or(protocol::WorkflowRoute::Full);
+    plan.workflow_steps =
+        crate::workflow_proposal::runnable_steps(shared, &thread.project_id, route)
+            .await
+            .into_iter()
+            .map(|step| protocol::PlanStepInfo {
+                id: step.id,
+                agent: step.agent,
+                rules: step.rules,
+            })
+            .collect();
 }
 
 /// The latest version of an unconfirmed plan, as the user was looking at it.
@@ -284,20 +312,21 @@ pub(crate) async fn advise(
         )));
     };
     let same_as_project = step.provider == params.provider && step.model == model;
-    let note = notes
+    let (note, rules) = notes
         .advice
         .iter()
         .find(|advice| advice.step == params.step)
-        .map(|advice| advice.note.clone())
+        .map(|advice| (advice.note.clone(), advice.rules.clone()))
         .unwrap_or_default();
     notes.advice.retain(|advice| advice.step != params.step);
-    if !same_as_project {
+    if !same_as_project || !rules.is_empty() {
         notes.advice.push(protocol::StepAdvice {
             step: params.step.clone(),
             agent: step.agent.clone(),
             provider: params.provider.clone(),
             model: model.clone(),
             note,
+            rules,
         });
     }
     notes.edit = Some(protocol::PlanEdit::Advised {
@@ -306,6 +335,100 @@ pub(crate) async fn advise(
         model,
     });
     store_version_locked(shared, thread_id, &items, &notes).await
+}
+
+/// Rewrites the rules of one step for this plan only. Empty rules go back to
+/// the ones of the project workflow.
+pub(crate) async fn set_rules(
+    shared: &EngineShared,
+    params: protocol::ThreadPlanRulesParams,
+) -> Result<Backlog, EngineError> {
+    let thread_id = params.thread_id.as_str();
+    let _gate = shared.lifecycle_gate(thread_id).await;
+    let (items, mut notes) = editable_plan(shared, thread_id, params.version).await?;
+    let thread = shared.store.get_thread(thread_id).await?;
+    let route = notes.route.unwrap_or(protocol::WorkflowRoute::Full);
+    let steps = crate::workflow_proposal::runnable_steps(shared, &thread.project_id, route).await;
+    let Some(step) = steps.iter().find(|step| step.id == params.step) else {
+        return Err(EngineError::InvalidInput(format!(
+            "el workflow no tiene el paso '{}'",
+            params.step
+        )));
+    };
+    if params.rules.len() > crate::workflow_model::MAX_STEP_RULES
+        || params
+            .rules
+            .iter()
+            .any(|rule| rule.chars().count() > crate::workflow_model::MAX_STEP_RULE_CHARS)
+    {
+        return Err(EngineError::InvalidInput(
+            "las reglas del paso son demasiadas o demasiado largas".to_owned(),
+        ));
+    }
+    let rules = crate::workflow_proposal::clean_rules(&params.rules);
+    let existing = notes
+        .advice
+        .iter()
+        .position(|advice| advice.step == params.step);
+    match existing {
+        Some(position) => notes.advice[position].rules.clone_from(&rules),
+        None if !rules.is_empty() => notes.advice.push(protocol::StepAdvice {
+            step: step.id.clone(),
+            agent: step.agent.clone(),
+            provider: step.provider.clone(),
+            model: step.model.clone(),
+            note: String::new(),
+            rules,
+        }),
+        None => {}
+    }
+    // An exception that no longer differs from the project is not one.
+    notes.advice.retain(|advice| {
+        !advice.rules.is_empty()
+            || steps.iter().any(|step| {
+                step.id == advice.step
+                    && (step.provider != advice.provider || step.model != advice.model)
+            })
+    });
+    notes.edit = Some(protocol::PlanEdit::Ruled { step: params.step });
+    store_version_locked(shared, thread_id, &items, &notes).await
+}
+
+/// Writes the agents, models and rules of this plan into the workflow of the
+/// project, so the next features start from them. The plan stays as it is.
+pub(crate) async fn save_workflow(
+    shared: &EngineShared,
+    params: protocol::ThreadPlanSaveWorkflowParams,
+) -> Result<Backlog, EngineError> {
+    let thread_id = params.thread_id.as_str();
+    let _gate = shared.lifecycle_gate(thread_id).await;
+    let (items, notes) = editable_plan(shared, thread_id, params.version).await?;
+    let thread = shared.store.get_thread(thread_id).await?;
+    let yaml =
+        crate::workflow_proposal::project_workflow_with(shared, &thread.project_id, &notes.advice)
+            .await?;
+    shared
+        .store
+        .update_project(
+            &thread.project_id,
+            store::ProjectUpdate {
+                name: None,
+                goal: None,
+                repo_ids: None,
+                workflow_yaml: Some(shared.redactor.redact(&yaml)),
+            },
+        )
+        .await?;
+    let _ = items;
+    let record = shared
+        .store
+        .latest_thread_backlog(thread_id)
+        .await?
+        .ok_or_else(|| EngineError::NotFound("la sesión no tiene backlog".to_owned()))?;
+    let branch = shared.store.thread_integration_branch(thread_id).await?;
+    let mut plan = backlog(record, branch)?;
+    fill_steps(shared, &mut plan).await;
+    Ok(plan)
 }
 
 /// The tasks of a set as one: what each one asks for, added together.
@@ -455,6 +578,22 @@ pub(crate) async fn approve(
         .await?
         .backlog
         .ok_or_else(|| EngineError::NotFound("la sesión no tiene backlog".to_owned()))
+}
+
+/// Moves a plan that just got its workflow on to the tasks without asking: the
+/// user confirms the workflow together with the tasks.
+pub(crate) async fn advance_to_tasks(
+    shared: &EngineShared,
+    thread_id: &str,
+) -> Result<(), EngineError> {
+    let _gate = shared.lifecycle_gate(thread_id).await;
+    let Some(current) = get(shared, thread_id).await?.backlog else {
+        return Ok(());
+    };
+    if current.phase != protocol::BacklogPhase::Workflow || current.approved_at.is_some() {
+        return Ok(());
+    }
+    advance(shared, thread_id, current).await.map(|_| ())
 }
 
 /// Confirms the step the plan is in: what was understood, then the workflow.
@@ -677,6 +816,7 @@ fn backlog(record: BacklogRecord, branch: Option<String>) -> Result<Backlog, Eng
     Ok(Backlog {
         kind: kind_of(&items, &notes.stages, notes.kind),
         advice: notes.advice,
+        workflow_steps: Vec::new(),
         route: notes.route,
         route_reason: notes.route_reason,
         phase: notes.phase,

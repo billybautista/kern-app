@@ -57,6 +57,9 @@ pub struct WorktreeSpec {
     pub repo_name: String,
     pub repo_path: PathBuf,
     pub install_cmd: Option<String>,
+    /// Branch name template of the developer step (`{task}` = slug of the task
+    /// title). `None` keeps the Kern default `kern/<id>-<slug>`.
+    pub branch_template: Option<String>,
 }
 
 /// Metadata describing an active isolated worktree.
@@ -100,6 +103,7 @@ impl WorktreeManager {
     /// at the expected path or creating a fresh one from the updated base branch.
     pub async fn ensure(&self, spec: WorktreeSpec) -> Result<WorktreeInfo, GitError> {
         let (branch, target_path) = self.location(&spec);
+        let branch = self.free_branch(&spec, branch, &target_path).await?;
 
         self.ensure_at_path(
             &spec.repo_path,
@@ -132,6 +136,49 @@ impl WorktreeManager {
         }
     }
 
+    /// A templated branch name that does not clash with a branch someone else
+    /// already owns: a retry of the same task keeps the branch its worktree
+    /// has; otherwise `-2`, `-3`… are tried. Untemplated names are returned as
+    /// they are (their clash is reported by the creation itself).
+    async fn free_branch(
+        &self,
+        spec: &WorktreeSpec,
+        branch: String,
+        target_path: &Path,
+    ) -> Result<String, GitError> {
+        if spec.branch_template.is_none() {
+            return Ok(branch);
+        }
+        if let Some(Some(existing)) =
+            find_registered_worktree(&self.cli, &spec.repo_path, target_path).await?
+        {
+            return Ok(existing);
+        }
+        for attempt in 1..=MAX_BRANCH_ATTEMPTS {
+            let candidate = if attempt == 1 {
+                branch.clone()
+            } else {
+                format!("{branch}-{attempt}")
+            };
+            let ref_name = format!("refs/heads/{candidate}");
+            let taken = self
+                .cli
+                .run_raw(
+                    &spec.repo_path,
+                    ["show-ref", "--verify", "--quiet", &ref_name],
+                )
+                .await?
+                .success;
+            if !taken {
+                return Ok(candidate);
+            }
+        }
+        Err(GitError::BranchAlreadyExists {
+            branch,
+            repo_path: spec.repo_path.clone(),
+        })
+    }
+
     /// The branch and folder of the worktree of one repository of a task.
     fn location(&self, spec: &WorktreeSpec) -> (String, PathBuf) {
         let ws_slug = slugify(&spec.workspace_slug, MAX_SLUG_LEN);
@@ -147,7 +194,10 @@ impl WorktreeManager {
             24,
         );
         let slug_part = slugify(&spec.feature_slug, 32);
-        let branch = format!("kern/{feat_id_part}-{slug_part}");
+        let branch = match &spec.branch_template {
+            Some(template) => render_branch_template(template, &spec.feature_slug),
+            None => format!("kern/{feat_id_part}-{slug_part}"),
+        };
 
         let target_path = self
             .config()
@@ -167,6 +217,7 @@ impl WorktreeManager {
         start: &str,
     ) -> Result<WorktreeInfo, GitError> {
         let (branch, target) = self.location(&spec);
+        let branch = self.free_branch(&spec, branch, &target).await?;
         let (base_branch, _, _) = resolve_base_ref(&self.cli, &spec.repo_path).await?;
         let start_ref = format!("refs/heads/{start}");
         let head = self
@@ -662,6 +713,15 @@ fn compute_manifest_fingerprint_sync(root: &Path) -> Result<String, GitError> {
     }
 
     Ok(format!("{hash:032x}"))
+}
+
+const MAX_BRANCH_ATTEMPTS: u32 = 50;
+const MAX_TASK_SLUG_LEN: usize = 40;
+
+/// Fills a branch template with the slug of the task title.
+pub fn render_branch_template(template: &str, task_title: &str) -> String {
+    let slug = slugify(task_title, MAX_TASK_SLUG_LEN);
+    template.replace("{task}", &slug)
 }
 
 #[cfg(test)]

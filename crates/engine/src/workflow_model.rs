@@ -244,6 +244,36 @@ pub struct Step {
     pub on_failure: Option<OnFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixes: Option<ReviewFixes>,
+    /// Free-text rules for this step, injected into its agent's instructions.
+    /// They shape how the step works; they can never relax a Kern guarantee.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
+    /// Branch name template for a step that writes code (`{task}` is the task
+    /// title slug). `None` means the default `feat/{task}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+/// Branch template used when the developer step does not set one.
+pub const DEFAULT_BRANCH_TEMPLATE: &str = "feat/{task}";
+/// Most rules a single step may carry, and the longest one.
+pub const MAX_STEP_RULES: usize = 20;
+pub const MAX_STEP_RULE_CHARS: usize = 600;
+
+/// A template is usable when it names the task and is a plausible git ref.
+pub fn branch_template_is_valid(template: &str) -> bool {
+    template.contains("{task}")
+        && !template.contains("..")
+        && !template.contains("//")
+        && !template.starts_with(['/', '-'])
+        && !template.ends_with(['/', '.'])
+        && template
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '/' | '-' | '_' | '.' | '{' | '}'))
+        && template
+            .replace("{task}", "")
+            .chars()
+            .all(|ch| ch != '{' && ch != '}')
 }
 
 impl Step {

@@ -1168,7 +1168,7 @@ pub(crate) async fn execute_agent_step(
             writable_roots.clear();
             writable_roots.push(qa_tests_dir.clone());
         }
-        let instructions = build_agent_instructions(agent_def);
+        let instructions = build_agent_instructions(agent_def, &step.rules);
         let plan_for_prompt = if agent_def.deliverable == Deliverable::Code {
             repo_plan_text(shared, feature_id, &repo).await?
         } else {
@@ -3124,6 +3124,7 @@ async fn execute_approval_step(
             custom_title,
             custom_instructions,
             execution_key,
+            workflow,
         )
         .await?;
         let created = shared
@@ -3223,6 +3224,7 @@ async fn wait_after_approval_created(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn build_approval_task(
     shared: &EngineShared,
     feature_id: &str,
@@ -3231,6 +3233,7 @@ async fn build_approval_task(
     custom_title: Option<&str>,
     custom_instructions: Option<&str>,
     execution_key: &str,
+    workflow: &Workflow,
 ) -> Result<NewHumanTask, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
     let options = vec![
@@ -3302,9 +3305,37 @@ async fn build_approval_task(
                 let (approved_title, approved_body) = approved
                     .map(|plan| (plan.pr_title, plan.pr_body))
                     .unwrap_or_default();
+                // The review and pull-request step rules write the text; without
+                // them (or if drafting fails) Kern's plain default stays.
+                let drafted = if approved_title.is_none() && approved_body.is_none() {
+                    let files: Vec<String> = change_set
+                        .files
+                        .iter()
+                        .map(|file| file.path.clone())
+                        .collect();
+                    crate::pr_text::draft(
+                        shared,
+                        crate::pr_text::PrTextInput {
+                            feature_id,
+                            workspace_id: &feature.workspace_id,
+                            repos: &ws.repositories,
+                            title: &feature.title,
+                            description: &feature.description,
+                            repo_name: &repo.name,
+                            files: &files,
+                            working_dir: &wt_info.path,
+                            rules: &crate::pr_text::pr_rules(workflow),
+                        },
+                    )
+                    .await
+                } else {
+                    None
+                };
+                let (drafted_title, drafted_body) = drafted.unzip();
                 let pr_title = approved_title
+                    .or(drafted_title)
                     .unwrap_or_else(|| format!("[{}] {}", feature.readable_id, feature.title));
-                let pr_body = approved_body.unwrap_or_else(|| {
+                let pr_body = approved_body.or(drafted_body).unwrap_or_else(|| {
                     format!(
                         "## {}\n\n{}\n\nCambios en `{}`: {} archivo(s).",
                         feature.title,
@@ -4095,7 +4126,11 @@ fn select_agent_repos(
     out
 }
 
-pub(crate) fn build_agent_instructions(agent: &AgentDef) -> String {
+/// What Kern enforces whatever the rules say. Always the last section of the
+/// instructions so a rule cannot be read as overriding it.
+const KERN_GUARANTEES_TEXT: &str = "\n## Kern guarantees (fixed)\nThese hold regardless of any rule above and cannot be changed by one: work only inside your assigned worktree; never read, print or commit secrets; never push, force-push or rewrite history; Kern runs the checks and tests itself and reads the diff itself, so do not claim results you did not observe.\n";
+
+pub(crate) fn build_agent_instructions(agent: &AgentDef, step_rules: &[String]) -> String {
     let base = builtin_prompt_for(&agent.id, agent.deliverable);
     let mut out = format!(
         "{base}\n\n# Role: {} ({})\n\n## Responsibility\n{}\n",
@@ -4107,6 +4142,13 @@ pub(crate) fn build_agent_instructions(agent: &AgentDef) -> String {
             out.push_str(&format!("- {rule}\n"));
         }
     }
+    if !step_rules.is_empty() {
+        out.push_str("\n## Rules for this step\n");
+        for rule in step_rules {
+            out.push_str(&format!("- {rule}\n"));
+        }
+    }
+    out.push_str(KERN_GUARANTEES_TEXT);
     out
 }
 

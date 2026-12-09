@@ -121,7 +121,7 @@ pub fn build_claude_launch_plan(
         PermissionMode::WorkspaceWrite => {
             args.push("--disallowedTools".to_owned());
             args.push(CLAUDE_WRITE_DISALLOWED_TOOLS.to_owned());
-            if lets_chat_work_unasked(request) {
+            if lets_writer_work_unasked(request) {
                 // Edits inside the folders below need no question.
                 args.push("--permission-mode".to_owned());
                 args.push("acceptEdits".to_owned());
@@ -153,11 +153,13 @@ pub fn build_claude_launch_plan(
     }
 }
 
-/// The chat of a session that may write works like Codex does: it does not ask
-/// before editing files or running commands in its folder. The deny rules and
-/// the filesystem sandbox still hold.
-fn lets_chat_work_unasked(request: &SessionRequest) -> bool {
-    request.role == "chat" && request.permission_mode == PermissionMode::WorkspaceWrite
+/// A role that may write works like Codex does: it does not ask before editing
+/// files or running commands in its folder. That covers the chat of a session
+/// and the writing roles of a task (the Developer and the review fixer), which
+/// only get write access inside their own worktree. The deny rules and the
+/// filesystem sandbox still hold. The debug agent keeps asking.
+fn lets_writer_work_unasked(request: &SessionRequest) -> bool {
+    request.permission_mode == PermissionMode::WorkspaceWrite && request.role != "debug-agent"
 }
 
 fn build_claude_settings(request: &SessionRequest) -> Value {
@@ -218,7 +220,7 @@ fn build_claude_settings(request: &SessionRequest) -> Value {
     }
 
     let mut permissions = json!({ "deny": deny_rules });
-    if lets_chat_work_unasked(request) {
+    if lets_writer_work_unasked(request) {
         permissions["allow"] = json!(["Bash"]);
     }
 
@@ -226,6 +228,8 @@ fn build_claude_settings(request: &SessionRequest) -> Value {
         "disableAllHooks": true,
         "hooks": {},
         "enableAllProjectMcpServers": false,
+        // No "generated with" lines in commits or PRs unless a step rule asks.
+        "attribution": { "commit": "", "pr": "" },
         "permissions": permissions
     })
 }
@@ -1785,9 +1789,27 @@ mod chat_permission_tests {
     }
 
     #[test]
-    fn other_roles_and_read_only_chats_keep_asking() {
+    fn commits_and_prs_carry_no_attribution_line() {
+        let plan = plan_for("developer", PermissionMode::WorkspaceWrite);
+        assert_eq!(plan.settings["attribution"]["commit"], "");
+        assert_eq!(plan.settings["attribution"]["pr"], "");
+    }
+
+    #[test]
+    fn a_task_writer_in_its_worktree_works_unasked_too() {
+        for role in ["developer", "reviewer"] {
+            let plan = plan_for(role, PermissionMode::WorkspaceWrite);
+            assert!(plan.args.iter().any(|arg| arg == "acceptEdits"), "{role}");
+            let deny = plan.settings["permissions"]["deny"].to_string();
+            assert!(deny.contains("Bash(git push *)"), "{role}");
+        }
+    }
+
+    #[test]
+    fn read_only_roles_and_the_debug_agent_keep_asking() {
         for (role, mode) in [
-            ("developer", PermissionMode::WorkspaceWrite),
+            ("debug-agent", PermissionMode::WorkspaceWrite),
+            ("developer", PermissionMode::ReadOnly),
             ("chat", PermissionMode::ReadOnly),
         ] {
             let plan = plan_for(role, mode);

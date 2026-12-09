@@ -643,6 +643,15 @@ impl EngineHandle {
             })
             .collect();
 
+        // The developer step may name the branch; the default is `feat/{task}`.
+        let branch_template = Some(
+            workflow
+                .steps
+                .iter()
+                .find_map(|step| step.branch.clone())
+                .unwrap_or_else(|| crate::workflow_model::DEFAULT_BRANCH_TEMPLATE.to_owned()),
+        );
+
         // Ensure isolated worktrees for all target git repositories.
         let wt_manager = WorktreeManager::new(self.shared.git_config.clone());
         for repo in target_repos {
@@ -672,6 +681,7 @@ impl EngineHandle {
                 repo_name: repo.name.clone(),
                 repo_path,
                 install_cmd: None,
+                branch_template: branch_template.clone(),
             };
             let wt = match &session_branch {
                 Some(branch) => wt_manager.ensure_checkout_from(spec, branch).await?,
@@ -1388,6 +1398,20 @@ impl EngineHandle {
         params: protocol::ThreadPlanAdviseParams,
     ) -> Result<protocol::Backlog, EngineError> {
         crate::thread_backlog::advise(&self.shared, params).await
+    }
+
+    pub async fn set_thread_plan_rules(
+        &self,
+        params: protocol::ThreadPlanRulesParams,
+    ) -> Result<protocol::Backlog, EngineError> {
+        crate::thread_backlog::set_rules(&self.shared, params).await
+    }
+
+    pub async fn save_thread_plan_workflow(
+        &self,
+        params: protocol::ThreadPlanSaveWorkflowParams,
+    ) -> Result<protocol::Backlog, EngineError> {
+        crate::thread_backlog::save_workflow(&self.shared, params).await
     }
 
     /// Asks the orchestrator for a new version of the backlog, in the background.

@@ -16,8 +16,13 @@ import {
 } from "protocol-ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { FeatureFocusView } from "../features/FeatureFocusView";
-import { workflowExecutionStarted } from "../features/WorkflowEditor";
+import { useFeatureSession } from "../features/use-feature-session";
+import {
+  WorkflowEditor,
+  workflowExecutionStarted,
+} from "../features/WorkflowEditor";
 import { setKerndClientForTests } from "../kernd-connection";
+import { useProviders, useWorkspace } from "../kernd-data";
 import {
   createFakeKerndClient,
   type FakeKerndClient,
@@ -201,6 +206,36 @@ async function openComposer(): Promise<HTMLTextAreaElement> {
   )) as HTMLTextAreaElement;
 }
 
+/**
+ * The workflow editor no longer lives in the task panel (the workflow is how
+ * the project works, not something a task owns): it is mounted on its own, as
+ * the project settings do, to keep exercising it with a task as its target.
+ */
+function EditorBesideTask({ featureId }: { featureId: string }) {
+  const session = useFeatureSession(featureId);
+  const providers = useProviders();
+  const workspace = useWorkspace(session.feature?.workspaceId ?? null);
+  const feature = session.feature;
+  if (feature === null || feature.briefApprovedVersion == null) {
+    return null;
+  }
+  const latest = session.versions.at(-1) ?? null;
+  return (
+    <WorkflowEditor
+      key={feature.id}
+      feature={feature}
+      briefRepos={latest?.brief.affectedRepos.map((repo) => repo.repo) ?? []}
+      repositories={(workspace.data?.repositories ?? []).map((repo) => ({
+        id: repo.id,
+        name: repo.name,
+      }))}
+      suggestedTemplate={latest?.brief.suggestedTemplate ?? null}
+      providers={providers.data ?? []}
+      onFeature={session.replaceFeature}
+    />
+  );
+}
+
 function renderFeature(
   fakeSetup: (fake: FakeKerndClient) => void,
   names: readonly string[] = ["app", "web"],
@@ -226,7 +261,12 @@ function renderFeature(
   });
   setKerndClientForTests(fake);
   fakeSetup(fake);
-  renderWithProviders(<FeatureFocusView featureId="feat-1" />);
+  renderWithProviders(
+    <>
+      <FeatureFocusView featureId="feat-1" />
+      <EditorBesideTask featureId="feat-1" />
+    </>,
+  );
   return fake;
 }
 
@@ -982,7 +1022,12 @@ describe("workflow editor", () => {
       summary: { name: "Investigar", description: "Solo lectura", steps: [] },
     }));
 
-    renderWithProviders(<FeatureFocusView featureId="feat-1" />);
+    renderWithProviders(
+      <>
+        <FeatureFocusView featureId="feat-1" />
+        <EditorBesideTask featureId="feat-1" />
+      </>,
+    );
     await screen.findByTestId("workflow-steps");
 
     const panel = await screen.findByTestId("workflow-agent-panel");

@@ -988,6 +988,12 @@ impl Connection {
             methods::THREAD_PLAN_ADVISE => {
                 project_rpc::handle_thread_plan_advise(params, ctx).await?
             }
+            methods::THREAD_PLAN_RULES => {
+                project_rpc::handle_thread_plan_rules(params, ctx).await?
+            }
+            methods::THREAD_PLAN_SAVE_WORKFLOW => {
+                project_rpc::handle_thread_plan_save_workflow(params, ctx).await?
+            }
             methods::THREAD_WAVES => project_rpc::handle_thread_waves(params, ctx).await?,
             methods::THREAD_DELIVERY_GET => {
                 project_rpc::handle_thread_delivery_get(params, ctx).await?

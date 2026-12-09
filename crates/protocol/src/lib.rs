@@ -34,11 +34,12 @@ pub mod worktrees;
 
 pub use backlog::{
     Backlog, BacklogItem, BacklogKind, BacklogPhase, BacklogStage, BacklogZone, PlanEdit,
-    QueuedTask, StageDelivery, StageHead, StageModelCost, StagePr, StageTask, StepAdvice,
-    ThreadBacklogApproveParams, ThreadBacklogMessageParams, ThreadBacklogMessageResult,
+    PlanStepInfo, QueuedTask, StageDelivery, StageHead, StageModelCost, StagePr, StageTask,
+    StepAdvice, ThreadBacklogApproveParams, ThreadBacklogMessageParams, ThreadBacklogMessageResult,
     ThreadBacklogResult, ThreadBacklogSaveParams, ThreadBacklogVersionsResult,
     ThreadDeliveryApproveParams, ThreadDeliveryRejectParams, ThreadPlanAdviseParams,
-    ThreadPlanClassifyParams, ThreadWavesResult, Understanding, WorkflowRoute,
+    ThreadPlanClassifyParams, ThreadPlanRulesParams, ThreadPlanSaveWorkflowParams,
+    ThreadWavesResult, Understanding, WorkflowRoute,
 };
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
@@ -95,10 +96,10 @@ pub use methods::{
     ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
     ThreadCreateTask, ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
     ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadPlanAdvise, ThreadPlanClassify,
-    ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
-    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList,
-    WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup,
-    WorktreesList,
+    ThreadPlanRules, ThreadPlanSaveWorkflow, ThreadWaves, Unsubscribe, WorkflowSaveTemplate,
+    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
+    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
+    WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,

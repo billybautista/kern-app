@@ -2708,6 +2708,7 @@ pub(crate) async fn prepare_reopened_delivery(
                     repo_name: repo.name.clone(),
                     repo_path: PathBuf::from(&repo.path),
                     install_cmd: repo.commands.install.clone(),
+                    branch_template: None,
                 },
                 revision,
                 base,

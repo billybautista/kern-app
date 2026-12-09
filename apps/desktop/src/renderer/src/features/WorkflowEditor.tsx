@@ -123,6 +123,75 @@ type EditorTarget =
       };
     };
 
+/**
+ * Free-text rules of one step (they reach its agent, or write the PR text) and,
+ * for the step that writes code, the branch template. Kern's guarantees are
+ * listed apart in the editor and no rule can switch one off.
+ */
+function StepRulesPanel({
+  step,
+  writesCode,
+  onChange,
+}: {
+  step: DraftStep;
+  writesCode: boolean;
+  onChange: (recipe: (step: DraftStep) => DraftStep) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      data-testid="workflow-step-rules"
+      className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
+    >
+      <label
+        htmlFor="workflow-step-rules-text"
+        className="text-[length:var(--kern-font-size-sm)] font-medium"
+      >
+        {t("workflow.stepRules.label")}
+      </label>
+      <Textarea
+        id="workflow-step-rules-text"
+        rows={3}
+        value={step.rules.join("\n")}
+        placeholder={t("workflow.stepRules.placeholder")}
+        onChange={(event) =>
+          onChange((current) => ({
+            ...current,
+            rules: event.target.value
+              .split("\n")
+              .map((line) => line.trim())
+              .filter((line) => line !== ""),
+          }))
+        }
+      />
+      <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+        {t("workflow.stepRules.hint")}
+      </p>
+      {writesCode ? (
+        <div className="flex flex-col gap-[var(--kern-space-1)]">
+          <label
+            htmlFor="workflow-step-branch"
+            className="text-[length:var(--kern-font-size-sm)] font-medium"
+          >
+            {t("workflow.stepRules.branch")}
+          </label>
+          <Input
+            id="workflow-step-branch"
+            value={step.branch}
+            placeholder="feat/{task}"
+            onChange={(event) =>
+              onChange((current) => ({
+                ...current,
+                branch: event.target.value.trim(),
+              }))
+            }
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function WorkflowEditor({
   feature,
   briefRepos,
@@ -866,6 +935,19 @@ export function WorkflowEditor({
               onChange={(recipe) =>
                 commitDraft((current) =>
                   updateAgent(current, selectedAgent.id, recipe),
+                )
+              }
+            />
+          ) : null}
+          {selectedStep !== null &&
+          (selectedStep.kind === "agent" ||
+            selectedStep.kern === "pull_request") ? (
+            <StepRulesPanel
+              step={selectedStep}
+              writesCode={selectedAgent?.deliverable === "code"}
+              onChange={(recipe) =>
+                commitDraft((current) =>
+                  updateStep(current, selectedStep.clientId, recipe),
                 )
               }
             />

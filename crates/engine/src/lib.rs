@@ -15,6 +15,7 @@ mod orchestrator;
 mod plan_gate;
 pub mod plan_schema;
 pub(crate) mod plan_tasks;
+mod pr_text;
 pub mod qa_session;
 mod queue_settings;
 mod review_evidence;
@@ -85,4 +86,5 @@ pub use workflow_model::{
 };
 pub use workflow_parse::{LOCKED_GUARANTEE_KEYS, ParsedWorkflow, parse_workflow_yaml};
 pub use workflow_validate::{parse_and_validate_workflow, validate_parsed_workflow};
+pub use workflow_yaml::render_workflow_yaml;
 pub use yaml_parser::{MarkedYaml, Span, YamlParseError, YamlScalar, YamlValue, parse_yaml};

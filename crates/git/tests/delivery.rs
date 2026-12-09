@@ -99,6 +99,7 @@ async fn delivery_commit_idempotent_push_ff_only_pr_reused_and_cross_linked() {
             repo_name: "api".to_owned(),
             repo_path: repo_api.clone(),
             install_cmd: None,
+            branch_template: None,
         })
         .await
         .unwrap();
@@ -111,6 +112,7 @@ async fn delivery_commit_idempotent_push_ff_only_pr_reused_and_cross_linked() {
             repo_name: "web".to_owned(),
             repo_path: repo_web.clone(),
             install_cmd: None,
+            branch_template: None,
         })
         .await
         .unwrap();
@@ -390,6 +392,7 @@ async fn pr_is_needed_only_for_an_open_pr_or_commits_not_yet_merged() {
             repo_name: "service".to_owned(),
             repo_path: repo,
             install_cmd: None,
+            branch_template: None,
         })
         .await
         .unwrap();
@@ -455,6 +458,7 @@ async fn delivery_blocks_staged_dotenv_secret_and_retries_after_crash_without_du
             repo_name: "service".to_owned(),
             repo_path: repo.clone(),
             install_cmd: None,
+            branch_template: None,
         })
         .await
         .unwrap();
@@ -596,6 +600,7 @@ async fn delivery_pushes_the_approved_commit_when_the_local_branch_moves() {
             repo_name: "app".to_owned(),
             repo_path: repo,
             install_cmd: None,
+            branch_template: None,
         })
         .await
         .unwrap();
