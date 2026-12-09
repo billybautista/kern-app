@@ -184,6 +184,7 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `thread.backlog_versions` | `{threadId}` | `{versions: Backlog[], running, error?}` |
 | `thread.backlog_approve` | `{threadId, version}` | `Backlog` (con el `featureId` de las tasks creadas) |
 | `thread.delivery_get` | `{threadId}` | `StageDelivery` |
+| `thread.delivery_verify` | `{threadId}` | `StageDelivery` (inicia verificación en segundo plano) |
 | `thread.delivery_approve` | `{threadId, heads, verified}` | `StageDelivery` (con los `prs`) |
 | `thread.delivery_reject` | `{threadId, key, note}` | `StageDelivery` (con la task de corrección) |
 | `thread.move` | `{threadId, projectId}` | `ThreadInfo` |
@@ -223,7 +224,7 @@ El orquestador es un agente de solo lectura, con el proveedor de la sesión. Pro
 - **Arranque:** `kernd` revisa cada 3 s las sesiones con backlog confirmado y arranca, con la plantilla "completo", las tasks sin dependencias pendientes y con zonas libres, hasta el límite de agentes. Con 3 tasks esperando al usuario no arranca más. `thread.waves` trae en `queued` por qué espera cada una.
 - **Aprobaciones:** el brief, el plan y la entrega de cada task se dan por hechos y el evento lleva `coveredByBacklog`. El plan o el diff que toca esquema de datos, permisos o pagos vuelve a pedir aprobación.
 - **Integración:** la task se commitea sin push y se mergea de a una a `kern/session-<id>`. Archivos fuera de la zona piden permiso, las migraciones repetidas se renumeran, y después de cada merge corren los checks y los tests. Si algo falla, la task vuelve a desarrollo con el log.
-- **Entrega:** con todo integrado, `thread.delivery_approve` exige `verified` y los mismos `heads`; sube la rama y abre un PR por repo. `thread.delivery_reject` crea una task de corrección.
+- **Entrega:** `thread.delivery_get` devuelve los commits integrados y marca la etapa lista cuando coinciden con la última corrida completa. `thread.delivery_verify` repite los checks sobre esos commits si falta una corrida vigente. `thread.delivery_approve` exige la verificación manual y publica los SHA verificados. `thread.delivery_reject` crea una task de corrección y conserva cualquier borrador pendiente.
 
 ### Modelo según la task, límites de uso y cola (F-12e)
 

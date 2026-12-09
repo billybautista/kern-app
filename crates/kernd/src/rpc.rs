@@ -939,6 +939,9 @@ impl Connection {
             methods::THREAD_DELIVERY_GET => {
                 project_rpc::handle_thread_delivery_get(params, ctx).await?
             }
+            methods::THREAD_DELIVERY_VERIFY => {
+                project_rpc::handle_thread_delivery_verify(params, ctx).await?
+            }
             methods::THREAD_DELIVERY_APPROVE => {
                 project_rpc::handle_thread_delivery_approve(params, ctx).await?
             }

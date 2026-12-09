@@ -128,6 +128,7 @@ pub const THREAD_BACKLOG: &str = "thread.backlog";
 pub const THREAD_BACKLOG_SAVE: &str = "thread.backlog_save";
 pub const THREAD_WAVES: &str = "thread.waves";
 pub const THREAD_DELIVERY_GET: &str = "thread.delivery_get";
+pub const THREAD_DELIVERY_VERIFY: &str = "thread.delivery_verify";
 pub const THREAD_DELIVERY_APPROVE: &str = "thread.delivery_approve";
 pub const THREAD_DELIVERY_REJECT: &str = "thread.delivery_reject";
 pub const THREAD_BACKLOG_MESSAGE: &str = "thread.backlog_message";
@@ -316,6 +317,7 @@ pub struct ThreadBacklog;
 pub struct ThreadBacklogSave;
 pub struct ThreadWaves;
 pub struct ThreadDeliveryGet;
+pub struct ThreadDeliveryVerify;
 pub struct ThreadDeliveryApprove;
 pub struct ThreadDeliveryReject;
 pub struct ThreadBacklogMessage;
@@ -826,6 +828,12 @@ impl Method for ThreadBacklogApprove {
 
 impl Method for ThreadDeliveryGet {
     const NAME: &'static str = THREAD_DELIVERY_GET;
+    type Params = ThreadIdParams;
+    type Result = StageDelivery;
+}
+
+impl Method for ThreadDeliveryVerify {
+    const NAME: &'static str = THREAD_DELIVERY_VERIFY;
     type Params = ThreadIdParams;
     type Result = StageDelivery;
 }

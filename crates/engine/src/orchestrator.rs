@@ -18,12 +18,12 @@ use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::thread_backlog::{self, Notes};
 
-/// The proposals in progress and the last failure of each session. Kept in memory:
-/// after a restart the user asks again.
+/// In-progress work and the last failure for each session. After a restart the
+/// user can request it again.
 #[derive(Clone, Default)]
-pub(crate) struct Proposals(Arc<Mutex<HashMap<String, Option<String>>>>);
+pub(crate) struct SessionJobs(Arc<Mutex<HashMap<String, Option<String>>>>);
 
-impl Proposals {
+impl SessionJobs {
     fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<String>>> {
         self.0
             .lock()
@@ -39,7 +39,7 @@ impl Proposals {
         }
     }
 
-    fn begin(&self, thread_id: &str) -> bool {
+    pub(crate) fn begin(&self, thread_id: &str) -> bool {
         let mut entries = self.entries();
         if matches!(entries.get(thread_id), Some(None)) {
             return false;
@@ -48,7 +48,7 @@ impl Proposals {
         true
     }
 
-    fn end(&self, thread_id: &str, error: Option<String>) {
+    pub(crate) fn end(&self, thread_id: &str, error: Option<String>) {
         match error {
             Some(error) => self.entries().insert(thread_id.to_owned(), Some(error)),
             None => self.entries().remove(thread_id),

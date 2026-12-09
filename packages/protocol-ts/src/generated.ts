@@ -1065,6 +1065,8 @@ export type SettingsUpdateParams = {
 export type StageDelivery = {
 	/**  Every task is integrated and verified. */
 	ready: boolean,
+	verifying?: boolean | null,
+	verificationError?: string | null,
 	tasks: StageTask[],
 	waveSeconds: number[],
 	heads: StageHead[],
@@ -1706,6 +1708,7 @@ export const METHODS = {
 	"thread.backlog_save": "thread.backlog_save",
 	"thread.waves": "thread.waves",
 	"thread.delivery_get": "thread.delivery_get",
+	"thread.delivery_verify": "thread.delivery_verify",
 	"thread.delivery_approve": "thread.delivery_approve",
 	"thread.delivery_reject": "thread.delivery_reject",
 	"thread.backlog_message": "thread.backlog_message",
@@ -1798,6 +1801,7 @@ export type MethodMap = {
 	"thread.backlog_save": { params: ThreadBacklogSaveParams; result: Backlog };
 	"thread.waves": { params: ThreadIdParams; result: ThreadWavesResult };
 	"thread.delivery_get": { params: ThreadIdParams; result: StageDelivery };
+	"thread.delivery_verify": { params: ThreadIdParams; result: StageDelivery };
 	"thread.delivery_approve": { params: ThreadDeliveryApproveParams; result: StageDelivery };
 	"thread.delivery_reject": { params: ThreadDeliveryRejectParams; result: StageDelivery };
 	"thread.backlog_message": { params: ThreadBacklogMessageParams; result: ThreadBacklogMessageResult };

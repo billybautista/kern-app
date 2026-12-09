@@ -104,7 +104,8 @@ impl EngineConfig {
 pub(crate) struct EngineShared {
     pub(crate) store: Store,
     pub(crate) providers: ProviderRegistry,
-    pub(crate) proposals: crate::orchestrator::Proposals,
+    pub(crate) proposals: crate::orchestrator::SessionJobs,
+    pub(crate) stage_verifications: crate::orchestrator::SessionJobs,
     pub(crate) git_config: GitConfig,
     pub(crate) events: Arc<dyn EngineEvents>,
     pub(crate) kern_runner: Arc<dyn KernStepRunner>,
@@ -326,6 +327,7 @@ impl EngineHandle {
                 store: config.store,
                 providers: config.providers,
                 proposals: Default::default(),
+                stage_verifications: Default::default(),
                 git_config: config.git_config,
                 events: config.events,
                 kern_runner: config.kern_runner,
@@ -1353,6 +1355,13 @@ impl EngineHandle {
         thread_id: &str,
     ) -> Result<protocol::StageDelivery, EngineError> {
         crate::stage_delivery::get(&self.shared, thread_id).await
+    }
+
+    pub async fn verify_thread_delivery(
+        &self,
+        thread_id: &str,
+    ) -> Result<protocol::StageDelivery, EngineError> {
+        crate::stage_delivery::start_verification(&self.shared, thread_id).await
     }
 
     pub async fn approve_thread_delivery(
