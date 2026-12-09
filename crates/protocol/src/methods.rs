@@ -140,9 +140,12 @@ pub const THREAD_MOVE: &str = "thread.move";
 pub const THREAD_CREATE_TASK: &str = "thread.create_task";
 pub const WORKTREES_LIST: &str = "worktrees.list";
 pub const WORKTREES_CLEANUP: &str = "worktrees.cleanup";
+pub const GIT_DIFF: &str = "git.diff";
+pub const FILES_TREE: &str = "files.tree";
+pub const FILES_READ: &str = "files.read";
 
 /// Every request method name.
-pub const ALL: [&str; 91] = [
+pub const ALL: [&str; 94] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -234,6 +237,9 @@ pub const ALL: [&str; 91] = [
     THREAD_CREATE_TASK,
     WORKTREES_LIST,
     WORKTREES_CLEANUP,
+    GIT_DIFF,
+    FILES_TREE,
+    FILES_READ,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -334,6 +340,9 @@ pub struct ThreadMove;
 pub struct ThreadCreateTask;
 pub struct WorktreesList;
 pub struct WorktreesCleanup;
+pub struct GitDiff;
+pub struct FilesTree;
+pub struct FilesRead;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -741,6 +750,24 @@ impl Method for WorktreesList {
     const NAME: &'static str = WORKTREES_LIST;
     type Params = crate::worktrees::WorktreesParams;
     type Result = crate::worktrees::WorktreesResult;
+}
+
+impl Method for GitDiff {
+    const NAME: &'static str = GIT_DIFF;
+    type Params = crate::repo_diff::GitDiffParams;
+    type Result = crate::repo_diff::GitDiffResult;
+}
+
+impl Method for FilesTree {
+    const NAME: &'static str = FILES_TREE;
+    type Params = crate::repo_files::FilesTreeParams;
+    type Result = crate::repo_files::FilesTreeResult;
+}
+
+impl Method for FilesRead {
+    const NAME: &'static str = FILES_READ;
+    type Params = crate::repo_files::FilesReadParams;
+    type Result = crate::repo_files::FilesReadResult;
 }
 
 impl Method for WorktreesCleanup {

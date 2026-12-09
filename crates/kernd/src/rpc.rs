@@ -30,8 +30,8 @@ use crate::secrets::{SecretRegistry, redact_rpc_error, redact_task_item};
 use crate::terminal::TerminalService;
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
 use crate::{
-    chat_rpc, diagnostics_rpc, feature_rpc, project_rpc, settings_rpc, terminal_rpc, workflow_rpc,
-    worktrees_rpc,
+    chat_rpc, diagnostics_rpc, feature_rpc, project_rpc, repo_view_rpc, settings_rpc, terminal_rpc,
+    workflow_rpc, worktrees_rpc,
 };
 
 /// Used when serializing a response fails, so the client still gets valid JSON.
@@ -1063,6 +1063,9 @@ impl Connection {
             methods::TERMINAL_WRITE => terminal_rpc::handle_write(params, ctx).await?,
             methods::TERMINAL_RESIZE => terminal_rpc::handle_resize(params, ctx).await?,
             methods::TERMINAL_CLOSE => terminal_rpc::handle_close(params, ctx).await?,
+            methods::GIT_DIFF => repo_view_rpc::handle_diff(params, ctx).await?,
+            methods::FILES_TREE => repo_view_rpc::handle_tree(params, ctx).await?,
+            methods::FILES_READ => repo_view_rpc::handle_read(params, ctx).await?,
             methods::SYSTEM_ACTIVITY => {
                 parse_params::<protocol::methods::EmptyParams>(params)?;
                 to_value(&crate::activity::activity_snapshot(ctx).await?)?

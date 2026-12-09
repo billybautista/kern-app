@@ -192,6 +192,9 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `thread.create_task` | `{threadId?, projectId?, title, description, attachments?}` (exactamente uno de los dos ids) | `{thread: ThreadInfo, featureId}` |
 | `worktrees.list` | `{workspaceId}` | `{worktrees: WorktreeUsageInfo[], totalBytes, removed}` (los que siguen en disco, el más pesado primero) |
 | `worktrees.cleanup` | `{workspaceId}` | igual; antes borra lo ya entregado y `removed` dice cuántos fueron |
+| `git.diff` | `{workspaceId, featureId, repoId, source: feature\|last_step\|uncommitted, knownVersion?}` | `{source, version, unchanged, files: DiffFileInfo[]}`; cada archivo trae `original` y `modified` (vacíos si es binario o `truncated`). Sin secretos. Con `knownVersion` igual a la actual vuelve `unchanged` y sin archivos |
+| `files.tree` | `{workspaceId, repoId, featureId?, knownVersion?}` | `{version, unchanged, paths, truncated}` (lo que git conoce o agregaría; sin ignorados) |
+| `files.read` | `{workspaceId, repoId, featureId?, path}` | `{path, kind: text\|markdown\|image\|pdf\|unsupported, size, content, mime?}`; imagen y PDF en base64. Rechaza rutas fuera del worktree y archivos que parecen secretos |
 
 Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 
