@@ -368,6 +368,8 @@ function prLabel(url: string, repoName: string | undefined): string {
 export interface FeatureFollowPanelProps {
   feature: FeatureDetail;
   syncedAt: number;
+  compact?: boolean;
+  showWorkflow?: boolean;
   live: LiveTurn;
   tasks: readonly HumanTaskItem[];
   actions: FeatureActions;
@@ -380,6 +382,8 @@ export interface FeatureFollowPanelProps {
 export function FeatureFollowPanel({
   feature,
   syncedAt,
+  compact = false,
+  showWorkflow = false,
   live,
   tasks,
   actions,
@@ -483,48 +487,55 @@ export function FeatureFollowPanel({
         </div>
       </div>
 
-      <div className="flex flex-col gap-[var(--kern-space-2)]">
-        <div className="flex flex-wrap items-baseline justify-between gap-[var(--kern-space-2)]">
-          <p
-            data-testid="feature-progress"
-            className="text-[length:var(--kern-font-size-sm)] tabular-nums"
-          >
-            {t("feature.progress.label", {
-              done: progress.done,
-              total: progress.total,
-              percent: progress.percent,
-            })}
-          </p>
-          <ExecutionClock feature={feature} syncedAt={syncedAt} />
-        </div>
-        {activeStep !== undefined ? (
-          <p data-testid="feature-current-step" className="font-medium">
-            {activeStep.label}
-            {subtasks.total > 0 ? (
-              <span className="font-normal text-[var(--kern-color-text-muted)]">
-                {" · "}
-                {t("feature.tasks.count", {
-                  done: subtasks.done,
-                  total: subtasks.total,
-                })}
-              </span>
-            ) : null}
-          </p>
-        ) : null}
-        <div
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={progress.percent}
-          aria-label={t("feature.progress.aria")}
-          className="h-1 w-full overflow-hidden rounded-[var(--kern-radius-full)] bg-[var(--kern-color-border)]"
-        >
+      {compact && activeStep !== undefined ? (
+        <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+          {activeStep.label}
+        </p>
+      ) : null}
+      {compact ? null : (
+        <div className="flex flex-col gap-[var(--kern-space-2)]">
+          <div className="flex flex-wrap items-baseline justify-between gap-[var(--kern-space-2)]">
+            <p
+              data-testid="feature-progress"
+              className="text-[length:var(--kern-font-size-sm)] tabular-nums"
+            >
+              {t("feature.progress.label", {
+                done: progress.done,
+                total: progress.total,
+                percent: progress.percent,
+              })}
+            </p>
+            <ExecutionClock feature={feature} syncedAt={syncedAt} />
+          </div>
+          {activeStep !== undefined ? (
+            <p data-testid="feature-current-step" className="font-medium">
+              {activeStep.label}
+              {subtasks.total > 0 ? (
+                <span className="font-normal text-[var(--kern-color-text-muted)]">
+                  {" · "}
+                  {t("feature.tasks.count", {
+                    done: subtasks.done,
+                    total: subtasks.total,
+                  })}
+                </span>
+              ) : null}
+            </p>
+          ) : null}
           <div
-            className="h-full bg-[var(--kern-color-accent-text)]"
-            style={{ width: `${progress.percent}%` }}
-          />
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress.percent}
+            aria-label={t("feature.progress.aria")}
+            className="h-1 w-full overflow-hidden rounded-[var(--kern-radius-full)] bg-[var(--kern-color-border)]"
+          >
+            <div
+              className="h-full bg-[var(--kern-color-accent-text)]"
+              style={{ width: `${progress.percent}%` }}
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {limit !== null ? (
         <LimitNotice limit={limit} providers={providers} />
@@ -562,77 +573,99 @@ export function FeatureFollowPanel({
         )}
       </PendingDecisions>
 
-      {activity}
+      {compact ? null : activity}
 
-      <details
-        data-testid="feature-steps"
-        className="border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
-      >
-        <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-md)] font-medium">
-          {t("feature.timeline.heading")}
-        </summary>
-        <div className="mt-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-2)]">
-          <ol data-testid="feature-timeline" className="flex flex-col">
-            {feature.steps.map((step, index) => {
-              const last = index === feature.steps.length - 1;
-              const stepTasks =
-                step.cycle === latestCycle(feature.steps, step.id)
-                  ? tasksOf(step.id)
-                  : [];
-              return (
-                <li
-                  key={`${step.id}:${step.cycle}`}
-                  data-testid="timeline-step"
-                  data-step-id={step.id}
-                  data-status={step.status}
-                  data-cycle={step.cycle}
-                  aria-current={step.status === "running" ? "step" : undefined}
-                  className="flex gap-[var(--kern-space-3)]"
-                >
-                  <div className="flex flex-col items-center">
-                    <StepMarker status={step.status} />
-                    {last ? null : (
-                      <span
-                        aria-hidden
-                        className="w-px flex-1 bg-[var(--kern-color-border-strong)]"
-                      />
-                    )}
-                  </div>
-                  <div
-                    className={`flex min-w-0 flex-1 flex-col gap-[var(--kern-space-3)] ${
-                      last ? "" : "pb-[var(--kern-space-4)]"
-                    }`}
+      {!compact && showWorkflow && subtasks.total > 0 ? (
+        <section className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]">
+          <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
+            {t("feature.plan.heading")}
+          </h3>
+          {tasksSection(feature.tasks ?? [])}
+        </section>
+      ) : null}
+
+      {compact ? null : (
+        <details
+          data-testid="feature-steps"
+          open={showWorkflow || undefined}
+          className="border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
+        >
+          <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-md)] font-medium">
+            {t(showWorkflow ? "workflow.title" : "feature.timeline.heading")}
+          </summary>
+          <div className="mt-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-2)]">
+            {showWorkflow && feature.workflow != null ? (
+              <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+                {feature.workflow.name}
+              </p>
+            ) : null}
+            <ol data-testid="feature-timeline" className="flex flex-col">
+              {feature.steps.map((step, index) => {
+                const last = index === feature.steps.length - 1;
+                const stepTasks =
+                  !showWorkflow &&
+                  step.cycle === latestCycle(feature.steps, step.id)
+                    ? tasksOf(step.id)
+                    : [];
+                return (
+                  <li
+                    key={`${step.id}:${step.cycle}`}
+                    data-testid="timeline-step"
+                    data-step-id={step.id}
+                    data-status={step.status}
+                    data-cycle={step.cycle}
+                    aria-current={
+                      step.status === "running" ? "step" : undefined
+                    }
+                    className="flex gap-[var(--kern-space-3)]"
                   >
-                    <div className="flex min-h-5 items-center gap-[var(--kern-space-2)]">
-                      <span
-                        className={
-                          step.status === "running"
-                            ? "font-medium"
-                            : step.status === "done"
-                              ? undefined
-                              : "text-[var(--kern-color-text-muted)]"
-                        }
-                      >
-                        {step.label}
-                      </span>
-                      {step.cycle > 1 ? (
-                        <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-                          {t("feature.timeline.cycle", { cycle: step.cycle })}
-                        </span>
-                      ) : null}
-                      <span className="ml-auto text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-                        {t(STEP_STATUS_KEYS[step.status])}
-                      </span>
+                    <div className="flex flex-col items-center">
+                      <StepMarker status={step.status} />
+                      {last ? null : (
+                        <span
+                          aria-hidden
+                          className="w-px flex-1 bg-[var(--kern-color-border-strong)]"
+                        />
+                      )}
                     </div>
-                    {stepTasks.length > 0 ? tasksSection(stepTasks) : null}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-          {looseTasks.length > 0 ? tasksSection(looseTasks) : null}
-        </div>
-      </details>
+                    <div
+                      className={`flex min-w-0 flex-1 flex-col gap-[var(--kern-space-3)] ${
+                        last ? "" : "pb-[var(--kern-space-4)]"
+                      }`}
+                    >
+                      <div className="flex min-h-5 items-center gap-[var(--kern-space-2)]">
+                        <span
+                          className={
+                            step.status === "running"
+                              ? "font-medium"
+                              : step.status === "done"
+                                ? undefined
+                                : "text-[var(--kern-color-text-muted)]"
+                          }
+                        >
+                          {step.label}
+                        </span>
+                        {step.cycle > 1 ? (
+                          <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+                            {t("feature.timeline.cycle", { cycle: step.cycle })}
+                          </span>
+                        ) : null}
+                        <span className="ml-auto text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+                          {t(STEP_STATUS_KEYS[step.status])}
+                        </span>
+                      </div>
+                      {stepTasks.length > 0 ? tasksSection(stepTasks) : null}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+            {!showWorkflow && looseTasks.length > 0
+              ? tasksSection(looseTasks)
+              : null}
+          </div>
+        </details>
+      )}
 
       {links.length > 0 ? (
         <div className="flex flex-col gap-[var(--kern-space-2)]">

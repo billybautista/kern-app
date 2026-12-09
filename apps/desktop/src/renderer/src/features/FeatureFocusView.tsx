@@ -13,9 +13,11 @@ import { WorkflowEditor, workflowExecutionStarted } from "./WorkflowEditor";
 /** The brief stays one click away once the workflow runs, but out of the way. */
 function CollapsibleBrief({
   initiallyOpen,
+  includesWorkflow,
   children,
 }: {
   initiallyOpen: boolean;
+  includesWorkflow: boolean;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -32,7 +34,7 @@ function CollapsibleBrief({
       }`}
     >
       <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-md)] font-medium">
-        {t("feature.brief.summary")}
+        {t(includesWorkflow ? "feature.brief.summary" : "feature.brief.title")}
       </summary>
       <div className="mt-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-6)]">
         {children}
@@ -44,19 +46,17 @@ function CollapsibleBrief({
 export function FeatureFocusView({
   featureId,
   projectRepoIds = null,
-  conversation = null,
+  renderLayout = (content) => content,
+  inSessionPanel = false,
   onSplit,
-  splitProposal = null,
 }: {
   featureId: string;
   /** Asks the session for a backlog that replaces this task. */
   onSplit?: (() => Promise<void>) | undefined;
-  /** The tasks proposed to replace this one, for a session that only shows it. */
-  splitProposal?: ReactNode;
   /** The task can only choose among these. `null` until the project is known. */
   projectRepoIds?: readonly string[] | null;
-  /** The conversation the task came from. */
-  conversation?: ReactNode;
+  renderLayout?: (content: ReactNode, compact: boolean) => ReactNode;
+  inSessionPanel?: boolean;
 }) {
   const { t } = useI18n();
   const session = useFeatureSession(featureId);
@@ -69,28 +69,20 @@ export function FeatureFocusView({
   const providers = useProviders();
   const workspace = useWorkspace(session.feature?.workspaceId ?? null);
 
-  if (session.missing) {
-    return (
-      <p className="p-[var(--kern-space-6)] text-[length:var(--kern-font-size-sm)]">
-        {t("feature.focus.missing")}
-      </p>
-    );
-  }
-  if (session.feature === null) {
-    if (!session.loading && session.errorKey !== null) {
-      return (
-        <p
-          role="alert"
-          className="p-[var(--kern-space-6)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
-        >
-          {t(session.errorKey)}
-        </p>
-      );
-    }
-    return (
-      <p className="p-[var(--kern-space-6)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-        {t("feature.focus.loading")}
-      </p>
+  if (session.feature === null || session.missing) {
+    const error = session.loading ? null : session.errorKey;
+    return renderLayout(
+      <p
+        role={error !== null && !session.missing ? "alert" : undefined}
+        className="p-[var(--kern-space-6)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
+      >
+        {t(
+          session.missing
+            ? "feature.focus.missing"
+            : (error ?? "feature.focus.loading"),
+        )}
+      </p>,
+      false,
     );
   }
 
@@ -106,6 +98,8 @@ export function FeatureFocusView({
     session.reviewPending ||
     session.mismatch !== null ||
     (latest?.brief.questions.length ?? 0) > 0;
+  const compact = size?.effective === "small";
+  const showBrief = !compact || (!started && waitingOnBrief);
   const repositories = (workspace.data?.repositories ?? []).map((repo) => ({
     id: repo.id,
     name: repo.name,
@@ -114,15 +108,19 @@ export function FeatureFocusView({
     (repo) => projectRepoIds?.includes(repo.id) ?? true,
   );
 
-  return (
+  return renderLayout(
     <div
       data-testid="feature-focus"
       data-feature-id={feature.id}
       data-feature-status={feature.status}
-      className="mx-auto flex w-full max-w-4xl flex-col gap-[var(--kern-space-6)] px-[var(--kern-space-6)] py-[var(--kern-space-7)]"
+      className={
+        compact
+          ? "mx-auto my-[var(--kern-space-2)] flex w-full max-w-3xl flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-4)] [overflow-wrap:anywhere]"
+          : "mx-auto flex w-full max-w-4xl flex-col gap-[var(--kern-space-5)] p-[var(--kern-space-5)]"
+      }
     >
       <header className="flex items-start justify-between gap-[var(--kern-space-4)]">
-        <h2 className="text-[length:var(--kern-font-size-2xl)] font-medium">
+        <h2 className="min-w-0 break-words text-[length:var(--kern-font-size-lg)] font-medium">
           {feature.title}
         </h2>
         {started ? null : (
@@ -131,7 +129,6 @@ export function FeatureFocusView({
           </Badge>
         )}
       </header>
-      {conversation}
       {size !== null && latest !== null && !started && !approved ? (
         <TaskSizePanel
           featureId={feature.id}
@@ -142,11 +139,12 @@ export function FeatureFocusView({
           onSplit={onSplit}
         />
       ) : null}
-      {size?.splitRequested === true && !started ? splitProposal : null}
       {started ? (
         <FeatureFollowPanel
           feature={feature}
           syncedAt={session.syncedAt}
+          compact={compact}
+          showWorkflow={inSessionPanel}
           live={session.live}
           tasks={session.tasks}
           actions={actions}
@@ -156,43 +154,50 @@ export function FeatureFocusView({
           )}
         />
       ) : null}
-      <CollapsibleBrief key={feature.id} initiallyOpen={!started}>
-        <SetterReview
-          approved={approved}
-          planning={started && !approved}
-          sized={size !== null}
-          workspaceRepoNames={projectRepositories.map((repo) => repo.name)}
-          versions={session.versions}
-          tasks={session.tasks}
-          streamText={session.streamText}
-          reviewPending={session.reviewPending}
-          pendingRepoNames={session.pendingRepoNames}
-          mismatch={session.mismatch}
-          viewVersion={session.viewVersion}
-          approving={session.approving}
-          answering={session.answering}
-          errorKey={session.errorKey}
-          onViewVersion={session.setViewVersion}
-          onAcknowledgeMismatch={session.acknowledgeMismatch}
-          onToggleRepo={session.sendRepoSelection}
-          onAdjust={session.sendAdjustment}
-          onAnswers={session.sendAnswers}
-          onApprove={session.approve}
-        />
-        {approved ? (
-          <WorkflowEditor
-            key={feature.id}
-            feature={feature}
-            briefRepos={
-              latest?.brief.affectedRepos.map((repo) => repo.repo) ?? []
-            }
-            repositories={projectRepositories}
-            suggestedTemplate={latest?.brief.suggestedTemplate ?? null}
-            providers={providers.data ?? []}
-            onFeature={session.replaceFeature}
+      {showBrief ? (
+        <CollapsibleBrief
+          key={feature.id}
+          initiallyOpen={!started}
+          includesWorkflow={!inSessionPanel || !started}
+        >
+          <SetterReview
+            approved={approved}
+            planning={started && !approved}
+            sized={size !== null}
+            workspaceRepoNames={projectRepositories.map((repo) => repo.name)}
+            versions={session.versions}
+            tasks={session.tasks}
+            streamText={session.streamText}
+            reviewPending={session.reviewPending}
+            pendingRepoNames={session.pendingRepoNames}
+            mismatch={session.mismatch}
+            viewVersion={session.viewVersion}
+            approving={session.approving}
+            answering={session.answering}
+            errorKey={session.errorKey}
+            onViewVersion={session.setViewVersion}
+            onAcknowledgeMismatch={session.acknowledgeMismatch}
+            onToggleRepo={session.sendRepoSelection}
+            onAdjust={session.sendAdjustment}
+            onAnswers={session.sendAnswers}
+            onApprove={session.approve}
           />
-        ) : null}
-      </CollapsibleBrief>
-    </div>
+          {approved && (!inSessionPanel || !started) ? (
+            <WorkflowEditor
+              key={feature.id}
+              feature={feature}
+              briefRepos={
+                latest?.brief.affectedRepos.map((repo) => repo.repo) ?? []
+              }
+              repositories={projectRepositories}
+              suggestedTemplate={latest?.brief.suggestedTemplate ?? null}
+              providers={providers.data ?? []}
+              onFeature={session.replaceFeature}
+            />
+          ) : null}
+        </CollapsibleBrief>
+      ) : null}
+    </div>,
+    compact,
   );
 }

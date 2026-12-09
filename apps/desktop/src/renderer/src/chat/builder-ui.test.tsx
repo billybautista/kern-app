@@ -284,7 +284,11 @@ describe("task composer", () => {
         "data-feature-id",
       ),
     ).toBe("feat-1");
-    expect(screen.getByRole("heading", { name: "Buscador" })).toBeTruthy();
+    expect(
+      within(screen.getByTestId("feature-focus")).getByRole("heading", {
+        name: "Buscador",
+      }),
+    ).toBeTruthy();
   });
 
   it("keeps the draft when creation fails or the connection drops @AC-5", async () => {
