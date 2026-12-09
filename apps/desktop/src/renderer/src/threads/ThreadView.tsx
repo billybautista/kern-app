@@ -517,6 +517,7 @@ export function ThreadView({
                     setPlanPageFor(threadId);
                   }}
                   chatRunning={running}
+                  onOpenFeature={onOpenFeature}
                 />
               ) : null}
               <div ref={setInlineTask} />
