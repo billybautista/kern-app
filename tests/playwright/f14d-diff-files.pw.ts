@@ -62,11 +62,16 @@ test("a feature with two repos switches repo and a line comment asks the right D
   });
 
   await page.getByRole("button", { name: "repo-web", exact: true }).click();
-  await expect(page.getByRole("button", { name: /src\/web\.ts/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /src\/web\.ts/ }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "repo-api", exact: true }).click();
   await page.getByRole("button", { name: /src\/api\.rs/ }).click();
 
-  await page.locator(".cm-lineNumbers .cm-gutterElement", { hasText: "2" }).first().click();
+  await page
+    .locator(".cm-lineNumbers .cm-gutterElement", { hasText: "2" })
+    .first()
+    .click();
   await page.getByLabel("Comentario").fill("Rename build to compile");
   await page.getByRole("button", { name: "Agregar comentario" }).click();
   await page.getByRole("button", { name: "Pedir cambio al Developer" }).click();
@@ -100,7 +105,9 @@ test("a diff of 5,000 lines opens in under 300 ms @AC-2", async ({ page }) => {
     await new Promise<void>((resolve, reject) => {
       const deadline = started + 5000;
       const check = () => {
-        const text = document.querySelector("[data-testid=diff-editor]")?.textContent ?? "";
+        const text =
+          document.querySelector("[data-testid=diff-editor]")?.textContent ??
+          "";
         if (text.includes("line 0 CHANGED")) {
           resolve();
         } else if (performance.now() > deadline) {

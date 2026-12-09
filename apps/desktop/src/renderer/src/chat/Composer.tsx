@@ -694,19 +694,22 @@ export const Composer = memo(function Composer({
                 onChange={modelChoiceStore.set}
               />
             ) : null}
-            <Button
-              size="sm"
-              variant="secondary"
-              data-testid="composer-create-task"
-              className="mx-[var(--kern-space-1)]"
-              title={t("composer.task.hint")}
-              disabled={!canCreateTask}
-              onClick={() => void submitTask()}
-            >
-              {creating
-                ? t("composer.task.submitting")
-                : t("composer.task.submit")}
-            </Button>
+            {/* With a chat, the agent decides what is a task; the button is the way out when there is none. */}
+            {!canChat ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="composer-create-task"
+                className="mx-[var(--kern-space-1)]"
+                title={t("composer.task.hint")}
+                disabled={!canCreateTask}
+                onClick={() => void submitTask()}
+              >
+                {creating
+                  ? t("composer.task.submitting")
+                  : t("composer.task.submit")}
+              </Button>
+            ) : null}
             {canChat ? (
               <Button
                 variant="primary"

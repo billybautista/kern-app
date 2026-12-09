@@ -230,6 +230,14 @@ function renderFeature(
   return fake;
 }
 
+/** The button only shows when there is no chat; with one, Ctrl+Enter creates the task. */
+function createTaskWithKeyboard(): void {
+  fireEvent.keyDown(screen.getByTestId("composer-chat-textarea"), {
+    key: "Enter",
+    ctrlKey: true,
+  });
+}
+
 describe("task composer", () => {
   it("creates one task with text and path attachments and opens the Setter @AC-1", async () => {
     const { fake } = renderChat();
@@ -295,13 +303,12 @@ describe("task composer", () => {
     const { fake } = renderChat();
     const description = await openComposer();
     const listCallsBefore = requests(fake, "feature.list").length;
-    expectDisabled(screen.getByTestId("composer-create-task"), true);
     fireEvent.change(description, { target: { value: "Buscador" } });
     fake.setMethodError(
       "feature.create",
       new RpcRequestError(ErrorCode.InvalidParams, "no"),
     );
-    fireEvent.click(screen.getByTestId("composer-create-task"));
+    createTaskWithKeyboard();
     await waitFor(() => {
       expect(screen.getByTestId("composer-task-error").textContent).toContain(
         "no son válidos",
@@ -314,7 +321,7 @@ describe("task composer", () => {
       detail({ id: "feat-existing", readableId: "F-9", title: "Buscador" }),
     );
     fake.setMethodError("feature.create", new ConnectionLostError());
-    fireEvent.click(screen.getByTestId("composer-create-task"));
+    createTaskWithKeyboard();
     const match = await within(
       await screen.findByTestId("composer-task-uncertain"),
     ).findByRole("button", { name: "Abrir Buscador" });
@@ -334,8 +341,8 @@ describe("task composer", () => {
     const draft = await openComposer();
     fireEvent.change(draft, { target: { value: "Buscador" } });
     fake.holdMethod("feature.create");
-    fireEvent.click(screen.getByTestId("composer-create-task"));
-    fireEvent.click(screen.getByTestId("composer-create-task"));
+    createTaskWithKeyboard();
+    createTaskWithKeyboard();
     await waitFor(() => {
       expect(requests(fake, "feature.create")).toHaveLength(1);
     });
@@ -1078,7 +1085,7 @@ describe("workflow editor", () => {
     const listCallsBefore = requests(fake, "feature.list").length;
     fireEvent.change(draft, { target: { value: "Buscador" } });
     fake.failNextWithConnectionLoss("feature.create", true);
-    fireEvent.click(screen.getByTestId("composer-create-task"));
+    createTaskWithKeyboard();
 
     await waitFor(() => {
       expect(requests(fake, "feature.create")).toHaveLength(1);

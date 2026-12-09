@@ -547,6 +547,33 @@ export async function startFollowDouble(
     return resolved;
   }
 
+  /** What the orchestrator proposes for a session; `params.message` is a change the user asked for. */
+  function proposeBacklog(params: Record<string, unknown>): void {
+    const threadId = String(params.threadId);
+    const item = (key: string, title: string, dependsOn: string[]) => ({
+      key,
+      title,
+      summary: `Resumen de ${title}`,
+      criteria: ["Funciona"],
+      zones: [{ repo: "api", paths: [key] }],
+      dependsOn,
+      size: "normal" as const,
+    });
+    const items = [
+      item("api", "API de reportes", []),
+      item("web", "Pantalla de reportes", ["api"]),
+      // The change the user asks for adds a task.
+      ...(typeof params.message === "string"
+        ? [item("csv", params.message, ["web"])]
+        : []),
+    ];
+    addBacklog(threadId, items);
+    if (typeof params.splitFeatureId === "string" && taskSize !== undefined) {
+      taskSize = { ...taskSize, splitRequested: true };
+      announceSize(params.splitFeatureId);
+    }
+  }
+
   function handleRpc(method: string, params: Record<string, unknown>): unknown {
     requests.push({ method, params });
     switch (method) {
@@ -788,32 +815,7 @@ export async function startFollowDouble(
           running: false,
         };
       case "thread.backlog_message": {
-        const threadId = String(params.threadId);
-        const item = (key: string, title: string, dependsOn: string[]) => ({
-          key,
-          title,
-          summary: `Resumen de ${title}`,
-          criteria: ["Funciona"],
-          zones: [{ repo: "api", paths: [key] }],
-          dependsOn,
-          size: "normal" as const,
-        });
-        const items = [
-          item("api", "API de reportes", []),
-          item("web", "Pantalla de reportes", ["api"]),
-          // The change the user asks for adds a task.
-          ...(typeof params.message === "string"
-            ? [item("csv", params.message, ["web"])]
-            : []),
-        ];
-        addBacklog(threadId, items);
-        if (
-          typeof params.splitFeatureId === "string" &&
-          taskSize !== undefined
-        ) {
-          taskSize = { ...taskSize, splitRequested: true };
-          announceSize(params.splitFeatureId);
-        }
+        proposeBacklog(params);
         return { started: true };
       }
       case "thread.backlog_save":
@@ -923,6 +925,12 @@ export async function startFollowDouble(
           createdAt: NOW,
         };
         messages.set(id, [...list, message]);
+        // The chat asks for tasks by itself when the request is about several things.
+        const thread = created.find((item) => item.chatId === id);
+        if (thread !== undefined && message.text.includes("varias tasks")) {
+          proposeBacklog({ threadId: thread.id });
+          broadcast("chat.updated", { chat: chats.get(id) });
+        }
         return { messageId: message.id };
       }
       case "thread.create_task": {
@@ -956,9 +964,12 @@ export async function startFollowDouble(
         return {
           source: params.source,
           version: `${String(params.repoId)}:${String(params.source)}`,
-          unchanged: params.knownVersion === `${String(params.repoId)}:${String(params.source)}`,
+          unchanged:
+            params.knownVersion ===
+            `${String(params.repoId)}:${String(params.source)}`,
           files:
-            params.knownVersion === `${String(params.repoId)}:${String(params.source)}`
+            params.knownVersion ===
+            `${String(params.repoId)}:${String(params.source)}`
               ? []
               : files,
         };
@@ -977,7 +988,12 @@ export async function startFollowDouble(
         if (content === undefined) {
           throw new Error("file not found");
         }
-        return { path: params.path, kind: "text", size: content.length, content };
+        return {
+          path: params.path,
+          kind: "text",
+          size: content.length,
+          content,
+        };
       }
       case "terminal.list":
         return { sessions: [] };

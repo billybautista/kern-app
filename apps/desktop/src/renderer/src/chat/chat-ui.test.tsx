@@ -773,11 +773,12 @@ describe("composer and chat session", () => {
     ]);
     fireEvent.click(await screen.findByTestId("sidebar-thread"));
     await screen.findByText("Lo que hablamos");
-    const create = screen.getByTestId("composer-create-task");
-    await waitFor(() => {
-      expect((create as HTMLButtonElement).disabled).toBe(false);
+    // With a chat the button is hidden; Ctrl+Enter creates the task.
+    expect(screen.queryByTestId("composer-create-task")).toBeNull();
+    fireEvent.keyDown(screen.getByTestId("composer-chat-textarea"), {
+      key: "Enter",
+      ctrlKey: true,
     });
-    fireEvent.click(create);
     expect(await screen.findByTestId("feature-focus")).toBeTruthy();
     expect(requests(fake, "thread.create_task")[0]?.params).toEqual({
       threadId: "thread-chat-seed",

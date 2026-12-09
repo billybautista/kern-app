@@ -42,10 +42,10 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
   await dialog.getByTestId("project-save").click();
   await page.getByTestId("project-new-thread").click();
   const composer = page.getByTestId("composer-chat-textarea");
-  await composer.fill("Quiero reportes");
+  await composer.fill("Quiero varias tasks de reportes");
   await composer.press("Enter");
 
-  await page.getByTestId("backlog-propose").click();
+  // The chat proposes the tasks by itself: the double does it when it sees this request.
   // In the chat there is only a short card; the plan opens beside it.
   const summary = page.getByTestId("backlog-card");
   await expect(summary).toContainText("2 tasks");

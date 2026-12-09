@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { controlPost, controlRequests } from "./double-control.ts";
+import {
+  controlPost,
+  controlRequests,
+  createTaskFromComposer,
+} from "./double-control.ts";
 
 const completo = readFileSync(
   join(process.cwd(), "templates/completo.yaml"),
@@ -59,7 +63,7 @@ async function createSizedTask(
   await composer.press("Enter");
   await expect(composer).toHaveValue("");
   await composer.fill("Reporte de ventas");
-  await page.getByTestId("composer-create-task").click();
+  await createTaskFromComposer(page);
   await expect(page.getByTestId("task-size")).toBeVisible();
 }
 

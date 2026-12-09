@@ -724,7 +724,6 @@ export const messagesEn: Record<I18nKey, string> = {
   "backlog.version": "Version {version}",
   "backlog.confirmed": "Confirmed",
   "backlog.running": "Preparing the tasks…",
-  "backlog.propose": "Propose the tasks",
   "backlog.confirm": "Confirm",
   "backlog.change": "Ask for changes",
   "backlog.answer": "Answer",
