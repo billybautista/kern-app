@@ -631,3 +631,50 @@ async fn delivery_pushes_the_approved_commit_when_the_local_branch_moves() {
     );
     assert_ne!(git_ok(&worktree.path, &["rev-parse", "HEAD"]), approved);
 }
+
+#[tokio::test]
+async fn commits_the_agent_made_itself_are_what_ships() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, _bare) = init_repo_with_bare_remote(dir.path(), "api");
+    let config = delivery_config(&dir.path().join("worktrees"), &dir.path().join("gh-state"));
+    let cli = GitCli::new(config);
+    let manager = WorktreeManager::with_cli(cli.clone());
+    let delivery = Delivery::new(cli);
+    let wt = manager
+        .ensure(WorktreeSpec {
+            workspace_slug: "ws".to_owned(),
+            feature_readable_id: "FEAT-012".to_owned(),
+            feature_id: "feat-ulid-12".to_owned(),
+            feature_slug: "agent-commits".to_owned(),
+            repo_name: "api".to_owned(),
+            repo_path: repo,
+            install_cmd: None,
+            branch_template: None,
+        })
+        .await
+        .unwrap();
+
+    // Nothing changed yet: nothing to ship.
+    delivery.stage_and_scan(&wt, &[]).await.unwrap();
+    assert_eq!(
+        delivery
+            .commit_once(&wt, "feat-ulid-12", "commit/1", "feat: x")
+            .await
+            .unwrap(),
+        CommitOutcome::NothingToCommit
+    );
+
+    std::fs::write(wt.path.join("agent.rs"), "pub fn agent() {}\n").unwrap();
+    git_ok(&wt.path, &["add", "agent.rs"]);
+    git_ok(&wt.path, &["commit", "-q", "-m", "agent work"]);
+    let head = git_ok(&wt.path, &["rev-parse", "HEAD"]).trim().to_owned();
+
+    delivery.stage_and_scan(&wt, &[]).await.unwrap();
+    assert_eq!(
+        delivery
+            .commit_once(&wt, "feat-ulid-12", "commit/1", "feat: x")
+            .await
+            .unwrap(),
+        CommitOutcome::Existing(head)
+    );
+}

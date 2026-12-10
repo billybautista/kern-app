@@ -193,10 +193,6 @@ fn build_cursor_cli_config(request: &SessionRequest) -> Value {
         "Shell(ssh *)".to_owned(),
         "Shell(scp *)".to_owned(),
         "Shell(nc *)".to_owned(),
-        "Shell(git push *)".to_owned(),
-        "Shell(git fetch *)".to_owned(),
-        "Shell(git pull *)".to_owned(),
-        "Shell(git clone *)".to_owned(),
         // Deny MCP tool execution.
         "Mcp(*)".to_owned(),
         // Deny writes to .git metadata.
@@ -229,8 +225,13 @@ fn build_cursor_cli_config(request: &SessionRequest) -> Value {
                 "Write(**)".to_owned(),
                 "Edit(**)".to_owned(),
                 "Delete(**)".to_owned(),
-                "Shell(*)".to_owned(),
             ]);
+            // Only the git and `gh` commands that read; other commands ask.
+            let mut allow_rules = vec!["Read(**)".to_owned()];
+            for command in crate::git_access::READ_COMMANDS {
+                allow_rules.push(format!("Shell({command})"));
+                allow_rules.push(format!("Shell({command} *)"));
+            }
             json!({
                 "version": 1,
                 "mode": "ask",
@@ -244,7 +245,7 @@ fn build_cursor_cli_config(request: &SessionRequest) -> Value {
                     "servers": {}
                 },
                 "permissions": {
-                    "allow": ["Read(**)"],
+                    "allow": allow_rules,
                     "deny": deny_rules
                 }
             })
@@ -270,7 +271,7 @@ fn build_cursor_cli_config(request: &SessionRequest) -> Value {
                 "mode": "agent",
                 "sandbox": {
                     "enabled": request.sandbox_profile.is_none(),
-                    "network": false,
+                    "network": true,
                     "writableRoots": roots
                 },
                 "mcp": {

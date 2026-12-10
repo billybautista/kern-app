@@ -96,14 +96,17 @@ async fn claude_isolation_read_only_and_write_roles_enforce_tools_add_dir_settin
     );
 
     let ro_tools = arg_value(&ro_argv, "--tools").unwrap();
-    for forbidden in ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"] {
+    // `Bash` stays, limited by the allow rules to the git commands that read.
+    assert!(ro_tools.split(',').any(|t| t == "Bash"));
+    assert_eq!(arg_value(&ro_argv, "--permission-mode"), Some("dontAsk"));
+    for forbidden in ["Write", "Edit", "MultiEdit", "NotebookEdit"] {
         assert!(
             !ro_tools.split(',').any(|t| t == forbidden),
             "ReadOnly --tools must exclude {forbidden}: {ro_tools}"
         );
     }
     let ro_disallowed = arg_value(&ro_argv, "--disallowedTools").unwrap();
-    for forbidden in ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"] {
+    for forbidden in ["Write", "Edit", "MultiEdit", "NotebookEdit"] {
         assert!(
             ro_disallowed.split(',').any(|t| t == forbidden),
             "ReadOnly --disallowedTools must include {forbidden}: {ro_disallowed}"

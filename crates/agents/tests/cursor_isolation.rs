@@ -222,7 +222,7 @@ async fn cursor_isolation_read_only_and_write_roles_enforce_args_config_dir_and_
     )
     .unwrap();
     assert_eq!(rw_cfg["sandbox"]["enabled"], true);
-    assert_eq!(rw_cfg["sandbox"]["network"], false);
+    assert_eq!(rw_cfg["sandbox"]["network"], true);
     assert_eq!(rw_cfg["mcp"]["enabled"], false);
     let writable_roots: Vec<&str> = rw_cfg["sandbox"]["writableRoots"]
         .as_array()

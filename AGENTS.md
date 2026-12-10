@@ -8,10 +8,11 @@ App de escritorio para macOS que trata a la IA como un equipo con roles. El usua
 
 Principios que no se negocian:
 1. **El usuario decide en los puntos importantes** (brief, plan, entrega). En una task normal el brief y el plan se aprueban juntos; en una chica, empezarla aprueba el brief y queda solo la entrega. Un pedido que es una sola task la hace directo el agente del chat, sin confirmar nada antes (ver 4). Solo un pedido grande va al tablero: el agente lo decide con la skill `plan-on-board`. Al confirmar un backlog aprueba de una vez los briefs, planes y entregas de sus tasks; Kern solo vuelve a preguntar ante dudas o cuando algo se bloquea, y abre los PRs solo cuando todo queda integrado y verificado.
-2. **Kern verifica, no le cree al agente:** corre checks y tests, y lee los cambios de `git diff`. No aplica a una task sola hecha desde el chat: no corre checks ni tests.
-3. **Los agentes nunca ven secretos.**
+2. **Kern verifica, no le cree al agente:** corre checks y tests, y lee los cambios de `git diff` contra la base (también lo que el agente commiteó o subió). No aplica a una task sola hecha desde el chat: no corre checks ni tests.
+3. **Los agentes nunca ven los secretos del proyecto** (`.env`, claves). Para git usan el login del usuario (`gh`, el llavero, `~/.ssh`), como un developer.
 4. **El checkout del usuario no se toca:** cada repo trabaja en su propio worktree. La única excepción es una task sola pedida en el chat: el agente escribe en el checkout de los repos del proyecto, sin workflow ni worktree, y al terminar cada respuesta Kern commitea solo los archivos que tocó el agente en una branch de la sesión (sin mover la branch, el índice ni los archivos del usuario), la sube y abre el PR. Estar en una sesión de un proyecto es el permiso de escritura sobre todos sus repos.
 5. **Rápido:** la lógica vive en Rust; la UI solo dibuja.
+6. **Lo más autónomo posible:** los agentes usan git y `gh` como un developer: crean branches, commitean, traen y mergean la base, resuelven conflictos, suben la rama y abren o actualizan PRs. Los de solo lectura leen git y GitHub sin preguntar y Kern les rechaza el resto sin preguntar. El sandbox les cierra la branch, el índice y las operaciones en curso del checkout del usuario (ver 4). Qué pueden correr está en `crates/agents/src/git_access.rs` y `filesystem_sandbox.rs`.
 
 ## Arquitectura
 

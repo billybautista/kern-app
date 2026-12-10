@@ -88,7 +88,7 @@ pub fn build_codex_thread_config(request: &SessionRequest) -> CodexThreadConfig 
             sandbox: "danger-full-access".to_owned(),
             approval_policy: "on-request".to_owned(),
             writable_roots: request.writable_roots.clone(),
-            sandbox_policy: json!({ "type": "externalSandbox", "networkAccess": "restricted" }),
+            sandbox_policy: json!({ "type": "externalSandbox", "networkAccess": "enabled" }),
             config: json!({ "shell_environment_policy": shell_environment_policy }),
             shell_environment_policy,
         };
@@ -124,13 +124,13 @@ pub fn build_codex_thread_config(request: &SessionRequest) -> CodexThreadConfig 
             let sandbox_policy = json!({
                 "type": "workspaceWrite",
                 "writableRoots": root_strings,
-                "networkAccess": false,
+                "networkAccess": true,
             });
             let config = json!({
                 "shell_environment_policy": shell_environment_policy,
                 "sandbox_workspace_write": {
                     "writable_roots": root_strings,
-                    "network_access": false,
+                    "network_access": true,
                 },
             });
             CodexThreadConfig {
