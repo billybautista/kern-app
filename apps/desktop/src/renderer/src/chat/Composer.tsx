@@ -37,6 +37,7 @@ import {
   mentionedReferences,
   toFeatureAttachments,
 } from "./attachments";
+import { BranchPicker } from "./BranchPicker";
 import type {
   TaskCreateInput,
   TaskCreateOutcome,
@@ -237,14 +238,13 @@ export const Composer = memo(function Composer({
   const repoSelected = repoId !== NO_REPO;
   const permissionOptions = repoSelected
     ? [
-        { value: "read_only", label: t("composer.permission.readOnly") },
-        {
-          value: "write_worktree",
-          label: t("composer.permission.writeWorktree"),
-        },
         {
           value: "write_checkout",
           label: t("composer.permission.writeCheckout"),
+        },
+        {
+          value: "write_worktree",
+          label: t("composer.permission.writeWorktree"),
         },
       ]
     : [{ value: "read_only", label: t("composer.permission.readOnly") }];
@@ -740,9 +740,15 @@ export const Composer = memo(function Composer({
                   ]}
                   onValueChange={(value) => {
                     setRepoId(value);
-                    if (value === NO_REPO) {
-                      setPermission("read_only");
-                    }
+                    // Being in a project is write permission: a repository
+                    // is worked on in the checkout unless a worktree is asked.
+                    setPermission(
+                      value === NO_REPO
+                        ? "read_only"
+                        : permission === "read_only"
+                          ? "write_checkout"
+                          : permission,
+                    );
                   }}
                 />
               </div>
@@ -767,6 +773,13 @@ export const Composer = memo(function Composer({
                   }
                 }}
               />
+              {repoSelected && permission === "write_checkout" ? (
+                <BranchPicker
+                  key={repoId}
+                  repoId={repoId}
+                  selectClassName={CONTEXT_SELECT}
+                />
+              ) : null}
             </>
           ) : null}
         </div>

@@ -15,6 +15,10 @@ export {
   useProjectKnowledge,
 } from "./use-project-knowledge";
 export { type UseProvidersResult, useProviders } from "./use-providers";
+export {
+  type UseRepoBranchesResult,
+  useRepoBranches,
+} from "./use-repo-branches";
 export { type UseThreadsResult, useThreads } from "./use-threads";
 export { type UseWorkspaceResult, useWorkspace } from "./use-workspace";
 export { type UseWorkspacesResult, useWorkspaces } from "./use-workspaces";

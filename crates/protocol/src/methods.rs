@@ -63,6 +63,9 @@ pub const WORKSPACE_GET: &str = "workspace.get";
 pub const WORKSPACE_UPDATE: &str = "workspace.update";
 pub const REPO_ADD: &str = "repo.add";
 pub const REPO_REMOVE: &str = "repo.remove";
+pub const REPO_CLONE: &str = "repo.clone";
+pub const REPO_BRANCHES: &str = "repo.branches";
+pub const REPO_SWITCH_BRANCH: &str = "repo.switch_branch";
 pub const INBOX_LIST: &str = "inbox.list";
 pub const TASK_GET: &str = "task.get";
 pub const TASK_RESPOND: &str = "task.respond";
@@ -158,7 +161,7 @@ pub const FILES_TREE: &str = "files.tree";
 pub const FILES_READ: &str = "files.read";
 
 /// Every request method name.
-pub const ALL: [&str; 105] = [
+pub const ALL: [&str; 108] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -171,6 +174,9 @@ pub const ALL: [&str; 105] = [
     WORKSPACE_UPDATE,
     REPO_ADD,
     REPO_REMOVE,
+    REPO_CLONE,
+    REPO_BRANCHES,
+    REPO_SWITCH_BRANCH,
     INBOX_LIST,
     TASK_GET,
     TASK_RESPOND,
@@ -285,6 +291,9 @@ pub struct WorkspaceGet;
 pub struct WorkspaceUpdate;
 pub struct RepoAdd;
 pub struct RepoRemove;
+pub struct RepoClone;
+pub struct RepoBranches;
+pub struct RepoSwitchBranch;
 pub struct InboxList;
 pub struct TaskGet;
 pub struct TaskRespond;
@@ -443,6 +452,24 @@ impl Method for RepoAdd {
     const NAME: &'static str = REPO_ADD;
     type Params = RepoAddParams;
     type Result = RepositoryConfig;
+}
+
+impl Method for RepoClone {
+    const NAME: &'static str = REPO_CLONE;
+    type Params = crate::repo_git::RepoCloneParams;
+    type Result = RepositoryConfig;
+}
+
+impl Method for RepoBranches {
+    const NAME: &'static str = REPO_BRANCHES;
+    type Params = crate::repo_git::RepoBranchesParams;
+    type Result = crate::repo_git::RepoBranchesResult;
+}
+
+impl Method for RepoSwitchBranch {
+    const NAME: &'static str = REPO_SWITCH_BRANCH;
+    type Params = crate::repo_git::RepoSwitchBranchParams;
+    type Result = crate::repo_git::RepoBranchesResult;
 }
 
 impl Method for RepoRemove {

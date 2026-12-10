@@ -22,6 +22,7 @@ pub mod logging;
 pub mod project_knowledge;
 pub mod project_knowledge_rpc;
 pub mod project_rpc;
+pub mod repo_git_rpc;
 pub mod repo_view_rpc;
 pub mod rpc;
 pub mod secrets;

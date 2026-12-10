@@ -18,6 +18,7 @@ import {
   sessionPanelWidthStore,
 } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
+import { GitCard } from "./GitCard";
 import { PlanView } from "./PlanView";
 import { BOARD_COLUMNS, TaskSummary } from "./SessionBoard";
 
@@ -217,6 +218,12 @@ export function SessionPanel({
           value="changes"
           className="overflow-y-auto p-[var(--kern-space-3)]"
         >
+          <GitCard
+            repositories={repositories.filter(
+              (repo) =>
+                projectRepoIds === null || projectRepoIds.includes(repo.id),
+            )}
+          />
           <RepoDiffSurface
             workspaceId={workspaceId}
             featureId={openTaskId}
