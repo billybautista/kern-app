@@ -769,13 +769,13 @@ impl KernStepRunner for BreaksOnce {
 }
 
 #[tokio::test]
-async fn risks_and_files_outside_the_zone_stop_and_a_broken_merge_goes_back() {
+async fn files_outside_the_zone_stop_and_a_broken_merge_goes_back() {
     let dev = ProgrammableProvider::new(
         FakeProvider::from_jsonl_turns(vec![simple_turn_jsonl("Done"), simple_turn_jsonl("Fixed")])
             .with_id("dev_p"),
     )
     .with_on_turn(|_, working_dir, count| {
-        // A migration is a risk, and `other.txt` is outside the zone.
+        // `other.txt` is outside the zone; the migration is covered.
         for file in ["db/migrations/0001_x.sql", "other.txt"] {
             let path = working_dir.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -821,7 +821,11 @@ async fn risks_and_files_outside_the_zone_stop_and_a_broken_merge_goes_back() {
         assert!(started.elapsed() < Duration::from_secs(60), "{asked:?}");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(asked.contains(&"delivery_approval".to_owned()), "{asked:?}");
+    // The confirmation covers the delivery, migration included.
+    assert!(
+        !asked.contains(&"delivery_approval".to_owned()),
+        "{asked:?}"
+    );
     assert!(
         asked.contains(&"manual_verification".to_owned()),
         "{asked:?}"
@@ -842,30 +846,12 @@ fn writing_developer() -> ProgrammableProvider {
     })
 }
 
-async fn pending_of(session: &Session, feature: &str, step: &str) -> bool {
-    session
-        .store
-        .find_pending_task(feature, step)
-        .await
-        .unwrap()
-        .is_some()
-}
-
 #[tokio::test]
-async fn ac_7_the_workflow_of_the_project_still_stops_on_risk_before_writing() {
-    let mut risky = item("db", &[], "db");
-    risky.summary = "Add a migration".to_owned();
-    stops_on_risk_before_writing(risky).await;
-}
-
-#[tokio::test]
-async fn ac_7_a_risk_only_in_the_zone_also_stops_before_writing() {
-    // Nothing in the summary or the criteria: only the folders it may touch.
-    let risky = item("db", &[], "db/migrations");
-    stops_on_risk_before_writing(risky).await;
-}
-
-async fn stops_on_risk_before_writing(risky: protocol::BacklogItem) {
+async fn ac_7_a_confirmed_backlog_writes_a_migration_without_asking_again() {
+    // Confirming the backlog approved it all, a schema change included.
+    // The developer writes in `web/`, so every task's zone is there.
+    let mut risky = item("db", &[], "web");
+    risky.summary = "Add a migration to the auth tables".to_owned();
     let workflow = WORKFLOW.replace("name: Backlog flow", "name: Del proyecto");
     let dev = writing_developer();
     let session = confirmed_in(
@@ -874,54 +860,28 @@ async fn stops_on_risk_before_writing(risky: protocol::BacklogItem) {
         passing,
         vec![
             risky,
-            item("report", &["db"], "db"),
+            item("report", &["db"], "web"),
             item("web", &[], "web"),
         ],
     )
     .await;
-    let (db, report, web) = (
-        session.features[0].clone(),
-        session.features[1].clone(),
-        session.features[2].clone(),
-    );
+    let features = session.features.clone();
     drive(&session, || async {
-        pending_of(&session, &db, "developer").await
-            && all_completed(&session.store, std::slice::from_ref(&web)).await
+        all_completed(&session.store, &features).await
     })
     .await;
-
-    // Only the independent task wrote.
-    assert_eq!(dev.turns_for_role("developer").len(), 1);
-    let started = session.engine.get_feature(&web).await.unwrap();
-    assert_eq!(started.workflow.unwrap().name, "Del proyecto");
-
-    let question = session
-        .store
-        .find_pending_task(&db, "developer")
-        .await
-        .unwrap()
-        .unwrap();
-    session
-        .store
-        .respond_human_task(
-            &question.id,
-            HumanTaskResponse {
-                selected_option: Some("reject".to_owned()),
-                text: None,
-                data: None,
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    session.engine.notify_task_resolved(&db, &question.id);
-    drive(&session, || async {
-        session.store.get_feature(&db).await.unwrap().status == "blocked"
-    })
-    .await;
-    assert_eq!(dev.turns_for_role("developer").len(), 1);
-    let dependent = session.store.get_feature(&report).await.unwrap();
-    assert!(dependent.workflow_started_at.is_none());
+    assert_eq!(dev.turns_for_role("developer").len(), 3);
+    for feature in &features {
+        let asked = session
+            .store
+            .list_inbox(Default::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|task| &task.feature_id == feature)
+            .count();
+        assert_eq!(asked, 0, "{feature} asked the user");
+    }
 }
 
 #[tokio::test]

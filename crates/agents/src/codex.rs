@@ -33,7 +33,7 @@ use crate::events::{
 };
 use crate::model_discovery::{ModelCatalog, discover_codex_models, fallback_model};
 use crate::provider_status_check::{classify_provider_error, run_passive_status};
-use crate::schema::extract_and_validate;
+use crate::schema::extract_strict_and_validate;
 use crate::supervisor::{ProcessSupervisor, SpawnSpec, StdioConfig, SupervisedChild};
 use crate::transport::{
     DEFAULT_MAX_LINE_BYTES, IncomingNotification, IncomingRequest, JsonRpcChannels, StdioJsonRpc,
@@ -433,8 +433,12 @@ impl AgentProvider for CodexProvider {
             if let Some(effort) = effort {
                 params.insert("effort".to_owned(), Value::String(effort));
             }
+            // OpenAI takes structured output in strict mode only.
             if let Some(schema) = effective_schema {
-                params.insert("outputSchema".to_owned(), schema);
+                params.insert(
+                    "outputSchema".to_owned(),
+                    crate::schema::strict_output_schema(&schema),
+                );
             }
 
             let start_timeout = effective_timeout.min(RPC_CONTROL_TIMEOUT);
@@ -1526,7 +1530,7 @@ async fn handle_codex_turn_completed(params: &Value, thread_id: &str, turn: &mut
         .unwrap_or_else(|| turn.accumulated_text.clone());
 
     if let Some(schema) = &turn.expected_schema {
-        match extract_and_validate(&final_text, schema) {
+        match extract_strict_and_validate(&final_text, schema) {
             Ok(validated) => {
                 let _ = turn
                     .sender

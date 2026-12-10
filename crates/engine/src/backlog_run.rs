@@ -1,6 +1,6 @@
 //! How the tasks of a confirmed backlog run: they start on their own in order,
-//! skip the approvals the confirmation covers unless there is a risk, and join the
-//! branch of the session instead of opening their own pull request.
+//! skip the approvals the confirmation covers, and join the branch of the
+//! session instead of opening their own pull request.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use git::{GitCli, MergeOutcome, WorktreeInfo};
 use kern_core::{
     HumanTaskKind, HumanTaskOption, ScheduledTask, WorkState, files_outside_zone,
-    renumber_migrations, risk_cause_in_text, risk_in_paths,
+    renumber_migrations,
 };
-use protocol::{BacklogItem, Brief, FeatureEventKind};
+use protocol::{BacklogItem, FeatureEventKind};
 use serde_json::json;
 use store::{NewHumanTask, Repository, WorktreeState};
 use tokio::sync::mpsc;
@@ -23,9 +23,7 @@ use crate::feature_runner::{
     wait_for_task_resolution,
 };
 use crate::setter::{feature_to_summary, task_record_to_protocol};
-use crate::workflow_model::{
-    AgentPermission, ApprovalKind, KernStepKind, Step, StepKind, Workflow,
-};
+use crate::workflow_model::{ApprovalKind, KernStepKind, Step, StepKind, Workflow};
 use crate::{stage_delivery, thread_backlog};
 
 /// The confirmed backlog a task belongs to.
@@ -96,23 +94,10 @@ pub(crate) async fn covered_step(
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<Option<InternalStepOutcome>, EngineError> {
     match &step.kind {
-        // A workflow without a plan approval still stops on risk, before writing.
-        StepKind::Agent { agent_id }
-            if writes(workflow, agent_id) && !plan_approval_before(workflow, step) =>
-        {
-            stop_on_risk(shared, feature_id, &step.id, cmd_rx).await
-        }
+        // Confirming the backlog approved the briefs, plans and deliveries of
+        // its tasks: none of them asks again, whatever it touches.
         StepKind::Approval { approval, .. } => {
-            let risk = match approval {
-                ApprovalKind::Brief => None,
-                ApprovalKind::Plan => planned_risk(shared, feature_id)
-                    .await?
-                    .map(|(risk, _)| risk),
-                // Checked again against what really changed.
-                ApprovalKind::Delivery => risk_in_paths(&changed_files(shared, feature_id).await?),
-                ApprovalKind::Custom => return Ok(None),
-            };
-            if risk.is_some() {
+            if *approval == ApprovalKind::Custom {
                 return Ok(None);
             }
             let mut output = json!({ "coveredByBacklog": cover.version });
@@ -182,123 +167,6 @@ pub(crate) fn can_integrate(workflow: &Workflow) -> bool {
     })
 }
 
-fn writes(workflow: &Workflow, agent_id: &str) -> bool {
-    workflow
-        .find_agent(agent_id)
-        .is_some_and(|agent| agent.permissions == AgentPermission::Write)
-}
-
-fn plan_approval_before(workflow: &Workflow, step: &Step) -> bool {
-    workflow
-        .steps
-        .iter()
-        .take_while(|other| other.id != step.id)
-        .any(|other| {
-            matches!(
-                &other.kind,
-                StepKind::Approval {
-                    approval: ApprovalKind::Plan,
-                    ..
-                }
-            )
-        })
-}
-
-/// The risk of what is about to be built: the plan, or the brief without one.
-/// The risk a task's plan (or, before it, its brief) names, and the word that
-/// names it.
-async fn planned_risk(
-    shared: &EngineShared,
-    feature_id: &str,
-) -> Result<Option<(&'static str, &'static str)>, EngineError> {
-    if let Some(plan) = shared.store.latest_feature_plan(feature_id).await? {
-        return Ok(risk_cause_in_text(&plan.plan_json));
-    }
-    let Some(record) = shared.store.get_feature_brief(feature_id, None).await? else {
-        return Ok(None);
-    };
-    let brief: Brief = serde_json::from_str(&record.brief_json)?;
-    Ok(risk_cause_in_text(&brief_text(&brief)))
-}
-
-/// Why a task of a confirmed backlog still asks to approve its plan: the
-/// confirmation does not cover a risk. `None` outside a backlog or without one.
-pub(crate) async fn plan_risk_note(
-    shared: &EngineShared,
-    feature_id: &str,
-) -> Result<Option<String>, EngineError> {
-    if cover_of(shared, feature_id).await?.is_none() {
-        return Ok(None);
-    }
-    Ok(planned_risk(shared, feature_id).await?.map(|(risk, word)| {
-        format!(
-            "Al confirmar el plan del chat aprobaste esta task, pero su plan técnico toca {risk} \
-             (menciona «{word}») y eso Kern siempre te lo pregunta. Revisalo antes de que se \
-             escriba código."
-        )
-    }))
-}
-
-/// Everything a brief says it will build. The brief of a backlog task keeps the
-/// title in its use case and the folders of its zone in the changes.
-fn brief_text(brief: &Brief) -> String {
-    let use_cases = brief
-        .use_cases
-        .iter()
-        .flat_map(|case| [case.title.as_str(), case.description.as_str()]);
-    let repos = brief.affected_repos.iter().flat_map(|repo| {
-        std::iter::once(repo.reason.as_str()).chain(repo.changes.iter().map(String::as_str))
-    });
-    let criteria = brief
-        .acceptance_criteria
-        .iter()
-        .map(|criterion| criterion.statement.as_str());
-    std::iter::once(brief.summary.as_str())
-        .chain(use_cases)
-        .chain(repos)
-        .chain(criteria)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// `None` lets the agent write.
-async fn stop_on_risk(
-    shared: &EngineShared,
-    feature_id: &str,
-    step_id: &str,
-    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
-) -> Result<Option<InternalStepOutcome>, EngineError> {
-    let Some((risk, word)) = planned_risk(shared, feature_id).await? else {
-        return Ok(None);
-    };
-    let waited = ask(
-        shared,
-        feature_id,
-        step_id,
-        &format!("risk:{risk}"),
-        "La task tiene un riesgo",
-        format!("Toca {risk} (menciona «{word}»). La confirmación del backlog no lo cubre."),
-        vec![
-            option("approve", "Desarrollar igual"),
-            option("reject", "Frenar la task"),
-        ],
-        cmd_rx,
-    )
-    .await?;
-    Ok(match waited {
-        TaskWaitOutcome::Resolved(task) => {
-            let response = task.response.unwrap_or_default();
-            (response.selected_option.as_deref() != Some("approve")).then(|| {
-                InternalStepOutcome::Blocked {
-                    reason: format!("Se frenó la task por el riesgo: {risk}."),
-                }
-            })
-        }
-        TaskWaitOutcome::Paused => Some(InternalStepOutcome::Paused),
-        TaskWaitOutcome::Cancelled => Some(InternalStepOutcome::Cancelled),
-    })
-}
-
 fn covered(cover: &Cover) -> InternalStepOutcome {
     InternalStepOutcome::Passed {
         output: Some(json!({ "coveredByBacklog": cover.version })),
@@ -349,19 +217,6 @@ async fn task_repos(shared: &EngineShared, feature_id: &str) -> Result<Vec<TaskR
             Some(TaskRepo { repo, info })
         })
         .collect())
-}
-
-async fn changed_files(
-    shared: &EngineShared,
-    feature_id: &str,
-) -> Result<Vec<String>, EngineError> {
-    let manager = git::WorktreeManager::new(shared.git_config.clone());
-    let mut files = Vec::new();
-    for task in task_repos(shared, feature_id).await? {
-        let changes = manager.changes(&task.info).await?;
-        files.extend(changes.files.into_iter().map(|file| file.path));
-    }
-    Ok(files)
 }
 
 /// Merges the committed task into the branch of the session and verifies the whole.

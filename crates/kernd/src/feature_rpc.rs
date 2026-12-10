@@ -27,6 +27,8 @@ pub struct BusEngineEvents {
     events: EventBus,
     secrets: SecretRegistry,
     energy: std::sync::Arc<EnergySupervisor>,
+    /// Where a plan that came out as one task goes: `(chat id, task)`.
+    solo_tasks: Option<tokio::sync::mpsc::UnboundedSender<(String, String)>>,
 }
 
 impl BusEngineEvents {
@@ -39,7 +41,17 @@ impl BusEngineEvents {
             events,
             secrets,
             energy,
+            solo_tasks: None,
         }
+    }
+
+    /// Sends the tasks a plan hands back to its chat through `sender`.
+    pub fn with_solo_tasks(
+        mut self,
+        sender: tokio::sync::mpsc::UnboundedSender<(String, String)>,
+    ) -> Self {
+        self.solo_tasks = Some(sender);
+        self
     }
 }
 
@@ -79,6 +91,11 @@ impl EngineEvents for BusEngineEvents {
                     vec![topic],
                     ServerNotification::FeatureUpdated(FeatureUpdatedParams { feature }),
                 );
+            }
+            FeatureNotification::SoloTaskForChat { chat_id, task } => {
+                if let Some(sender) = &self.solo_tasks {
+                    let _ = sender.send((chat_id, task));
+                }
             }
             FeatureNotification::ThreadPlanChanged => {
                 self.events.publish_activity_changed();

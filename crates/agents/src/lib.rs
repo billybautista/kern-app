@@ -50,7 +50,10 @@ pub use registry::{
     DEFAULT_PROVIDER_CACHE_TTL, ProviderEntry, ProviderListSnapshot, ProviderRefreshSnapshot,
     ProviderRegistry, SystemClock,
 };
-pub use schema::{extract_and_validate, extract_json_value, validate_json_schema};
+pub use schema::{
+    drop_optional_nulls, extract_and_validate, extract_json_value, extract_strict_and_validate,
+    strict_output_schema, validate_json_schema,
+};
 pub use supervisor::{
     CancelHandle, DEFAULT_CANCEL_GRACE, ProcessOutput, ProcessRegistry, ProcessSupervisor,
     SpawnObserver, SpawnSpec, StdioConfig, SupervisedChild,

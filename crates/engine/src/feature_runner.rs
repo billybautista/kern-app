@@ -3419,10 +3419,7 @@ async fn build_approval_task(
                 .await?
                 .map(|record| record.plan_json)
                 .unwrap_or_else(|| "Sin plan estructurado.".to_owned());
-            let risk_note = crate::backlog_run::plan_risk_note(shared, feature_id).await?;
-            let intro = risk_note
-                .as_deref()
-                .or(custom_instructions)
+            let intro = custom_instructions
                 .unwrap_or("Revisá el plan técnico generado antes de iniciar el desarrollo.");
             Ok(NewHumanTask {
                 feature_id: feature_id.to_owned(),

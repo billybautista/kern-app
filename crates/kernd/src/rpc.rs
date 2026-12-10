@@ -97,11 +97,15 @@ impl RpcContext {
         let energy = EnergySupervisor::system(std::process::id());
         let mut engine_cfg =
             engine::EngineConfig::new(store.clone(), providers.clone(), git_config.clone());
-        engine_cfg.events = std::sync::Arc::new(BusEngineEvents::new(
-            events.clone(),
-            secrets.clone(),
-            std::sync::Arc::clone(&energy),
-        ));
+        let (solo_tx, mut solo_rx) = tokio::sync::mpsc::unbounded_channel();
+        engine_cfg.events = std::sync::Arc::new(
+            BusEngineEvents::new(
+                events.clone(),
+                secrets.clone(),
+                std::sync::Arc::clone(&energy),
+            )
+            .with_solo_tasks(solo_tx),
+        );
         engine_cfg.redactor = secrets.redactor();
         engine_cfg.agent_turns = energy.clone();
         engine_cfg.data_dir = info.data_dir.clone();
@@ -114,6 +118,13 @@ impl RpcContext {
         engine_cfg.qa_runner = engine::PlaywrightQaRunner::new(store.clone(), secrets.redactor());
         let engine = engine::EngineHandle::new(engine_cfg);
         let chats = chats.with_engine(engine.clone());
+        // A plan that came out as one task goes back to its chat to be done there.
+        let solo_chats = chats.clone();
+        tokio::spawn(async move {
+            while let Some((chat_id, task)) = solo_rx.recv().await {
+                solo_chats.hand_solo_task(&chat_id, task).await;
+            }
+        });
 
         Self {
             info,

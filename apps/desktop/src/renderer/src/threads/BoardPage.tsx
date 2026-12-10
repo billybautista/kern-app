@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import { useBoard } from "../kernd-data";
 import { BoardCardAgents } from "./BoardCardAgents";
 import { BOARD_COLUMNS, WAITS } from "./SessionBoard";
+import { StageDeliveryPanel } from "./StageDeliveryPanel";
 
 function BoardPageCard({
   card,
@@ -108,6 +109,8 @@ export function BoardPage({
         <h1 className="font-[family-name:var(--kern-font-plan)] text-[length:var(--kern-font-size-3xl)] font-semibold leading-9 tracking-tight">
           {t("board.page.heading")}
         </h1>
+        {/* The pull requests open from here once every task is integrated. */}
+        <StageDeliveryPanel threadId={threadId} />
       </header>
       {board.error !== null ? (
         <p

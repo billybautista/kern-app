@@ -28,6 +28,12 @@ pub enum FeatureNotification {
         feature_status: FeatureStatus,
         remaining_pending_tasks: u32,
     },
+    /// The plan of a session with a chat came out as one task: the chat does it
+    /// itself, in the checkout, as if it had classified it as one task.
+    SoloTaskForChat {
+        chat_id: String,
+        task: String,
+    },
 }
 
 /// Sink implemented by `kernd` over `EventBus` (and by test spies).

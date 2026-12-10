@@ -78,6 +78,8 @@ enum ChatCommand {
     Archive {
         reply: oneshot::Sender<Result<ChatSummary, RpcError>>,
     },
+    /// Starts the queued messages of an idle chat, such as a task Kern handed it.
+    StartQueued,
 }
 
 #[derive(Clone)]
@@ -91,6 +93,9 @@ struct ChatShared {
     engine: Option<engine::EngineHandle>,
     /// What each running turn waits for the user to answer. Only lives while the turn does.
     waiting: Arc<Mutex<HashMap<String, AgentRequestKindInfo>>>,
+    /// A task the plan handed to a chat while it asks about uncommitted changes:
+    /// it goes with the user's answer.
+    handed: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl ChatShared {
@@ -154,9 +159,24 @@ impl ChatService {
                 data_dir,
                 engine: None,
                 waiting: Arc::new(Mutex::new(HashMap::new())),
+                handed: Arc::new(Mutex::new(HashMap::new())),
             },
             tasks: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// The plan of the chat's session came out as one task: the chat does it
+    /// itself, in the checkout, like a task it had classified on its own.
+    pub async fn hand_solo_task(&self, chat_id: &str, task: String) {
+        let task = self.shared.secrets.redact(&task);
+        if !start_solo_task(&self.shared, chat_id, Some(&task)).await {
+            tracing::warn!("the chat of the session cannot write: the task stays undone");
+            return;
+        }
+        let _ = self
+            .ensure_task(chat_id)
+            .send(ChatCommand::StartQueued)
+            .await;
     }
 
     /// Lets a session that was asked for work get its tasks proposed.
@@ -721,6 +741,29 @@ async fn run_chat_task(
                         .await;
                         let _ = reply.send(res);
                     }
+                    ChatCommand::StartQueued => {
+                        if active_turn.is_none()
+                            && !shared
+                                .store
+                                .list_queued_chat_messages(&chat_id)
+                                .await
+                                .unwrap_or_default()
+                                .is_empty()
+                        {
+                            if let Ok(running) = shared
+                                .store
+                                .update_chat_status(&chat_id, StoreChatStatus::Running)
+                                .await
+                            {
+                                publish_chat_updated(
+                                    &shared.events,
+                                    chat_summary_from_store(running, &shared.secrets),
+                                );
+                            }
+                            active_turn =
+                                finish_turn_or_start_queued(&shared, &chat_id, &mut session).await;
+                        }
+                    }
                     ChatCommand::Archive { reply } => {
                         if let Some(ref handle) = session
                             && let Ok(chat) = shared.store.get_chat(&chat_id).await
@@ -810,35 +853,34 @@ async fn next_active_event(
     }
 }
 
+/// The session of a chat and whether it starts without memory of the chat: a
+/// new session of the provider (another provider, or one that could not resume)
+/// gets the earlier conversation with its first turn.
 async fn ensure_chat_session(
     shared: &ChatShared,
     chat: &ChatRecord,
     provider: &Arc<dyn AgentProvider>,
     session_slot: &mut Option<SessionHandle>,
-) -> Result<SessionHandle, RpcError> {
+) -> Result<(SessionHandle, bool), RpcError> {
     if let Some(existing) = session_slot.as_ref() {
-        return Ok(existing.clone());
+        return Ok((existing.clone(), false));
     }
 
     let req = build_session_request(chat, shared).await?;
-    let handle = if let Some(ref persisted_sid) = chat.session_id
-        && provider.capabilities().resume
-    {
-        match provider
+    let resumed = match &chat.session_id {
+        Some(persisted_sid) if provider.capabilities().resume => provider
             .resume_session(persisted_sid.clone(), req.clone())
             .await
-        {
-            Ok(h) => h,
-            Err(_) => provider
-                .open_session(req)
-                .await
-                .map_err(|e| RpcError::internal_error(shared.secrets.redact(&e.to_string())))?,
-        }
-    } else {
-        provider
+            .ok(),
+        _ => None,
+    };
+    let fresh = resumed.is_none();
+    let handle = match resumed {
+        Some(handle) => handle,
+        None => provider
             .open_session(req)
             .await
-            .map_err(|e| RpcError::internal_error(shared.secrets.redact(&e.to_string())))?
+            .map_err(|e| RpcError::internal_error(shared.secrets.redact(&e.to_string())))?,
     };
 
     let _ = shared
@@ -846,7 +888,58 @@ async fn ensure_chat_session(
         .update_chat_session_id(&chat.id, Some(&handle.id))
         .await;
     *session_slot = Some(handle.clone());
-    Ok(handle)
+    Ok((handle, fresh))
+}
+
+/// Messages of the earlier conversation handed to a new session.
+const EARLIER_MESSAGES: u32 = 40;
+/// The earlier conversation keeps at most this many characters, the latest.
+const EARLIER_CHARS: usize = 16_000;
+
+/// What was said in the chat before, for a session that starts without it:
+/// the user switched provider, or the provider could not resume. `skip` leaves
+/// out messages the turn already sends.
+async fn earlier_conversation(
+    shared: &ChatShared,
+    chat_id: &str,
+    skip: &[String],
+) -> Option<String> {
+    let page = shared
+        .store
+        .list_chat_messages_page(chat_id, None, EARLIER_MESSAGES)
+        .await
+        .ok()?;
+    let lines: Vec<String> = page
+        .messages
+        .iter()
+        .filter(|message| message.state != StoreMessageState::Queued && !skip.contains(&message.id))
+        .filter_map(|message| {
+            let who = match message.role {
+                StoreMessageRole::User => "User",
+                StoreMessageRole::Assistant => "Assistant",
+                StoreMessageRole::System => return None,
+            };
+            let text = message.text.trim();
+            (!text.is_empty()).then(|| format!("{who}: {text}"))
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    let mut size = 0;
+    for line in lines.iter().rev() {
+        size += line.len();
+        if size > EARLIER_CHARS && !kept.is_empty() {
+            break;
+        }
+        kept.push(line);
+    }
+    kept.reverse();
+    Some(format!(
+        "{EARLIER_PREFIX}\n{}\n{EARLIER_SUFFIX}\n\n",
+        kept.join("\n\n")
+    ))
 }
 
 /// The project of a chat and its repositories. `None` for a chat without workspace.
@@ -1021,11 +1114,15 @@ async fn handle_send(
                 agent.provider
             )));
         }
-        if agent.provider != chat.provider
-            && let Some(handle) = session_slot.take()
-            && let Some(old) = shared.providers.get(&chat.provider)
-        {
-            let _ = old.close(handle).await;
+        if agent.provider != chat.provider {
+            if let Some(handle) = session_slot.take()
+                && let Some(old) = shared.providers.get(&chat.provider)
+            {
+                let _ = old.close(handle).await;
+            }
+            // The id belongs to the old provider: the new one opens its own
+            // session and gets the conversation so far with its first turn.
+            let _ = shared.store.update_chat_session_id(chat_id, None).await;
         }
         chat = shared
             .store
@@ -1048,7 +1145,13 @@ async fn handle_send(
         .get(&chat.provider)
         .ok_or_else(|| RpcError::not_found(format!("provider '{}' not found", chat.provider)))?;
 
-    let handle = ensure_chat_session(shared, &chat, &provider, session_slot).await?;
+    let (handle, fresh) = ensure_chat_session(shared, &chat, &provider, session_slot).await?;
+    // Read before this message is stored, so it is not told twice.
+    let earlier = if fresh {
+        earlier_conversation(shared, chat_id, &[]).await
+    } else {
+        None
+    };
     let turn_id = Ulid::generate().to_string();
     let safe_text = shared.secrets.redact(&text);
 
@@ -1077,10 +1180,18 @@ async fn handle_send(
     let agent_text = if approved {
         format!("{APPROVED_PREFIX}{safe_text}{APPROVED_SUFFIX}")
     } else if was_waiting {
-        format!("{UNCOMMITTED_PREFIX}{safe_text}{UNCOMMITTED_SUFFIX}")
+        let handed = {
+            let mut map = shared.handed.lock().unwrap_or_else(|p| p.into_inner());
+            map.remove(chat_id)
+        };
+        let task = handed
+            .map(|task| format!("\nThe task:\n{task}"))
+            .unwrap_or_default();
+        format!("{UNCOMMITTED_PREFIX}{safe_text}{UNCOMMITTED_SUFFIX}{task}")
     } else {
         safe_text
     };
+    let agent_text = format!("{}{agent_text}", earlier.unwrap_or_default());
     let state = match start_chat_turn(
         shared,
         &chat,
@@ -1356,9 +1467,16 @@ async fn handle_stream_event(
     }
 }
 
+const EARLIER_PREFIX: &str =
+    "[kern:earlier] This chat started with another session. The conversation so far:";
+const EARLIER_SUFFIX: &str = "[kern:earlier-end] Continue from it. The new message follows.";
+
 /// Told to the agent once Kern checked the repository and a solo task can start.
 const PROCEED_MESSAGE: &str =
     "[kern:proceed] Do the task you just described now, working directly in the repository.";
+/// A task the plan found to be one: the agent did not describe it, so it goes
+/// in full.
+const HANDED_PREFIX: &str = "[kern:proceed] Kern found that this request is one task. Do it now, working directly in the repository. First say in one or two sentences what you will do.\nThe task:\n";
 const UNCOMMITTED_PREFIX: &str =
     "[kern:uncommitted] The repository has uncommitted changes. The user answered: ";
 const UNCOMMITTED_SUFFIX: &str =
@@ -1386,7 +1504,7 @@ async fn propose_if_asked(shared: &ChatShared, chat_id: &str) {
         None => {}
         Some(IntakeDecision::Tasks) => propose_backlog(shared, chat_id).await,
         Some(IntakeDecision::Task) => {
-            let started_solo = start_solo_task(shared, chat_id).await;
+            let started_solo = start_solo_task(shared, chat_id, None).await;
             if !started_solo {
                 propose_backlog(shared, chat_id).await;
             }
@@ -1487,7 +1605,8 @@ async fn propose_backlog(shared: &ChatShared, chat_id: &str) {
 /// A solo task is done by the chat itself, in the checkout, with no workflow.
 /// Returns false when the chat has nowhere to write, so the caller falls back
 /// to the orchestrator. With uncommitted changes it asks the user first.
-async fn start_solo_task(shared: &ChatShared, chat_id: &str) -> bool {
+/// `handed` is a task the plan gave back: the agent did not describe it.
+async fn start_solo_task(shared: &ChatShared, chat_id: &str, handed: Option<&str>) -> bool {
     let Ok(chat) = shared.store.get_chat(chat_id).await else {
         return false;
     };
@@ -1516,7 +1635,15 @@ async fn start_solo_task(shared: &ChatShared, chat_id: &str) -> bool {
             }
         }
     }
+    let proceed = match handed {
+        Some(task) => format!("{HANDED_PREFIX}{task}"),
+        None => PROCEED_MESSAGE.to_owned(),
+    };
     let appended = if dirty {
+        if let Some(task) = handed {
+            let mut map = shared.handed.lock().unwrap_or_else(|p| p.into_inner());
+            map.insert(chat_id.to_owned(), task.to_owned());
+        }
         shared
             .store
             .begin_chat_confirmation_wait(chat_id, UNCOMMITTED_NOTICE)
@@ -1527,7 +1654,7 @@ async fn start_solo_task(shared: &ChatShared, chat_id: &str) -> bool {
             .append_chat_message(
                 chat_id,
                 StoreMessageRole::User,
-                PROCEED_MESSAGE,
+                &proceed,
                 StoreMessageState::Queued,
                 None,
             )
@@ -1557,14 +1684,24 @@ async fn finish_turn_or_start_queued(
         && let Ok(chat) = shared.store.get_chat(chat_id).await
         && chat.status != StoreChatStatus::Archived
         && let Some(provider) = shared.providers.get(&chat.provider)
-        && let Ok(handle) = ensure_chat_session(shared, &chat, &provider, session_slot).await
+        && let Ok((handle, fresh)) =
+            ensure_chat_session(shared, &chat, &provider, session_slot).await
     {
         let ids: Vec<String> = queued.iter().map(|m| m.id.clone()).collect();
-        let combined_prompt = queued
-            .iter()
-            .map(|m| m.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n");
+        let earlier = if fresh {
+            earlier_conversation(shared, chat_id, &ids).await
+        } else {
+            None
+        };
+        let combined_prompt = format!(
+            "{}{}",
+            earlier.unwrap_or_default(),
+            queued
+                .iter()
+                .map(|m| m.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        );
         let turn_id = Ulid::generate().to_string();
 
         if shared
