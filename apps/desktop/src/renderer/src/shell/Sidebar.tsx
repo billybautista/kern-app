@@ -142,7 +142,6 @@ export interface SidebarProps {
   environmentLabel: string;
   onSelectWorkspace: (workspaceId: string) => void;
   onCreateWorkspace: () => void;
-  onOpenHome: () => void;
   onOpenSettings: () => void;
   onOpenInbox: () => void;
   onNewThread: (project: ProjectInfo) => void;
@@ -163,7 +162,6 @@ export function Sidebar({
   environmentLabel,
   onSelectWorkspace,
   onCreateWorkspace,
-  onOpenHome,
   onOpenSettings,
   onOpenInbox,
   onNewThread,

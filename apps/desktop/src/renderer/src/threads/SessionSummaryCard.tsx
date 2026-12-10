@@ -1,4 +1,4 @@
-import { GitBranch, ListChecks, SquareCheck } from "lucide-react";
+import { GitBranch, ListChecks, SquareCheck, Workflow } from "lucide-react";
 import type { ChatChangesResult } from "protocol-ts";
 import { useEffect } from "react";
 import { LineCounts } from "../chat/TurnWork";
@@ -50,6 +50,7 @@ export function SessionSummaryCard({
   const { state } = useBacklog(threadId, chatRunning);
   const hasChanges = changes !== null && changes.files.length > 0;
   const hasPlan = state !== null && state.versions.length > 0;
+  const hasWorkflow = (state?.versions.at(-1)?.workflowSteps ?? []).length > 0;
   const visible = hasChanges || hasPlan || cards.length > 0;
   useEffect(() => {
     onVisibleChange(visible);
@@ -116,6 +117,26 @@ export function SessionSummaryCard({
                   />
                   <span className="min-w-0 flex-1 truncate">
                     {t("session.panel.tab.plan")}
+                  </span>
+                </button>
+              </li>
+            ) : null}
+            {hasWorkflow ? (
+              <li>
+                <button
+                  type="button"
+                  data-testid="session-summary-workflow"
+                  onClick={() => openFromCard("workflow")}
+                  className={ROW}
+                >
+                  <Workflow
+                    aria-hidden
+                    size={16}
+                    strokeWidth={1.75}
+                    className="shrink-0"
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    {t("session.summary.workflow")}
                   </span>
                 </button>
               </li>
