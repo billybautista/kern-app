@@ -901,6 +901,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "shell.view.project": "Project",
   "shell.sidebar.projects": "Projects",
   "shell.sidebar.showMore": "Show more ({count})",
+  "shell.sidebar.collapseProject": "Hide the sessions of {name}",
+  "shell.sidebar.expandProject": "Show the sessions of {name}",
   "shell.sidebar.showLess": "Show less",
   "home.suggestion.explain": "Explain the project",
   "home.suggestion.explain.prompt":

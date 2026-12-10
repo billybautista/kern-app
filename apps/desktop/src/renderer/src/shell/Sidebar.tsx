@@ -1,5 +1,6 @@
 import {
   Check,
+  ChevronDown,
   ChevronsUpDown,
   CircleAlert,
   CircleCheck,
@@ -535,6 +536,7 @@ function SidebarProject({
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const own = threads.filter(
@@ -567,7 +569,7 @@ function SidebarProject({
           aria-current={projectOpen ? "page" : undefined}
           title={t("project.open", { name: project.name })}
           onClick={onOpenProject}
-          className={`${itemClass(projectOpen)} pr-10! font-medium`}
+          className={`${itemClass(projectOpen)} pr-16! font-medium`}
         >
           <Folder
             aria-hidden
@@ -577,13 +579,33 @@ function SidebarProject({
           />
           <span className="truncate">{project.name}</span>
         </button>
+        <button
+          type="button"
+          data-testid="sidebar-project-toggle"
+          aria-expanded={!collapsed}
+          aria-label={t(
+            collapsed
+              ? "shell.sidebar.expandProject"
+              : "shell.sidebar.collapseProject",
+            { name: project.name },
+          )}
+          onClick={() => setCollapsed(!collapsed)}
+          className={`${ICON_BUTTON} absolute right-[var(--kern-space-4)] top-1.5`}
+        >
+          <ChevronDown
+            aria-hidden
+            size={16}
+            strokeWidth={1.75}
+            className={`transition-transform ${collapsed ? "-rotate-90" : ""}`}
+          />
+        </button>
         <Menu.Root>
           <Menu.Trigger asChild>
             <button
               type="button"
               data-testid="sidebar-project-menu"
               aria-label={t("project.actions", { name: project.name })}
-              className={`${ICON_BUTTON} absolute right-[var(--kern-space-4)] top-1.5`}
+              className={`${ICON_BUTTON} absolute right-[calc(var(--kern-space-4)+28px)] top-1.5`}
             >
               <Ellipsis aria-hidden size={16} strokeWidth={1.75} />
             </button>
@@ -619,46 +641,55 @@ function SidebarProject({
           onDeleted={onDeleted}
         />
       </div>
-      {visible.length > 0 ? (
-        <ul className="flex flex-col">
-          {visible.map((thread) => (
-            <SidebarThread
-              key={thread.id}
-              thread={thread}
-              selected={thread.id === openThreadId}
-              waits={waits(thread)}
-              onOpen={() => onOpenThread(thread)}
-              onDeleted={() => onThreadDeleted(thread)}
-            />
-          ))}
-        </ul>
-      ) : null}
-      {own.length > visible.length || expanded ? (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-          className="kern-focus-ring h-7 cursor-pointer pl-[calc(var(--kern-space-6)+var(--kern-space-3)+6px)] text-left text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)] hover:text-[var(--kern-color-text)]"
-        >
-          {expanded
-            ? t("shell.sidebar.showLess")
-            : t("shell.sidebar.showMore", {
-                count: own.length - visible.length,
-              })}
-        </button>
-      ) : null}
-      {
-        <button
-          type="button"
-          data-testid="sidebar-project-new-thread"
-          aria-label={t("project.newThreadIn", { name: project.name })}
-          onClick={onNewThread}
-          className={`${itemClass(false)} gap-[var(--kern-space-2)]! pl-[var(--kern-space-4)]!`}
-        >
-          <Plus aria-hidden size={14} strokeWidth={1.75} className="shrink-0" />
-          {t("shell.sidebar.newChat")}
-        </button>
-      }
+      {collapsed ? null : (
+        <div className="ml-[var(--kern-space-6)] flex flex-col border-l border-[var(--kern-color-border-strong)]">
+          {visible.length > 0 ? (
+            <ul className="flex flex-col">
+              {visible.map((thread) => (
+                <SidebarThread
+                  key={thread.id}
+                  thread={thread}
+                  selected={thread.id === openThreadId}
+                  waits={waits(thread)}
+                  onOpen={() => onOpenThread(thread)}
+                  onDeleted={() => onThreadDeleted(thread)}
+                />
+              ))}
+            </ul>
+          ) : null}
+          {own.length > visible.length || expanded ? (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+              className="kern-focus-ring h-7 cursor-pointer pl-[calc(var(--kern-space-6)+var(--kern-space-3)+6px)] text-left text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)] hover:text-[var(--kern-color-text)]"
+            >
+              {expanded
+                ? t("shell.sidebar.showLess")
+                : t("shell.sidebar.showMore", {
+                    count: own.length - visible.length,
+                  })}
+            </button>
+          ) : null}
+          {
+            <button
+              type="button"
+              data-testid="sidebar-project-new-thread"
+              aria-label={t("project.newThreadIn", { name: project.name })}
+              onClick={onNewThread}
+              className={`${itemClass(false)} gap-[var(--kern-space-2)]! pl-[var(--kern-space-4)]!`}
+            >
+              <Plus
+                aria-hidden
+                size={14}
+                strokeWidth={1.75}
+                className="shrink-0"
+              />
+              {t("shell.sidebar.newChat")}
+            </button>
+          }
+        </div>
+      )}
     </section>
   );
 }
