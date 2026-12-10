@@ -616,47 +616,49 @@ export function ThreadView({
         )}
         <div
           data-testid="session-composer"
-          className="shrink-0 pr-[var(--kern-chat-gutter,0px)]"
+          className="pointer-events-none relative z-10 -mt-[var(--kern-space-6)] shrink-0 pr-[var(--kern-chat-gutter,0px)]"
         >
-          {chatNotices}
-          <Composer
-            providers={providers.data ?? NO_PROVIDERS}
-            repositories={repositories}
-            lockedConfig={locked}
-            running={running}
-            disabled={archived || !sessionKnown}
-            sending={session.sending}
-            taskReady={isNew || threadId !== null}
-            conversationTitle={
-              session.messages.length > 0 && thread?.features.length === 0
-                ? (session.chat?.title ?? null)
-                : null
-            }
-            projectPicker={
-              isNew && projects.length > 1 ? (
-                <Select
-                  aria-label={t("home.project")}
-                  className={CONTEXT_SELECT}
-                  icon={<Folder size={14} strokeWidth={1.75} />}
-                  value={
-                    newThreadProjectId ??
-                    projects.find((project) => project.isGeneral)?.id
-                  }
-                  options={projects.map((project) => ({
-                    value: project.id,
-                    label: project.name,
-                  }))}
-                  onValueChange={onChooseProject}
-                />
-              ) : null
-            }
-            onSubmit={session.submit}
-            onCreateTask={submitTask}
-            onResolveUncertainTask={resolveUncertainTask}
-            onOpenFeature={onOpenFeature}
-            onTaskCreated={taskCreated}
-            canChat={hasChat}
-          />
+          <div className="pointer-events-auto">
+            {chatNotices}
+            <Composer
+              providers={providers.data ?? NO_PROVIDERS}
+              repositories={repositories}
+              lockedConfig={locked}
+              running={running}
+              disabled={archived || !sessionKnown}
+              sending={session.sending}
+              taskReady={isNew || threadId !== null}
+              conversationTitle={
+                session.messages.length > 0 && thread?.features.length === 0
+                  ? (session.chat?.title ?? null)
+                  : null
+              }
+              projectPicker={
+                isNew && projects.length > 1 ? (
+                  <Select
+                    aria-label={t("home.project")}
+                    className={CONTEXT_SELECT}
+                    icon={<Folder size={14} strokeWidth={1.75} />}
+                    value={
+                      newThreadProjectId ??
+                      projects.find((project) => project.isGeneral)?.id
+                    }
+                    options={projects.map((project) => ({
+                      value: project.id,
+                      label: project.name,
+                    }))}
+                    onValueChange={onChooseProject}
+                  />
+                ) : null
+              }
+              onSubmit={session.submit}
+              onCreateTask={submitTask}
+              onResolveUncertainTask={resolveUncertainTask}
+              onOpenFeature={onOpenFeature}
+              onTaskCreated={taskCreated}
+              canChat={hasChat}
+            />
+          </div>
         </div>
         {isNew ? (
           <div className="mb-auto">

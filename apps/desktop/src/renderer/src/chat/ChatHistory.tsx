@@ -333,7 +333,7 @@ function ChatHistoryList({
         data-history-first-seq={first?.seq ?? ""}
         data-history-last-seq={last?.seq ?? ""}
         aria-label={t("chat.history.aria")}
-        className="min-h-0 flex-1 overflow-y-auto pr-[var(--kern-chat-gutter,0px)]"
+        className="min-h-0 flex-1 overflow-y-auto pr-[var(--kern-chat-gutter,0px)] pb-[var(--kern-space-5)]"
         onScroll={onScroll}
       >
         {loading && messages.length === 0 ? (
@@ -395,7 +395,7 @@ function ChatHistoryList({
           type="button"
           data-testid="chat-scroll-to-end"
           onClick={scrollToEnd}
-          className="kern-focus-ring absolute bottom-[var(--kern-space-3)] left-1/2 flex -translate-x-1/2 items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-full)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg-elevated)] px-[var(--kern-space-3)] py-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)] shadow-[var(--kern-shadow-md)] hover:bg-[var(--kern-color-surface)]"
+          className="kern-focus-ring absolute bottom-[calc(var(--kern-space-6)+var(--kern-space-3))] left-1/2 flex -translate-x-1/2 items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-full)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg-elevated)] px-[var(--kern-space-3)] py-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)] shadow-[var(--kern-shadow-md)] hover:bg-[var(--kern-color-surface)]"
         >
           <ChevronDown aria-hidden size={14} strokeWidth={1.75} />
           {t("chat.history.scrollToEnd")}

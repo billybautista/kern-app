@@ -14,7 +14,11 @@ import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { useBacklog, useBoard } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
-import { boardOpenStore, openSessionPanel } from "../state/layout-store";
+import {
+  boardOpenStore,
+  openSessionPanel,
+  sessionPanelFullscreenStore,
+} from "../state/layout-store";
 import { PlanSummary } from "./PlanSummary";
 import { PlanView } from "./PlanView";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
@@ -264,7 +268,10 @@ export function BacklogCard({
                 <button
                   type="button"
                   data-testid="backlog-card-open"
-                  onClick={() => openSessionPanel("plan")}
+                  onClick={() => {
+                    openSessionPanel("plan");
+                    sessionPanelFullscreenStore.set(true);
+                  }}
                   className="kern-focus-ring flex cursor-pointer items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-sm)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)] after:absolute after:inset-0 after:content-[''] hover:text-[var(--kern-color-accent-text)]"
                 >
                   {t("plan.openFull")}

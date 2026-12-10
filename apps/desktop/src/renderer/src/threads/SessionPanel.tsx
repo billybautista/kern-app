@@ -75,7 +75,11 @@ function PlanTab({
   const { t } = useI18n();
   const { state, reload } = useBacklog(threadId, chatRunning);
   if (state === null || state.versions.length === 0) {
-    return <p className={MUTED}>{t("session.panel.plan.empty")}</p>;
+    return (
+      <p className={`p-[var(--kern-space-4)] ${MUTED}`}>
+        {t("session.panel.plan.empty")}
+      </p>
+    );
   }
   return (
     <PlanView
@@ -83,6 +87,7 @@ function PlanTab({
       state={state}
       reload={reload}
       onConfirmed={() => openSessionPanel("tasks")}
+      fixedFooter
     />
   );
 }
@@ -309,12 +314,14 @@ export function SessionPanel({
       </div>
       <Tabs.Content
         value="plan"
-        className="overflow-y-auto p-[var(--kern-space-4)] [overflow-wrap:anywhere]"
+        className="flex min-h-0 flex-col overflow-hidden"
       >
         {threadId !== null ? (
           <PlanTab threadId={threadId} chatRunning={chatRunning} />
         ) : (
-          <p className={MUTED}>{t("session.panel.plan.empty")}</p>
+          <p className={`p-[var(--kern-space-4)] ${MUTED}`}>
+            {t("session.panel.plan.empty")}
+          </p>
         )}
       </Tabs.Content>
       <Tabs.Content

@@ -133,7 +133,7 @@ function UnderstandingBlock({
         </div>
       ) : null}
       {assumptions.length > 0 ? (
-        <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] bg-[var(--kern-color-bg-sunken)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]">
+        <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] bg-[var(--kern-color-bg-sunken)] px-[var(--kern-space-4)] py-[var(--kern-space-5)]">
           <h4 className={SECTION_HEADING}>
             {t("plan.understanding.assumptions")}
           </h4>
@@ -158,12 +158,15 @@ export function PlanView({
   state,
   reload,
   onConfirmed,
+  fixedFooter = false,
 }: {
   threadId: string;
   state: ThreadBacklogVersionsResult;
   reload: () => Promise<void>;
   /** The user confirmed the plan: the board is what to look at now. */
   onConfirmed: () => void;
+  /** The view fills its parent: the plan scrolls and the chat box stays in place below it. */
+  fixedFooter?: boolean;
 }) {
   const { t } = useI18n();
   const client = getKerndClient();
@@ -238,7 +241,43 @@ export function PlanView({
     return index < 0 ? null : index + 1;
   };
 
-  return (
+  const footer = approved ? null : (
+    <PlanChangeComposer
+      fixed={fixedFooter}
+      actions={
+        phase !== "workflow" && (phase !== "tasks" || pending > 0) ? (
+          <div className="flex flex-wrap gap-[var(--kern-space-2)]">
+            <Button
+              size="md"
+              variant="primary"
+              className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
+              data-testid="backlog-confirm"
+              disabled={busy || state.running}
+              onClick={() =>
+                void act(async () => {
+                  await client.request("thread.backlog_approve", {
+                    threadId,
+                    version: backlog.version,
+                  });
+                  if (phase === "tasks") {
+                    boardOpenStore.set(true);
+                    onConfirmed();
+                  }
+                })
+              }
+            >
+              {t(CONFIRM_KEYS[phase])}
+            </Button>
+          </div>
+        ) : null
+      }
+      disabled={busy}
+      running={state.running}
+      onSend={propose}
+    />
+  );
+
+  const body = (
     <div
       data-testid="plan-view"
       data-version={backlog.version}
@@ -426,40 +465,17 @@ export function PlanView({
           {t(failed)}
         </p>
       ) : null}
-      {!approved &&
-      phase !== "workflow" &&
-      (phase !== "tasks" || pending > 0) ? (
-        <div className="flex flex-wrap gap-[var(--kern-space-2)]">
-          <Button
-            size="md"
-            variant="primary"
-            className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
-            data-testid="backlog-confirm"
-            disabled={busy || state.running}
-            onClick={() =>
-              void act(async () => {
-                await client.request("thread.backlog_approve", {
-                  threadId,
-                  version: backlog.version,
-                });
-                if (phase === "tasks") {
-                  boardOpenStore.set(true);
-                  onConfirmed();
-                }
-              })
-            }
-          >
-            {t(CONFIRM_KEYS[phase])}
-          </Button>
-        </div>
-      ) : null}
-      {approved ? null : (
-        <PlanChangeComposer
-          disabled={busy}
-          running={state.running}
-          onSend={propose}
-        />
-      )}
+      {fixedFooter ? null : footer}
     </div>
+  );
+  return fixedFooter ? (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto p-[var(--kern-space-4)] [overflow-wrap:anywhere]">
+        <div className="mx-auto w-full max-w-3xl">{body}</div>
+      </div>
+      {footer}
+    </div>
+  ) : (
+    body
   );
 }
