@@ -54,10 +54,17 @@ test("each step has editable rules that apply to this feature only @AC-2", async
   page,
 }) => {
   const plan = await openPlan(page);
-  const rules = plan.getByTestId("plan-step-rules");
-  await rules.locator("summary").click();
-  const developer = rules.locator('[data-step-id="developer"]');
-  await developer.getByRole("textbox").fill("Commits en inglés\nTests primero");
+  await plan
+    .locator('[data-testid="plan-summary-step"][data-step-id="developer"]')
+    .getByRole("button")
+    .click();
+  const developer = plan.locator(
+    '[data-testid="plan-step-rules"][data-step-id="developer"]',
+  );
+  for (const rule of ["Commits en inglés", "Tests primero"]) {
+    await developer.getByTestId("step-rule-new").fill(rule);
+    await developer.getByTestId("step-rule-new").press("Enter");
+  }
   await developer.getByTestId("plan-step-rules-save").click();
 
   await expect
@@ -84,8 +91,12 @@ test("the plan offers to save its rules in the project and keeps the guarantees 
   page,
 }) => {
   const plan = await openPlan(page);
+  await plan
+    .getByTestId("plan-summary-step")
+    .first()
+    .getByRole("button")
+    .click();
   const rules = plan.getByTestId("plan-step-rules");
-  await rules.locator("summary").click();
   // The guarantees are text: no field turns them off.
   await expect(rules.getByTestId("plan-guarantees")).toContainText(
     "garantías de Kern son fijas",
@@ -94,8 +105,8 @@ test("the plan offers to save its rules in the project and keeps the guarantees 
     rules.getByTestId("plan-guarantees").locator("input, textarea"),
   ).toHaveCount(0);
 
-  await rules.getByTestId("plan-save-workflow").click();
-  await expect(rules.getByTestId("plan-save-workflow-done")).toBeVisible();
+  await plan.getByTestId("plan-save-workflow").click();
+  await expect(plan.getByTestId("plan-save-workflow-done")).toBeVisible();
   expect(
     (await controlRequests()).some(
       (req) => req.method === "thread.plan_save_workflow",
