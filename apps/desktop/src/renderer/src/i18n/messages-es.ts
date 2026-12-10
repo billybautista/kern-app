@@ -931,6 +931,8 @@ export const messagesEs = {
   "shell.view.project": "Proyecto",
   "shell.sidebar.projects": "Proyectos",
   "shell.sidebar.showMore": "Ver más ({count})",
+  "shell.sidebar.collapseProject": "Ocultar las sesiones de {name}",
+  "shell.sidebar.expandProject": "Mostrar las sesiones de {name}",
   "shell.sidebar.showLess": "Ver menos",
   "home.suggestion.explain": "Explicar el proyecto",
   "home.suggestion.explain.prompt":
