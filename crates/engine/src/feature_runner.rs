@@ -329,6 +329,15 @@ async fn run_feature_loop_inner(
                     // Nothing runs in a completed feature, so its services stop first.
                     shared.test_sessions.of(feature_id).close().await;
                     crate::worktree_cleanup::clean_completed(shared, feature_id).await;
+                    // The last task of a backlog opens the pull requests of its stage.
+                    if let Ok(Some(cover)) = crate::backlog_run::cover_of(shared, feature_id).await
+                    {
+                        let shared = shared.clone();
+                        tokio::spawn(async move {
+                            crate::stage_delivery::open_prs_when_ready(&shared, &cover.thread_id)
+                                .await;
+                        });
+                    }
                 }
                 return Ok(());
             }
@@ -1587,6 +1596,7 @@ pub(crate) async fn execute_agent_step(
                 effort: None,
                 timeout: agents::DEFAULT_TURN_TIMEOUT,
                 redactor: shared.redactor.clone(),
+                skills: Vec::new(),
             };
 
             let qa_guard = if agent_def.deliverable == Deliverable::Tests {

@@ -328,6 +328,7 @@ pub(crate) async fn fix_small_findings(
             effort: None,
             timeout: agents::DEFAULT_TURN_TIMEOUT,
             redactor: shared.redactor.clone(),
+            skills: Vec::new(),
         };
         // The session that wrote the findings already read the code.
         let previous = shared

@@ -51,6 +51,35 @@ pub struct ClaudeLaunchPlan {
     pub args: Vec<String>,
     pub settings: Value,
     pub mcp_config: Value,
+    /// Files of the plugin that carries the skills of the session, by path.
+    pub skill_files: Vec<(PathBuf, String)>,
+}
+
+/// The skills go in a plugin of their own next to the settings, so nothing is
+/// written in the repository or in the user's Claude folder.
+fn skill_plugin(dir: &Path, skills: &[crate::contract::AgentSkill]) -> Vec<(PathBuf, String)> {
+    let manifest = json!({
+        "name": "kern",
+        "description": "Skills of a Kern session",
+        "version": "1.0.0"
+    });
+    let mut files = vec![(
+        dir.join(".claude-plugin").join("plugin.json"),
+        manifest.to_string(),
+    )];
+    for skill in skills {
+        // A JSON string is valid YAML, so any description is safe here.
+        let name = serde_json::to_string(&skill.name).unwrap_or_default();
+        let description = serde_json::to_string(skill.description.trim()).unwrap_or_default();
+        files.push((
+            dir.join("skills").join(&skill.name).join("SKILL.md"),
+            format!(
+                "---\nname: {name}\ndescription: {description}\n---\n\n{}\n",
+                skill.body.trim()
+            ),
+        ));
+    }
+    files
 }
 
 /// Builds the CLI arguments, isolated `settings.json` document, and empty
@@ -111,10 +140,25 @@ pub fn build_claude_launch_plan(
         args.push(encoded);
     }
 
+    let mut skill_files = Vec::new();
+    if !request.skills.is_empty() {
+        let dir = settings_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("kern-skills");
+        skill_files = skill_plugin(&dir, &request.skills);
+        args.push("--plugin-dir".to_owned());
+        args.push(dir.to_string_lossy().into_owned());
+    }
+
     match request.permission_mode {
         PermissionMode::ReadOnly => {
             args.push("--tools".to_owned());
-            args.push(CLAUDE_READ_ONLY_TOOLS.to_owned());
+            if request.skills.is_empty() {
+                args.push(CLAUDE_READ_ONLY_TOOLS.to_owned());
+            } else {
+                args.push(format!("{CLAUDE_READ_ONLY_TOOLS},Skill"));
+            }
             args.push("--disallowedTools".to_owned());
             args.push(CLAUDE_READ_ONLY_DISALLOWED_TOOLS.to_owned());
         }
@@ -150,6 +194,7 @@ pub fn build_claude_launch_plan(
         args,
         settings,
         mcp_config,
+        skill_files,
     }
 }
 
@@ -226,8 +271,15 @@ fn build_claude_settings(request: &SessionRequest) -> Value {
     }
 
     let mut permissions = json!({ "deny": deny_rules });
+    let mut allow = Vec::new();
     if lets_writer_work_unasked(request) {
-        permissions["allow"] = json!(["Bash"]);
+        allow.push("Bash");
+    }
+    if !request.skills.is_empty() {
+        allow.push("Skill");
+    }
+    if !allow.is_empty() {
+        permissions["allow"] = json!(allow);
     }
 
     json!({
@@ -888,6 +940,12 @@ async fn spawn_claude_live_process(
     tokio::fs::write(&settings_path, settings_bytes).await?;
     let mcp_bytes = serde_json::to_vec_pretty(&plan.mcp_config)?;
     tokio::fs::write(&mcp_config_path, mcp_bytes).await?;
+    for (path, text) in &plan.skill_files {
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        tokio::fs::write(path, text).await?;
+    }
 
     let mut spec = SpawnSpec::new(
         inner.binary.to_string_lossy().into_owned(),
@@ -1842,5 +1900,79 @@ mod chat_permission_tests {
             assert!(!plan.args.iter().any(|arg| arg == "--permission-mode"));
             assert!(plan.settings["permissions"].get("allow").is_none());
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod skill_tests {
+    use std::path::Path;
+
+    use super::build_claude_launch_plan;
+    use crate::contract::{AgentSkill, PermissionMode, SessionRequest};
+
+    fn board() -> AgentSkill {
+        AgentSkill {
+            name: "plan-on-board".to_owned(),
+            description: "Use it for a large request: several results.".to_owned(),
+            body: "End with the marker.".to_owned(),
+        }
+    }
+
+    #[test]
+    fn skills_go_in_a_plugin_next_to_the_settings() {
+        let mut request = SessionRequest::new("chat", "/repo");
+        request.skills = vec![board()];
+        let plan = build_claude_launch_plan(
+            &request,
+            Path::new("/tmp/kern/settings.json"),
+            Path::new("/tmp/kern/mcp.json"),
+            None,
+            None,
+        );
+        let at = plan
+            .args
+            .iter()
+            .position(|arg| arg == "--plugin-dir")
+            .unwrap();
+        assert_eq!(plan.args[at + 1], "/tmp/kern/kern-skills");
+        // Read-only sessions may still load the skill.
+        let tools = plan.args.iter().position(|arg| arg == "--tools").unwrap();
+        assert!(plan.args[tools + 1].ends_with(",Skill"));
+        assert_eq!(plan.settings["permissions"]["allow"][0], "Skill");
+        let (path, text) = &plan.skill_files[1];
+        assert_eq!(
+            path,
+            Path::new("/tmp/kern/kern-skills/skills/plan-on-board/SKILL.md")
+        );
+        assert!(text.starts_with(
+            "---\nname: \"plan-on-board\"\ndescription: \"Use it for a large request: several results.\"\n---\n"
+        ));
+        assert!(
+            plan.skill_files[0]
+                .0
+                .ends_with(".claude-plugin/plugin.json")
+        );
+    }
+
+    #[test]
+    fn without_skills_nothing_changes() {
+        let mut request = SessionRequest::new("chat", "/repo");
+        request.permission_mode = PermissionMode::ReadOnly;
+        let plan = build_claude_launch_plan(&request, Path::new("s"), Path::new("m"), None, None);
+        assert!(!plan.args.iter().any(|arg| arg == "--plugin-dir"));
+        assert!(plan.skill_files.is_empty());
+    }
+
+    #[test]
+    fn other_providers_read_the_skill_in_the_instructions() {
+        let mut request = SessionRequest::new("chat", "/repo");
+        request.instructions = "Base.".to_owned();
+        assert_eq!(request.instructions_with_skills(), "Base.");
+        request.skills = vec![board()];
+        let text = request.instructions_with_skills();
+        assert!(text.starts_with("Base.\n\n# Skills"));
+        assert!(text.contains("## Skill: plan-on-board\n\nUse when: Use it for a large request"));
+        assert!(text.ends_with("End with the marker."));
     }
 }
