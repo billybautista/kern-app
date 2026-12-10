@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "ui";
 import type { CliInstallStatus } from "../../../shared/kern-api";
 import { type I18nKey, useI18n } from "../i18n";
+import { SettingsGroup, SettingsRow } from "./SettingsPrimitives";
 
 function statusMessage(
   status: CliInstallStatus,
@@ -75,18 +76,18 @@ export function CliInstallSection() {
 
   const message = statusMessage(status, t);
   return (
-    <section
-      aria-label={t("cli.title")}
-      className="flex flex-col gap-[var(--kern-space-3)]"
-    >
-      <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
-        {t("cli.title")}
-      </h3>
-      <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-        {t("cli.description")}
-      </p>
-      {status.state === "not_installed" ? (
-        <div>
+    <SettingsGroup title={t("cli.title")} description={t("cli.description")}>
+      <SettingsRow
+        title={t("cli.title")}
+        description={
+          message !== null ? (
+            <span role="status" className="break-all">
+              {message}
+            </span>
+          ) : undefined
+        }
+      >
+        {status.state === "not_installed" ? (
           <Button
             type="button"
             variant="secondary"
@@ -95,29 +96,23 @@ export function CliInstallSection() {
           >
             {installing ? t("cli.installing") : t("cli.install")}
           </Button>
-        </div>
-      ) : null}
-      {message !== null ? (
-        <p
-          role="status"
-          className="text-[length:var(--kern-font-size-sm)] break-all"
-        >
-          {message}
-        </p>
-      ) : null}
+        ) : null}
+      </SettingsRow>
       {status.state === "manual" ? (
-        <code className="select-all rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-2)] font-[family-name:var(--kern-font-mono)] text-[length:var(--kern-font-size-sm)] break-all">
-          {status.command}
-        </code>
+        <div className="px-[var(--kern-space-4)] py-[var(--kern-space-3)]">
+          <code className="block select-all break-all rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-2)] font-[family-name:var(--kern-font-mono)] text-[length:var(--kern-font-size-sm)]">
+            {status.command}
+          </code>
+        </div>
       ) : null}
       {failed ? (
         <p
           role="alert"
-          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
+          className="px-[var(--kern-space-4)] py-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
         >
           {t("cli.failed")}
         </p>
       ) : null}
-    </section>
+    </SettingsGroup>
   );
 }

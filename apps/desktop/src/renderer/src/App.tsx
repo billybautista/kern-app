@@ -407,6 +407,7 @@ export function App() {
           <WorkspaceSettingsView
             workspaceId={effectiveWorkspaceId}
             onOpenShortcuts={() => setShortcutsOpen(true)}
+            onClose={() => openNewThread(null)}
           />
         ) : (
           noWorkspace

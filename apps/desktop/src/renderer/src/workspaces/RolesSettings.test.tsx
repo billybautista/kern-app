@@ -8,7 +8,8 @@ import {
   renderWithProviders,
   resetRendererTestState,
 } from "../testing/render-app";
-import { WorkspacePreferences } from "./WorkspacePreferences";
+import { AppearanceSettings } from "./AppearanceSettings";
+import { RolesSettings } from "./RolesSettings";
 
 afterEach(() => {
   cleanup();
@@ -22,9 +23,7 @@ describe("workspace role settings @AC-7", () => {
       providers: [makeProvider({ id: "fake", name: "Fake" })],
     });
     setKerndClientForTests(fake);
-    const first = renderWithProviders(
-      <WorkspacePreferences workspaceId="ws-1" onOpenShortcuts={() => {}} />,
-    );
+    const first = renderWithProviders(<RolesSettings workspaceId="ws-1" />);
     await screen.findByRole("button", { name: "Guardar roles" });
     fireEvent.click(screen.getByRole("button", { name: "Guardar roles" }));
     await waitFor(() => {
@@ -34,9 +33,7 @@ describe("workspace role settings @AC-7", () => {
     });
     first.unmount();
 
-    renderWithProviders(
-      <WorkspacePreferences workspaceId="ws-1" onOpenShortcuts={() => {}} />,
-    );
+    renderWithProviders(<RolesSettings workspaceId="ws-1" />);
     await waitFor(() => {
       const get = fake.requests.filter(
         (request) => request.method === "settings.get",
@@ -56,7 +53,8 @@ describe("workspace role settings @AC-7", () => {
     setKerndClientForTests(fake);
     renderWithProviders(
       <I18nProvider>
-        <WorkspacePreferences workspaceId="ws-1" onOpenShortcuts={() => {}} />
+        <AppearanceSettings onOpenShortcuts={() => {}} />
+        <RolesSettings workspaceId="ws-1" />
       </I18nProvider>,
     );
     const language = await screen.findByRole("combobox", { name: "Idioma" });

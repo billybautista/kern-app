@@ -3,6 +3,12 @@ import { useEffect, useState } from "react";
 import { Button } from "ui";
 import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
+import {
+  SettingsError,
+  SettingsGroup,
+  SettingsHint,
+  SettingsRow,
+} from "./SettingsPrimitives";
 
 const UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
@@ -58,82 +64,69 @@ export function WorktreesSection({ workspaceId }: { workspaceId: string }) {
   }
 
   return (
-    <section
+    <div
       data-testid="worktrees"
-      aria-labelledby="worktrees-title"
-      className="flex flex-col gap-[var(--kern-space-3)]"
+      className="flex flex-col gap-[var(--kern-space-4)]"
     >
-      <h3
-        id="worktrees-title"
-        className="text-[length:var(--kern-font-size-md)] font-medium"
-      >
-        {t("settings.worktrees.title")}
-      </h3>
-      <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-        {t("settings.worktrees.hint")}
-      </p>
       {failed ? (
-        <p
-          role="alert"
-          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
-        >
-          {t("settings.worktrees.error")}
-        </p>
+        <SettingsError>{t("settings.worktrees.error")}</SettingsError>
       ) : null}
-      {result === null ? (
-        failed ? null : (
-          <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-            {t("settings.worktrees.loading")}
-          </p>
-        )
-      ) : (
-        <>
-          {result.worktrees.length === 0 ? (
-            <p className="text-[length:var(--kern-font-size-sm)]">
-              {t("settings.worktrees.empty")}
-            </p>
-          ) : (
-            <ul className="flex max-h-64 flex-col gap-[var(--kern-space-2)] overflow-y-auto text-[length:var(--kern-font-size-sm)]">
-              {result.worktrees.map((worktree) => (
-                <li
-                  key={worktree.path}
-                  className="flex items-baseline justify-between gap-[var(--kern-space-3)]"
-                >
-                  <span className="min-w-0 truncate" title={worktree.path}>
-                    {worktree.readableId} · {worktree.repoName} ·{" "}
-                    {worktree.title}
-                  </span>
-                  <span className="shrink-0 font-[family-name:var(--kern-font-mono)]">
-                    {formatBytes(worktree.sizeBytes, locale)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="flex flex-wrap items-center gap-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)]">
-            <span data-testid="worktrees-total">
-              {t("settings.worktrees.total", {
+      <SettingsGroup
+        title={t("settings.worktrees.title")}
+        description={t("settings.worktrees.hint")}
+      >
+        {result === null ? (
+          failed ? null : (
+            <SettingsHint>{t("settings.worktrees.loading")}</SettingsHint>
+          )
+        ) : (
+          <>
+            {result.worktrees.length === 0 ? (
+              <SettingsHint>{t("settings.worktrees.empty")}</SettingsHint>
+            ) : (
+              <ul className="flex max-h-72 flex-col divide-y divide-[var(--kern-color-border)] overflow-y-auto">
+                {result.worktrees.map((worktree) => (
+                  <li
+                    key={worktree.path}
+                    className="flex items-baseline justify-between gap-[var(--kern-space-3)] px-[var(--kern-space-4)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
+                  >
+                    <span className="min-w-0 truncate" title={worktree.path}>
+                      {worktree.readableId} · {worktree.repoName} ·{" "}
+                      {worktree.title}
+                    </span>
+                    <span className="shrink-0 font-[family-name:var(--kern-font-mono)] text-[var(--kern-color-text-muted)]">
+                      {formatBytes(worktree.sizeBytes, locale)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <SettingsRow
+              title={t("settings.worktrees.total", {
                 size: formatBytes(result.totalBytes, locale),
               })}
-            </span>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={cleaning}
-              onClick={() => void clean()}
+              description={
+                result.removed > 0 ? (
+                  <span role="status">
+                    {t("settings.worktrees.removed", { count: result.removed })}
+                  </span>
+                ) : undefined
+              }
             >
-              {cleaning
-                ? t("settings.worktrees.cleaning")
-                : t("settings.worktrees.clean")}
-            </Button>
-            {result.removed > 0 ? (
-              <span role="status">
-                {t("settings.worktrees.removed", { count: result.removed })}
-              </span>
-            ) : null}
-          </div>
-        </>
-      )}
-    </section>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={cleaning}
+                onClick={() => void clean()}
+              >
+                {cleaning
+                  ? t("settings.worktrees.cleaning")
+                  : t("settings.worktrees.clean")}
+              </Button>
+            </SettingsRow>
+          </>
+        )}
+      </SettingsGroup>
+    </div>
   );
 }

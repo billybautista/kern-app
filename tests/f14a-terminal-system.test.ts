@@ -45,7 +45,7 @@ describe("F-14a terminal and system", () => {
         "src/main/system-presence.test.ts",
         "src/renderer/src/terminal/terminal-model.test.ts",
         "src/renderer/src/terminal/TerminalPane.test.tsx",
-        "src/renderer/src/workspaces/WorkspacePreferences.test.tsx",
+        "src/renderer/src/workspaces/RolesSettings.test.tsx",
         "src/renderer/src/terminal/TerminalSurface.test.tsx",
         "src/main/system-dialog.test.ts",
       ]);
