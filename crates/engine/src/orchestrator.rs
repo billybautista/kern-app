@@ -319,13 +319,22 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         },
         (None, _, _) => CheckedWorkflow::default(),
     };
-    let understanding = proposal.understanding.or_else(|| {
-        current
-            .as_ref()
-            .and_then(|backlog| backlog.understanding.clone())
-    });
+    let confirmed_understanding = current
+        .as_ref()
+        .and_then(|backlog| backlog.understanding.clone());
+    let confirmed_summary = current.as_ref().and_then(|backlog| backlog.summary.clone());
+    // Proposing the workflow leaves the confirmed plan as it is. The tasks
+    // may adjust it: they are the technical plan, confirmed as a whole.
+    let (understanding, summary) = if reached == BacklogPhase::Workflow {
+        (confirmed_understanding, confirmed_summary)
+    } else {
+        (
+            proposal.understanding.or(confirmed_understanding),
+            Some(proposal.summary).filter(|text| !text.trim().is_empty()),
+        )
+    };
     let notes = Notes {
-        summary: Some(proposal.summary).filter(|text| !text.trim().is_empty()),
+        summary,
         questions: Vec::new(),
         stages: proposal.stages,
         advice: checked.advice,
