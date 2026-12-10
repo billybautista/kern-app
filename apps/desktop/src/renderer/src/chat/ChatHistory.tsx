@@ -19,6 +19,27 @@ import { scrollTopAfterPrepend } from "./message-merge";
 import { splitReplyOptions } from "./reply-options";
 import { EditedFilesCard, WorkedSummary } from "./TurnWork";
 
+/** Time and copy button, shown only while the pointer is over the message. */
+function MessageHoverActions({ message }: { message: ChatMessage }) {
+  const { locale } = useI18n();
+  const time = new Date(message.createdAt).toLocaleTimeString(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return (
+    <div className="mt-[var(--kern-space-1)] flex items-center gap-[var(--kern-space-2)] opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+      <CopyMessageButton text={message.text} />
+      <time
+        dateTime={message.createdAt}
+        data-testid="chat-message-time"
+        className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+      >
+        {time}
+      </time>
+    </div>
+  );
+}
+
 const ChatMessageRow = memo(function ChatMessageRow({
   message,
   turn,
@@ -51,15 +72,18 @@ const ChatMessageRow = memo(function ChatMessageRow({
       data-testid="chat-message-row"
       data-message-seq={message.seq}
       data-role={message.role}
-      className={`mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-6)] py-[var(--kern-space-3)] ${
+      className={`group mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-6)] py-[var(--kern-space-3)] ${
         isUser ? "items-end" : "items-stretch"
       }`}
     >
       <span className="sr-only">{t(roleKey)}</span>
       {isUser ? (
-        <div className="font-[family-name:var(--kern-font-chat)] max-w-[85%] whitespace-pre-wrap break-words rounded-[var(--kern-radius-md)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-chat)] leading-relaxed">
-          {message.text}
-        </div>
+        <>
+          <div className="font-[family-name:var(--kern-font-chat)] max-w-[85%] whitespace-pre-wrap break-words rounded-[var(--kern-radius-md)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-chat)] leading-relaxed">
+            {message.text}
+          </div>
+          <MessageHoverActions message={message} />
+        </>
       ) : (
         <div className={isSystem ? "text-[var(--kern-color-text-muted)]" : ""}>
           {turn !== null ? <WorkedSummary turn={turn} /> : null}
@@ -86,9 +110,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
             <EditedFilesCard files={turn.files} changes={changes} />
           ) : null}
           {message.role === "assistant" && message.state === "final" ? (
-            <div className="mt-[var(--kern-space-2)] flex items-center">
-              <CopyMessageButton text={message.text} />
-            </div>
+            <MessageHoverActions message={message} />
           ) : null}
         </div>
       )}

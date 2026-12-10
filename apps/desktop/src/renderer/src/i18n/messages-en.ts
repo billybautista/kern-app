@@ -917,6 +917,11 @@ export const messagesEn: Record<I18nKey, string> = {
   "shell.sidebar.collapseProject": "Hide the sessions of {name}",
   "shell.sidebar.expandProject": "Show the sessions of {name}",
   "shell.sidebar.showLess": "Show less",
+  "thread.age.now": "Just now",
+  "thread.age.minutes": "{count} min ago",
+  "thread.age.hours": "{count} h ago",
+  "thread.age.days": "{count} d ago",
+  "thread.age.months": "{count} mo ago",
   "home.suggestion.explain": "Explain the project",
   "home.suggestion.explain.prompt":
     "Explain how this project is organized and where each part lives.",

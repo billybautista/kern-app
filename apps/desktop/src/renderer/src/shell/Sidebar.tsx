@@ -46,6 +46,7 @@ import {
   threadWaitsForUser,
 } from "../threads/thread-state";
 import type { ShellView } from "./TopBar";
+import { threadAgeLabel } from "./thread-age";
 
 const MAX_PROJECT_THREADS = 8;
 
@@ -227,7 +228,7 @@ export function Sidebar({
   return (
     <aside
       data-testid={testId}
-      className="flex w-64 shrink-0 flex-col bg-[var(--kern-color-sidebar)]"
+      className="flex w-72 shrink-0 flex-col bg-[var(--kern-color-sidebar)]"
     >
       <div className="app-drag-region flex h-11 shrink-0 items-center pl-20">
         <h1 className="text-[length:var(--kern-font-size-lg)] font-medium text-[var(--kern-color-text)]">
@@ -449,7 +450,7 @@ function SidebarThread({
   const { t } = useI18n();
   const [deleting, setDeleting] = useState(false);
   const status = currentTask(thread)?.status ?? null;
-  const providers = thread.providers ?? [];
+  const lastProvider = thread.providers?.at(-1);
   const activity = threadActivity(thread, waits);
   const emptyDot = (
     <span
@@ -465,27 +466,34 @@ function SidebarThread({
         data-thread-id={thread.id}
         data-waits={waits ? "true" : "false"}
         aria-current={selected ? "page" : undefined}
+        aria-label={thread.title}
         title={
           status === null
             ? thread.title
             : `${thread.title} · ${t(featureStatusKey(status))}`
         }
         onClick={onOpen}
-        className={`${itemClass(selected)} pl-[var(--kern-space-4)]! group-focus-within:pr-10 group-hover:pr-10`}
+        className={`${itemClass(selected)} h-auto! py-1.5 pl-[var(--kern-space-4)]! group-focus-within:pr-10 group-hover:pr-10`}
       >
-        {providers.length > 0 ? (
+        {lastProvider !== undefined ? (
           <span
             data-testid="sidebar-thread-providers"
-            className="flex shrink-0 items-center gap-0.5"
+            className="flex shrink-0 items-center"
           >
-            {providers.map((provider) => (
-              <ProviderIcon key={provider} provider={provider} size={14} />
-            ))}
+            <ProviderIcon provider={lastProvider} size={18} />
           </span>
         ) : (
           emptyDot
         )}
-        <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate">{thread.title}</span>
+          <span
+            data-testid="sidebar-thread-age"
+            className="truncate text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+          >
+            {threadAgeLabel(thread.updatedAt, t)}
+          </span>
+        </span>
         {activity === null || activity === "done" ? null : (
           <ThreadActivityIcon activity={activity} />
         )}
@@ -642,7 +650,7 @@ function SidebarProject({
         />
       </div>
       {collapsed ? null : (
-        <div className="ml-[var(--kern-space-6)] flex flex-col border-l border-[var(--kern-color-border-strong)]">
+        <div className="flex flex-col">
           {visible.length > 0 ? (
             <ul className="flex flex-col">
               {visible.map((thread) => (

@@ -949,6 +949,11 @@ export const messagesEs = {
   "shell.sidebar.collapseProject": "Ocultar las sesiones de {name}",
   "shell.sidebar.expandProject": "Mostrar las sesiones de {name}",
   "shell.sidebar.showLess": "Ver menos",
+  "thread.age.now": "Ahora",
+  "thread.age.minutes": "hace {count} min",
+  "thread.age.hours": "hace {count} h",
+  "thread.age.days": "hace {count} d",
+  "thread.age.months": "hace {count} m",
   "home.suggestion.explain": "Explicar el proyecto",
   "home.suggestion.explain.prompt":
     "Explicame cómo está organizado este proyecto y dónde vive cada parte.",
