@@ -265,6 +265,46 @@ mod tests {
     }
 
     #[test]
+    fn ac_1_a_task_with_zone_kind_and_risk_parses_and_older_plans_stay_valid() {
+        let parsed = plan(json!([{
+            "id": "a", "title": "Migrar", "zone": ["crates/store"], "kind": "migration",
+            "risk": "high", "criteria": ["AC-1"]
+        }]))
+        .unwrap();
+        let first = &parsed.repos[0].tasks[0];
+        assert_eq!(first.zone, ["crates/store"]);
+        assert_eq!(first.kind, Some(kern_core::TaskKind::Migration));
+        assert_eq!(first.risk, Some(kern_core::TaskRisk::High));
+
+        let old = plan(json!([task("b", &[], &["AC-1"])])).unwrap();
+        let bare = &old.repos[0].tasks[0];
+        assert!(bare.zone.is_empty() && bare.kind.is_none() && bare.risk.is_none());
+        let stored = serde_json::to_string(&old.repos[0].tasks).unwrap();
+        assert!(
+            !stored.contains("zone") && !stored.contains("kind") && !stored.contains("risk"),
+            "plans without the new data keep their stored shape"
+        );
+    }
+
+    #[test]
+    fn ac_1_an_unknown_kind_or_risk_is_rejected_with_a_clear_message() {
+        let kind =
+            plan(json!([{"id": "a", "title": "A", "kind": "frontned", "criteria": ["AC-1"]}]))
+                .unwrap_err();
+        assert!(
+            kind.contains("'frontned'") && kind.contains("backend, frontend"),
+            "{kind}"
+        );
+        let risk =
+            plan(json!([{"id": "a", "title": "A", "risk": "extreme", "criteria": ["AC-1"]}]))
+                .unwrap_err();
+        assert!(
+            risk.contains("'extreme'") && risk.contains("low, medium, high"),
+            "{risk}"
+        );
+    }
+
+    #[test]
     fn ac_1_a_plan_without_tasks_still_parses_and_keeps_its_old_shape() {
         let parsed = validate_plan_output(&json!({"repos": [{"repo": "api"}]})).unwrap();
         assert!(parsed.repos[0].tasks.is_empty());

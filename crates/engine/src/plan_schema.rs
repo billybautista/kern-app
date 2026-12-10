@@ -65,6 +65,15 @@ pub struct PlanTask {
     pub size: TaskSize,
     #[serde(default)]
     pub files: Vec<String>,
+    /// Folders or modules the task works in, to tell where tasks can collide.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zone: Vec<String>,
+    /// What kind of work it is. Without it, no model is recommended by kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<kern_core::TaskKind>,
+    /// What a mistake costs. Without it the task is treated as not risky.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<kern_core::TaskRisk>,
     /// What the Architect already found, so the Developer does not explore again.
     #[serde(default)]
     pub context: String,
