@@ -9,19 +9,27 @@ import { PlanWorkflow } from "./PlanWorkflow";
 const MUTED =
   "text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]";
 
-/** The newest version of the plan that already has a workflow to show. */
+/**
+ * The newest version of the plan that already has a workflow to show. kernd
+ * lists the steps on every unapproved version, but while what was understood
+ * is still to be confirmed (again, if it changed) the workflow is not the step
+ * the plan is in.
+ */
 export function workflowVersion(
   state: ThreadBacklogVersionsResult | null,
 ): Backlog | undefined {
+  if (state?.versions.at(-1)?.phase === "understanding") {
+    return undefined;
+  }
   return state?.versions.findLast(
     (version) => (version.workflowSteps ?? []).length > 0,
   );
 }
 
 /**
- * The workflow of a request, apart from its plan: who runs each step, the
- * route with its reason and any advice, and the confirmation that lets the
- * plan go on to the tasks.
+ * The workflow of a request, apart from its plan: the route with its reason,
+ * the agents with their models (why each is set up so is in its panel), and
+ * the confirmation that lets the plan go on to the tasks.
  */
 export function WorkflowView({
   threadId,
@@ -40,7 +48,6 @@ export function WorkflowView({
     return null;
   }
   const latest = state.versions.at(-1);
-  const advice = backlog.advice ?? [];
   const confirmable =
     latest === backlog &&
     backlog.phase === "workflow" &&
@@ -81,19 +88,6 @@ export function WorkflowView({
         backlog={backlog}
         threadId={latest === backlog ? threadId : undefined}
       />
-      {advice.length > 0 ? (
-        <ul className="list-inside list-disc text-[length:var(--kern-font-size-sm)]">
-          {advice.map((step) => (
-            <li key={step.step}>
-              <span className="font-medium">{step.agent}</span>:{" "}
-              {[step.provider, step.model].filter(Boolean).join(" · ")}
-              {step.note !== "" ? (
-                <span className={MUTED}> — {step.note}</span>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
       {failed !== null ? (
         <p
           role="alert"
@@ -103,16 +97,20 @@ export function WorkflowView({
         </p>
       ) : null}
       {confirmable ? (
-        <div className="flex flex-col items-start gap-[var(--kern-space-2)]">
+        <div className="mt-[var(--kern-space-1)] flex flex-wrap items-center gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]">
           <Button
             size="md"
+            variant="primary"
+            className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
             data-testid="workflow-confirm"
             disabled={busy || state.running}
             onClick={() => void approve()}
           >
             {t("plan.confirm.workflow")}
           </Button>
-          <p className={MUTED}>{t("plan.chat.hint")}</p>
+          <span className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+            {t("plan.chat.hint")}
+          </span>
         </div>
       ) : null}
     </div>

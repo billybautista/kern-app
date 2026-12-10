@@ -88,10 +88,20 @@ test("the plan reads in the chat: tasks, route and only the exceptions @AC-3", a
   const tasks = card.getByTestId("plan-summary-tasks");
   await expect(tasks.getByRole("listitem")).toHaveCount(2);
   await expect(tasks).toContainText("Resumen de API de reportes");
-  const workflow = card.getByTestId("plan-summary-workflow");
+  const workflow = page.getByTestId("workflow-card");
   await expect(workflow).toContainText("Camino corto");
   await expect(workflow).toContainText("Es un cambio chico");
-  await expect(workflow).toContainText("Alcanza con el modelo actual");
+  // Each agent shows its model once, on its card; why it was set up so is in
+  // its panel, not repeated as a list under the workflow.
+  await expect(workflow).not.toContainText("Alcanza con el modelo actual");
+  await workflow
+    .getByTestId("plan-summary-step")
+    .first()
+    .getByRole("button")
+    .click();
+  await expect(page.getByTestId("agent-panel-note")).toContainText(
+    "Alcanza con el modelo actual",
+  );
   await expect(card.getByTestId("plan-open")).toHaveCount(0);
   await expect(card.getByTestId("plan-open-large")).toHaveCount(0);
 });

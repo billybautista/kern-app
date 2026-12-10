@@ -1,3 +1,4 @@
+import { Check, Minus } from "lucide-react";
 import type {
   Backlog,
   BacklogItem,
@@ -8,11 +9,13 @@ import type {
   ThreadWavesResult,
 } from "protocol-ts";
 import { useEffect, useState } from "react";
-import { Badge, Button, Select, Textarea } from "ui";
+import { Badge, Button, Select } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { boardOpenStore } from "../state/layout-store";
+import { PlanChangeComposer } from "./PlanChangeComposer";
+import { PlanVersionHistory } from "./PlanVersionHistory";
 
 const MUTED =
   "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
@@ -39,22 +42,20 @@ const KIND_KEYS: Record<BacklogKind, I18nKey> = {
   stages: "plan.kindName.stages",
 };
 
+/**
+ * What the user changed in the plan itself. A change to an agent's model or
+ * rules changes the workflow, which shows in the agent's own panel.
+ */
 function describeEdit(
   edit: PlanEdit,
   t: ReturnType<typeof useI18n>["t"],
-): string {
-  if (edit.type === "classified") {
-    return t("plan.edit.classified", {
-      from: t(KIND_KEYS[edit.from]),
-      to: t(KIND_KEYS[edit.to]),
-    });
+): string | null {
+  if (edit.type !== "classified") {
+    return null;
   }
-  if (edit.type === "ruled") {
-    return t("plan.edit.ruled", { step: edit.step });
-  }
-  return t("plan.edit.advised", {
-    step: edit.step,
-    setup: [edit.provider, edit.model].filter(Boolean).join(" · "),
+  return t("plan.edit.classified", {
+    from: t(KIND_KEYS[edit.from]),
+    to: t(KIND_KEYS[edit.to]),
   });
 }
 
@@ -64,63 +65,8 @@ const CONFIRM_KEYS: Record<BacklogPhase, I18nKey> = {
   tasks: "backlog.confirm",
 };
 
-const PHASES: readonly BacklogPhase[] = ["understanding", "workflow", "tasks"];
-
-const PHASE_KEYS: Record<BacklogPhase, I18nKey> = {
-  understanding: "plan.step.understanding",
-  workflow: "plan.step.workflow",
-  tasks: "plan.step.tasks",
-};
-
-/** Where the plan is: what to do, how the team works, then the tasks. */
-function PlanSteps({ phase, done }: { phase: BacklogPhase; done: boolean }) {
-  const { t } = useI18n();
-  const current = PHASES.indexOf(phase);
-  return (
-    <ol
-      data-testid="plan-steps"
-      data-phase={phase}
-      className="flex flex-wrap items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)]"
-    >
-      {PHASES.map((step, index) => {
-        const finished = done || index < current;
-        const active = !done && index === current;
-        return (
-          <li
-            key={step}
-            aria-current={active ? "step" : undefined}
-            className={`flex items-center gap-[var(--kern-space-2)] ${
-              active
-                ? "font-semibold text-[var(--kern-color-text)]"
-                : "text-[var(--kern-color-text-muted)]"
-            }`}
-          >
-            <span
-              className={`flex size-5 items-center justify-center rounded-[var(--kern-radius-full)] text-[length:var(--kern-font-size-xs)] ${
-                finished
-                  ? "bg-[var(--kern-color-success)] text-[var(--kern-color-text-inverse)]"
-                  : active
-                    ? "bg-[var(--kern-color-accent)] text-[var(--kern-color-accent-fg)]"
-                    : "border border-[var(--kern-color-border-strong)]"
-              }`}
-            >
-              {finished ? "✓" : index + 1}
-            </span>
-            {t(PHASE_KEYS[step])}
-            {index < PHASES.length - 1 ? (
-              <span
-                aria-hidden
-                className="text-[var(--kern-color-border-strong)]"
-              >
-                ―
-              </span>
-            ) : null}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
+const SECTION_HEADING =
+  "text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wider text-[var(--kern-color-text-muted)]";
 
 function UnderstandingBlock({
   understanding,
@@ -128,32 +74,76 @@ function UnderstandingBlock({
   understanding: NonNullable<Backlog["understanding"]>;
 }) {
   const { t } = useI18n();
-  const lists: [I18nKey, string[]][] = [
-    ["plan.understanding.scope", understanding.scope ?? []],
-    ["plan.understanding.outOfScope", understanding.outOfScope ?? []],
-    ["plan.understanding.assumptions", understanding.assumptions ?? []],
-  ];
+  const scope = understanding.scope ?? [];
+  const outOfScope = understanding.outOfScope ?? [];
+  const assumptions = understanding.assumptions ?? [];
   return (
     <section
       data-testid="plan-understanding"
-      className="flex flex-col gap-[var(--kern-space-2)]"
+      className="flex flex-col gap-[var(--kern-space-6)]"
     >
-      <p>
-        <span className="font-semibold">{t("plan.understanding.goal")}: </span>
-        {understanding.goal}
-      </p>
-      {lists.map(([label, entries]) =>
-        entries.length > 0 ? (
-          <div key={label}>
-            <h4 className="font-semibold">{t(label)}</h4>
-            <ul className={`list-inside list-disc ${MUTED}`}>
-              {entries.map((entry) => (
-                <li key={entry}>{entry}</li>
-              ))}
-            </ul>
-          </div>
-        ) : null,
-      )}
+      <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border)] border-l-[3px] border-l-[var(--kern-color-accent)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]">
+        <h4 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
+          {t("plan.understanding.goal")}
+        </h4>
+        <p className="leading-relaxed">{understanding.goal}</p>
+      </div>
+      {scope.length > 0 ? (
+        <div className="flex flex-col gap-[var(--kern-space-3)]">
+          <h4 className={SECTION_HEADING}>{t("plan.understanding.scope")}</h4>
+          <ul className="flex flex-col gap-[var(--kern-space-3)]">
+            {scope.map((entry) => (
+              <li
+                key={entry}
+                className="flex items-start gap-[var(--kern-space-3)] leading-relaxed"
+              >
+                <Check
+                  aria-hidden
+                  size={18}
+                  strokeWidth={2.25}
+                  className="mt-[0.25em] shrink-0 text-[var(--kern-color-accent-text)]"
+                />
+                <span>{entry}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {outOfScope.length > 0 ? (
+        <div className="flex flex-col gap-[var(--kern-space-3)]">
+          <h4 className={SECTION_HEADING}>
+            {t("plan.understanding.outOfScope")}
+          </h4>
+          <ul className="flex flex-col gap-[var(--kern-space-2)]">
+            {outOfScope.map((entry) => (
+              <li
+                key={entry}
+                className="flex items-start gap-[var(--kern-space-3)] leading-relaxed text-[var(--kern-color-text-muted)]"
+              >
+                <Minus
+                  aria-hidden
+                  size={18}
+                  strokeWidth={2}
+                  className="mt-[0.25em] shrink-0"
+                />
+                <span>{entry}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {assumptions.length > 0 ? (
+        <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] bg-[var(--kern-color-bg-sunken)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]">
+          <h4 className={SECTION_HEADING}>
+            {t("plan.understanding.assumptions")}
+          </h4>
+          <ul className="flex list-outside list-disc flex-col gap-[var(--kern-space-1)] pl-[var(--kern-space-5)] text-[length:var(--kern-font-size-md)] leading-relaxed text-[var(--kern-color-text-muted)]">
+            {assumptions.map((entry) => (
+              <li key={entry}>{entry}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -177,7 +167,6 @@ export function PlanView({
 }) {
   const { t } = useI18n();
   const client = getKerndClient();
-  const [change, setChange] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<I18nKey | null>(null);
   const [waves, setWaves] = useState<ThreadWavesResult | null>(null);
@@ -211,7 +200,6 @@ export function PlanView({
     setFailed(null);
     try {
       await request();
-      setChange(null);
     } catch (err: unknown) {
       setFailed(mapKerndErrorToI18nKey(err));
     }
@@ -232,6 +220,7 @@ export function PlanView({
       }),
     );
   const approved = backlog.approvedAt != null;
+  const edit = backlog.edit == null ? null : describeEdit(backlog.edit, t);
   const phase: BacklogPhase = backlog.phase ?? "tasks";
   const understanding = backlog.understanding ?? null;
   const pending = backlog.items.filter((item) => item.featureId == null).length;
@@ -253,9 +242,11 @@ export function PlanView({
     <div
       data-testid="plan-view"
       data-version={backlog.version}
-      className="flex flex-col gap-[var(--kern-space-4)] font-[family-name:var(--kern-font-plan)] text-[length:var(--kern-font-size-lg)] leading-6"
+      className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-[var(--kern-space-5)] px-[var(--kern-space-2)] font-[family-name:var(--kern-font-plan)] text-[length:var(--kern-font-size-lg)] leading-6"
     >
-      <PlanSteps phase={phase} done={approved} />
+      <div className="-mb-[var(--kern-space-2)] flex justify-end empty:hidden">
+        <PlanVersionHistory versions={state.versions} current={backlog} />
+      </div>
       {phase === "tasks" ? (
         <div
           data-testid="plan-classify"
@@ -289,12 +280,16 @@ export function PlanView({
           ) : null}
         </div>
       ) : null}
-      {backlog.edit != null ? (
+      {edit !== null ? (
         <p data-testid="plan-edit" className={MUTED}>
-          {describeEdit(backlog.edit, t)}
+          {edit}
         </p>
       ) : null}
-      {backlog.summary != null ? <p>{backlog.summary}</p> : null}
+      {backlog.summary != null ? (
+        <p className="text-[length:var(--kern-font-size-xl)] leading-relaxed text-[var(--kern-color-text)]">
+          {backlog.summary}
+        </p>
+      ) : null}
       {phase === "understanding" && understanding !== null ? (
         <UnderstandingBlock understanding={understanding} />
       ) : null}
@@ -418,7 +413,7 @@ export function PlanView({
           })}
         </p>
       ) : null}
-      {state.running ? (
+      {state.running && approved ? (
         <p data-testid="backlog-running" className={MUTED}>
           {t("backlog.running")}
         </p>
@@ -431,67 +426,40 @@ export function PlanView({
           {t(failed)}
         </p>
       ) : null}
-      {change !== null ? (
-        <Textarea
-          autoFocus
-          aria-label={t("backlog.change.label")}
-          placeholder={t("backlog.change.label")}
-          value={change}
-          onChange={(event) => setChange(event.target.value)}
-        />
-      ) : null}
-      <div className="flex flex-wrap gap-[var(--kern-space-2)]">
-        {change !== null ? (
-          <>
-            <Button
-              size="sm"
-              data-testid="backlog-change-send"
-              disabled={busy || state.running || change.trim() === ""}
-              onClick={() => void propose(change.trim())}
-            >
-              {t("backlog.change.send")}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setChange(null)}>
-              {t("backlog.change.cancel")}
-            </Button>
-          </>
-        ) : (
-          <>
-            {!approved &&
-            phase !== "workflow" &&
-            (phase !== "tasks" || pending > 0) ? (
-              <Button
-                size="sm"
-                data-testid="backlog-confirm"
-                disabled={busy || state.running}
-                onClick={() =>
-                  void act(async () => {
-                    await client.request("thread.backlog_approve", {
-                      threadId,
-                      version: backlog.version,
-                    });
-                    if (phase === "tasks") {
-                      boardOpenStore.set(true);
-                      onConfirmed();
-                    }
-                  })
+      {!approved &&
+      phase !== "workflow" &&
+      (phase !== "tasks" || pending > 0) ? (
+        <div className="flex flex-wrap gap-[var(--kern-space-2)]">
+          <Button
+            size="md"
+            variant="primary"
+            className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
+            data-testid="backlog-confirm"
+            disabled={busy || state.running}
+            onClick={() =>
+              void act(async () => {
+                await client.request("thread.backlog_approve", {
+                  threadId,
+                  version: backlog.version,
+                });
+                if (phase === "tasks") {
+                  boardOpenStore.set(true);
+                  onConfirmed();
                 }
-              >
-                {t(CONFIRM_KEYS[phase])}
-              </Button>
-            ) : null}
-            <Button
-              size="sm"
-              variant="ghost"
-              data-testid="backlog-change"
-              disabled={busy || state.running}
-              onClick={() => setChange("")}
-            >
-              {t("backlog.change")}
-            </Button>
-          </>
-        )}
-      </div>
+              })
+            }
+          >
+            {t(CONFIRM_KEYS[phase])}
+          </Button>
+        </div>
+      ) : null}
+      {approved ? null : (
+        <PlanChangeComposer
+          disabled={busy}
+          running={state.running}
+          onSend={propose}
+        />
+      )}
     </div>
   );
 }

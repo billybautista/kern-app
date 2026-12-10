@@ -9,6 +9,7 @@ import {
   type SessionPanelTab,
   sessionDetailsOpenStore,
 } from "../state/layout-store";
+import { workflowVersion } from "../workflow/WorkflowView";
 
 const MAX_TASKS = 3;
 
@@ -50,7 +51,7 @@ export function SessionSummaryCard({
   const { state } = useBacklog(threadId, chatRunning);
   const hasChanges = changes !== null && changes.files.length > 0;
   const hasPlan = state !== null && state.versions.length > 0;
-  const hasWorkflow = (state?.versions.at(-1)?.workflowSteps ?? []).length > 0;
+  const hasWorkflow = workflowVersion(state) !== undefined;
   const visible = hasChanges || hasPlan || cards.length > 0;
   useEffect(() => {
     onVisibleChange(visible);

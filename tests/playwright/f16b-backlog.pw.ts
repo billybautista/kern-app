@@ -57,9 +57,9 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
   await expect(plan).toContainText("después de API de reportes");
   await expect(plan.getByTestId("plan-criteria").first()).toBeVisible();
 
-  await plan.getByTestId("backlog-change").click();
-  await plan.getByRole("textbox").fill("Exportar a CSV");
-  await plan.getByTestId("backlog-change-send").click();
+  // The change is asked for in the plan's own chat box.
+  await plan.getByTestId("plan-change-input").fill("Exportar a CSV");
+  await plan.getByTestId("plan-change-input").press("Enter");
   await expect(plan).toHaveAttribute("data-version", "2");
   await expect(plan.getByTestId("backlog-item")).toHaveCount(6);
   await expect(plan.getByTestId("backlog-item").nth(2)).toContainText("Nueva");
@@ -102,22 +102,12 @@ test("changes the classification and the advice of a step before confirming @AC-
   const plan = page.getByTestId("plan-panel").getByTestId("plan-view");
   await expect(plan.getByTestId("backlog-item")).toHaveCount(5);
 
-  // The agent and the model of a step change, and the change is recorded.
-  await plan
-    .getByRole("combobox", { name: "Modelo del paso developer" })
-    .click();
-  await page.getByRole("option", { name: "GPT" }).click();
-  await expect(plan).toHaveAttribute("data-version", "2");
-  await expect(plan.getByTestId("plan-edit")).toContainText(
-    "Cambiaste el agente del paso developer: codex · gpt",
-  );
-
-  // Turning the set into one task merges it, and that is recorded too.
+  // Turning the set into one task merges it, and the change is recorded.
   await plan
     .getByRole("combobox", { name: "Clasificación del pedido" })
     .click();
   await page.getByRole("option", { name: "Una task" }).click();
-  await expect(plan).toHaveAttribute("data-version", "3");
+  await expect(plan).toHaveAttribute("data-version", "2");
   await expect(plan.getByTestId("backlog-item")).toHaveCount(1);
   await expect(plan.getByTestId("plan-edit")).toContainText(
     "Cambiaste la clasificación: Un conjunto de tasks → Una task",

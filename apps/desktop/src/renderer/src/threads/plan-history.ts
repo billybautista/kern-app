@@ -2,10 +2,15 @@ import type { Backlog } from "protocol-ts";
 
 /**
  * Whether a version is something the user was shown to read: Kern also stores
- * versions that only move the plan to its next step, and a workflow it chooses
- * on its way to the tasks, which the tasks version shows with them.
+ * versions that only move the plan to its next step, a workflow it chooses on
+ * its way to the tasks (which the tasks version shows with them), and one for
+ * each change to an agent's model or rules, which changes the workflow, not
+ * the plan.
  */
 function isProposal(version: Backlog): boolean {
+  if (version.edit?.type === "advised" || version.edit?.type === "ruled") {
+    return false;
+  }
   switch (version.phase ?? "tasks") {
     case "understanding":
       return version.understanding != null;

@@ -1,4 +1,5 @@
 import {
+  ChevronRight,
   ListChecks,
   Maximize2,
   PanelRight,
@@ -13,10 +14,9 @@ import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { useBacklog, useBoard } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
-import { boardOpenStore } from "../state/layout-store";
+import { boardOpenStore, openSessionPanel } from "../state/layout-store";
 import { PlanSummary } from "./PlanSummary";
 import { PlanView } from "./PlanView";
-import { planHistory } from "./plan-history";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
 
 /** Up to this many tasks the plan reads in the chat; more also opens apart. */
@@ -203,20 +203,6 @@ export function BacklogCard({
     !stale &&
     backlog.phase !== "workflow" &&
     (earlyStep || backlog.items.some((item) => item.featureId == null));
-  const history = planHistory(state.versions, backlog);
-  const previous = history.previous;
-  const before = previous[0]?.version;
-  const beforeNumber = previous[0]?.number;
-  const beforeTitles = new Set(before?.items.map((item) => item.title) ?? []);
-  const nowTitles = new Set(backlog.items.map((item) => item.title));
-  const added = backlog.items
-    .filter((item) => !beforeTitles.has(item.title))
-    .map((item) => item.title);
-  const removed = [...beforeTitles].filter((title) => !nowTitles.has(title));
-  const changed =
-    before !== undefined &&
-    before.items.length > 0 &&
-    (added.length > 0 || removed.length > 0);
   const approve = async () => {
     setApproving(true);
     setApproveFailed(null);
@@ -250,28 +236,44 @@ export function BacklogCard({
         data-version={backlog.version}
         data-kind={backlog.kind}
         aria-label={t("backlog.title")}
-        className="my-[var(--kern-space-3)] flex w-full flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-xl)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-6)] shadow-sm"
+        className="my-[var(--kern-space-3)] flex w-full flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-xl)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-6)] shadow-sm transition-colors has-[[data-testid=backlog-card-open]:hover]:border-[var(--kern-color-accent)]"
       >
-        <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
-          <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
-            <ListChecks aria-hidden size={16} strokeWidth={2} />
-            {t("backlog.title")}
-          </h3>
-          <span className="flex items-center gap-[var(--kern-space-2)]">
-            {backlog.items.length > 0 ? (
-              <Badge tone="neutral">{kindLabel(backlog, t)}</Badge>
-            ) : null}
-            <span className={MUTED}>
-              {approved
-                ? null
-                : t("backlog.version", { version: history.number })}
+        {/* Until it is approved the plan itself is what the card shows, and
+            all of it opens the whole plan; the actions below stay their own. */}
+        <div
+          className={
+            approved
+              ? "contents"
+              : "relative flex flex-col gap-[var(--kern-space-3)]"
+          }
+        >
+          <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
+            <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
+              <ListChecks aria-hidden size={16} strokeWidth={2} />
+              {t("backlog.title")}
+            </h3>
+            <span className="flex items-center gap-[var(--kern-space-2)]">
+              {backlog.items.length > 0 ? (
+                <Badge tone="neutral">{kindLabel(backlog, t)}</Badge>
+              ) : null}
+              {approved ? (
+                <Badge tone="success" data-testid="backlog-approved">
+                  {t("plan.approved")}
+                </Badge>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="backlog-card-open"
+                  onClick={() => openSessionPanel("plan")}
+                  className="kern-focus-ring flex cursor-pointer items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-sm)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)] after:absolute after:inset-0 after:content-[''] hover:text-[var(--kern-color-accent-text)]"
+                >
+                  {t("plan.openFull")}
+                  <ChevronRight aria-hidden size={16} strokeWidth={2} />
+                </button>
+              )}
             </span>
-            {approved ? (
-              <Badge tone="success" data-testid="backlog-approved">
-                {t("plan.approved")}
-              </Badge>
-            ) : null}
-          </span>
+          </div>
+          {approved ? null : <PlanSummary backlog={backlog} />}
         </div>
         {approved && board.cards.length > 0 ? (
           <ul
@@ -329,19 +331,6 @@ export function BacklogCard({
             })}
           </p>
         ) : null}
-        {changed ? (
-          <div data-testid="plan-changes" className={MUTED}>
-            <p className="font-medium">
-              {t("plan.changes", { version: beforeNumber ?? before.version })}
-            </p>
-            {added.length > 0 ? (
-              <p>{t("plan.changes.added", { items: added.join("; ") })}</p>
-            ) : null}
-            {removed.length > 0 ? (
-              <p>{t("plan.changes.removed", { items: removed.join("; ") })}</p>
-            ) : null}
-          </div>
-        ) : null}
         {approved ? (
           // Once approved the tasks above are what matters: what was agreed
           // stays one click away instead of repeating the whole plan.
@@ -353,9 +342,7 @@ export function BacklogCard({
               <PlanSummary backlog={backlog} />
             </div>
           </details>
-        ) : (
-          <PlanSummary backlog={backlog} />
-        )}
+        ) : null}
         {notices}
         {approveFailed !== null ? (
           <p
@@ -366,10 +353,18 @@ export function BacklogCard({
           </p>
         ) : null}
         {approved ? <StageDeliveryPanel threadId={threadId} /> : null}
-        <div className="flex flex-wrap gap-[var(--kern-space-2)]">
+        <div
+          className={`flex flex-wrap items-center gap-[var(--kern-space-2)] ${
+            confirmable
+              ? "mt-[var(--kern-space-1)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
+              : ""
+          }`}
+        >
           {confirmable ? (
             <Button
               size="md"
+              variant="primary"
+              className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
               data-testid="backlog-card-approve"
               disabled={approving || state.running}
               onClick={() => void approve()}
@@ -410,28 +405,12 @@ export function BacklogCard({
               </Button>
             </>
           ) : null}
+          {confirmable ? (
+            <span className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+              {t("plan.chat.hint")}
+            </span>
+          ) : null}
         </div>
-        {confirmable ? <p className={MUTED}>{t("plan.chat.hint")}</p> : null}
-        {previous.length > 0 ? (
-          <div
-            data-testid="plan-previous"
-            className="flex flex-col gap-[var(--kern-space-1)]"
-          >
-            {previous.map(({ number, version }) => (
-              <details
-                key={version.version}
-                data-testid="plan-previous-version"
-              >
-                <summary className={`cursor-pointer ${MUTED}`}>
-                  {t("plan.chat.previous", { version: number })}
-                </summary>
-                <div className="pt-[var(--kern-space-1)]">
-                  <PlanSummary backlog={version} />
-                </div>
-              </details>
-            ))}
-          </div>
-        ) : null}
       </section>
       {panelOpen && panelSlot !== null ? createPortal(plan, panelSlot) : null}
     </>
