@@ -80,14 +80,21 @@ function tint(tone: string, percent: number): string {
   return `color-mix(in srgb, ${tone} ${percent}%, transparent)`;
 }
 
-function RoleAvatar({
+const AVATAR_SIZES = {
+  sm: { box: "size-8", icon: 15 },
+  md: { box: "size-11", icon: 20 },
+  lg: { box: "size-16", icon: 28 },
+} as const;
+
+/** The glyph of a role on its tone; the same in the graph and the panels. */
+export function RoleAvatar({
   role,
   state,
-  compact,
+  size = "md",
 }: {
   role: WorkflowRole;
-  state: WorkflowNodeState | undefined;
-  compact: boolean;
+  state?: WorkflowNodeState | undefined;
+  size?: keyof typeof AVATAR_SIZES;
 }) {
   const Icon = ROLE_ICONS[role];
   const tone = ROLE_TONES[role];
@@ -100,7 +107,7 @@ function RoleAvatar({
       aria-hidden
       data-role={role}
       className={`relative flex shrink-0 items-center justify-center ${shape} ${
-        compact ? "size-8" : "size-11"
+        AVATAR_SIZES[size].box
       } ${state === "running" ? "animate-pulse" : ""}`}
       style={{
         color: tone,
@@ -108,7 +115,7 @@ function RoleAvatar({
         boxShadow: `inset 0 0 0 1px ${tint(tone, 34)}`,
       }}
     >
-      <Icon size={compact ? 15 : 20} strokeWidth={1.75} />
+      <Icon size={AVATAR_SIZES[size].icon} strokeWidth={1.75} />
       {state === "done" || state === "failed" ? (
         <span
           className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-[var(--kern-radius-full)] border border-[var(--kern-color-bg)] text-[var(--kern-color-text-inverse)]"
@@ -284,7 +291,11 @@ export function WorkflowGraph({
         <span className={`${CAPTION} max-w-full truncate whitespace-nowrap`}>
           {index + 1} · {t(ROLE_CAPTION_KEYS[node.role])}
         </span>
-        <RoleAvatar role={node.role} state={node.state} compact={compact} />
+        <RoleAvatar
+          role={node.role}
+          state={node.state}
+          size={compact ? "sm" : "md"}
+        />
         <span className="flex max-w-full items-baseline justify-center gap-[var(--kern-space-1)]">
           <span
             className={`truncate font-medium ${

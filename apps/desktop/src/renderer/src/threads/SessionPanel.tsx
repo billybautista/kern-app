@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Bot,
   Brain,
   FileDiff,
   ListChecks,
@@ -34,6 +35,7 @@ import {
   sessionPanelWidthStore,
 } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
+import { AgentPanelTab } from "../workflow/AgentPanelTab";
 import { GitCard } from "./GitCard";
 import { PlanView } from "./PlanView";
 import { BOARD_COLUMNS, TaskSummary } from "./SessionBoard";
@@ -44,6 +46,7 @@ const TAB_LABEL_KEYS: Record<SessionPanelTab, I18nKey> = {
   changes: "session.panel.tab.changes",
   context: "session.panel.tab.context",
   memory: "session.panel.tab.memory",
+  agent: "session.panel.tab.agent",
 };
 
 const TAB_ICONS: Record<SessionPanelTab, LucideIcon> = {
@@ -52,6 +55,7 @@ const TAB_ICONS: Record<SessionPanelTab, LucideIcon> = {
   changes: FileDiff,
   context: BookOpen,
   memory: Brain,
+  agent: Bot,
 };
 
 const MUTED =
@@ -171,7 +175,10 @@ export function SessionPanel({
   const tab = openTabs.includes(storedTab)
     ? storedTab
     : (openTabs[0] ?? storedTab);
-  const closedTabs = SESSION_PANEL_TABS.filter((id) => !openTabs.includes(id));
+  // The agent tab opens from an agent of the plan, never empty from the menu.
+  const closedTabs = SESSION_PANEL_TABS.filter(
+    (id) => id !== "agent" && !openTabs.includes(id),
+  );
 
   const content = (
     <Tabs.Root
@@ -340,6 +347,16 @@ export function SessionPanel({
           <ProjectMemoryPanel projectId={projectId} />
         ) : (
           <p className={MUTED}>{t("session.panel.noProject")}</p>
+        )}
+      </Tabs.Content>
+      <Tabs.Content
+        value="agent"
+        className="overflow-y-auto p-[var(--kern-space-4)]"
+      >
+        {threadId !== null ? (
+          <AgentPanelTab threadId={threadId} chatRunning={chatRunning} />
+        ) : (
+          <p className={MUTED}>{t("session.panel.agent.empty")}</p>
         )}
       </Tabs.Content>
     </Tabs.Root>

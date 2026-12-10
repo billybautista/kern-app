@@ -536,7 +536,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.edit.ruled": "Rules of step {step} changed",
   "plan.rules.title": "Rules per step (this feature only)",
   "plan.rules.hint":
-    "They reach the agent of this step; the pull request step uses them for the PR title and body.",
+    "They reach this agent in this request only. Save them in the project to keep them.",
   "plan.rules.placeholder": "No rules: the step follows the project's",
   "plan.rules.apply": "Apply to this request",
   "plan.rules.guarantees":
@@ -548,6 +548,13 @@ export const messagesEn: Record<I18nKey, string> = {
   "workflow.stepRules.hint":
     "Free text for the agent (or for the PR title and body). They cannot turn off Kern's guarantees.",
   "workflow.stepRules.branch": "Branch name ({task} = task title)",
+  "session.panel.tab.agent": "Agent",
+  "session.panel.agent.empty":
+    "Pick an agent of the plan to see and change it.",
+  "session.panel.agent.approved":
+    "The plan is approved: this agent works like this.",
+  "workflow.agent.open": "Open {name} in the panel",
+  "workflow.agent.rulesThis": "Rules for this request",
   "workflow.role.analyst": "Analysis",
   "workflow.role.architect": "Design",
   "workflow.role.developer": "Development",
@@ -562,8 +569,6 @@ export const messagesEn: Record<I18nKey, string> = {
   "workflow.graph.rules": "{count} rules",
   "workflow.graph.changed": "This request only",
   "workflow.graph.loop": "On failure goes back to {step}, up to {count} times",
-  "workflow.graph.pickHint":
-    "Pick a step to see or change its rules and which AI runs it.",
   "workflow.graph.add": "Add step",
   "workflow.rules.add": "Add",
   "workflow.rules.addPlaceholder": "New rule, for example “Commits in English”",

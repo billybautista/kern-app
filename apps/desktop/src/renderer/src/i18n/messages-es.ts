@@ -565,7 +565,7 @@ export const messagesEs = {
   "plan.edit.ruled": "Reglas del paso {step} cambiadas",
   "plan.rules.title": "Reglas por paso (solo para esta feature)",
   "plan.rules.hint":
-    "Se le pasan al agente de este paso; el paso del pull request las usa para el título y el cuerpo del PR.",
+    "Le llegan a este agente solo en este pedido. Para que valgan siempre, guardalas en el proyecto.",
   "plan.rules.placeholder": "Sin reglas: el paso sigue las del proyecto",
   "plan.rules.apply": "Aplicar a este pedido",
   "plan.rules.guarantees":
@@ -897,6 +897,13 @@ export const messagesEs = {
   "plan.kind.set": "{count} tasks",
   "plan.kind.stages": "{count} tasks en {stages} etapas",
   "plan.wave": "Ola {n}",
+  "session.panel.tab.agent": "Agente",
+  "session.panel.agent.empty":
+    "Tocá un agente del plan para verlo y cambiarlo.",
+  "session.panel.agent.approved":
+    "El plan ya está aprobado: este agente trabaja así.",
+  "workflow.agent.open": "Abrir {name} en el panel",
+  "workflow.agent.rulesThis": "Reglas para este pedido",
   "workflow.role.analyst": "Análisis",
   "workflow.role.architect": "Diseño",
   "workflow.role.developer": "Desarrollo",
@@ -911,8 +918,6 @@ export const messagesEs = {
   "workflow.graph.rules": "{count} reglas",
   "workflow.graph.changed": "Solo este pedido",
   "workflow.graph.loop": "Si falla vuelve a {step}, hasta {count} veces",
-  "workflow.graph.pickHint":
-    "Tocá un paso para ver o cambiar sus reglas y qué IA lo corre.",
   "workflow.graph.add": "Agregar paso",
   "workflow.rules.add": "Agregar",
   "workflow.rules.addPlaceholder":

@@ -44,23 +44,25 @@ async function openSession(page: Page, request: string): Promise<void> {
   await composer.press("Enter");
 }
 
-async function openPlan(page: Page) {
+/** Opens one agent of the plan in the chat; it shows in the side panel. */
+async function openAgent(page: Page, step?: string) {
   await openSession(page, "Quiero varias tasks de reportes");
-  await page.getByTestId("backlog-card").getByTestId("plan-open").click();
-  return page.getByTestId("plan-panel").getByTestId("plan-view");
+  const agents = page
+    .getByTestId("backlog-card")
+    .getByTestId("plan-summary-step");
+  const agent =
+    step === undefined
+      ? agents.first()
+      : agents.and(page.locator(`[data-step-id="${step}"]`));
+  await agent.getByRole("button").click();
+  return page.getByTestId("session-panel").getByTestId("agent-panel");
 }
 
 test("each step has editable rules that apply to this feature only @AC-2", async ({
   page,
 }) => {
-  const plan = await openPlan(page);
-  await plan
-    .locator('[data-testid="plan-summary-step"][data-step-id="developer"]')
-    .getByRole("button")
-    .click();
-  const developer = plan.locator(
-    '[data-testid="plan-step-rules"][data-step-id="developer"]',
-  );
+  const developer = await openAgent(page, "developer");
+  await expect(developer).toHaveAttribute("data-step-id", "developer");
   for (const rule of ["Commits en inglés", "Tests primero"]) {
     await developer.getByTestId("step-rule-new").fill(rule);
     await developer.getByTestId("step-rule-new").press("Enter");
@@ -90,19 +92,13 @@ test("each step has editable rules that apply to this feature only @AC-2", async
 test("the plan offers to save its rules in the project and keeps the guarantees fixed @AC-2 @AC-3", async ({
   page,
 }) => {
-  const plan = await openPlan(page);
-  await plan
-    .getByTestId("plan-summary-step")
-    .first()
-    .getByRole("button")
-    .click();
-  const rules = plan.getByTestId("plan-step-rules");
+  const plan = await openAgent(page, "developer");
   // The guarantees are text: no field turns them off.
-  await expect(rules.getByTestId("plan-guarantees")).toContainText(
+  await expect(plan.getByTestId("plan-guarantees")).toContainText(
     "garantías de Kern son fijas",
   );
   await expect(
-    rules.getByTestId("plan-guarantees").locator("input, textarea"),
+    plan.getByTestId("plan-guarantees").locator("input, textarea"),
   ).toHaveCount(0);
 
   await plan.getByTestId("plan-save-workflow").click();
