@@ -6,7 +6,6 @@ import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { backlogChanged, useBacklog } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
-import { boardOpenStore } from "../state/layout-store";
 import { workflowPreparing } from "../workflow/WorkflowView";
 import { CONFIRM_KEYS } from "./PlanView";
 import { usePlanStepButtonInView } from "./plan-step-visibility";
@@ -69,9 +68,6 @@ export function PlanStepBar({
         threadId,
         version: step.version,
       });
-      if (phase === "tasks") {
-        boardOpenStore.set(true);
-      }
     } catch (err: unknown) {
       setFailed(mapKerndErrorToI18nKey(err));
     }

@@ -77,8 +77,8 @@ test("a small feature is approved from its card @AC-2", async ({ page }) => {
   await expect(card.getByTestId("plan-summary-tasks")).toBeVisible();
   // One button approves tasks and workflow together; the plan is optional.
   await card.getByTestId("backlog-card-approve").click();
-  await expect(page.getByTestId("session-board")).toBeVisible();
-  await expect(page.getByTestId("board-card")).toHaveCount(2);
+  // The approved plan lists its tasks with where each one is.
+  await expect(card.getByTestId("backlog-task")).toHaveCount(2);
   await expect(card.getByTestId("backlog-approved")).toBeVisible();
 });
 

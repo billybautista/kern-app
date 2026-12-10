@@ -36,7 +36,6 @@ import { getKerndClient } from "../kernd-connection";
 import { useBacklog, useProviders, useWorkspace } from "../kernd-data";
 import { useChatChanges } from "../kernd-data/use-chat-changes";
 import {
-  boardOpenStore,
   sessionDetailsOpenStore,
   sessionPanelFullscreenStore,
   sessionPanelOpenStore,
@@ -50,7 +49,6 @@ import { PlanEarlierCard } from "./PlanEarlierCard";
 import { PlanPage, SessionSubpage } from "./PlanPage";
 import { PlanStepBar } from "./PlanStepBar";
 import { type PlanPart, planAnchors } from "./plan-anchors";
-import { SessionBoard } from "./SessionBoard";
 import { SessionPanel } from "./SessionPanel";
 import { SessionSummaryCard } from "./SessionSummaryCard";
 import { StarterSuggestions } from "./StarterSuggestions";
@@ -292,7 +290,6 @@ export function ThreadView({
   // With a chat the board is there from the first task, also when there is
   // only one. A task without a chat has nothing to show beside it.
   const several = hasChat ? taskCount >= 1 : taskCount > 1;
-  const boardOpen = usePersistedStore(boardOpenStore);
   const sessionPanelOpen = usePersistedStore(sessionPanelOpenStore);
   const detailsOpen = usePersistedStore(sessionDetailsOpenStore);
 
@@ -317,21 +314,6 @@ export function ThreadView({
   const [closedTaskId, setClosedTaskId] = useState<string | null>(null);
   const showTask = taskId !== null && (!hasChat || taskId !== closedTaskId);
 
-  const board =
-    several && boardOpen && threadId !== null ? (
-      <SessionBoard
-        key={threadId}
-        threadId={threadId}
-        openTaskId={taskId}
-        repositories={workspace.data?.repositories ?? []}
-        onOpenFeature={(featureId) => {
-          setClosedTaskId(null);
-          onOpenFeature(featureId);
-        }}
-        onOpenLarge={() => setBoardPageFor(threadId)}
-      />
-    ) : null;
-
   function renderTask(content: ReactNode, compact: boolean) {
     if (!hasChat) {
       return (
@@ -344,12 +326,7 @@ export function ThreadView({
       );
     }
     if (compact && inlineTask !== null) {
-      return (
-        <>
-          {createPortal(content, inlineTask)}
-          {board}
-        </>
-      );
+      return createPortal(content, inlineTask);
     }
     return (
       <aside
@@ -363,13 +340,10 @@ export function ThreadView({
               size="sm"
               variant="ghost"
               data-testid="session-back-to-chat"
-              onClick={() => {
-                boardOpenStore.set(true);
-                onShowChat();
-              }}
+              onClick={onShowChat}
             >
               <ArrowLeft aria-hidden size={14} strokeWidth={1.75} />
-              {t("board.title")}
+              {t("session.task.backToChat")}
             </Button>
           ) : (
             <h2 className="text-[length:var(--kern-font-size-sm)] font-medium">
@@ -792,8 +766,6 @@ export function ThreadView({
             className="min-h-0 flex-1 overflow-y-auto p-[var(--kern-space-4)] [overflow-wrap:anywhere]"
           />
         </aside>
-      ) : !showTask || !hasChat ? (
-        board
       ) : null}
     </div>
   );
