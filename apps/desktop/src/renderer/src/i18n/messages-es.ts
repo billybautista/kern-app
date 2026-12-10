@@ -1007,6 +1007,8 @@ export const messagesEs = {
   "diff.source.lastStep": "Último paso",
   "diff.source.uncommitted": "Sin commitear",
   "diff.search": "Buscar archivo o texto",
+  "diff.summary.one": "1 archivo cambiado",
+  "diff.summary.many": "{count} archivos cambiados",
   "diff.files": "Archivos cambiados",
   "diff.empty": "No hay cambios en esta fuente.",
   "diff.binary": "Archivo binario: no se puede mostrar.",
