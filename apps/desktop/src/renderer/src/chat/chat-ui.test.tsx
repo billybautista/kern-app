@@ -797,6 +797,7 @@ describe("composer and chat session", () => {
     fireEvent.change(draft, { target: { value: "Un mensaje nuevo" } });
     fireEvent.click(screen.getByRole("button", { name: "Cerrar detalle" }));
     expect(screen.queryByTestId("feature-focus")).toBeNull();
+    fireEvent.click(screen.getByTestId("session-menu"));
     fireEvent.click(screen.getByRole("button", { name: "Ver task" }));
     await screen.findByTestId("feature-focus");
     expect(draft.value).toBe("Un mensaje nuevo");

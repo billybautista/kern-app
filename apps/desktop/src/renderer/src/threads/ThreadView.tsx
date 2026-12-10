@@ -1,4 +1,4 @@
-import { ArrowLeft, Folder, PanelRight, SquareKanban, X } from "lucide-react";
+import { ArrowLeft, Folder, PanelRight, X } from "lucide-react";
 import type {
   HumanTaskItem,
   ProjectInfo,
@@ -15,7 +15,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button, Select, Toggle } from "ui";
-import { ChangesChip } from "../chat/ChangesChip";
 import { ChatActivity } from "../chat/ChatActivity";
 import { ChatHistory } from "../chat/ChatHistory";
 import {
@@ -35,13 +34,18 @@ import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { useProviders, useWorkspace } from "../kernd-data";
 import { useChatChanges } from "../kernd-data/use-chat-changes";
-import { boardOpenStore, sessionPanelOpenStore } from "../state/layout-store";
+import {
+  boardOpenStore,
+  openSessionPanel,
+  sessionPanelOpenStore,
+} from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
 import { BacklogCard } from "./BacklogCard";
 import { BoardPage } from "./BoardPage";
 import { HomeWork } from "./HomeWork";
-import { PlanPage, PlanPageButton, SessionSubpage } from "./PlanPage";
+import { PlanPage, SessionSubpage } from "./PlanPage";
 import { SessionBoard } from "./SessionBoard";
+import { SessionHeaderMenu, ThreadHeaderMenu } from "./SessionHeaderMenu";
 import { SessionPanel } from "./SessionPanel";
 import { StarterSuggestions } from "./StarterSuggestions";
 
@@ -367,6 +371,22 @@ export function ThreadView({
     />
   ) : null;
 
+  const headerMenu = {
+    changes,
+    repoName:
+      repositories.find((repo) => repo.id === chatRepoId)?.name ??
+      repositories[0]?.name ??
+      null,
+    canShowTask: taskId !== null && !showTask,
+    canShowBoard: several && !boardOpen,
+    onShowTask: () => setClosedTaskId(null),
+    onShowBoard: () => {
+      boardOpenStore.set(true);
+      onShowChat();
+    },
+    onOpenChanges: () => openSessionPanel("changes"),
+  };
+
   const firstTask = (thread?.features.length ?? 0) === 0;
   const threadHasChat = thread?.chatId != null;
   const taskCreated = useCallback(
@@ -460,26 +480,23 @@ export function ThreadView({
             </div>
             <div className="flex shrink-0 items-center gap-[var(--kern-space-2)]">
               {threadId !== null && thread?.chatId != null ? (
-                <PlanPageButton
+                <ThreadHeaderMenu
                   threadId={threadId}
                   chatRunning={running}
-                  onOpen={() => {
+                  {...headerMenu}
+                  onOpenPlan={() => {
                     setPlanOpenFor(null);
                     setPlanPageFor(threadId);
                   }}
                 />
-              ) : null}
-              {changes !== null ? <ChangesChip changes={changes} /> : null}
+              ) : (
+                <SessionHeaderMenu
+                  hasPlan={false}
+                  {...headerMenu}
+                  onOpenPlan={() => undefined}
+                />
+              )}
               {interruptButton}
-              {taskId !== null && !showTask ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setClosedTaskId(null)}
-                >
-                  {t("session.task.show")}
-                </Button>
-              ) : null}
               {hasChat && threadId !== null ? (
                 <Toggle
                   aria-label={
@@ -499,20 +516,6 @@ export function ThreadView({
                 >
                   <PanelRight aria-hidden size={18} strokeWidth={1.75} />
                 </Toggle>
-              ) : null}
-              {several && !boardOpen ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  data-testid="session-board-open"
-                  onClick={() => {
-                    boardOpenStore.set(true);
-                    onShowChat();
-                  }}
-                >
-                  <SquareKanban aria-hidden size={14} strokeWidth={1.75} />
-                  {t("board.open")}
-                </Button>
               ) : null}
             </div>
           </header>

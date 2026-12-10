@@ -1129,4 +1129,5 @@ export const messagesEs = {
   "session.panel.plan.empty": "Todavía no hay un plan en esta sesión.",
   "session.panel.tasks.empty": "Esta sesión todavía no tiene tareas.",
   "session.panel.noProject": "Esta sesión no pertenece a un proyecto.",
+  "session.menu.open": "Plan, tareas y cambios",
 } as const;

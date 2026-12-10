@@ -263,6 +263,7 @@ test("the board shows up beside the chat with the second task and follows kernd 
 
   await page.getByTestId("session-board-close").click();
   await expect(page.getByTestId("session-board")).toHaveCount(0);
+  await page.getByTestId("session-menu").click();
   await page.getByTestId("session-board-open").click();
   await expect(page.getByTestId("session-board")).toBeVisible();
 

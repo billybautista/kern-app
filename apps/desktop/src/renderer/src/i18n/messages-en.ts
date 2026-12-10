@@ -1089,4 +1089,5 @@ export const messagesEn: Record<I18nKey, string> = {
   "session.panel.plan.empty": "There is no plan in this session yet.",
   "session.panel.tasks.empty": "This session has no tasks yet.",
   "session.panel.noProject": "This session does not belong to a project.",
+  "session.menu.open": "Plan, tasks and changes",
 };
