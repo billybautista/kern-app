@@ -1544,7 +1544,7 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 >
 > **Branch y PR.** El paso de developer tiene una plantilla de branch (por defecto `feat/{task}`, con el slug del título y sufijo si ya existe). Las reglas del review y del paso de pull request definen idioma y estilo del título y cuerpo del PR; Kern no agrega líneas de atribución salvo que una regla lo pida.
 >
-> **El agente propone el workflow antes que las tasks.** Con reglas cuando el pedido las implica; el engine valida y una sola confirmación aprueba workflow y tasks. En el worktree aislado, Developer y review-fix trabajan sin pedir permiso por cada edición (lo denegado y el sandbox siguen).
+> **El agente propone el workflow antes que las tasks.** Con reglas cuando el pedido las implica; el engine valida y el usuario confirma el workflow antes de que se escriban las tasks, que se confirman aparte. En el worktree aislado, Developer y review-fix trabajan sin pedir permiso por cada edición (lo denegado y el sandbox siguen).
 
 **Criterios de aceptación:**
 - AC-1 La task no muestra editor de workflow, plantillas ni «Ejecutar»; muestra una etiqueta de estado y, si no arrancó, «Empezar» (tests de browser).

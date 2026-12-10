@@ -3,9 +3,9 @@ import { type ReactNode, useState } from "react";
 import { useI18n } from "../i18n";
 
 /**
- * A chat box at the foot of the plan: what the user writes goes to the
- * orchestrator as a change to this plan, without leaving it to find the chat.
- * Enter sends; Shift+Enter breaks the line.
+ * A chat box at the foot of the plan: what the user writes is a change to this
+ * plan, asked without leaving it to find the chat. Enter sends; Shift+Enter
+ * breaks the line.
  */
 export function PlanChangeComposer({
   disabled,

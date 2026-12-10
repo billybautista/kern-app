@@ -21,6 +21,7 @@ import {
 } from "../state/layout-store";
 import { PlanSummary } from "./PlanSummary";
 import { PlanView } from "./PlanView";
+import { shownVersion } from "./plan-anchors";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
 
 /** Up to this many tasks the plan reads in the chat; more also opens apart. */
@@ -119,17 +120,7 @@ export function BacklogCard({
     );
   }
   const latest = state.versions.at(-1);
-  // While a new version is being prepared (still empty), keep showing the last
-  // one that has something to read instead of making the plan vanish.
-  const backlog =
-    latest !== undefined &&
-    latest.items.length === 0 &&
-    (latest.phase ?? "tasks") === "tasks"
-      ? (state.versions.findLast(
-          (version) =>
-            version.items.length > 0 || (version.phase ?? "tasks") !== "tasks",
-        ) ?? latest)
-      : latest;
+  const backlog = shownVersion(state.versions);
   const stale = backlog !== latest;
   const approved = backlog?.approvedAt != null;
   const runningKey: I18nKey =

@@ -29,7 +29,8 @@ export interface UseBacklogResult {
  * background, so this asks again while it does.
  */
 export function useBacklog(
-  threadId: string,
+  /** Null while there is no session to read a plan from: nothing is asked. */
+  threadId: string | null,
   chatRunning: boolean,
 ): UseBacklogResult {
   const client = getKerndClient();
@@ -41,6 +42,9 @@ export function useBacklog(
   const requestRef = useRef(0);
 
   const reload = useCallback(async () => {
+    if (threadId === null) {
+      return;
+    }
     requestRef.current += 1;
     const current = requestRef.current;
     try {
@@ -60,6 +64,9 @@ export function useBacklog(
 
   useEffect(() => {
     setError(null);
+    if (threadId === null) {
+      return;
+    }
     const stop = onWorkChanged(client, () => void reload());
     const listener = (changed: string) => {
       if (changed === threadId) {
@@ -81,7 +88,8 @@ export function useBacklog(
     }
   }, [chatRunning, reload]);
 
-  const state = loaded?.threadId === threadId ? loaded.state : null;
+  const state =
+    threadId !== null && loaded?.threadId === threadId ? loaded.state : null;
   useEffect(() => {
     if (state?.running !== true) {
       return;

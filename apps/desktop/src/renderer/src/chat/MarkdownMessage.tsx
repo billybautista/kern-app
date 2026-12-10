@@ -2,6 +2,7 @@ import { type ReactNode, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import { useI18n } from "../i18n";
 import { highlightCode, languageFromClassName } from "./highlight";
+import { withoutKernMarkers } from "./kern-markers";
 
 // Raw HTML, tables, strikethrough and reference links stay on the remark path.
 const REMARK_REQUIRED =
@@ -343,11 +344,8 @@ function RemarkMessage({ text }: { text: string }) {
   );
 }
 
-/** A line the agent writes for `kernd`, not for the reader. */
-const KERN_MARKERS = /^[ \t]*\[\[kern:(?:tasks?|remember:[^\n]*?)\]\][ \t]*$/gm;
-
 export function MarkdownMessage({ text: written }: { text: string }) {
-  const text = written.replace(KERN_MARKERS, "").trimEnd();
+  const text = withoutKernMarkers(written);
   const { t } = useI18n();
   const imageLabel = useMemo<ImageLabel>(
     () => (alt) => t("chat.markdown.remoteImageBlocked", { alt }),

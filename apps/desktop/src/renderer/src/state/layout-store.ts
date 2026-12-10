@@ -150,6 +150,13 @@ export const sessionPanelOpenTabsStore = createPersistedStore<
   SESSION_PANEL_DEFAULT_TABS,
 );
 
+/** The tab the session panel shows: the chosen one, while it is still open. */
+export function useSessionPanelTab(): SessionPanelTab {
+  const stored = usePersistedStore(sessionPanelTabStore);
+  const open = usePersistedStore(sessionPanelOpenTabsStore);
+  return open.includes(stored) ? stored : (open[0] ?? stored);
+}
+
 /**
  * Opens the panel on one tab. A closed panel starts with just that tab; one
  * that is already open gets the tab added beside the others.
