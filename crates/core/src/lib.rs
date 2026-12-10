@@ -9,10 +9,13 @@ pub mod clock;
 pub mod env_policy;
 pub mod human_task;
 pub mod integration_rules;
+pub mod model_catalog;
 pub mod plan_approval;
+pub mod quota;
 pub mod redactor;
 pub mod scheduler;
 pub mod state_machine;
+pub mod task_traits;
 pub mod waves;
 
 pub use backlog::{BacklogEntry, BacklogError, WorkState, Zone, validate_backlog};
@@ -38,8 +41,13 @@ pub use state_machine::{
 
 pub use integration_rules::{files_outside_zone, renumber_migrations, risk_in_paths, risk_in_text};
 /// Version of the Kern core crate.
+pub use model_catalog::{
+    ModelCapabilities, ModelCatalog, ModelEntry, ModelTier, ProviderAvailability,
+};
 pub use plan_approval::is_plan_approval;
+pub use quota::{DEFAULT_WINDOW_MS, ProviderQuota, QuotaStatus};
 pub use scheduler::{MAX_PENDING_DECISIONS, QueueReason, Schedule, ScheduledTask, schedule};
+pub use task_traits::{TaskKind, TaskRisk, TaskTraitError};
 pub use waves::{WavePlan, plan_waves};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
