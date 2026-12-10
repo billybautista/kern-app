@@ -265,42 +265,50 @@ impl Store {
         row.map(DelegatedCommandRecord::try_from).transpose()
     }
 
+    /// `variables` replaces the names the grant covers; callers pass the union.
     pub async fn grant_command_purpose(
         &self,
         feature_id: &str,
         repo_id: &str,
         purpose: &str,
+        variables: &[String],
     ) -> Result<(), StoreError> {
         sqlx::query(
-            "INSERT INTO feature_command_grants (feature_id, repo_id, purpose, granted_at)
-             VALUES (?, ?, ?, ?)
-             ON CONFLICT(feature_id, repo_id, purpose) DO NOTHING",
+            "INSERT INTO feature_command_grants (feature_id, repo_id, purpose, granted_at, variables_json)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(feature_id, repo_id, purpose)
+             DO UPDATE SET variables_json = excluded.variables_json",
         )
         .bind(feature_id)
         .bind(repo_id)
         .bind(purpose)
         .bind(now_rfc3339())
+        .bind(serde_json::to_string(variables)?)
         .execute(self.pool())
         .await?;
         Ok(())
     }
 
-    pub async fn has_command_grant(
+    /// Variable names a feature-wide grant covers, or `None` without a grant.
+    pub async fn command_grant_variables(
         &self,
         feature_id: &str,
         repo_id: &str,
         purpose: &str,
-    ) -> Result<bool, StoreError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM feature_command_grants
+    ) -> Result<Option<Vec<String>>, StoreError> {
+        let json: Option<String> = sqlx::query_scalar(
+            "SELECT variables_json FROM feature_command_grants
              WHERE feature_id = ? AND repo_id = ? AND purpose = ?",
         )
         .bind(feature_id)
         .bind(repo_id)
         .bind(purpose)
-        .fetch_one(self.pool())
+        .fetch_optional(self.pool())
         .await?;
-        Ok(count > 0)
+        Ok(match json {
+            Some(json) => Some(serde_json::from_str(&json)?),
+            None => None,
+        })
     }
 
     /// Drops what an earlier run of this step proved in the same cycle.

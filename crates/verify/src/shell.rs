@@ -80,6 +80,7 @@ pub async fn run_shell(
         log_path: &log_path,
         capture_stdout: false,
         tracker: None,
+        sandbox_profile: None,
     })
     .await
     .map_err(VerifyError::Io)?;

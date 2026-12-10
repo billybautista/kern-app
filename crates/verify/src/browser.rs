@@ -285,6 +285,7 @@ async fn execute_suite(
         log_path: &log_path,
         capture_stdout: true,
         tracker: ctx.processes.as_ref(),
+        sandbox_profile: None,
     })
     .await;
 

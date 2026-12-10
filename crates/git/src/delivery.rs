@@ -74,8 +74,17 @@ impl Delivery {
         }
 
         // Build an in-memory redactor containing the caller's dotenv values plus
-        // any non-template `.env*` files present in the original repo checkout.
-        let scan_redactor = build_scan_redactor(&worktree.repo_path, repo_dotenv_values);
+        // any non-template `.env*` file of the original repo checkout, nested ones included.
+        let nested = self
+            .cli
+            .run(
+                &worktree.repo_path,
+                ["ls-files", "--others", "--directory", "-z"],
+            )
+            .await
+            .map(|out| untracked_dotenv_paths(&out.stdout_bytes))
+            .unwrap_or_default();
+        let scan_redactor = build_scan_redactor(&worktree.repo_path, &nested, repo_dotenv_values);
         let base_redactor = &self.cli.config().redactor;
 
         let diff_out = self
@@ -348,10 +357,35 @@ pub fn is_sensitive_file_path(rel_path: &str) -> bool {
     false
 }
 
-fn build_scan_redactor(repo_path: &Path, extra_values: &[String]) -> Redactor {
+fn is_dotenv_file(rel_path: &str) -> bool {
+    let name = Path::new(rel_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(rel_path)
+        .to_ascii_lowercase();
+    (name == ".env" || name.starts_with(".env.")) && is_sensitive_file_path(&name)
+}
+
+/// `.env*` files among `git ls-files --others --directory -z`. Wholly untracked
+/// directories such as `node_modules/` come back as one entry and are not walked.
+fn untracked_dotenv_paths(listing: &[u8]) -> Vec<String> {
+    listing
+        .split(|&b| b == 0)
+        .filter_map(|raw| std::str::from_utf8(raw).ok())
+        .filter(|path| !path.ends_with('/') && is_dotenv_file(path))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn build_scan_redactor(repo_path: &Path, nested: &[String], extra_values: &[String]) -> Redactor {
     let mut builder = RedactorBuilder::new();
     for val in extra_values {
         builder.add_secret(val);
+    }
+    for rel_path in nested {
+        if let Ok(content) = std::fs::read_to_string(repo_path.join(rel_path)) {
+            builder.add_dotenv_content(&content);
+        }
     }
     // Load any top-level `.env*` files from the repo checkout strictly in memory.
     if let Ok(entries) = std::fs::read_dir(repo_path) {
@@ -467,6 +501,15 @@ fn format_commit_message_with_trailers(message: &str, feature_id: &str, step_key
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_untracked_dotenv_files_are_scanned_without_walking_untracked_dirs() {
+        let listing = b"apps/web/.env\0apps/web/.env.local\0apps/web/.env.example\0node_modules/\0src/env.ts\0.env\0";
+        assert_eq!(
+            untracked_dotenv_paths(listing),
+            ["apps/web/.env", "apps/web/.env.local", ".env"]
+        );
+    }
 
     #[test]
     fn sensitive_file_matcher_blocks_secrets_and_allows_templates() {

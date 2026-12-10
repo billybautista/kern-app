@@ -3141,9 +3141,10 @@ async fn a_feature_grant_skips_later_asks_except_for_commands_that_could_leak() 
     let dev = authenticated_fake(
         "dev_p",
         vec![format!(
-            "{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}",
             kern_command("g1", "implement", "printf first", &["DATABASE_URL"], false),
             kern_command("g2", "implement", "printf second", &["DATABASE_URL"], false),
+            kern_command("g4", "implement", "printf other", &["API_SECRET"], false),
             kern_command(
                 "g3",
                 "implement",
@@ -3184,7 +3185,18 @@ async fn a_feature_grant_skips_later_asks_except_for_commands_that_could_leak() 
         None,
     )
     .await;
-    // The second command ran without asking: the next task is the third one.
+    // The second command ran without asking; one that needs another variable asks again.
+    let other = wait_inbox_title(&started.store, &started.feature_id, "printf other").await;
+    assert!(offers_grant(&other));
+    answer(
+        &started.store,
+        &started.engine,
+        &started.feature_id,
+        &other.id,
+        Some("deny"),
+        None,
+    )
+    .await;
     let leak = wait_inbox_title(&started.store, &started.feature_id, "echo $DATABASE_URL").await;
     assert!(!offers_grant(&leak));
     let second = started
