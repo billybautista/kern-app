@@ -358,6 +358,7 @@ fn item(key: &str, depends_on: &[&str], path: &str) -> protocol::BacklogItem {
         stage: None,
         feature_id: None,
         developer_plan: Vec::new(),
+        assignee: None,
     }
 }
 

@@ -29,6 +29,7 @@ pub mod secrets;
 pub mod server;
 pub mod settings_rpc;
 pub mod shutdown;
+pub mod team_rpc;
 pub mod terminal;
 pub mod terminal_rpc;
 pub mod workflow_rpc;

@@ -1,4 +1,11 @@
-import type { Backlog, PlanStepInfo, ProviderInfo } from "protocol-ts";
+import type {
+  Backlog,
+  ModelRef,
+  PlanAgentInfo,
+  PlanStepInfo,
+  ProviderInfo,
+  TeamRole,
+} from "protocol-ts";
 import { useState } from "react";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
@@ -22,6 +29,42 @@ export interface PlanWorkflowActions {
   /** Empty rules go back to the project's. */
   rules: (step: string, rules: string[]) => Promise<void>;
   saveToProject: () => Promise<void>;
+  /** Models and rules of one agent of the team in this session. */
+  agent: (
+    agentId: string,
+    modelChain: ModelRef[],
+    rules: string[],
+  ) => Promise<void>;
+  /** Gives a task to another dev. */
+  assign: (key: string, assignee: string) => Promise<void>;
+}
+
+/** The side panel opens an agent of the team under this key. */
+const TEAM_KEY = "team:";
+
+export function teamAgentKey(agentId: string): string {
+  return `${TEAM_KEY}${agentId}`;
+}
+
+export function teamAgentIdOf(key: string): string | null {
+  return key.startsWith(TEAM_KEY) ? key.slice(TEAM_KEY.length) : null;
+}
+
+export const TEAM_ROLE_AVATARS: Record<TeamRole, WorkflowRole> = {
+  pm: "analyst",
+  tech_lead: "architect",
+  dev: "developer",
+};
+
+export const TEAM_ROLE_KEYS: Record<TeamRole, I18nKey> = {
+  pm: "plan.team.role.pm",
+  tech_lead: "plan.team.role.techLead",
+  dev: "plan.team.role.dev",
+};
+
+/** The agent changed for this session: other models or rules of its own. */
+export function teamAgentChanged(agent: PlanAgentInfo): boolean {
+  return agent.modelsChanged || agent.sessionRules.length > 0;
 }
 
 /**
@@ -78,6 +121,25 @@ export function usePlanWorkflowActions(
       saveToProject: () =>
         act(() =>
           client.request("thread.plan_save_workflow", { threadId, version }),
+        ),
+      agent: (agentId, modelChain, rules) =>
+        act(() =>
+          client.request("thread.plan_agent", {
+            threadId,
+            version,
+            agentId,
+            modelChain,
+            rules,
+          }),
+        ),
+      assign: (key, assignee) =>
+        act(() =>
+          client.request("thread.plan_assign", {
+            threadId,
+            version,
+            key,
+            assignee,
+          }),
         ),
     }),
   };
@@ -171,7 +233,8 @@ export function PlanWorkflow({
   const panelOpen = usePersistedStore(sessionPanelOpenStore);
   const panelTab = usePersistedStore(sessionPanelTabStore);
   const agents = planAgents(backlog, providers);
-  if (agents.length === 0) {
+  const team = backlog.team ?? [];
+  if (agents.length === 0 && team.length === 0) {
     return null;
   }
   const openStep =
@@ -181,6 +244,76 @@ export function PlanWorkflow({
     open.threadId === threadId
       ? open.step
       : null;
+
+  if (team.length > 0) {
+    return (
+      <ol
+        aria-label={t("plan.team.title")}
+        data-testid="plan-team-agents"
+        className="flex flex-wrap items-stretch gap-[var(--kern-space-2)]"
+      >
+        {team.map((agent) => {
+          const key = teamAgentKey(agent.id);
+          const selected = key === openStep;
+          const primary = agent.modelChain[0];
+          const runner = agentRunnerLabel(
+            primary?.providerId ?? "",
+            primary?.modelId ?? null,
+            providers,
+          );
+          const changed = teamAgentChanged(agent);
+          const frame = `flex min-w-0 items-center gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] border py-[var(--kern-space-2)] pr-[var(--kern-space-3)] pl-[var(--kern-space-2)] ${
+            selected
+              ? "border-[var(--kern-color-accent-text)] bg-[var(--kern-color-surface)]"
+              : "border-[var(--kern-color-border)] bg-[var(--kern-color-bg)]"
+          }`;
+          const body = (
+            <>
+              <span className="relative">
+                <RoleAvatar role={TEAM_ROLE_AVATARS[agent.role]} size="sm" />
+                {changed ? (
+                  <span
+                    aria-hidden
+                    className="absolute -top-0.5 -right-0.5 size-2 rounded-[var(--kern-radius-full)] border border-[var(--kern-color-bg)] bg-[var(--kern-color-accent-text)]"
+                  />
+                ) : null}
+              </span>
+              <span className="flex min-w-0 flex-col text-left">
+                <span className="truncate text-[length:var(--kern-font-size-md)] font-medium">
+                  {agent.name}
+                </span>
+                <span className="truncate text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+                  {t(TEAM_ROLE_KEYS[agent.role])} · {runner}
+                </span>
+              </span>
+            </>
+          );
+          return (
+            <li
+              key={agent.id}
+              data-testid="plan-team-agent"
+              data-agent-id={agent.id}
+              className="min-w-0"
+            >
+              {threadId !== undefined ? (
+                <button
+                  type="button"
+                  aria-pressed={selected}
+                  title={t("workflow.agent.open", { name: agent.name })}
+                  onClick={() => openAgentPanel(threadId, key)}
+                  className={`kern-focus-ring cursor-pointer hover:bg-[var(--kern-color-surface)] ${frame}`}
+                >
+                  {body}
+                </button>
+              ) : (
+                <div className={frame}>{body}</div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    );
+  }
 
   return (
     <ol

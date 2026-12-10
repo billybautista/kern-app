@@ -27,6 +27,8 @@ import {
   type QueueLimitsSetParams,
   type RepositoryConfig,
   type RoleSetting,
+  type TeamAgent,
+  type TeamSaveAgentParams,
   type ThreadCreateTaskParams,
   type ThreadInfo,
   type Topic,
@@ -197,6 +199,39 @@ export function createFakeKerndClient(
   }
 
   const roleSettings = new Map<string, Record<string, RoleSetting>>();
+  const teams = new Map<string, TeamAgent[]>();
+  const projectAgentRules = new Map<string, Record<string, string[]>>();
+  let nextAgent = 1;
+  const teamOf = (workspaceId: string): TeamAgent[] => {
+    const existing = teams.get(workspaceId);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const seeded: TeamAgent[] = (
+      [
+        ["PM", "pm"],
+        ["Tech Lead", "tech_lead"],
+        ["Dev", "dev"],
+      ] as const
+    ).map(([name, role]) => ({
+      id: `agent-${nextAgent++}`,
+      name,
+      role,
+      specialty: "",
+      rules: [],
+      modelChain: [{ providerId: "claude" }],
+    }));
+    teams.set(workspaceId, seeded);
+    return seeded;
+  };
+  const roleOrder = { pm: 0, tech_lead: 1, dev: 2 } as const;
+  const sortedTeam = (workspaceId: string) => ({
+    agents: clone(
+      [...teamOf(workspaceId)].sort(
+        (a, b) => roleOrder[a.role] - roleOrder[b.role],
+      ),
+    ),
+  });
   const features = new Map<
     string,
     { detail: FeatureDetail; versions: BriefVersion[]; tasks: HumanTaskItem[] }
@@ -1018,6 +1053,71 @@ export function createFakeKerndClient(
             body.roles as Record<string, RoleSetting>,
           );
           return { roles: body.roles } as MethodMap[M]["result"];
+        }
+
+        case "team.list": {
+          const { workspaceId } = params as { workspaceId: string };
+          return sortedTeam(workspaceId) as MethodMap[M]["result"];
+        }
+
+        case "team.save_agent": {
+          const body = params as TeamSaveAgentParams;
+          const team = teamOf(body.workspaceId);
+          const agent: TeamAgent = {
+            id: body.agentId ?? `agent-${nextAgent++}`,
+            name: body.name.trim(),
+            role: body.role,
+            specialty: (body.specialty ?? "").trim(),
+            rules: body.rules ?? [],
+            modelChain: body.modelChain,
+          };
+          const at = team.findIndex((item) => item.id === agent.id);
+          if (at >= 0) {
+            team[at] = agent;
+          } else {
+            team.push(agent);
+          }
+          return sortedTeam(body.workspaceId) as MethodMap[M]["result"];
+        }
+
+        case "team.delete_agent": {
+          const body = params as { workspaceId: string; agentId: string };
+          const team = teamOf(body.workspaceId);
+          const agent = team.find((item) => item.id === body.agentId);
+          if (
+            agent === undefined ||
+            team.filter((item) => item.role === agent.role).length === 1
+          ) {
+            throw new RpcRequestError(ErrorCode.InvalidParams, "last of role");
+          }
+          teams.set(
+            body.workspaceId,
+            team.filter((item) => item.id !== body.agentId),
+          );
+          return sortedTeam(body.workspaceId) as MethodMap[M]["result"];
+        }
+
+        case "project.agent_rules.get": {
+          const { projectId } = params as { projectId: string };
+          return {
+            rules: clone(projectAgentRules.get(projectId) ?? {}),
+          } as MethodMap[M]["result"];
+        }
+
+        case "project.agent_rules.set": {
+          const body = params as {
+            projectId: string;
+            agentId: string;
+            rules: string[];
+          };
+          const rules = { ...(projectAgentRules.get(body.projectId) ?? {}) };
+          if (body.rules.length === 0) {
+            delete rules[body.agentId];
+          } else {
+            rules[body.agentId] = body.rules;
+          }
+          projectAgentRules.set(body.projectId, rules);
+          return { rules: clone(rules) } as MethodMap[M]["result"];
         }
 
         case "diagnostics.get": {

@@ -1079,3 +1079,157 @@ async fn a_plan_goes_from_understanding_to_workflow_to_detailed_tasks() {
     assert!(confirmed.approved_at.is_some());
     assert!(!confirmed.workflow_steps.is_empty());
 }
+
+#[tokio::test]
+async fn the_team_plans_assigns_and_plays_each_task_with_its_rule_layers() {
+    let tasks = json!({
+        "summary": "One task", "stages": [],
+        "tasks": [{
+            "key": "one", "title": "Report screen", "summary": "Add a file",
+            "criteria": ["The file passes `stub-test`"],
+            "zones": [{ "repo": "app", "paths": ["src"] }],
+            "dependsOn": [], "size": "small", "stage": "",
+            "developerPlan": ["Create src/report.rs"]
+        }, {
+            "key": "two", "title": "Report link", "summary": "Link it",
+            "criteria": ["The link passes `stub-test`"],
+            "zones": [{ "repo": "app", "paths": ["web"] }],
+            "dependsOn": [], "size": "small", "stage": "",
+            "developerPlan": ["Add the link"]
+        }]
+    });
+    let world = world(Roles::with_orchestrator(vec![], Some(vec![tasks])), None).await;
+    let team = world
+        .store
+        .list_workspace_agents(&world.workspace_id)
+        .await
+        .unwrap();
+    let first_dev = team
+        .iter()
+        .find(|agent| agent.role == "dev")
+        .unwrap()
+        .clone();
+    let bruno = world
+        .store
+        .save_workspace_agent(
+            &world.workspace_id,
+            store::TeamAgentInput {
+                id: None,
+                name: "Bruno".to_owned(),
+                role: "dev".to_owned(),
+                specialty: "backend".to_owned(),
+                rules: vec!["Bruno's own rule".to_owned()],
+                model_chain: vec![store::ModelRefRecord {
+                    provider: "claude".to_owned(),
+                    model: Some("bruno-model".to_owned()),
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    world
+        .store
+        .set_project_agent_rules(&world.project_id, &bruno.id, &["Project rule".to_owned()])
+        .await
+        .unwrap();
+
+    world
+        .engine
+        .propose_backlog(&world.thread_id, None)
+        .await
+        .unwrap();
+    let record = wait_for_version(&world, 1).await;
+    // A small clear request skips to the tasks; the devs were offered to it.
+    assert!(
+        world
+            .roles
+            .turns_of("orchestrator")
+            .iter()
+            .any(|prompt| prompt.contains("Devs of the team") && prompt.contains("Bruno"))
+    );
+    let plan = world
+        .engine
+        .thread_backlog(&world.thread_id)
+        .await
+        .unwrap()
+        .backlog
+        .unwrap();
+    // Kern balanced the tasks the planner left without a dev.
+    let assignees: Vec<_> = plan
+        .items
+        .iter()
+        .map(|item| item.assignee.clone().unwrap())
+        .collect();
+    assert_eq!(assignees, [first_dev.id.clone(), bruno.id.clone()]);
+    assert_eq!(plan.team.len(), 4);
+
+    let reassigned = world
+        .engine
+        .assign_thread_plan_task(protocol::ThreadPlanAssignParams {
+            thread_id: world.thread_id.clone(),
+            version: u32::try_from(record.version).unwrap(),
+            key: "one".to_owned(),
+            assignee: bruno.id.clone(),
+        })
+        .await
+        .unwrap();
+    let changed = world
+        .engine
+        .set_thread_plan_agent(protocol::ThreadPlanAgentParams {
+            thread_id: world.thread_id.clone(),
+            version: reassigned.version,
+            agent_id: bruno.id.clone(),
+            model_chain: vec![],
+            rules: vec!["Session rule".to_owned()],
+        })
+        .await
+        .unwrap();
+    let shown = changed
+        .team
+        .iter()
+        .find(|agent| agent.id == bruno.id)
+        .unwrap();
+    assert_eq!(shown.project_rules, ["Project rule"]);
+    assert_eq!(shown.session_rules, ["Session rule"]);
+    assert!(!shown.models_changed);
+
+    let approved = world
+        .engine
+        .approve_thread_backlog(&world.thread_id, changed.version)
+        .await
+        .unwrap();
+    let feature_id = approved
+        .items
+        .iter()
+        .find(|item| item.key == "one")
+        .and_then(|item| item.feature_id.clone())
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let snapshot = loop {
+        if let Some(snapshot) = world.store.get_feature_workflow(&feature_id).await.unwrap() {
+            break snapshot;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let workflow: Value = serde_json::from_str(&snapshot.model_json).unwrap();
+    let agent = |id: &str| {
+        workflow["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let developer = agent("developer");
+    assert_eq!(developer["teamAgentId"], json!(bruno.id));
+    assert_eq!(developer["name"], "Bruno");
+    assert_eq!(developer["model"], "bruno-model");
+    assert_eq!(developer["rules"], json!(["Bruno's own rule"]));
+    assert_eq!(developer["projectRules"], json!(["Project rule"]));
+    assert_eq!(developer["sessionRules"], json!(["Session rule"]));
+    // Another dev reviews it.
+    assert_eq!(agent("reviewer")["teamAgentId"], json!(first_dev.id));
+    world.engine.shutdown().await;
+}

@@ -31,7 +31,7 @@ use crate::terminal::TerminalService;
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
 use crate::{
     chat_rpc, diagnostics_rpc, feature_rpc, project_knowledge_rpc, project_rpc, repo_git_rpc,
-    repo_view_rpc, settings_rpc, terminal_rpc, workflow_rpc, worktrees_rpc,
+    repo_view_rpc, settings_rpc, team_rpc, terminal_rpc, workflow_rpc, worktrees_rpc,
 };
 
 /// Used when serializing a response fails, so the client still gets valid JSON.
@@ -996,6 +996,15 @@ impl Connection {
             methods::PROJECT_MEMORY_DECIDE => {
                 project_knowledge_rpc::handle_memory_decide(params, ctx).await?
             }
+            methods::PROJECT_AGENT_RULES_GET => {
+                team_rpc::handle_project_rules_get(params, ctx).await?
+            }
+            methods::PROJECT_AGENT_RULES_SET => {
+                team_rpc::handle_project_rules_set(params, ctx).await?
+            }
+            methods::TEAM_LIST => team_rpc::handle_list(params, ctx).await?,
+            methods::TEAM_SAVE_AGENT => team_rpc::handle_save_agent(params, ctx).await?,
+            methods::TEAM_DELETE_AGENT => team_rpc::handle_delete_agent(params, ctx).await?,
             methods::THREAD_CREATE => project_rpc::handle_thread_create(params, ctx).await?,
             methods::THREAD_DELETE => project_rpc::handle_thread_delete(params, ctx).await?,
             methods::THREAD_LIST => project_rpc::handle_thread_list(params, ctx).await?,
@@ -1012,6 +1021,12 @@ impl Connection {
             }
             methods::THREAD_PLAN_RULES => {
                 project_rpc::handle_thread_plan_rules(params, ctx).await?
+            }
+            methods::THREAD_PLAN_AGENT => {
+                project_rpc::handle_thread_plan_agent(params, ctx).await?
+            }
+            methods::THREAD_PLAN_ASSIGN => {
+                project_rpc::handle_thread_plan_assign(params, ctx).await?
             }
             methods::THREAD_PLAN_SAVE_WORKFLOW => {
                 project_rpc::handle_thread_plan_save_workflow(params, ctx).await?

@@ -21,6 +21,7 @@ import {
   ProjectContextPanel,
   ProjectMemoryPanel,
 } from "../projects/ProjectKnowledge";
+import { ProjectTeamRules } from "../projects/ProjectTeamRules";
 import { RepoDiffSurface } from "../repo-view/RepoDiffSurface";
 import {
   closeSessionPanelTab,
@@ -445,7 +446,10 @@ export function SessionPanel({
         className="overflow-y-auto p-[var(--kern-space-4)]"
       >
         {projectId !== null ? (
-          <ProjectContextPanel projectId={projectId} />
+          <div className="flex flex-col gap-[var(--kern-space-6)]">
+            <ProjectContextPanel projectId={projectId} />
+            <ProjectTeamRules workspaceId={workspaceId} projectId={projectId} />
+          </div>
         ) : (
           <p className={MUTED}>{t("session.panel.noProject")}</p>
         )}

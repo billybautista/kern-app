@@ -4163,18 +4163,22 @@ pub(crate) fn build_agent_instructions(agent: &AgentDef, step_rules: &[String]) 
         "{base}\n\n# Role: {} ({})\n\n## Responsibility\n{}\n",
         agent.name, agent.id, agent.responsibility
     );
-    if !agent.rules.is_empty() {
-        out.push_str("\n## Rules\n");
-        for rule in &agent.rules {
-            out.push_str(&format!("- {rule}\n"));
-        }
-    }
-    if !step_rules.is_empty() {
-        out.push_str("\n## Rules for this step\n");
-        for rule in step_rules {
-            out.push_str(&format!("- {rule}\n"));
-        }
-    }
+    // Narrower layers come later and win: agent, project, session, step.
+    crate::team_workflow::write_rule_layers(
+        &mut out,
+        &[
+            ("Rules", &agent.rules),
+            (
+                crate::team_workflow::PROJECT_RULES_TITLE,
+                &agent.project_rules,
+            ),
+            (
+                crate::team_workflow::SESSION_RULES_TITLE,
+                &agent.session_rules,
+            ),
+            ("Rules for this step", step_rules),
+        ],
+    );
     out.push_str(KERN_GUARANTEES_TEXT);
     out
 }
@@ -4662,8 +4666,32 @@ pub(crate) async fn emit_feature_event(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rules_go_from_the_agent_to_the_step_and_the_guarantees_stay_last() {
+        let workflow = crate::workflow_validate::parse_and_validate_workflow(
+            crate::builtin_templates::TEMPLATE_COMPLETO_YAML,
+            None,
+        )
+        .unwrap();
+        let mut agent = workflow
+            .agents
+            .into_iter()
+            .find(|agent| agent.id == "developer")
+            .unwrap();
+        agent.rules = vec!["agent rule".to_owned()];
+        agent.project_rules = vec!["project rule".to_owned()];
+        agent.session_rules = vec!["session rule".to_owned()];
+        let text = build_agent_instructions(&agent, &["step rule".to_owned()]);
+        let at = |needle: &str| text.find(needle).unwrap();
+        assert!(at("agent rule") < at("project rule"));
+        assert!(at("project rule") < at("session rule"));
+        assert!(at("session rule") < at("step rule"));
+        assert!(at("step rule") < at("Kern guarantees"));
+    }
 
     fn failed(
         index: i64,

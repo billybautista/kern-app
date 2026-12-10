@@ -23,6 +23,7 @@ export {
   type UseRepoBranchesResult,
   useRepoBranches,
 } from "./use-repo-branches";
+export { type UseTeamResult, useTeam } from "./use-team";
 export { type UseThreadsResult, useThreads } from "./use-threads";
 export { type UseWorkspaceResult, useWorkspace } from "./use-workspace";
 export { type UseWorkspacesResult, useWorkspaces } from "./use-workspaces";

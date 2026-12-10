@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::features::TaskSizeInfo;
+use crate::team::{ModelRef, TeamRole};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +38,39 @@ pub struct BacklogItem {
     /// What the developer agent will do, step by step, in the order it will do it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub developer_plan: Vec<String>,
+    /// The dev of the team the Tech Lead gave this task to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+}
+
+/// What one agent of the team does differently in this session: other models,
+/// and rules added after the agent's and the project's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAdvice {
+    pub agent_id: String,
+    /// Replaces the agent's models in this session. Empty keeps them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_chain: Vec<ModelRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
+}
+
+/// One agent of the team as this plan runs it, with its rules by layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanAgentInfo {
+    pub id: String,
+    pub name: String,
+    pub role: TeamRole,
+    pub specialty: String,
+    /// The models it runs with in this session, primary first.
+    pub model_chain: Vec<ModelRef>,
+    /// The session changed its models.
+    pub models_changed: bool,
+    pub agent_rules: Vec<String>,
+    pub project_rules: Vec<String>,
+    pub session_rules: Vec<String>,
 }
 
 /// How big the request behind a backlog is.
@@ -172,6 +206,12 @@ pub struct Backlog {
     /// The change of the user that produced this version, if one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit: Option<PlanEdit>,
+    /// What the agents of the team do differently in this session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub team_advice: Vec<AgentAdvice>,
+    /// The team as this plan runs it. Filled when the plan is read, not stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub team: Vec<PlanAgentInfo>,
 }
 
 /// A change the user made to the plan itself, recorded in the version it creates.
@@ -189,6 +229,13 @@ pub enum PlanEdit {
     },
     /// The rules of one step were rewritten for this feature.
     Ruled { step: String },
+    /// The models or rules of one agent of the team changed for this session.
+    AgentChanged {
+        #[serde(rename = "agentId")]
+        agent_id: String,
+    },
+    /// A task was given to another dev.
+    Assigned { key: String, assignee: String },
 }
 
 /// A part of a very large request. Only one is detailed and built at a time.
@@ -283,6 +330,32 @@ pub struct ThreadPlanRulesParams {
     pub step: String,
     /// The rules of the step for this feature. Empty goes back to the project's.
     pub rules: Vec<String>,
+}
+
+/// Changes one agent of the team for this session only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPlanAgentParams {
+    pub thread_id: String,
+    /// The version the user was looking at; it must still be the latest.
+    pub version: u32,
+    pub agent_id: String,
+    /// Empty goes back to the agent's models.
+    #[serde(default)]
+    pub model_chain: Vec<ModelRef>,
+    /// Rules for this session, added to the agent's and the project's.
+    #[serde(default)]
+    pub rules: Vec<String>,
+}
+
+/// Gives one task of the plan to another dev of the team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPlanAssignParams {
+    pub thread_id: String,
+    pub version: u32,
+    pub key: String,
+    pub assignee: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

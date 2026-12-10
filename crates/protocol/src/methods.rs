@@ -134,6 +134,11 @@ pub const PROJECT_NOTE_SAVE: &str = "project.note.save";
 pub const PROJECT_NOTE_DELETE: &str = "project.note.delete";
 pub const PROJECT_MEMORY_ADD: &str = "project.memory.add";
 pub const PROJECT_MEMORY_DECIDE: &str = "project.memory.decide";
+pub const PROJECT_AGENT_RULES_GET: &str = "project.agent_rules.get";
+pub const PROJECT_AGENT_RULES_SET: &str = "project.agent_rules.set";
+pub const TEAM_LIST: &str = "team.list";
+pub const TEAM_SAVE_AGENT: &str = "team.save_agent";
+pub const TEAM_DELETE_AGENT: &str = "team.delete_agent";
 pub const THREAD_CREATE: &str = "thread.create";
 pub const THREAD_LIST: &str = "thread.list";
 pub const THREAD_DELETE: &str = "thread.delete";
@@ -151,6 +156,8 @@ pub const THREAD_BACKLOG_APPROVE: &str = "thread.backlog_approve";
 pub const THREAD_PLAN_CLASSIFY: &str = "thread.plan_classify";
 pub const THREAD_PLAN_ADVISE: &str = "thread.plan_advise";
 pub const THREAD_PLAN_RULES: &str = "thread.plan_rules";
+pub const THREAD_PLAN_AGENT: &str = "thread.plan_agent";
+pub const THREAD_PLAN_ASSIGN: &str = "thread.plan_assign";
 pub const THREAD_PLAN_SAVE_WORKFLOW: &str = "thread.plan_save_workflow";
 pub const THREAD_MOVE: &str = "thread.move";
 pub const THREAD_CREATE_TASK: &str = "thread.create_task";
@@ -161,7 +168,7 @@ pub const FILES_TREE: &str = "files.tree";
 pub const FILES_READ: &str = "files.read";
 
 /// Every request method name.
-pub const ALL: [&str; 108] = [
+pub const ALL: [&str; 115] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -245,6 +252,11 @@ pub const ALL: [&str; 108] = [
     PROJECT_NOTE_DELETE,
     PROJECT_MEMORY_ADD,
     PROJECT_MEMORY_DECIDE,
+    PROJECT_AGENT_RULES_GET,
+    PROJECT_AGENT_RULES_SET,
+    TEAM_LIST,
+    TEAM_SAVE_AGENT,
+    TEAM_DELETE_AGENT,
     THREAD_CREATE,
     THREAD_LIST,
     THREAD_DELETE,
@@ -262,6 +274,8 @@ pub const ALL: [&str; 108] = [
     THREAD_PLAN_CLASSIFY,
     THREAD_PLAN_ADVISE,
     THREAD_PLAN_RULES,
+    THREAD_PLAN_AGENT,
+    THREAD_PLAN_ASSIGN,
     THREAD_PLAN_SAVE_WORKFLOW,
     THREAD_MOVE,
     THREAD_CREATE_TASK,
@@ -362,6 +376,11 @@ pub struct ProjectNoteSave;
 pub struct ProjectNoteDelete;
 pub struct ProjectMemoryAdd;
 pub struct ProjectMemoryDecide;
+pub struct ProjectAgentRulesGet;
+pub struct ProjectAgentRulesSet;
+pub struct TeamList;
+pub struct TeamSaveAgent;
+pub struct TeamDeleteAgent;
 pub struct ThreadCreate;
 pub struct ThreadList;
 pub struct ThreadDelete;
@@ -379,6 +398,8 @@ pub struct ThreadBacklogApprove;
 pub struct ThreadPlanClassify;
 pub struct ThreadPlanAdvise;
 pub struct ThreadPlanRules;
+pub struct ThreadPlanAgent;
+pub struct ThreadPlanAssign;
 pub struct ThreadPlanSaveWorkflow;
 pub struct ThreadMove;
 pub struct ThreadCreateTask;
@@ -916,6 +937,36 @@ impl Method for ProjectMemoryDecide {
     type Result = crate::project_knowledge::ProjectKnowledgeResult;
 }
 
+impl Method for ProjectAgentRulesGet {
+    const NAME: &'static str = PROJECT_AGENT_RULES_GET;
+    type Params = ProjectIdParams;
+    type Result = crate::team::ProjectAgentRulesResult;
+}
+
+impl Method for ProjectAgentRulesSet {
+    const NAME: &'static str = PROJECT_AGENT_RULES_SET;
+    type Params = crate::team::ProjectAgentRulesSetParams;
+    type Result = crate::team::ProjectAgentRulesResult;
+}
+
+impl Method for TeamList {
+    const NAME: &'static str = TEAM_LIST;
+    type Params = crate::team::TeamListParams;
+    type Result = crate::team::TeamResult;
+}
+
+impl Method for TeamSaveAgent {
+    const NAME: &'static str = TEAM_SAVE_AGENT;
+    type Params = crate::team::TeamSaveAgentParams;
+    type Result = crate::team::TeamResult;
+}
+
+impl Method for TeamDeleteAgent {
+    const NAME: &'static str = TEAM_DELETE_AGENT;
+    type Params = crate::team::TeamDeleteAgentParams;
+    type Result = crate::team::TeamResult;
+}
+
 impl Method for ThreadCreate {
     const NAME: &'static str = THREAD_CREATE;
     type Params = ThreadCreateParams;
@@ -985,6 +1036,18 @@ impl Method for ThreadPlanAdvise {
 impl Method for ThreadPlanRules {
     const NAME: &'static str = THREAD_PLAN_RULES;
     type Params = ThreadPlanRulesParams;
+    type Result = Backlog;
+}
+
+impl Method for ThreadPlanAgent {
+    const NAME: &'static str = THREAD_PLAN_AGENT;
+    type Params = crate::backlog::ThreadPlanAgentParams;
+    type Result = Backlog;
+}
+
+impl Method for ThreadPlanAssign {
+    const NAME: &'static str = THREAD_PLAN_ASSIGN;
+    type Params = crate::backlog::ThreadPlanAssignParams;
     type Result = Backlog;
 }
 

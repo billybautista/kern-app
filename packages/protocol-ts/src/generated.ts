@@ -13,6 +13,17 @@ export type ActivityFeatureSummary = {
 	updatedAt: string,
 };
 
+/**
+ *  What one agent of the team does differently in this session: other models,
+ *  and rules added after the agent's and the project's.
+ */
+export type AgentAdvice = {
+	agentId: string,
+	/**  Replaces the agent's models in this session. Empty keeps them. */
+	modelChain?: ModelRef[],
+	rules?: string[],
+};
+
 /**  Serializable wire mirror of normalized agent events (always redacted). */
 export type AgentEventInfo = { type: "session_started"; sessionId: string; provider: string; model?: string | null } | { type: "message_delta"; text: string } | 
 /**  A piece of the public summary of the reasoning, never persisted. */
@@ -79,6 +90,10 @@ export type Backlog = {
 	understanding?: Understanding | null,
 	/**  The change of the user that produced this version, if one did. */
 	edit?: PlanEdit | null,
+	/**  What the agents of the team do differently in this session. */
+	teamAdvice?: AgentAdvice[],
+	/**  The team as this plan runs it. Filled when the plan is read, not stored. */
+	team?: PlanAgentInfo[],
 };
 
 export type BacklogItem = {
@@ -96,6 +111,8 @@ export type BacklogItem = {
 	featureId?: string | null,
 	/**  What the developer agent will do, step by step, in the order it will do it. */
 	developerPlan?: string[],
+	/**  The dev of the team the Tech Lead gave this task to. */
+	assignee?: string | null,
 };
 
 /**  How big the request behind a backlog is. */
@@ -982,6 +999,12 @@ export type LimitWaitInfo = {
 
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error";
 
+/**  One model an agent can run on. */
+export type ModelRef = {
+	providerId: string,
+	modelId?: string | null,
+};
+
 /**  Server notification: like a request, without `id`, and never answered. */
 export type Notification<P> = {
 	jsonrpc: JsonRpcVersion,
@@ -991,6 +1014,21 @@ export type Notification<P> = {
 
 export type PackageManager = "pnpm" | "npm" | "yarn" | "bun" | "cargo" | "uv" | "poetry" | "pipenv" | "pip" | "go";
 
+/**  One agent of the team as this plan runs it, with its rules by layer. */
+export type PlanAgentInfo = {
+	id: string,
+	name: string,
+	role: TeamRole,
+	specialty: string,
+	/**  The models it runs with in this session, primary first. */
+	modelChain: ModelRef[],
+	/**  The session changed its models. */
+	modelsChanged: boolean,
+	agentRules: string[],
+	projectRules: string[],
+	sessionRules: string[],
+};
+
 /**  A change the user made to the plan itself, recorded in the version it creates. */
 export type PlanEdit = 
 /**  The request was reclassified. */
@@ -998,7 +1036,11 @@ export type PlanEdit =
 /**  The agent and model suggested for one step were replaced. */
 { type: "advised"; step: string; provider: string; model?: string | null } | 
 /**  The rules of one step were rewritten for this feature. */
-{ type: "ruled"; step: string };
+{ type: "ruled"; step: string } | 
+/**  The models or rules of one agent of the team changed for this session. */
+{ type: "agent_changed"; agentId: string } | 
+/**  A task was given to another dev. */
+{ type: "assigned"; key: string; assignee: string };
 
 export type PlanEntryInfo = {
 	text: string,
@@ -1035,6 +1077,18 @@ export type PlanWaiting =
 
 /**  Result of `ping`: the literal `"pong"`. */
 export type Pong = "pong";
+
+/**  The rules a project adds to its agents, by agent id. */
+export type ProjectAgentRulesResult = {
+	rules: { [key in string]: string[] },
+};
+
+/**  No rules removes what the project added to that agent. */
+export type ProjectAgentRulesSetParams = {
+	projectId: string,
+	agentId: string,
+	rules: string[],
+};
 
 /**  An empty `context` clears it. */
 export type ProjectContextSetParams = {
@@ -1625,6 +1679,57 @@ export type TaskUsageInfo = {
 	cycles: number,
 };
 
+export type TeamAgent = {
+	id: string,
+	name: string,
+	role: TeamRole,
+	/**  Free text, such as "frontend" or "Rust". The Tech Lead assigns by it. */
+	specialty: string,
+	rules: string[],
+	/**
+	 *  The first is the primary model; the rest are used, in order, when it
+	 *  cannot run.
+	 */
+	modelChain: ModelRef[],
+};
+
+export type TeamDeleteAgentParams = {
+	workspaceId: string,
+	agentId: string,
+};
+
+export type TeamListParams = {
+	workspaceId: string,
+};
+
+/**
+ *  Result of every `team.*` method: the whole team, PM first, then Tech
+ *  Leads, then devs.
+ */
+export type TeamResult = {
+	agents: TeamAgent[],
+};
+
+/**  What an agent does in the team. */
+export type TeamRole = 
+/**  Understands the request from the user's side: the Features Plan. */
+"pm" | 
+/**  Splits it into tasks, specifies each one and assigns it to a dev. */
+"tech_lead" | 
+/**  Builds tasks and reviews the tasks of other devs. */
+"dev";
+
+/**  Without `agentId` it creates an agent. */
+export type TeamSaveAgentParams = {
+	workspaceId: string,
+	agentId?: string | null,
+	name: string,
+	role: TeamRole,
+	specialty?: string,
+	rules?: string[],
+	modelChain: ModelRef[],
+};
+
 /**  One ordered, already-redacted output fragment in a terminal session. */
 export type TerminalChunk = {
 	seq: number,
@@ -1870,6 +1975,26 @@ export type ThreadPlanAdviseParams = {
 	provider: string,
 	/**  None means the default model of the provider. */
 	model?: string | null,
+};
+
+/**  Changes one agent of the team for this session only. */
+export type ThreadPlanAgentParams = {
+	threadId: string,
+	/**  The version the user was looking at; it must still be the latest. */
+	version: number,
+	agentId: string,
+	/**  Empty goes back to the agent's models. */
+	modelChain?: ModelRef[],
+	/**  Rules for this session, added to the agent's and the project's. */
+	rules?: string[],
+};
+
+/**  Gives one task of the plan to another dev of the team. */
+export type ThreadPlanAssignParams = {
+	threadId: string,
+	version: number,
+	key: string,
+	assignee: string,
 };
 
 export type ThreadPlanClassifyParams = {
@@ -2231,6 +2356,11 @@ export const METHODS = {
 	"project.note.delete": "project.note.delete",
 	"project.memory.add": "project.memory.add",
 	"project.memory.decide": "project.memory.decide",
+	"project.agent_rules.get": "project.agent_rules.get",
+	"project.agent_rules.set": "project.agent_rules.set",
+	"team.list": "team.list",
+	"team.save_agent": "team.save_agent",
+	"team.delete_agent": "team.delete_agent",
 	"thread.create": "thread.create",
 	"thread.list": "thread.list",
 	"thread.delete": "thread.delete",
@@ -2247,6 +2377,8 @@ export const METHODS = {
 	"thread.backlog_approve": "thread.backlog_approve",
 	"thread.plan_classify": "thread.plan_classify",
 	"thread.plan_rules": "thread.plan_rules",
+	"thread.plan_agent": "thread.plan_agent",
+	"thread.plan_assign": "thread.plan_assign",
 	"thread.plan_save_workflow": "thread.plan_save_workflow",
 	"thread.plan_advise": "thread.plan_advise",
 	"thread.move": "thread.move",
@@ -2343,6 +2475,11 @@ export type MethodMap = {
 	"project.note.delete": { params: ProjectNoteIdParams; result: ProjectKnowledgeResult };
 	"project.memory.add": { params: ProjectMemoryAddParams; result: ProjectKnowledgeResult };
 	"project.memory.decide": { params: ProjectMemoryDecideParams; result: ProjectKnowledgeResult };
+	"project.agent_rules.get": { params: ProjectIdParams; result: ProjectAgentRulesResult };
+	"project.agent_rules.set": { params: ProjectAgentRulesSetParams; result: ProjectAgentRulesResult };
+	"team.list": { params: TeamListParams; result: TeamResult };
+	"team.save_agent": { params: TeamSaveAgentParams; result: TeamResult };
+	"team.delete_agent": { params: TeamDeleteAgentParams; result: TeamResult };
 	"thread.create": { params: ThreadCreateParams; result: ThreadInfo };
 	"thread.list": { params: ThreadListParams; result: ThreadListResult };
 	"thread.delete": { params: ThreadDeleteParams; result: ThreadDeleteResult };
@@ -2359,6 +2496,8 @@ export type MethodMap = {
 	"thread.backlog_approve": { params: ThreadBacklogApproveParams; result: Backlog };
 	"thread.plan_classify": { params: ThreadPlanClassifyParams; result: Backlog };
 	"thread.plan_rules": { params: ThreadPlanRulesParams; result: Backlog };
+	"thread.plan_agent": { params: ThreadPlanAgentParams; result: Backlog };
+	"thread.plan_assign": { params: ThreadPlanAssignParams; result: Backlog };
 	"thread.plan_save_workflow": { params: ThreadPlanSaveWorkflowParams; result: Backlog };
 	"thread.plan_advise": { params: ThreadPlanAdviseParams; result: Backlog };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };

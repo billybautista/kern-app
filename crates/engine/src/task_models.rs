@@ -143,6 +143,9 @@ mod tests {
             responsibility: "Code".to_owned(),
             rules: Vec::new(),
             deliverable: Deliverable::Code,
+            team_agent_id: None,
+            project_rules: Vec::new(),
+            session_rules: Vec::new(),
         }
     }
 

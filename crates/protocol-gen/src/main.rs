@@ -16,20 +16,21 @@ use protocol::methods::{
     FeatureList, FeaturePause, FeaturePlannedTasks, FeatureRejectCriterion, FeatureReopen,
     FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureSetSize, FeatureSetTaskModel,
     FeatureStart, FeatureSuggestWorkflow, FeatureUpdateWorkflowDraft, FilesRead, FilesTree,
-    GitDiff, Handshake, InboxList, Method, Ping, ProjectContextSet, ProjectCreate, ProjectDelete,
-    ProjectKnowledge, ProjectList, ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete,
-    ProjectNoteSave, ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh,
-    RepoAdd, RepoBranches, RepoClone, RepoRemove, RepoSwitchBranch, SettingsGet,
-    SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SystemActivity,
-    SystemInfo, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead,
+    GitDiff, Handshake, InboxList, Method, Ping, ProjectAgentRulesGet, ProjectAgentRulesSet,
+    ProjectContextSet, ProjectCreate, ProjectDelete, ProjectKnowledge, ProjectList,
+    ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete, ProjectNoteSave, ProjectUpdate,
+    ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoBranches, RepoClone,
+    RepoRemove, RepoSwitchBranch, SettingsGet, SettingsQueueLimitsGet, SettingsQueueLimitsSet,
+    SettingsUpdate, Subscribe, SystemActivity, SystemInfo, TaskGet, TaskRespond, TeamDeleteAgent,
+    TeamList, TeamSaveAgent, TerminalClose, TerminalList, TerminalOpen, TerminalRead,
     TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage,
     ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask,
     ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
-    ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadPlanAdvise, ThreadPlanClassify,
-    ThreadPlanRules, ThreadPlanSaveWorkflow, ThreadWaves, Unsubscribe, WorkflowSaveTemplate,
-    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
-    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
-    WorkspaceUpdate, WorktreesCleanup, WorktreesList,
+    ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadPlanAdvise, ThreadPlanAgent,
+    ThreadPlanAssign, ThreadPlanClassify, ThreadPlanRules, ThreadPlanSaveWorkflow, ThreadWaves,
+    Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate,
+    WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
+    WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -193,6 +194,11 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ProjectNoteDelete);
     method!(ProjectMemoryAdd);
     method!(ProjectMemoryDecide);
+    method!(ProjectAgentRulesGet);
+    method!(ProjectAgentRulesSet);
+    method!(TeamList);
+    method!(TeamSaveAgent);
+    method!(TeamDeleteAgent);
     method!(ThreadCreate);
     method!(ThreadList);
     method!(ThreadDelete);
@@ -209,6 +215,8 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ThreadBacklogApprove);
     method!(ThreadPlanClassify);
     method!(ThreadPlanRules);
+    method!(ThreadPlanAgent);
+    method!(ThreadPlanAssign);
     method!(ThreadPlanSaveWorkflow);
     method!(ThreadPlanAdvise);
     method!(ThreadMove);

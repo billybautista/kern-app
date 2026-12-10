@@ -625,6 +625,7 @@ mod tests {
             stage: None,
             feature_id: None,
             developer_plan: Vec::new(),
+            assignee: None,
         };
         let task = |key: &str, active_seconds: u32| StageTask {
             key: key.to_owned(),
