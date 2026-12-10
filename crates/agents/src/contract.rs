@@ -93,6 +93,18 @@ pub enum PermissionMode {
     WorkspaceWrite,
 }
 
+/// Know-how the agent loads only when its description fits the request. Each
+/// provider gets it its own way: Claude Code as a skill of a plugin, the rest
+/// inside the instructions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSkill {
+    /// Lowercase words joined by `-`.
+    pub name: String,
+    /// When to use it, in one or two sentences.
+    pub description: String,
+    pub body: String,
+}
+
 /// Configuration for opening or resuming an agent session.
 #[derive(Debug, Clone)]
 pub struct SessionRequest {
@@ -111,9 +123,31 @@ pub struct SessionRequest {
     pub effort: Option<String>,
     pub timeout: Duration,
     pub redactor: Redactor,
+    pub skills: Vec<AgentSkill>,
 }
 
 impl SessionRequest {
+    /// The instructions with the skills written in, for providers that cannot
+    /// load a skill on their own.
+    pub fn instructions_with_skills(&self) -> String {
+        let mut text = self.instructions.trim().to_owned();
+        if self.skills.is_empty() {
+            return text;
+        }
+        text.push_str(
+            "\n\n# Skills\n\nFollow a skill only when its \"Use when\" fits the request; otherwise ignore it.",
+        );
+        for skill in &self.skills {
+            text.push_str(&format!(
+                "\n\n## Skill: {}\n\nUse when: {}\n\n{}",
+                skill.name,
+                skill.description.trim(),
+                skill.body.trim()
+            ));
+        }
+        text
+    }
+
     /// Creates a read-only session request with minimal environment policy and default timeout.
     pub fn new(role: impl Into<String>, working_dir: impl Into<PathBuf>) -> Self {
         Self {
@@ -131,6 +165,7 @@ impl SessionRequest {
             effort: None,
             timeout: DEFAULT_TURN_TIMEOUT,
             redactor: Redactor::new(),
+            skills: Vec::new(),
         }
     }
 }

@@ -245,6 +245,7 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         effort: None,
         timeout: agents::DEFAULT_TURN_TIMEOUT,
         redactor: shared.redactor.clone(),
+        skills: Vec::new(),
     };
     let policy = shared.idle_policy_of_workspace(&job.workspace_id).await;
     let session = job.provider.open_session(request).await?;

@@ -34,7 +34,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use ulid::Ulid;
 
-use crate::chat_intake::{INTAKE_INSTRUCTIONS, IntakeDecision, intake_decision};
+use crate::chat_intake::{INTAKE_INSTRUCTIONS, IntakeDecision, board_skill, intake_decision};
 use crate::events::EventBus;
 use crate::project_knowledge::{MEMORY_INSTRUCTIONS, knowledge_prompt, memory_proposals};
 use crate::secrets::SecretRegistry;
@@ -615,6 +615,8 @@ struct ActiveTurnState {
     saw_assistant_message: bool,
     /// Durable events of a burst, not stored yet.
     pending: Vec<AgentEventInfo>,
+    /// The repositories the chat writes in, as they were when the turn started.
+    before: Vec<crate::chat_delivery::RepoBefore>,
 }
 
 struct ChatTurnMonitor {
@@ -665,6 +667,7 @@ async fn start_chat_turn(
         },
         topic: Topic::Chat(chat.id.clone()),
     }));
+    let before = writable_repos_before(shared, chat).await;
     let turn =
         SupervisedTurn::start(provider, session, TurnInput::new(prompt), supervision).await?;
     Ok(ActiveTurnState {
@@ -672,7 +675,86 @@ async fn start_chat_turn(
         turn_id,
         saw_assistant_message: false,
         pending: Vec::new(),
+        before,
     })
+}
+
+/// A chat that writes in the checkout of its project delivers what it changed.
+async fn writable_repos_before(
+    shared: &ChatShared,
+    chat: &ChatRecord,
+) -> Vec<crate::chat_delivery::RepoBefore> {
+    if chat.repo_id.is_none() || chat.permission != StoreChatPermission::WriteCheckout {
+        return Vec::new();
+    }
+    let repos: Vec<(String, PathBuf)> = match chat_project(chat, shared).await {
+        Ok(Some((_, repos))) if !repos.is_empty() => repos
+            .into_iter()
+            .map(|repo| (repo.name, PathBuf::from(repo.path)))
+            .collect(),
+        Ok(_) => {
+            let name = match &chat.repo_id {
+                Some(id) => match shared.store.get_repository_by_id(id).await {
+                    Ok(repo) => repo.name,
+                    Err(_) => return Vec::new(),
+                },
+                None => return Vec::new(),
+            };
+            vec![(name, PathBuf::from(&chat.working_dir))]
+        }
+        Err(_) => return Vec::new(),
+    };
+    crate::chat_delivery::capture(&shared.git_config, &repos).await
+}
+
+/// Commits what the turn changed on the branch of the chat and opens its PR,
+/// in the background: pushing can take a while.
+fn deliver_turn(
+    shared: &ChatShared,
+    chat_id: &str,
+    before: Vec<crate::chat_delivery::RepoBefore>,
+    summary: String,
+) {
+    if before.is_empty() {
+        return;
+    }
+    let shared = shared.clone();
+    let chat_id = chat_id.to_owned();
+    tokio::spawn(async move {
+        let Ok(chat) = shared.store.get_chat(&chat_id).await else {
+            return;
+        };
+        let title = chat.title.clone();
+        let turn = crate::chat_delivery::TurnDelivery {
+            git_config: &shared.git_config,
+            secrets: &shared.secrets,
+            data_dir: &shared.data_dir,
+            chat_id: &chat_id,
+            title: &title,
+            summary: &summary,
+        };
+        let notes = crate::chat_delivery::deliver(&turn, before).await;
+        if notes.is_empty() {
+            return;
+        }
+        let text = shared.secrets.redact(&notes.join("\n"));
+        let _ = shared
+            .store
+            .append_chat_message(
+                &chat_id,
+                StoreMessageRole::System,
+                &text,
+                StoreMessageState::Final,
+                None,
+            )
+            .await;
+        if let Ok(chat) = shared.store.get_chat(&chat_id).await {
+            publish_chat_updated(
+                &shared.events,
+                chat_summary_from_store(chat, &shared.secrets),
+            );
+        }
+    });
 }
 
 async fn run_chat_task(
@@ -1084,6 +1166,11 @@ async fn build_session_request(
         effort: chat.effort.clone(),
         timeout: agents::DEFAULT_TURN_TIMEOUT,
         redactor: shared.secrets.redactor(),
+        // The board needs the repositories of a project to plan in.
+        skills: match &project {
+            Some((_, repos)) if !repos.is_empty() => vec![board_skill()],
+            _ => Vec::new(),
+        },
     })
 }
 
@@ -1442,9 +1529,11 @@ async fn handle_stream_event(
     }
 
     // Once the reply is saved: the orchestrator reads it with the conversation.
-    if matches!(info, AgentEventInfo::TurnCompleted { .. }) {
+    if let AgentEventInfo::TurnCompleted { final_text, .. } = &info {
         propose_if_asked(shared, chat_id).await;
         remember_proposals(shared, chat_id).await;
+        let before = std::mem::take(&mut active_turn.before);
+        deliver_turn(shared, chat_id, before, final_text.clone());
     }
 
     match &info {

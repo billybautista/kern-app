@@ -101,6 +101,7 @@ pub(crate) async fn run_setter_turn(
         effort: None,
         timeout: agents::DEFAULT_TURN_TIMEOUT,
         redactor: shared.redactor.clone(),
+        skills: Vec::new(),
     };
 
     // Reuse or open the Setter session persisted under (feature_id, "setter", "workspace").

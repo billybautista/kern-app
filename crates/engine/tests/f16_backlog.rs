@@ -618,24 +618,50 @@ async fn delivered_once(project_workflow: Option<String>) {
         assert_eq!(detail.workflow.unwrap().name, expected);
         assert!(detail.size.is_none());
     }
-    // No approval was asked, and nothing left the machine.
+    // No approval was asked: the pull request opened by itself.
     for feature in features {
         assert_eq!(store.count_pending_human_tasks(feature).await.unwrap(), 0);
     }
-    assert_eq!(git_ok(&bare, &["branch", "--list", "kern/*", "feat/*"]), "");
     assert_eq!(git_ok(&repo_path, &["status", "--porcelain"]), "");
-
-    let stage = engine.thread_delivery(&thread).await.unwrap();
+    let stage = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let stage = engine.thread_delivery(&thread).await.unwrap();
+            if stage.approved_at.is_some() {
+                break stage;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
     assert!(stage.ready, "{stage:?}");
     assert_eq!(stage.wave_seconds.len(), 2);
+    assert_eq!(stage.prs.len(), 1);
+    let pushed = git_ok(
+        &bare,
+        &["ls-tree", "-r", "--name-only", &stage.heads[0].sha],
+    );
+    assert!(pushed.contains("api/one.txt") && pushed.contains("web/two.txt"));
     let approve = |heads, verified| protocol::ThreadDeliveryApproveParams {
         thread_id: thread.clone(),
         heads,
         verified,
     };
+
+    // A change after the delivery needs verifying and delivering again.
+    let integration = integration_dir(&repo_path);
+    git_ok(
+        &integration,
+        &["commit", "--allow-empty", "-m", "Change after verification"],
+    );
+    let stale = engine.thread_delivery(&thread).await.unwrap();
+    assert_eq!(stale.tasks.len(), 2);
+    assert!(!stale.ready);
+    assert!(stale.approved_at.is_none());
+    assert_ne!(stale.heads, stage.heads);
     assert!(
         engine
-            .approve_thread_delivery(approve(stage.heads.clone(), false))
+            .approve_thread_delivery(approve(stale.heads, true))
             .await
             .is_err()
     );
@@ -669,22 +695,6 @@ async fn delivered_once(project_workflow: Option<String>) {
             .is_err()
     );
 
-    let integration = integration_dir(&repo_path);
-    git_ok(
-        &integration,
-        &["commit", "--allow-empty", "-m", "Change after verification"],
-    );
-    let stale = engine.thread_delivery(&thread).await.unwrap();
-    assert_eq!(stale.tasks.len(), 2);
-    assert!(!stale.ready);
-    assert_ne!(stale.heads, stage.heads);
-    assert!(
-        engine
-            .approve_thread_delivery(approve(stale.heads, true))
-            .await
-            .is_err()
-    );
-
     engine.verify_thread_delivery(&thread).await.unwrap();
     let previous_heads = stage.heads;
     let stage = tokio::time::timeout(Duration::from_secs(10), async {
@@ -710,11 +720,6 @@ async fn delivered_once(project_workflow: Option<String>) {
         .await
         .unwrap();
     assert_eq!(delivered.prs.len(), 1);
-    let pushed = git_ok(
-        &bare,
-        &["ls-tree", "-r", "--name-only", &stage.heads[0].sha],
-    );
-    assert!(pushed.contains("api/one.txt") && pushed.contains("web/two.txt"));
 
     // A problem found afterwards is a new task; the approval does not cover it.
     let reopened = engine

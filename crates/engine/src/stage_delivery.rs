@@ -421,19 +421,55 @@ pub(crate) async fn approve(
             "todavía hay tasks sin integrar".to_owned(),
         ));
     }
-    if !params.verified {
-        return Err(EngineError::FeatureNotReady(
-            "probá lo integrado antes de aprobar".to_owned(),
-        ));
-    }
     if params.heads != stage.heads {
         return Err(EngineError::BriefVersionStale(
             "el código cambió desde que lo revisaste".to_owned(),
         ));
     }
+    open_prs(shared, &params.thread_id, stage).await
+}
+
+/// Once every task of the stage is integrated and verified, its pull requests
+/// open by themselves: confirming the backlog already approved the delivery.
+pub(crate) async fn open_prs_when_ready(shared: &EngineShared, thread_id: &str) {
+    let opened = async {
+        let _backlog = shared.lifecycle_gate(thread_id).await;
+        let _gate = shared
+            .lifecycle_gate(&format!("integrate:{thread_id}"))
+            .await;
+        let stage = get(shared, thread_id).await?;
+        if !stage.ready || stage.approved_at.is_some() {
+            return Ok(());
+        }
+        open_prs(shared, thread_id, stage).await.map(|_| ())
+    }
+    .await;
+    match opened {
+        Ok(()) => shared
+            .events
+            .publish(crate::events::FeatureNotification::ThreadPlanChanged),
+        Err(err) => tracing::warn!(
+            error = %shared.redactor.redact(&err.to_string()),
+            "could not open the pull requests of the stage"
+        ),
+    }
+}
+
+/// Pushes the session branch of each repository and opens its pull request.
+/// The caller holds the lifecycle gates of the thread.
+async fn open_prs(
+    shared: &EngineShared,
+    thread_id: &str,
+    stage: StageDelivery,
+) -> Result<StageDelivery, EngineError> {
     if stage.approved_at.is_some() {
         return Ok(stage);
     }
+    let params = ThreadDeliveryApproveParams {
+        thread_id: thread_id.to_owned(),
+        heads: stage.heads.clone(),
+        verified: true,
+    };
     let thread = shared.store.get_thread(&params.thread_id).await?;
     let items = confirmed_items(shared, &params.thread_id).await?;
     let snapshot = snapshot(&items, &stage.heads)?;

@@ -104,6 +104,7 @@ pub(crate) async fn draft(
         effort: None,
         timeout: agents::DEFAULT_TURN_TIMEOUT,
         redactor: shared.redactor.clone(),
+        skills: Vec::new(),
     };
     let prompt = format!(
         "Task: {}\n\n{}\n\nRepository: {}\nChanged files:\n{}",
