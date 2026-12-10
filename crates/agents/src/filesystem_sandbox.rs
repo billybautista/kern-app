@@ -11,6 +11,48 @@ pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 const SECRET_PATHS: &str = r#"(deny file-read* file-map-executable file-write* (regex #"/(\.env($|[./])|[^/]+\.test\.env($|[./]))"))"#;
 
 const GIT_WRITES: &str = r#"(deny file-write* (regex #"/\.git($|/)"))"#;
+
+/// Logins other tools keep in the home directory. Neither agents nor the code
+/// they write need them. `.npmrc` and Docker's config stay readable because
+/// package managers and test containers fail when they cannot open them.
+const HOME_CREDENTIALS: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    "Library/Keychains",
+    ".config/gh",
+    ".config/gcloud",
+    ".azure",
+    ".kube",
+    ".netrc",
+    ".git-credentials",
+];
+
+/// Secret files that are not called `.env`. Only the user's checkouts can hold
+/// untracked ones: a worktree has only what git tracks, test fixtures included.
+const CHECKOUT_SECRET_FILES: &str =
+    r#"/(credentials\.json|master\.key|secrets?\.ya?ml|[^/]+\.(pem|key|p12|pfx))$"#;
+
+fn deny_home_credentials(policy: &mut String, action: &str) -> io::Result<()> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Ok(());
+    };
+    for private in HOME_CREDENTIALS {
+        path_rule(policy, action, "subpath", &home.join(private))?;
+    }
+    Ok(())
+}
+
+fn deny_checkout_secrets(policy: &mut String, checkout_roots: &[PathBuf]) -> io::Result<()> {
+    for root in checkout_roots {
+        let filter = path_filter("subpath", root)?;
+        let _ = writeln!(
+            policy,
+            "(deny file-read* (require-all {filter} (regex #\"{CHECKOUT_SECRET_FILES}\")))"
+        );
+    }
+    Ok(())
+}
 const DYLD_SUPPORT: &str = "/System/Library/Sandbox/Profiles/dyld-support.sb";
 
 fn path_filter(kind: &str, path: &Path) -> io::Result<String> {
@@ -142,15 +184,8 @@ pub fn provider_profile(
                 &home.join(state),
             )?;
         }
-        for private in [".ssh", ".aws", ".gnupg", "Library/Keychains"] {
-            path_rule(
-                &mut policy,
-                "deny file-read* file-write*",
-                "subpath",
-                &home.join(private),
-            )?;
-        }
     }
+    deny_home_credentials(&mut policy, "deny file-read* file-write*")?;
     policy.push_str(
         r#"(deny network-inbound)
         (deny network-outbound (remote ip "localhost:*"))"#,
@@ -181,8 +216,55 @@ pub fn provider_profile(
     for path in env_files {
         path_rule(&mut policy, "deny file-read* file-write*", "literal", path)?;
     }
+    deny_checkout_secrets(&mut policy, checkout_roots)?;
     policy.push_str(SECRET_PATHS);
     policy.push_str(GIT_WRITES);
+    Ok(policy)
+}
+
+/// Checks, services and browser suites run code the agents wrote, outside the
+/// provider sandbox. They may write their worktrees and reach the network, but
+/// not read secrets, Kern's data or write the user's checkouts.
+pub fn verification_profile(
+    data_dir: &Path,
+    evidence: &Path,
+    checkout_roots: &[PathBuf],
+    worktree_roots: &[PathBuf],
+    env_files: &[PathBuf],
+) -> io::Result<String> {
+    let mut policy = "(version 1)\n(allow default)\n".to_owned();
+    path_rule(
+        &mut policy,
+        "deny file-read* file-write*",
+        "subpath",
+        data_dir,
+    )?;
+    for path in [
+        data_dir.join("tools"),
+        data_dir.join("browsers"),
+        data_dir.join("browser"),
+    ] {
+        path_rule(&mut policy, "allow file-read*", "subpath", &path)?;
+        allow_parents(&mut policy, data_dir, &path)?;
+    }
+    // Before the worktrees, which may live inside a checkout.
+    for root in checkout_roots {
+        path_rule(&mut policy, "deny file-write*", "subpath", root)?;
+    }
+    for root in worktree_roots
+        .iter()
+        .map(PathBuf::as_path)
+        .chain([evidence])
+    {
+        path_rule(&mut policy, "allow file-read* file-write*", "subpath", root)?;
+        allow_parents(&mut policy, data_dir, root)?;
+    }
+    deny_home_credentials(&mut policy, "deny file-read* file-write*")?;
+    for path in env_files {
+        path_rule(&mut policy, "deny file-read* file-write*", "literal", path)?;
+    }
+    deny_checkout_secrets(&mut policy, checkout_roots)?;
+    policy.push_str(SECRET_PATHS);
     Ok(policy)
 }
 
@@ -218,15 +300,7 @@ pub fn qa_test_profile(
         Path::new("/dev/null"),
     )?;
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        for private in [
-            ".ssh",
-            ".aws",
-            ".gnupg",
-            ".codex",
-            ".claude",
-            ".cursor",
-            "Library/Keychains",
-        ] {
+        for private in [".codex", ".claude", ".cursor"] {
             path_rule(
                 &mut policy,
                 "deny file-read*",
@@ -235,6 +309,7 @@ pub fn qa_test_profile(
             )?;
         }
     }
+    deny_home_credentials(&mut policy, "deny file-read*")?;
     for path in env_files {
         path_rule(&mut policy, "deny file-read*", "literal", path)?;
     }

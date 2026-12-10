@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use serde_json::{Map, Value};
 
@@ -107,7 +107,7 @@ fn parse_dotenv_value(raw: &str) -> String {
     raw.trim().to_owned()
 }
 
-/// Builder for constructing an immutable [`Redactor`].
+/// Builder for constructing a [`Redactor`].
 #[derive(Default)]
 pub struct RedactorBuilder {
     literals: BTreeSet<String>,
@@ -164,25 +164,36 @@ impl RedactorBuilder {
         let mut literals: Vec<String> = self.literals.iter().cloned().collect();
         // Match longest literals first so substrings never leave partial leaks.
         literals.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-        let max_literal_len = literals.first().map_or(0, String::len);
+        let max_len = literals.first().map_or(0, String::len);
         Redactor {
-            literals: Arc::new(literals),
-            max_literal_len,
+            literals: Arc::new(RwLock::new(Arc::new(LiteralSet {
+                values: literals,
+                max_len,
+            }))),
         }
     }
 }
 
+#[derive(Default)]
+struct LiteralSet {
+    /// Longest first, so substrings never leave partial leaks.
+    values: Vec<String>,
+    max_len: usize,
+}
+
 /// Secret redactor that never serializes or prints its registered secret values.
+///
+/// Clones share their literals: [`Redactor::replace_literals`] on one clone
+/// reaches every holder, so long-lived services see secrets registered later.
 #[derive(Clone, Default)]
 pub struct Redactor {
-    literals: Arc<Vec<String>>,
-    max_literal_len: usize,
+    literals: Arc<RwLock<Arc<LiteralSet>>>,
 }
 
 impl fmt::Debug for Redactor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Redactor")
-            .field("literal_count", &self.literals.len())
+            .field("literal_count", &self.literal_count())
             .finish()
     }
 }
@@ -193,13 +204,30 @@ impl Redactor {
     }
 
     pub fn literal_count(&self) -> usize {
-        self.literals.len()
+        self.current().values.len()
     }
 
-    /// Returns a new redactor covering every registered literal in `self` and `other`.
+    fn current(&self) -> Arc<LiteralSet> {
+        match self.literals.read() {
+            Ok(guard) => Arc::clone(&guard),
+            Err(poisoned) => Arc::clone(&poisoned.into_inner()),
+        }
+    }
+
+    /// Makes this redactor and every clone of it match `source`'s literals from now on.
+    pub fn replace_literals(&self, source: &Redactor) {
+        let next = source.current();
+        match self.literals.write() {
+            Ok(mut guard) => *guard = next,
+            Err(poisoned) => *poisoned.into_inner() = next,
+        }
+    }
+
+    /// Returns a new, independent redactor covering every literal in `self` and `other`.
     pub fn merged_with(&self, other: &Redactor) -> Redactor {
+        let (mine, theirs) = (self.current(), other.current());
         let mut builder = RedactorBuilder::new();
-        for secret in self.literals.iter().chain(other.literals.iter()) {
+        for secret in mine.values.iter().chain(theirs.values.iter()) {
             builder.add_secret(secret);
         }
         builder.build()
@@ -210,7 +238,7 @@ impl Redactor {
         if input.is_empty() {
             return String::new();
         }
-        let spans = self.find_all_spans(input);
+        let spans = find_all_spans(&self.current(), input);
         apply_spans(input, &spans)
     }
 
@@ -241,30 +269,30 @@ impl Redactor {
             emitted: 0,
         }
     }
+}
 
-    fn find_all_spans(&self, text: &str) -> Vec<(usize, usize)> {
-        let mut spans = Vec::new();
+fn find_all_spans(literals: &LiteralSet, text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
 
-        // 1. Registered literal secrets.
-        for literal in self.literals.iter() {
-            let mut search_from = 0;
-            while let Some(rel) = text[search_from..].find(literal.as_str()) {
-                let start = search_from + rel;
-                let end = start + literal.len();
-                spans.push((start, end));
-                search_from = end;
-            }
+    // 1. Registered literal secrets.
+    for literal in &literals.values {
+        let mut search_from = 0;
+        while let Some(rel) = text[search_from..].find(literal.as_str()) {
+            let start = search_from + rel;
+            let end = start + literal.len();
+            spans.push((start, end));
+            search_from = end;
         }
-
-        // 2. Built-in patterns.
-        find_pem_private_key_spans(text, &mut spans);
-        find_github_token_spans(text, &mut spans);
-        find_aws_key_spans(text, &mut spans);
-        find_jwt_spans(text, &mut spans);
-        find_url_password_spans(text, &mut spans);
-
-        merge_spans(spans)
     }
+
+    // 2. Built-in patterns.
+    find_pem_private_key_spans(text, &mut spans);
+    find_github_token_spans(text, &mut spans);
+    find_aws_key_spans(text, &mut spans);
+    find_jwt_spans(text, &mut spans);
+    find_url_password_spans(text, &mut spans);
+
+    merge_spans(spans)
 }
 
 /// Stateful streaming redactor for chunked stdout/stderr/agent streams.
@@ -293,8 +321,9 @@ impl StreamRedactor {
         }
         self.pending.push_str(chunk);
 
-        let spans = self.redactor.find_all_spans(&self.pending);
-        let flush_end = self.flush_boundary(&spans, true);
+        let literals = self.redactor.current();
+        let spans = find_all_spans(&literals, &self.pending);
+        let flush_end = self.flush_boundary(&literals, &spans, true);
         if flush_end == 0 {
             return String::new();
         }
@@ -312,8 +341,9 @@ impl StreamRedactor {
         if self.pending.is_empty() {
             return String::new();
         }
-        let spans = self.redactor.find_all_spans(&self.pending);
-        let flush_end = self.flush_boundary(&spans, false);
+        let literals = self.redactor.current();
+        let spans = find_all_spans(&literals, &self.pending);
+        let flush_end = self.flush_boundary(&literals, &spans, false);
         if flush_end <= self.emitted {
             return String::new();
         }
@@ -326,12 +356,17 @@ impl StreamRedactor {
 
     /// Flushes and redacts any remaining buffered tail at end-of-stream.
     pub fn finish(self) -> String {
-        let spans = self.redactor.find_all_spans(&self.pending);
+        let spans = find_all_spans(&self.redactor.current(), &self.pending);
         self.render(&spans, self.pending.len())
     }
 
-    fn flush_boundary(&self, spans: &[(usize, usize)], hold_bare_scheme: bool) -> usize {
-        let mut flush_end = self.compute_safe_flush_end(hold_bare_scheme);
+    fn flush_boundary(
+        &self,
+        literals: &LiteralSet,
+        spans: &[(usize, usize)],
+        hold_bare_scheme: bool,
+    ) -> usize {
+        let mut flush_end = self.compute_safe_flush_end(literals, hold_bare_scheme);
         // Ensure we never split an already-matched span across the flush boundary.
         for &(start, end) in spans {
             if start < flush_end && end > flush_end {
@@ -360,21 +395,19 @@ impl StreamRedactor {
         apply_spans(&self.pending[from..end], &visible)
     }
 
-    fn compute_safe_flush_end(&self, hold_bare_scheme: bool) -> usize {
+    fn compute_safe_flush_end(&self, literals: &LiteralSet, hold_bare_scheme: bool) -> usize {
         let text = &self.pending;
         let len = text.len();
         let mut hold_from = len;
 
         // 1. Hold back any suffix that is a prefix of a registered literal secret.
-        if self.redactor.max_literal_len > 1 {
-            let scan_start =
-                floor_char_boundary(text, len.saturating_sub(self.redactor.max_literal_len - 1));
+        if literals.max_len > 1 {
+            let scan_start = floor_char_boundary(text, len.saturating_sub(literals.max_len - 1));
             for (rel_idx, _) in text[scan_start..].char_indices() {
                 let candidate_start = scan_start + rel_idx;
                 let suffix = &text[candidate_start..];
-                if self
-                    .redactor
-                    .literals
+                if literals
+                    .values
                     .iter()
                     .any(|lit| lit.len() > suffix.len() && lit.starts_with(suffix))
                 {
@@ -1009,6 +1042,21 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn clones_taken_before_a_secret_is_registered_still_hide_it() {
+        let shared = RedactorBuilder::new().build();
+        let early = shared.clone();
+        let mut stream = shared.stream();
+        let mut builder = RedactorBuilder::new();
+        builder.add_secret("late-registered-value");
+        shared.replace_literals(&builder.build());
+
+        assert_eq!(early.redact("x late-registered-value"), "x [REDACTED]");
+        let streamed = stream.push("late-registered-value tail") + &stream.finish();
+        assert_eq!(streamed, "[REDACTED] tail");
+        assert_eq!(early.merged_with(&Redactor::new()).literal_count(), 1);
+    }
 
     #[test]
     fn a_paused_stream_shows_plain_words_and_still_hides_what_comes_after() {

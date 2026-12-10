@@ -625,11 +625,14 @@ async fn ask_and_maybe_run(
     let logical_key = format!("delegated-v2:{}", hex::encode(Sha256::digest(identity)));
     // A command that could leak values always asks, whatever was granted before.
     let can_grant = command.purpose == IMPLEMENT && !command_exposes(&command.command);
+    let granted = shared
+        .store
+        .command_grant_variables(feature_id, repo_id, &command.purpose)
+        .await?;
     if can_grant
-        && shared
-            .store
-            .has_command_grant(feature_id, repo_id, &command.purpose)
-            .await?
+        && granted
+            .as_ref()
+            .is_some_and(|names| command.variables.iter().all(|name| names.contains(name)))
     {
         return run_approved(
             shared,
@@ -695,9 +698,13 @@ async fn ask_and_maybe_run(
     };
     let choice = response.selected_option.as_deref().unwrap_or("deny");
     if choice == APPROVE_FEATURE && can_grant {
+        let mut names = granted.unwrap_or_default();
+        names.extend(command.variables.iter().cloned());
+        names.sort();
+        names.dedup();
         shared
             .store
-            .grant_command_purpose(feature_id, repo_id, &command.purpose)
+            .grant_command_purpose(feature_id, repo_id, &command.purpose, &names)
             .await?;
     } else if choice != APPROVE_ONCE {
         persist_command(
@@ -821,7 +828,7 @@ async fn ensure_permission_task(
             APPROVE_FEATURE,
             "Permitir para el resto de la feature",
             Some(
-                "Vale para los comandos de implementación de este repositorio. Los que podrían filtrar valores siguen pidiendo permiso.",
+                "Vale para los comandos de implementación de este repositorio que usen estas variables. Si piden otras o podrían filtrar valores, vuelve a preguntar.",
             ),
         ));
     }

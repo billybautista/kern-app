@@ -238,6 +238,31 @@ impl PlaywrightQaRunner {
             let run_redactor = approved.redactor;
             let mut run_ctx = RunContext::new(&evidence_dir, run_redactor.clone());
             run_ctx.processes = request.session.processes();
+            // Services this suite starts run the agents' code too.
+            let service_worktrees: Vec<_> = std::iter::once(request.worktree.clone())
+                .chain(
+                    all_services(&repos)
+                        .into_iter()
+                        .map(|service| service.worktree),
+                )
+                .collect();
+            let checkouts = [(
+                request.repo_checkout_path.clone(),
+                request.env_files.clone(),
+            )];
+            run_ctx.sandbox_profile = match crate::verification::verification_sandbox(
+                &request.data_dir,
+                &evidence_dir,
+                &checkouts,
+                &service_worktrees,
+            ) {
+                Ok(profile) => profile,
+                Err(err) => {
+                    return QaRunOutcome::Blocked {
+                        reason: run_redactor.redact(&err.to_string()),
+                    };
+                }
+            };
 
             let spec = BrowserSpec {
                 repo_id: request.repo_id.clone(),

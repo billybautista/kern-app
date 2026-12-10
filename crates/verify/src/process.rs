@@ -46,6 +46,7 @@ pub(crate) struct SpawnRequest<'a> {
     pub log_path: &'a Path,
     pub capture_stdout: bool,
     pub tracker: Option<&'a Arc<dyn ProcessTracker>>,
+    pub sandbox_profile: Option<&'a str>,
 }
 
 pub(crate) struct SupervisedProcess {
@@ -87,7 +88,17 @@ impl SupervisedProcess {
             .then(|| Arc::new(Mutex::new(Vec::new())));
 
         let resolved = isolated_env(request.host_env, request.env);
-        let mut leader_cmd = Command::new(request.program);
+        let mut leader_cmd = match request.sandbox_profile {
+            Some(profile) => {
+                if !cfg!(target_os = "macos") {
+                    return Err(io::Error::other("filesystem sandbox requires macOS"));
+                }
+                let mut command = Command::new("/usr/bin/sandbox-exec");
+                command.args(["-p", profile, request.program]);
+                command
+            }
+            None => Command::new(request.program),
+        };
         leader_cmd
             .args(request.args)
             .current_dir(request.cwd)
@@ -659,6 +670,7 @@ mod tests {
             log_path: &log,
             capture_stdout: false,
             tracker: None,
+            sandbox_profile: None,
         })
         .await
         .unwrap()
@@ -826,6 +838,7 @@ mod tests {
             log_path: &log,
             capture_stdout: false,
             tracker: None,
+            sandbox_profile: None,
         })
         .await
         .unwrap();

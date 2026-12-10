@@ -140,6 +140,8 @@ pub struct RunContext {
     /// parent process. Tests use it to inject an unauthorized sentinel.
     pub host_env: Option<BTreeMap<String, String>>,
     pub processes: Option<Arc<dyn ProcessTracker>>,
+    /// `sandbox-exec` profile for checks, services and functional suites.
+    pub sandbox_profile: Option<String>,
 }
 
 impl RunContext {
@@ -155,6 +157,7 @@ impl RunContext {
             cancel_grace: DEFAULT_CANCEL_GRACE,
             host_env: None,
             processes: None,
+            sandbox_profile: None,
         }
     }
 

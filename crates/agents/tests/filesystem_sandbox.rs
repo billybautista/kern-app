@@ -6,7 +6,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
-use agents::filesystem_sandbox::{CliState, SANDBOX_EXEC, provider_profile, with_cli_state};
+use agents::filesystem_sandbox::{
+    CliState, SANDBOX_EXEC, provider_profile, verification_profile, with_cli_state,
+};
 use agents::{
     AgentProvider, ClaudeProvider, CodexProvider, CursorProvider, SessionRequest, TurnInput,
 };
@@ -223,4 +225,71 @@ fn real_clis_keep_their_login_under_the_profile() {
         // Not printed: the status names the account.
         assert!(free.stdout == inside.stdout, "{} lost its login", args[0]);
     }
+}
+
+#[test]
+fn checks_write_their_worktree_but_cannot_read_secrets_or_kern_data() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let evidence = data.join("evidence/f/checks/cycle-1");
+    let checkout = root.path().join("checkout");
+    let worktree = root.path().join("worktree");
+    for dir in [
+        &evidence,
+        &data.join("tools"),
+        &checkout,
+        &worktree.join("fixtures"),
+    ] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    for file in [
+        data.join("kern.db"),
+        data.join("tools/tool"),
+        checkout.join(".env"),
+        checkout.join("credentials.json"),
+        checkout.join("README.md"),
+        worktree.join("fixtures/server.key"),
+    ] {
+        fs::write(file, "synthetic").unwrap();
+    }
+    let profile = verification_profile(
+        &data,
+        &evidence,
+        std::slice::from_ref(&checkout),
+        std::slice::from_ref(&worktree),
+        &[checkout.join(".env")],
+    )
+    .unwrap();
+    let ok = |args: &[&str]| confined(&profile, &worktree, args).map(|out| out.status.success());
+
+    let Some(built) = ok(&["/usr/bin/touch", "built"]) else {
+        return;
+    };
+    assert!(built);
+    assert_eq!(ok(&["/bin/cat", "fixtures/server.key"]), Some(true));
+    let tool = data.join("tools/tool");
+    let written = evidence.join("report.json");
+    let readme = checkout.join("README.md");
+    assert_eq!(ok(&["/bin/cat", tool.to_str().unwrap()]), Some(true));
+    assert_eq!(
+        ok(&["/usr/bin/touch", written.to_str().unwrap()]),
+        Some(true)
+    );
+    assert_eq!(ok(&["/bin/cat", readme.to_str().unwrap()]), Some(true));
+    for denied in [
+        checkout.join(".env"),
+        checkout.join("credentials.json"),
+        data.join("kern.db"),
+    ] {
+        assert_eq!(
+            ok(&["/bin/cat", denied.to_str().unwrap()]),
+            Some(false),
+            "{denied:?}"
+        );
+    }
+    let outside = checkout.join("written-by-a-check");
+    assert_eq!(
+        ok(&["/usr/bin/touch", outside.to_str().unwrap()]),
+        Some(false)
+    );
 }

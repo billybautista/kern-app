@@ -78,6 +78,7 @@ async fn run_one(
         log_path: &log_path,
         capture_stdout: false,
         tracker: ctx.processes.as_ref(),
+        sandbox_profile: ctx.sandbox_profile.as_deref(),
     })
     .await;
 

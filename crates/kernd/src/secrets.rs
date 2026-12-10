@@ -56,7 +56,7 @@ impl SecretRegistry {
         Self::default()
     }
 
-    /// Returns a cheap clone of the current immutable [`Redactor`].
+    /// Returns a handle that also sees secrets registered after this call.
     pub fn redactor(&self) -> Redactor {
         match self.inner.read() {
             Ok(guard) => guard.redactor.clone(),
@@ -70,7 +70,7 @@ impl SecretRegistry {
             Err(poisoned) => poisoned.into_inner(),
         };
         guard.builder.add_secret(value);
-        guard.redactor = guard.builder.build();
+        guard.redactor.replace_literals(&guard.builder.build());
     }
 
     pub fn register_auth_token(&self, token: &crate::config::AuthToken) {
@@ -83,7 +83,7 @@ impl SecretRegistry {
             Err(poisoned) => poisoned.into_inner(),
         };
         guard.builder.add_dotenv_content(content);
-        guard.redactor = guard.builder.build();
+        guard.redactor.replace_literals(&guard.builder.build());
     }
 
     pub fn register_test_user(&self, identifier: &str, password: &str) {
@@ -92,7 +92,7 @@ impl SecretRegistry {
             Err(poisoned) => poisoned.into_inner(),
         };
         guard.builder.add_test_user(identifier, password);
-        guard.redactor = guard.builder.build();
+        guard.redactor.replace_literals(&guard.builder.build());
     }
 
     pub fn redact(&self, text: &str) -> String {
@@ -134,7 +134,7 @@ impl SecretRegistry {
             for content in &contents {
                 guard.builder.add_dotenv_content(content);
             }
-            guard.redactor = guard.builder.build();
+            guard.redactor.replace_literals(&guard.builder.build());
         }
         count
     }

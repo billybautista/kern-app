@@ -139,6 +139,18 @@ impl ProductionKernStepRunner {
         let run_redactor = extend_redactor(&self.redactor, &user_secrets);
         let mut run_ctx = RunContext::new(&evidence, run_redactor.clone());
         run_ctx.processes = ctx.session.processes();
+        let checkouts: Vec<_> = workspace
+            .repositories
+            .iter()
+            .map(|repo| (PathBuf::from(&repo.path), repo.env_files.clone()))
+            .collect();
+        let step_worktrees: Vec<_> = ctx
+            .repos
+            .iter()
+            .map(|repo| repo.worktree_path.clone())
+            .collect();
+        run_ctx.sandbox_profile =
+            verification_sandbox(&self.data_dir, &evidence, &checkouts, &step_worktrees)?;
         let mut findings = Vec::new();
         let mut rows = Vec::new();
         let mut passed_evidence = Vec::new();
@@ -394,7 +406,7 @@ impl ProductionKernStepRunner {
                                 .map(|item| item.check.clone())
                                 .collect(),
                             playwright_bin,
-                            sandbox_profile: None,
+                            sandbox_profile: run_ctx.sandbox_profile.clone(),
                             playwright_package,
                             env,
                             base_service: repo
@@ -748,6 +760,29 @@ pub(crate) fn criterion_passed(cases: &[CaseResult]) -> bool {
         && cases
             .iter()
             .all(|case| matches!(case.status, CaseStatus::Passed | CaseStatus::Skipped))
+}
+
+/// Sandbox for the code the agents wrote. Kern only runs on macOS; elsewhere
+/// (other CI hosts) checks run as before.
+pub(crate) fn verification_sandbox(
+    data_dir: &Path,
+    evidence: &Path,
+    checkouts: &[(PathBuf, Vec<String>)],
+    worktrees: &[PathBuf],
+) -> Result<Option<String>, EngineError> {
+    if !cfg!(target_os = "macos") {
+        return Ok(None);
+    }
+    let roots: Vec<PathBuf> = checkouts.iter().map(|(root, _)| root.clone()).collect();
+    let env_files: Vec<PathBuf> = checkouts
+        .iter()
+        .flat_map(|(root, names)| names.iter().map(|name| root.join(name)))
+        .collect();
+    agents::filesystem_sandbox::verification_profile(
+        data_dir, evidence, &roots, worktrees, &env_files,
+    )
+    .map(Some)
+    .map_err(|err| EngineError::InvalidState(err.to_string()))
 }
 
 pub(crate) fn browser_env(data_dir: &Path) -> BTreeMap<String, String> {
