@@ -100,6 +100,43 @@ function LimitNotice({
   );
 }
 
+function FallbackNotice({
+  fallback,
+}: {
+  fallback: NonNullable<FeatureDetail["fallback"]>;
+}) {
+  const { t, locale } = useI18n();
+  const reset =
+    fallback.until == null
+      ? null
+      : formatLimitReset(fallback.until, new Date(), locale);
+  const values = {
+    agent: fallback.agent,
+    to: fallback.to,
+    from: fallback.from,
+  };
+  return (
+    <p
+      data-testid="feature-fallback-notice"
+      data-provider={fallback.provider}
+      className="border-l-2 border-[var(--kern-color-info)] pl-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)]"
+    >
+      {reset === null
+        ? t("feature.fallback.noTime", values)
+        : t("feature.fallback.notice", {
+            ...values,
+            when:
+              reset.day === null
+                ? t("feature.limit.at", { time: reset.time })
+                : t("feature.limit.atDay", {
+                    day: reset.day,
+                    time: reset.time,
+                  }),
+          })}
+    </p>
+  );
+}
+
 function TasksSection({
   tasks,
   repoNames,
@@ -501,6 +538,12 @@ export function FeatureFollowPanel({
 
       {limit !== null ? (
         <LimitNotice limit={limit} providers={providers} />
+      ) : null}
+
+      {limit === null &&
+      feature.status === "running" &&
+      feature.fallback != null ? (
+        <FallbackNotice fallback={feature.fallback} />
       ) : null}
 
       {queued !== null ? (

@@ -331,6 +331,7 @@ fn parse_agents(
         let mut provider: Option<String> = None;
         let mut model: Option<String> = None;
         let mut models: Option<AgentModels> = None;
+        let mut fallbacks: Vec<SizeModel> = Vec::new();
         let mut permissions: Option<AgentPermission> = None;
         let mut repos: Option<Vec<String>> = None;
         let mut responsibility: Option<String> = None;
@@ -377,6 +378,25 @@ fn parse_agents(
                         models = parse_agent_models(v_node, &field, spans, errors);
                     }
                 }
+                "fallbacks" => match v_node.as_sequence() {
+                    Some(items) => {
+                        for (index, item) in items.iter().enumerate() {
+                            let item_field = format!("{field}[{index}]");
+                            if let Some(model) = parse_size_model(item, &item_field, spans, errors)
+                            {
+                                fallbacks.push(model);
+                            }
+                        }
+                    }
+                    None if v_node.is_null() => {}
+                    None => errors.push(issue(
+                        "invalid_type",
+                        field,
+                        v_node.span.line,
+                        v_node.span.column,
+                        "'fallbacks' debe ser una lista de modelos".to_owned(),
+                    )),
+                },
                 "permissions" => {
                     if let Some(s) = expect_string(v_node, &field, errors) {
                         match s.as_str() {
@@ -481,6 +501,7 @@ fn parse_agents(
                 team_agent_id: None,
                 project_rules: Vec::new(),
                 session_rules: Vec::new(),
+                fallbacks,
             });
         }
     }

@@ -221,6 +221,23 @@ pub struct LimitWaitInfo {
     pub reset_at: String,
 }
 
+/// An agent of a running feature that goes on with a fallback model because
+/// its primary cannot run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelFallbackInfo {
+    pub agent: String,
+    /// The model that cannot run, as "provider (model)".
+    pub from: String,
+    /// The provider it goes on with.
+    pub provider: String,
+    /// The model it goes on with, as "provider (model)".
+    pub to: String,
+    /// When the primary can run again (RFC 3339), if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+}
+
 /// The kind of slot a queued feature waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -279,6 +296,9 @@ pub struct FeatureDetail {
     /// `feature.updated` is published when it starts and stops waiting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_wait: Option<LimitWaitInfo>,
+    /// Set while an agent of the feature runs on a fallback model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<ModelFallbackInfo>,
     /// Absent for the tasks of a backlog and for briefs without a size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<FeatureSizeInfo>,

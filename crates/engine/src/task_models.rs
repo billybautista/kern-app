@@ -146,6 +146,7 @@ mod tests {
             team_agent_id: None,
             project_rules: Vec::new(),
             session_rules: Vec::new(),
+            fallbacks: Vec::new(),
         }
     }
 

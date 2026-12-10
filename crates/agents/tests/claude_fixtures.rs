@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use agents::{
-    AgentEvent, AgentProvider, AgentRequestDecision, AgentRequestKind, AgentRequestResponse,
-    AuthState, ClaudeProvider, ErrorClass, FileChangeKind, ProcessSupervisor, SessionRequest,
-    TurnInput,
+    AgentError, AgentEvent, AgentProvider, AgentRequestDecision, AgentRequestKind,
+    AgentRequestResponse, AuthState, ClaudeProvider, ErrorClass, FileChangeKind, ProcessSupervisor,
+    SessionRequest, TurnInput,
 };
 use kern_core::{EnvPolicy, REDACTED, RedactorBuilder};
 use nix::errno::Errno;
@@ -471,6 +471,40 @@ async fn resuming_an_opened_session_gives_the_cli_its_own_conversation_id() {
     let argv = std::fs::read_to_string(log_dir.join("call_2.argv")).unwrap();
     assert!(argv.contains("--resume\nclaude-sess-001\n"), "{argv}");
     provider.close(resumed).await.unwrap();
+}
+
+#[tokio::test]
+async fn after_a_restart_only_the_cli_id_resumes_and_an_old_handle_opens_anew() {
+    let dir = tempfile::tempdir().unwrap();
+    let log_dir = dir.path().join("logs");
+    let request = req_with_log_dir(dir.path(), &log_dir);
+    let before = ClaudeProvider::with_binary(fake_claude_binary());
+    let opened = before.open_session(request.clone()).await.unwrap();
+
+    // A new kernd does not know our handle.
+    let after = ClaudeProvider::with_binary(fake_claude_binary());
+    assert!(matches!(
+        after
+            .resume_session(opened.id.clone(), request.clone())
+            .await,
+        Err(AgentError::SessionNotFound(_))
+    ));
+
+    // The id the CLI gave the conversation still resumes it.
+    let resumed = after
+        .resume_session("claude-sess-001".to_owned(), request)
+        .await
+        .unwrap();
+    after
+        .start_turn(&resumed, TurnInput::new("Again"))
+        .await
+        .unwrap()
+        .collect_all()
+        .await
+        .unwrap();
+    let argv = std::fs::read_to_string(log_dir.join("call_1.argv")).unwrap();
+    assert!(argv.contains("--resume\nclaude-sess-001\n"), "{argv}");
+    after.close(resumed).await.unwrap();
 }
 
 #[tokio::test]

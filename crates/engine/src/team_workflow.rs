@@ -252,6 +252,14 @@ impl Team {
             agent.project_rules = self.project_rules_of(member);
             agent.session_rules = Self::session_rules(member, session);
             agent.team_agent_id = Some(member.id.clone());
+            agent.fallbacks = chain
+                .iter()
+                .skip(1)
+                .map(|model| crate::workflow_model::SizeModel {
+                    provider: model.provider_id.clone(),
+                    model: model.model_id.clone(),
+                })
+                .collect();
         }
     }
 
@@ -373,10 +381,16 @@ mod tests {
         let mut workflow = parse_and_validate_workflow(TEMPLATE_COMPLETO_YAML, None).unwrap();
         let session = vec![AgentAdvice {
             agent_id: "ana".to_owned(),
-            model_chain: vec![ModelRef {
-                provider_id: "cursor".to_owned(),
-                model_id: None,
-            }],
+            model_chain: vec![
+                ModelRef {
+                    provider_id: "cursor".to_owned(),
+                    model_id: None,
+                },
+                ModelRef {
+                    provider_id: "codex".to_owned(),
+                    model_id: Some("fast".to_owned()),
+                },
+            ],
             rules: vec!["No new dependencies".to_owned()],
         }];
         team().apply(&mut workflow, Some("ana"), &session);
@@ -392,6 +406,10 @@ mod tests {
         assert_eq!(developer.model, None);
         assert_eq!(developer.project_rules, ["Use pnpm"]);
         assert_eq!(developer.session_rules, ["No new dependencies"]);
+        assert_eq!(developer.fallbacks.len(), 1, "the rest of the chain");
+        assert_eq!(developer.fallbacks[0].provider, "codex");
+        assert_eq!(developer.fallbacks[0].model.as_deref(), Some("fast"));
+        assert!(by_id("architect").fallbacks.is_empty());
 
         let reviewer = by_id("reviewer");
         assert_eq!(reviewer.team_agent_id.as_deref(), Some("carla"));

@@ -1690,6 +1690,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             tasks: vec![],
             waiting_for: None,
             limit_wait: None,
+            fallback: None,
             size: None,
             plan_queue: None,
         },

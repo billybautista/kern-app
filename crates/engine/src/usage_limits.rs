@@ -21,6 +21,10 @@ pub const FIRST_GUESS_MS: i64 = 5 * 60 * 1000;
 /// The guess doubles each time the limit repeats, up to this.
 pub const MAX_GUESS_MS: i64 = 60 * 60 * 1000;
 
+/// A provider that failed to log in or to run is skipped this long before it
+/// is tried again.
+pub const UNAVAILABLE_MS: i64 = 60 * 1000;
+
 /// The clock of a sleep stops while the machine sleeps and the reset time does
 /// not, so the wait looks at the time of day at least this often.
 const RECHECK: Duration = Duration::from_secs(30);
@@ -56,6 +60,10 @@ struct Waiting {
 struct State {
     providers: HashMap<String, ProviderLimit>,
     waiting: HashMap<String, Waiting>,
+    /// Providers that could not log in or run, until when they are skipped.
+    unavailable: HashMap<String, i64>,
+    /// The fallback each feature runs on, so the switch is noted once.
+    fallbacks: HashMap<String, protocol::ModelFallbackInfo>,
 }
 
 #[derive(Clone, Default)]
@@ -120,6 +128,57 @@ impl UsageLimits {
             .filter(|until| *until > now_ms)
     }
 
+    /// `provider` could not log in or run: a chain skips it for a while.
+    pub fn mark_unavailable(&self, provider: &str, now_ms: i64) {
+        self.lock()
+            .unavailable
+            .insert(provider.to_owned(), now_ms.saturating_add(UNAVAILABLE_MS));
+        self.wake();
+    }
+
+    fn unavailable_until(&self, provider: &str, now_ms: i64) -> Option<i64> {
+        self.lock()
+            .unavailable
+            .get(provider)
+            .copied()
+            .filter(|until| *until > now_ms)
+    }
+
+    /// Until when `provider` cannot take a turn, for a limit or for failing.
+    pub fn blocked_until(&self, provider: &str, now_ms: i64) -> Option<i64> {
+        match (
+            self.limited_until(provider, now_ms),
+            self.unavailable_until(provider, now_ms),
+        ) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Records that `feature_id` now runs on a fallback instead of its
+    /// primary. True when it changed, so the switch is told once.
+    pub(crate) fn note_fallback(
+        &self,
+        feature_id: &str,
+        info: protocol::ModelFallbackInfo,
+    ) -> bool {
+        let previous = self
+            .lock()
+            .fallbacks
+            .insert(feature_id.to_owned(), info.clone());
+        previous.is_none_or(|previous| previous.to != info.to || previous.agent != info.agent)
+    }
+
+    /// The fallback the feature runs on, if any.
+    pub fn fallback(&self, feature_id: &str) -> Option<protocol::ModelFallbackInfo> {
+        self.lock().fallbacks.get(feature_id).cloned()
+    }
+
+    /// The feature is back on its primary.
+    pub(crate) fn clear_fallback(&self, feature_id: &str) {
+        self.lock().fallbacks.remove(feature_id);
+    }
+
     /// What the feature waits for: provider and the end of the wait.
     pub fn waiting(&self, feature_id: &str) -> Option<(String, i64)> {
         self.lock()
@@ -171,20 +230,58 @@ pub(crate) enum Halted {
     Cancelled,
 }
 
-/// Waits until the provider of the next turn is not limited, without holding a
-/// slot. `current_provider` is asked again whenever something changes, because
-/// the user can pick another model for the task while it waits.
+/// A provider and model a turn can run on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Candidate {
+    pub provider: String,
+    pub model: Option<String>,
+}
+
+/// The first model of `chain` that can run now, or until when the first of
+/// them is blocked. A provider kernd does not have is skipped while another
+/// one can run; alone, it is returned so the caller says it is missing.
+fn pick(
+    chain: &[Candidate],
+    limits: &UsageLimits,
+    known: impl Fn(&str) -> bool,
+    now_ms: i64,
+) -> Result<(usize, Candidate), (String, i64)> {
+    let mut earliest: Option<(String, i64)> = None;
+    for (index, candidate) in chain.iter().enumerate() {
+        if !known(&candidate.provider) {
+            continue;
+        }
+        match limits.blocked_until(&candidate.provider, now_ms) {
+            None => return Ok((index, candidate.clone())),
+            Some(until) => {
+                if earliest.as_ref().is_none_or(|(_, first)| until < *first) {
+                    earliest = Some((candidate.provider.clone(), until));
+                }
+            }
+        }
+    }
+    match (earliest, chain.first()) {
+        (Some(blocked), _) => Err(blocked),
+        (None, Some(first)) => Ok((0, first.clone())),
+        (None, None) => Err((String::new(), now_ms)),
+    }
+}
+
+/// Waits until a model of the chain of the next turn can run, without holding
+/// a slot. `current_chain` (primary first, then the fallbacks) is asked again
+/// whenever something changes, because the user can pick another model for the
+/// task while it waits.
 ///
-/// Returns the provider to use.
+/// Returns the model to use and its place in the chain.
 pub(crate) async fn wait_out_limits<F, Fut>(
     shared: &EngineShared,
     feature_id: &str,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
-    mut current_provider: F,
-) -> Result<Result<String, Halted>, EngineError>
+    mut current_chain: F,
+) -> Result<Result<(usize, Candidate), Halted>, EngineError>
 where
     F: FnMut() -> Fut,
-    Fut: Future<Output = Result<String, EngineError>>,
+    Fut: Future<Output = Result<Vec<Candidate>, EngineError>>,
 {
     let limits = &shared.usage_limits;
     let _guard = WaitingGuard { limits, feature_id };
@@ -192,11 +289,13 @@ where
         let changed = limits.changed.notified();
         tokio::pin!(changed);
         changed.as_mut().enable();
-        let provider = current_provider().await?;
+        let chain = current_chain().await?;
         let now = shared.clock.now_ms();
-        let Some(until) = limits.limited_until(&provider, now) else {
-            break Ok(provider);
-        };
+        let (provider, until) =
+            match pick(&chain, limits, |id| shared.providers.get(id).is_some(), now) {
+                Ok(chosen) => break Ok(chosen),
+                Err(blocked) => blocked,
+            };
         if limits.set_waiting(feature_id, &provider, until) {
             crate::work_queue::publish_queue_change(shared, feature_id).await;
         }
@@ -258,6 +357,38 @@ mod tests {
         limits.note_success("p");
         let third = limits.record("p", None, second);
         assert_eq!(third - second, FIRST_GUESS_MS);
+    }
+
+    fn candidate(provider: &str) -> Candidate {
+        Candidate {
+            provider: provider.to_owned(),
+            model: None,
+        }
+    }
+
+    #[test]
+    fn a_chain_goes_on_with_the_first_model_that_can_run() {
+        let limits = UsageLimits::default();
+        let chain = [candidate("a"), candidate("b"), candidate("c")];
+        let known = |_: &str| true;
+        assert_eq!(pick(&chain, &limits, known, 0).map(|(i, _)| i), Ok(0));
+
+        limits.record("a", Some("2999-01-01T00:00:00Z"), 0);
+        limits.mark_unavailable("b", 0);
+        assert_eq!(pick(&chain, &limits, known, 1).map(|(i, _)| i), Ok(2));
+
+        // Unknown providers are skipped; the earliest block is what is waited for.
+        let only_blocked = [candidate("a"), candidate("b"), candidate("x")];
+        let known = |id: &str| id != "x";
+        assert_eq!(
+            pick(&only_blocked, &limits, known, 1),
+            Err(("b".to_owned(), UNAVAILABLE_MS))
+        );
+        // Once b may be tried again, the chain takes it.
+        assert_eq!(
+            pick(&only_blocked, &limits, known, UNAVAILABLE_MS).map(|(i, _)| i),
+            Ok(1)
+        );
     }
 
     #[test]

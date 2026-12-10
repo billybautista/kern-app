@@ -70,7 +70,7 @@ pub use project_knowledge::{MemoryStatus, ProjectMemory, ProjectNote};
 pub use projects::{GENERAL_PROJECT_NAME, Project, ProjectUpdate};
 pub use role_settings::{FeatureRoleAssignment, RoleSettingRecord};
 pub use task_sizes::{PlanReviewRecord, TaskSizeRecord};
-pub use team::{ModelRefRecord, TeamAgentInput, TeamAgentRecord};
+pub use team::{MAX_MODEL_CHAIN, ModelRefRecord, TeamAgentInput, TeamAgentRecord};
 pub use threads::{TaskTarget, Thread};
 pub use transition::{
     DomainTransitionReceipt, OrphanRecoveryRecord, StateTransition, TransitionReceipt,

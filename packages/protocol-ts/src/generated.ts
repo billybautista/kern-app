@@ -599,6 +599,8 @@ export type FeatureDetail = {
 	 *  `feature.updated` is published when it starts and stops waiting.
 	 */
 	limitWait?: LimitWaitInfo | null,
+	/**  Set while an agent of the feature runs on a fallback model. */
+	fallback?: ModelFallbackInfo | null,
 	/**  Absent for the tasks of a backlog and for briefs without a size. */
 	size?: FeatureSizeInfo | null,
 	/**
@@ -998,6 +1000,22 @@ export type LimitWaitInfo = {
 };
 
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error";
+
+/**
+ *  An agent of a running feature that goes on with a fallback model because
+ *  its primary cannot run.
+ */
+export type ModelFallbackInfo = {
+	agent: string,
+	/**  The model that cannot run, as "provider (model)". */
+	from: string,
+	/**  The provider it goes on with. */
+	provider: string,
+	/**  The model it goes on with, as "provider (model)". */
+	to: string,
+	/**  When the primary can run again (RFC 3339), if known. */
+	until?: string | null,
+};
 
 /**  One model an agent can run on. */
 export type ModelRef = {

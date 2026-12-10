@@ -2148,6 +2148,25 @@ AgentEvent::Usage {
                                                 }
                                             }
                                         }
+                                        // Claude resumes by the id its CLI gave the
+                                        // conversation, which outlives a restart of kernd.
+                                        AgentEvent::SessionStarted { session_id, .. }
+                                            if unit_model.provider == "claude"
+                                                && session_id != session.id =>
+                                        {
+                                            shared
+                                                .store
+                                                .upsert_agent_session(
+                                                    feature_id,
+                                                    &step.id,
+                                                    &agent_def.id,
+                                                    &session_key,
+                                                    &unit_model.provider,
+                                                    &session_id,
+                                                    "open",
+                                                )
+                                                .await?;
+                                        }
                                         _ => {}
                                     }
                                 }

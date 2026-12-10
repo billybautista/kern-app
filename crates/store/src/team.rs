@@ -6,6 +6,8 @@ use sqlx::FromRow;
 use crate::db::{Store, new_ulid, now_rfc3339};
 use crate::error::StoreError;
 
+/// The primary model and its fallbacks, at most.
+pub const MAX_MODEL_CHAIN: usize = 5;
 pub const ROLE_PM: &str = "pm";
 pub const ROLE_TECH_LEAD: &str = "tech_lead";
 pub const ROLE_DEV: &str = "dev";
@@ -82,6 +84,11 @@ fn check_input(input: &TeamAgentInput) -> Result<(), StoreError> {
         return Err(StoreError::InvalidData(format!(
             "unknown agent role: {}",
             input.role
+        )));
+    }
+    if input.model_chain.len() > MAX_MODEL_CHAIN {
+        return Err(StoreError::InvalidData(format!(
+            "an agent has at most {MAX_MODEL_CHAIN} models"
         )));
     }
     if input.model_chain.is_empty()
