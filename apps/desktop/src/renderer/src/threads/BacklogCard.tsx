@@ -6,7 +6,7 @@ import {
   SquareKanban,
 } from "lucide-react";
 import type { Backlog } from "protocol-ts";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
@@ -14,7 +14,6 @@ import { getKerndClient } from "../kernd-connection";
 import { useBacklog, useBoard } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { boardOpenStore } from "../state/layout-store";
-import { usePlanWorkflowActions } from "../workflow/PlanWorkflow";
 import { PlanSummary } from "./PlanSummary";
 import { PlanView } from "./PlanView";
 import { planHistory } from "./plan-history";
@@ -100,7 +99,6 @@ export function BacklogCard({
     setRetrying(false);
   };
   const board = useBoard(threadId);
-  const planWorkflow = usePlanWorkflowActions(threadId, reload);
   const approvedNow = state?.versions.at(-1)?.approvedAt != null;
   // Approving by saying so in the chat opens the board too, not only the button.
   useEffect(() => {
@@ -356,20 +354,9 @@ export function BacklogCard({
         ) : (
           <PlanSummary
             backlog={backlog}
-            workflow={
-              stale ? undefined : planWorkflow.actionsFor(backlog.version)
-            }
-            workflowDisabled={approving || state.running || planWorkflow.busy}
+            threadId={stale ? undefined : threadId}
           />
         )}
-        {planWorkflow.failed !== null ? (
-          <p
-            role="alert"
-            className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
-          >
-            {t(planWorkflow.failed)}
-          </p>
-        ) : null}
         {notices}
         {approveFailed !== null ? (
           <p

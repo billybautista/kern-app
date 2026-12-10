@@ -7,6 +7,17 @@ import { onWorkChanged } from "./live-reload";
 
 const POLL_MS = 1500;
 
+// The plan shows in the chat and in the side panel at once: a change made in
+// one reloads the other without waiting for kernd to say so.
+const changeListeners = new Set<(threadId: string) => void>();
+
+/** Tells every view of a session's plan that it changed. */
+export function backlogChanged(threadId: string): void {
+  for (const listener of changeListeners) {
+    listener(threadId);
+  }
+}
+
 export interface UseBacklogResult {
   state: ThreadBacklogVersionsResult | null;
   error: I18nKey | null;
@@ -50,11 +61,18 @@ export function useBacklog(
   useEffect(() => {
     setError(null);
     const stop = onWorkChanged(client, () => void reload());
+    const listener = (changed: string) => {
+      if (changed === threadId) {
+        void reload();
+      }
+    };
+    changeListeners.add(listener);
     return () => {
       requestRef.current += 1;
       stop();
+      changeListeners.delete(listener);
     };
-  }, [client, reload]);
+  }, [client, reload, threadId]);
 
   // The end of a turn is when a reply may have asked for tasks.
   useEffect(() => {

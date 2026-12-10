@@ -83,6 +83,7 @@ export const SESSION_PANEL_TABS = [
   "changes",
   "context",
   "memory",
+  "agent",
 ] as const;
 
 export type SessionPanelTab = (typeof SESSION_PANEL_TABS)[number];
@@ -192,4 +193,30 @@ export function useSidebarCollapsed(): boolean {
 
 export function toggleSidebarCollapsed(): void {
   sidebarCollapsedStore.update((collapsed) => !collapsed);
+}
+
+/** The agent of a plan open in the panel's agent tab. */
+export interface OpenAgent {
+  threadId: string;
+  step: string;
+}
+
+export const sessionPanelAgentStore = createPersistedStore<OpenAgent | null>(
+  "kern.sessionPanel.agent",
+  (raw) =>
+    typeof raw === "object" &&
+    raw !== null &&
+    "threadId" in raw &&
+    "step" in raw &&
+    typeof raw.threadId === "string" &&
+    typeof raw.step === "string"
+      ? { threadId: raw.threadId, step: raw.step }
+      : undefined,
+  null,
+);
+
+/** Opens one agent of a session's plan in the panel, to see and edit it. */
+export function openAgentPanel(threadId: string, step: string): void {
+  sessionPanelAgentStore.set({ threadId, step });
+  openSessionPanel("agent");
 }

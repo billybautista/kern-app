@@ -1,9 +1,6 @@
 import type { Backlog } from "protocol-ts";
 import { useI18n } from "../i18n";
-import {
-  PlanWorkflow,
-  type PlanWorkflowActions,
-} from "../workflow/PlanWorkflow";
+import { PlanWorkflow } from "../workflow/PlanWorkflow";
 
 const MUTED =
   "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
@@ -16,16 +13,14 @@ const HEADING =
  * each proposal shows what it adds: the features understood, the tasks with a
  * line each, the workflow with who runs each step, the route with its reason
  * and, only if there are any, the steps whose agent or model differ. With
- * `workflow` actions the steps can be changed for this request in place.
+ * `threadId` each agent opens in the side panel, to change it for this request.
  */
 export function PlanSummary({
   backlog,
-  workflow,
-  workflowDisabled,
+  threadId,
 }: {
   backlog: Backlog;
-  workflow?: PlanWorkflowActions | undefined;
-  workflowDisabled?: boolean | undefined;
+  threadId?: string | undefined;
 }) {
   const { t } = useI18n();
   const phase = backlog.phase ?? "tasks";
@@ -98,11 +93,7 @@ export function PlanSummary({
           className="flex flex-col gap-[var(--kern-space-1)]"
         >
           <h4 className={HEADING}>{t("plan.workflow.title")}</h4>
-          <PlanWorkflow
-            backlog={backlog}
-            actions={workflow}
-            disabled={workflowDisabled}
-          />
+          <PlanWorkflow backlog={backlog} threadId={threadId} />
         </div>
       ) : null}
       {showRoute || advice.length > 0 ? (

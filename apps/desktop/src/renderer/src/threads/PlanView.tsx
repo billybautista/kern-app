@@ -232,34 +232,6 @@ export function PlanView({
         kind,
       }),
     );
-  const advise = (step: string, provider: string, model: string) =>
-    act(() =>
-      client.request("thread.plan_advise", {
-        threadId,
-        version: backlog.version,
-        step,
-        provider,
-        model: model === "" ? null : model,
-      }),
-    );
-
-  const setRules = (step: string, rules: string[]) =>
-    act(() =>
-      client.request("thread.plan_rules", {
-        threadId,
-        version: backlog.version,
-        step,
-        rules,
-      }),
-    );
-  const saveWorkflow = () =>
-    act(() =>
-      client.request("thread.plan_save_workflow", {
-        threadId,
-        version: backlog.version,
-      }),
-    );
-
   const approved = backlog.approvedAt != null;
   const phase: BacklogPhase = backlog.phase ?? "tasks";
   const understanding = backlog.understanding ?? null;
@@ -476,16 +448,7 @@ export function PlanView({
         </section>
       ) : null}
       {!approved && phase !== "understanding" ? (
-        <PlanWorkflow
-          backlog={backlog}
-          disabled={!editable}
-          actions={{
-            advise: async (step, provider, model) =>
-              advise(step, provider, model),
-            rules: async (step, rules) => setRules(step, rules),
-            saveToProject: async () => saveWorkflow(),
-          }}
-        />
+        <PlanWorkflow backlog={backlog} threadId={threadId} />
       ) : null}
       {state.running ? (
         <p data-testid="backlog-running" className={MUTED}>
