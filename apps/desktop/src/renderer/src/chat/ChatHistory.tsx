@@ -143,6 +143,11 @@ export interface ChatHistoryProps {
    * the plan of a session. It scrolls with the messages, it is not a box apart.
    */
   footer?: ReactNode;
+  /**
+   * Content that belongs after one message, by its id, such as a plan proposed
+   * then: it reads in its place and what was said later stays below it.
+   */
+  afterMessage?: ReadonlyMap<string, ReactNode> | undefined;
 }
 
 function ChatHistoryList({
@@ -155,6 +160,7 @@ function ChatHistoryList({
   changes = null,
   onChoose = null,
   footer = null,
+  afterMessage,
 }: ChatHistoryProps) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -384,6 +390,7 @@ function ChatHistoryList({
                     item.index === messages.length - 1 ? onChoose : null
                   }
                 />
+                {afterMessage?.get(message.id) ?? null}
               </div>
             );
           })}
@@ -406,7 +413,7 @@ function ChatHistoryList({
 }
 
 /** The line Kern sends the agent to start a solo task is not for the reader. */
-const KERN_PROCEED = "[kern:proceed]";
+export const KERN_PROCEED = "[kern:proceed]";
 
 export function ChatHistory(props: ChatHistoryProps) {
   const { messages } = props;
@@ -418,5 +425,39 @@ export function ChatHistory(props: ChatHistoryProps) {
       ),
     [messages],
   );
-  return <ChatHistoryList {...props} messages={visible} />;
+  const { afterMessage } = props;
+  // What follows a message the list hides goes after the one shown before it.
+  const placed = useMemo(() => {
+    if (afterMessage === undefined || visible.length === messages.length) {
+      return afterMessage;
+    }
+    const moved = new Map<string, ReactNode>();
+    let shownBefore: string | null = null;
+    for (const message of messages) {
+      const hidden = !visible.includes(message);
+      if (!hidden) {
+        shownBefore = message.id;
+      }
+      const content = afterMessage.get(message.id);
+      const target = hidden ? shownBefore : message.id;
+      if (content !== undefined && target !== null) {
+        const before = moved.get(target);
+        moved.set(
+          target,
+          before === undefined ? (
+            content
+          ) : (
+            <>
+              {before}
+              {content}
+            </>
+          ),
+        );
+      }
+    }
+    return moved;
+  }, [afterMessage, messages, visible]);
+  return (
+    <ChatHistoryList {...props} messages={visible} afterMessage={placed} />
+  );
 }
