@@ -1079,8 +1079,26 @@ export async function startFollowDouble(
           thread !== undefined &&
           message.text.includes("varias tasks")
         ) {
-          proposeBacklog({ threadId: thread.id });
+          proposeBacklog({
+            threadId: thread.id,
+            many: message.text.includes("(muchas)"),
+          });
           broadcast("chat.updated", { chat: chats.get(id) });
+        } else if (thread !== undefined) {
+          // With a plan on the table, saying yes confirms it and anything
+          // else is a change to it.
+          const plan = backlogs.get(thread.id)?.at(-1);
+          if (plan !== undefined && plan.approvedAt == null) {
+            if (message.text.trim().toLowerCase() === "dale") {
+              handleRpc("thread.backlog_approve", {
+                threadId: thread.id,
+                version: plan.version,
+              });
+            } else {
+              proposeBacklog({ threadId: thread.id, message: message.text });
+            }
+            broadcast("chat.updated", { chat: chats.get(id) });
+          }
         }
         return { messageId: message.id };
       }

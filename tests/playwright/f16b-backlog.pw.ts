@@ -40,6 +40,8 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
   await folder.getByRole("textbox").fill("/tmp/api");
   await folder.getByRole("button", { name: "Usar carpeta" }).click();
   await dialog.getByTestId("project-save").click();
+  // Creating a project does not open a session: start one in it.
+  await page.getByRole("button", { name: "Nueva sesión en Tienda" }).click();
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill("Quiero varias tasks de reportes (muchas)");
   await composer.press("Enter");
@@ -73,10 +75,11 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
   await page.getByTestId("subpage-back").click();
   await expect(page.getByTestId("session-subpage")).toHaveCount(0);
 
-  await plan.getByTestId("backlog-confirm").click();
+  // Opening the large plan closed the one beside the chat: the card confirms.
+  await summary.getByTestId("backlog-card-approve").click();
   await expect(page.getByTestId("session-board")).toBeVisible();
   await expect(page.getByTestId("board-card")).toHaveCount(6);
-  await expect(summary).toContainText("Confirmadas");
+  await expect(summary.getByTestId("backlog-approved")).toBeVisible();
 });
 
 test("changes the classification and the advice of a step before confirming @AC-5", async ({
@@ -92,6 +95,8 @@ test("changes the classification and the advice of a step before confirming @AC-
   await folder.getByRole("textbox").fill("/tmp/api");
   await folder.getByRole("button", { name: "Usar carpeta" }).click();
   await dialog.getByTestId("project-save").click();
+  // Creating a project does not open a session: start one in it.
+  await page.getByRole("button", { name: "Nueva sesión en Tienda" }).click();
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill("Quiero varias tasks de reportes (muchas)");
   await composer.press("Enter");
