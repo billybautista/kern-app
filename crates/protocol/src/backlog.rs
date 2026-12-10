@@ -389,13 +389,6 @@ pub struct ThreadPlanAssignParams {
     pub assignee: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadPlanSaveWorkflowParams {
-    pub thread_id: String,
-    pub version: u32,
-}
-
 /// Computed from the latest backlog and the current state of its tasks.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

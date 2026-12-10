@@ -194,7 +194,7 @@ pub struct StartSnapshot {
     pub source: String,
     pub yaml: String,
     pub model_json: String,
-    pub assignments: Vec<crate::role_settings::FeatureRoleAssignment>,
+    pub assignments: Vec<crate::feature_roles::FeatureRoleAssignment>,
 }
 
 /// Everything the first start of a task writes, in one transaction.

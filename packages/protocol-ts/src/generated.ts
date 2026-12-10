@@ -539,8 +539,6 @@ export type FeatureApplyWorkflowParams = {
 	featureId: string,
 	yaml?: string | null,
 	templateId?: string | null,
-	/**  Revision of a stored workflow draft. Exclusive with `yaml` and `template_id`. */
-	draftRevision?: number | null,
 };
 
 export type FeatureAttachmentInput = {
@@ -782,15 +780,6 @@ export type FeatureStepInfo = {
 	cycle: number,
 };
 
-export type FeatureSuggestWorkflowResult = {
-	revision: number,
-	briefVersion: number,
-	templateId: string,
-	yaml: string,
-	rationale: string,
-	assignments: WorkflowAssignmentInfo[],
-};
-
 export type FeatureSummary = {
 	id: string,
 	workspaceId: string,
@@ -823,19 +812,6 @@ export type FeatureTaskInfo = {
 	attempts?: number,
 	/**  The next attempt uses the model of the size above. */
 	escalated?: boolean,
-};
-
-export type FeatureUpdateWorkflowDraftParams = {
-	featureId: string,
-	revision: number,
-	yaml: string,
-};
-
-export type FeatureUpdateWorkflowDraftResult = {
-	applied: boolean,
-	revision: number,
-	yaml: string,
-	issues: WorkflowIssue[],
 };
 
 /**  Params of `feature.updated` (published on `feature:<id>` and `system`). */
@@ -1504,16 +1480,6 @@ export type Request = {
  */
 export type RequestId = number | string;
 
-/**  Permission override accepted for editable workflow roles. */
-export type RolePermission = "read" | "write";
-
-/**  Configured provider, optional model, and optional permission for one role. */
-export type RoleSetting = {
-	providerId: string,
-	modelId?: string | null,
-	permissions?: RolePermission | null,
-};
-
 /**
  *  The common error: an integer code, a human-readable English message and
  *  optional structured data. Messages never contain the auth token.
@@ -1536,22 +1502,6 @@ export type ScopeSizeInfo = "small" | "normal" | "large";
 
 /**  Every server notification as one tagged union. */
 export type ServerNotification = { method: "system.log"; params: SystemLogParams } | { method: "task.created"; params: TaskCreatedParams } | { method: "task.resolved"; params: TaskResolvedParams } | { method: "providers.changed"; params: ProvidersChangedParams } | { method: "chat.event"; params: ChatEventParams } | { method: "chat.updated"; params: ChatUpdatedParams } | { method: "feature.event"; params: FeatureEventParams } | { method: "feature.updated"; params: FeatureUpdatedParams } | { method: "system.activity_changed"; params: SystemActivityChangedParams } | { method: "system.feature_finished"; params: SystemFeatureFinishedParams } | { method: "turn.activity"; params: TurnActivityParams } | { method: "turn.idle"; params: TurnIdleParams };
-
-/**  Params of `settings.get`. */
-export type SettingsGetParams = {
-	workspaceId: string,
-};
-
-/**  Result of `settings.get` and `settings.update`. */
-export type SettingsResult = {
-	roles: { [key in string]: RoleSetting },
-};
-
-/**  Params of `settings.update`. */
-export type SettingsUpdateParams = {
-	workspaceId: string,
-	roles: { [key in string]: RoleSetting },
-};
 
 export type StageDelivery = {
 	/**  Every task is integrated and verified. */
@@ -2066,11 +2016,6 @@ export type ThreadPlanRulesParams = {
 	rules: string[],
 };
 
-export type ThreadPlanSaveWorkflowParams = {
-	threadId: string,
-	version: number,
-};
-
 /**  Computed from the latest backlog and the current state of its tasks. */
 export type ThreadWavesResult = {
 	waves: string[][],
@@ -2129,14 +2074,6 @@ export type VerificationMethod = "unit" | "integration" | "e2e" | "playwright" |
 
 /**  The kind of slot a queued feature waits for. */
 export type WorkSlotInfo = "agent" | "heavy";
-
-export type WorkflowAssignmentInfo = {
-	agentId: string,
-	repoId?: string | null,
-	provider: string,
-	model: string,
-	reason: string,
-};
 
 export type WorkflowIssue = {
 	code: string,
@@ -2360,8 +2297,6 @@ export const METHODS = {
 	"workflow.save_template": "workflow.save_template",
 	"feature.create": "feature.create",
 	"feature.apply_workflow": "feature.apply_workflow",
-	"feature.suggest_workflow": "feature.suggest_workflow",
-	"feature.update_workflow_draft": "feature.update_workflow_draft",
 	"feature.start": "feature.start",
 	"feature.set_size": "feature.set_size",
 	"feature.pause": "feature.pause",
@@ -2387,8 +2322,6 @@ export const METHODS = {
 	"terminal.resize": "terminal.resize",
 	"terminal.close": "terminal.close",
 	"system.activity": "system.activity",
-	"settings.get": "settings.get",
-	"settings.update": "settings.update",
 	"browser.install": "browser.install",
 	"workspace.test_users.set": "workspace.test_users.set",
 	"workspace.test_users.list": "workspace.test_users.list",
@@ -2433,7 +2366,6 @@ export const METHODS = {
 	"thread.plan_agent": "thread.plan_agent",
 	"thread.plan_assign": "thread.plan_assign",
 	"thread.plan_delivery": "thread.plan_delivery",
-	"thread.plan_save_workflow": "thread.plan_save_workflow",
 	"thread.plan_advise": "thread.plan_advise",
 	"thread.move": "thread.move",
 	"thread.create_task": "thread.create_task",
@@ -2480,8 +2412,6 @@ export type MethodMap = {
 	"workflow.save_template": { params: WorkflowSaveTemplateParams; result: WorkflowTemplateInfo };
 	"feature.create": { params: FeatureCreateParams; result: FeatureDetail };
 	"feature.apply_workflow": { params: FeatureApplyWorkflowParams; result: FeatureDetail };
-	"feature.suggest_workflow": { params: FeatureIdParams; result: FeatureSuggestWorkflowResult };
-	"feature.update_workflow_draft": { params: FeatureUpdateWorkflowDraftParams; result: FeatureUpdateWorkflowDraftResult };
 	"feature.start": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.set_size": { params: FeatureSetSizeParams; result: FeatureDetail };
 	"feature.pause": { params: FeatureIdParams; result: FeatureDetail };
@@ -2507,8 +2437,6 @@ export type MethodMap = {
 	"terminal.resize": { params: TerminalResizeParams; result: TerminalOkResult };
 	"terminal.close": { params: TerminalCloseParams; result: TerminalOkResult };
 	"system.activity": { params: EmptyParams; result: SystemActivityResult };
-	"settings.get": { params: SettingsGetParams; result: SettingsResult };
-	"settings.update": { params: SettingsUpdateParams; result: SettingsResult };
 	"browser.install": { params: EmptyParams; result: BrowserInstallResult };
 	"workspace.test_users.set": { params: WorkspaceTestUsersSetParams; result: WorkspaceTestUserNamesResult };
 	"workspace.test_users.list": { params: WorkspaceTestUsersListParams; result: WorkspaceTestUserNamesResult };
@@ -2553,7 +2481,6 @@ export type MethodMap = {
 	"thread.plan_agent": { params: ThreadPlanAgentParams; result: Backlog };
 	"thread.plan_assign": { params: ThreadPlanAssignParams; result: Backlog };
 	"thread.plan_delivery": { params: ThreadPlanDeliveryParams; result: Backlog };
-	"thread.plan_save_workflow": { params: ThreadPlanSaveWorkflowParams; result: Backlog };
 	"thread.plan_advise": { params: ThreadPlanAdviseParams; result: Backlog };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
 	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };

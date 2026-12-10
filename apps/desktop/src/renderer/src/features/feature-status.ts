@@ -1,4 +1,4 @@
-import type { FeatureStatus } from "protocol-ts";
+import type { FeatureDetail, FeatureStatus } from "protocol-ts";
 import type { BadgeTone } from "ui";
 import type { I18nKey } from "../i18n";
 
@@ -39,4 +39,29 @@ export function featureStatusTone(status: FeatureStatus): BadgeTone {
     case "cancelled":
       return "neutral";
   }
+}
+
+const PRE_WORKFLOW_STEPS = new Set([
+  "setter",
+  "brief_approval",
+  "brief_questions",
+  "workflow",
+]);
+
+/** Whether the workflow of a task already began to run past its brief. */
+export function workflowExecutionStarted(detail: FeatureDetail): boolean {
+  if (detail.workflow == null) {
+    return false;
+  }
+  if (detail.status !== "waiting_for_user") {
+    return true;
+  }
+  if (detail.steps.some((step) => step.status !== "pending")) {
+    return true;
+  }
+  if (detail.worktrees.length > 0) {
+    return true;
+  }
+  const current = detail.currentStep ?? null;
+  return current !== null && !PRE_WORKFLOW_STEPS.has(current);
 }

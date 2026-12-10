@@ -746,7 +746,6 @@ async fn ac_1_the_workflow_is_fixed_when_the_task_starts() {
             feature_id: own.clone(),
             yaml: None,
             template_id: Some("completo".to_owned()),
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -764,7 +763,6 @@ async fn ac_1_the_workflow_is_fixed_when_the_task_starts() {
                 feature_id: id.clone(),
                 yaml: Some(renamed),
                 template_id: None,
-                draft_revision: None,
             })
             .await,
         Err(EngineError::InvalidState(_))
@@ -797,7 +795,7 @@ async fn ac_9_an_old_brief_in_an_unconfigured_project_starts_completo() {
     assert!(world.engine.get_feature(&id).await.unwrap().size.is_none());
     world.engine.brief_approve(&id, 1).await.unwrap();
     let started = world.engine.start_feature(&id).await.unwrap();
-    assert_eq!(started.workflow.unwrap().name, "Completo");
+    assert_eq!(started.workflow.unwrap().name, "Equipo");
 }
 
 #[tokio::test]

@@ -122,7 +122,7 @@ async fn workflow_rpc_templates_validate_and_save_template() {
     );
     let mut conn = handshaken(&ctx).await;
 
-    // 1. workflow.templates lists all 5 built-ins.
+    // 1. workflow.templates lists the built-in workflow.
     let templates = send_rpc(
         &mut conn,
         &ctx,
@@ -135,18 +135,7 @@ async fn workflow_rpc_templates_validate_and_save_template() {
         .iter()
         .map(|t| t["id"].as_str().unwrap())
         .collect();
-    for expected in [
-        "completo",
-        "solo-back",
-        "solo-front",
-        "hotfix",
-        "investigar",
-    ] {
-        assert!(
-            ids.contains(&expected),
-            "missing builtin template {expected}"
-        );
-    }
+    assert!(ids.contains(&"completo"), "missing the built-in workflow");
 
     // 2. workflow.validate passes valid YAML with workspace context.
     let ok_val = send_rpc(

@@ -618,7 +618,6 @@ async fn approved_feature(env: &Env, workflow: &str, plan: Option<&Value>) -> St
             feature_id: id.clone(),
             yaml: Some(workflow.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();

@@ -524,9 +524,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::FilesTree::NAME, "files.tree");
     assert_eq!(methods::FilesRead::NAME, "files.read");
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
-    assert_eq!(methods::SettingsGet::NAME, "settings.get");
-    assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 116);
+    assert_eq!(methods::ALL.len(), 111);
     assert_eq!(methods::FeatureSetSize::NAME, "feature.set_size");
     assert_eq!(methods::ProjectCreate::NAME, "project.create");
     assert_eq!(methods::ProjectList::NAME, "project.list");
@@ -541,10 +539,6 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::ThreadPlanClassify::NAME, "thread.plan_classify");
     assert_eq!(methods::ThreadPlanAdvise::NAME, "thread.plan_advise");
     assert_eq!(methods::ThreadPlanRules::NAME, "thread.plan_rules");
-    assert_eq!(
-        methods::ThreadPlanSaveWorkflow::NAME,
-        "thread.plan_save_workflow"
-    );
     assert_eq!(methods::ThreadWaves::NAME, "thread.waves");
     assert_eq!(methods::ThreadDeliveryGet::NAME, "thread.delivery_get");
     assert_eq!(
@@ -1608,7 +1602,6 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             feature_id: "f1".into(),
             yaml: None,
             template_id: Some("completo".into()),
-            draft_revision: None,
         },
         json!({"featureId": "f1", "templateId": "completo"}),
     );

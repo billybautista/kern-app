@@ -515,7 +515,6 @@ async fn start_with_workflow(
             feature_id: feat.id.clone(),
             yaml: Some(yaml.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();

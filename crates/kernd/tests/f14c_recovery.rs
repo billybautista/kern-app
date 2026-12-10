@@ -220,7 +220,6 @@ async fn seed(data_dir: &Path, root: &Path) -> String {
             feature_id: feature.id.clone(),
             yaml: Some(WORKFLOW.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();

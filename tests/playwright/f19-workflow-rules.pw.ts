@@ -91,7 +91,7 @@ test("each step has editable rules that apply to this feature only @AC-2", async
   ).toBe(false);
 });
 
-test("the plan offers to save its rules in the project and keeps the guarantees fixed @AC-2 @AC-3", async ({
+test("the plan keeps the guarantees fixed and offers nothing to save in the project @AC-3", async ({
   page,
 }) => {
   const plan = await openAgent(page, "developer");
@@ -102,12 +102,5 @@ test("the plan offers to save its rules in the project and keeps the guarantees 
   await expect(
     plan.getByTestId("plan-guarantees").locator("input, textarea"),
   ).toHaveCount(0);
-
-  await plan.getByTestId("plan-save-workflow").click();
-  await expect(plan.getByTestId("plan-save-workflow-done")).toBeVisible();
-  expect(
-    (await controlRequests()).some(
-      (req) => req.method === "thread.plan_save_workflow",
-    ),
-  ).toBe(true);
+  await expect(plan.getByTestId("plan-save-workflow")).toHaveCount(0);
 });

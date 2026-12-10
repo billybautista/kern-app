@@ -5,13 +5,16 @@ import { useProviders, useWorkspace } from "../kernd-data";
 import { FeatureFollowPanel } from "./FeatureFollowPanel";
 import { FeaturePlanQueueNote } from "./FeaturePlanQueueNote";
 import { FeatureStartPanel } from "./FeatureStartPanel";
-import { featureStatusKey, featureStatusTone } from "./feature-status";
+import {
+  featureStatusKey,
+  featureStatusTone,
+  workflowExecutionStarted,
+} from "./feature-status";
 import { SetterReview } from "./SetterReview";
 import { TaskChanges } from "./TaskChanges";
 import { TaskSizePanel } from "./TaskSizePanel";
 import { useFeatureActions } from "./use-feature-actions";
 import { useFeatureSession } from "./use-feature-session";
-import { workflowExecutionStarted } from "./WorkflowEditor";
 
 /** The brief stays one click away once the workflow runs, but out of the way. */
 function CollapsibleBrief({

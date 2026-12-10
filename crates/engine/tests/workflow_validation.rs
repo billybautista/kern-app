@@ -17,19 +17,8 @@ fn fixture_yaml(name: &str) -> String {
 #[test]
 fn workflow_all_builtin_templates_validate() {
     let templates = builtin_templates();
-    assert_eq!(templates.len(), 6);
     let ids: Vec<&str> = templates.iter().map(|t| t.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        vec![
-            "completo",
-            "rapido",
-            "solo-back",
-            "solo-front",
-            "hotfix",
-            "investigar"
-        ]
-    );
+    assert_eq!(ids, vec!["completo"]);
     for tpl in templates {
         let wf = parse_and_validate_workflow(&tpl.yaml, None)
             .unwrap_or_else(|errs| panic!("template '{}' failed validation: {errs:?}", tpl.id));

@@ -30,7 +30,6 @@ pub mod setter;
 pub mod setup_flow;
 mod stage_delivery;
 pub mod step_planner;
-pub(crate) mod suggestion;
 pub(crate) mod task_attempts;
 pub(crate) mod task_flow;
 pub(crate) mod task_models;
@@ -72,7 +71,6 @@ pub use qa_session::{
     PlaywrightQaRunner, QaCriterion, QaRunOutcome, QaRunRequest, QaRunner, restore_worktree,
     snapshot_worktree,
 };
-pub use role_assignments::read_only_builtin_roles;
 pub use step_planner::{
     BudgetState, BudgetVerdict, ExecutionCursorView, failure_fingerprint, judge_budget,
     plan_execution_cursor, plan_failure_jump,

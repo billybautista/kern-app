@@ -420,7 +420,31 @@ mod tests {
 
     #[test]
     fn ac_4_a_workflow_without_code_never_reaches_review() {
-        let workflow = template("investigar");
+        const READ_ONLY: &str = r"name: Leer
+description: Solo lectura.
+repos: setter
+agents:
+  - id: setter
+    name: Setter
+    provider: claude
+    permissions: read
+    responsibility: Delimitar la pregunta.
+    deliverable: brief
+  - id: researcher
+    name: Investigador
+    provider: claude
+    permissions: read
+    responsibility: Responder la pregunta leyendo el código.
+    deliverable: answer
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: researcher
+    agent: researcher
+";
+        let workflow = parse_workflow_yaml(READ_ONLY).unwrap().workflow;
         let sessions: Vec<&str> = workflow.steps.iter().map(|step| step.id.as_str()).collect();
         for step in &workflow.steps {
             assert_ne!(

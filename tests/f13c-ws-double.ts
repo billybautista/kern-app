@@ -14,7 +14,6 @@ import {
   type HumanTaskItem,
   PROTOCOL_VERSION,
   type ProviderInfo,
-  type RoleSetting,
   type WorkflowTemplateInfo,
   type WorkspaceDetail,
   type WorkspaceSummary,
@@ -232,7 +231,6 @@ export async function startWsDouble(token: string): Promise<WsDoubleHandle> {
   let scenario: DoubleScenario = "setter";
   let workspace = makeWorkspace(["app", "web"]);
   let providers: ProviderInfo[] = [];
-  let roleSettings: Record<string, RoleSetting> = {};
   let templates: WorkflowTemplateInfo[] = [];
   let features = new Map<string, StoredFeature>();
   let requests: RecordedDoubleRequest[] = [];
@@ -250,7 +248,6 @@ export async function startWsDouble(token: string): Promise<WsDoubleHandle> {
     featureCounter = 0;
     pendingBriefEvent = null;
     pendingBriefWaiters = [];
-    roleSettings = {};
     templates = [
       {
         id: "investigar",
@@ -324,8 +321,6 @@ export async function startWsDouble(token: string): Promise<WsDoubleHandle> {
         return { chats: [] };
       case "terminal.list":
         return { sessions: [] };
-      case "settings.get":
-        return { roles: roleSettings };
       case "workflow.templates": {
         const repoId =
           typeof params.repoId === "string" ? params.repoId : undefined;

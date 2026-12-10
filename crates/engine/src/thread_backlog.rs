@@ -549,43 +549,6 @@ pub(crate) async fn set_delivery(
     store_version_locked(shared, thread_id, &items, &notes).await
 }
 
-/// Writes the agents, models and rules of this plan into the workflow of the
-/// project, so the next features start from them. The plan stays as it is.
-pub(crate) async fn save_workflow(
-    shared: &EngineShared,
-    params: protocol::ThreadPlanSaveWorkflowParams,
-) -> Result<Backlog, EngineError> {
-    let thread_id = params.thread_id.as_str();
-    let _gate = shared.lifecycle_gate(thread_id).await;
-    let (items, notes) = editable_plan(shared, thread_id, params.version).await?;
-    let thread = shared.store.get_thread(thread_id).await?;
-    let yaml =
-        crate::workflow_proposal::project_workflow_with(shared, &thread.project_id, &notes.advice)
-            .await?;
-    shared
-        .store
-        .update_project(
-            &thread.project_id,
-            store::ProjectUpdate {
-                name: None,
-                goal: None,
-                repo_ids: None,
-                workflow_yaml: Some(shared.redactor.redact(&yaml)),
-            },
-        )
-        .await?;
-    let _ = items;
-    let record = shared
-        .store
-        .latest_thread_backlog(thread_id)
-        .await?
-        .ok_or_else(|| EngineError::NotFound("la sesión no tiene backlog".to_owned()))?;
-    let branch = shared.store.thread_integration_branch(thread_id).await?;
-    let mut plan = backlog(record, branch)?;
-    fill_steps(shared, &mut plan).await;
-    Ok(plan)
-}
-
 /// The tasks of a set as one: what each one asks for, added together.
 fn merge_items(items: &[BacklogItem]) -> BacklogItem {
     let mut merged = items[0].clone();

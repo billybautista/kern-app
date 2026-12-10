@@ -15,23 +15,21 @@ use protocol::methods::{
     FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate, FeatureFindings, FeatureGet,
     FeatureList, FeaturePause, FeaturePlannedTasks, FeatureRejectCriterion, FeatureReopen,
     FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureSetSize, FeatureSetTaskModel,
-    FeatureStart, FeatureSuggestWorkflow, FeatureUpdateWorkflowDraft, FilesRead, FilesTree,
-    GitDiff, Handshake, InboxList, Method, Ping, ProjectAgentRulesGet, ProjectAgentRulesSet,
-    ProjectContextSet, ProjectCreate, ProjectDelete, ProjectKnowledge, ProjectList,
-    ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete, ProjectNoteSave, ProjectUpdate,
-    ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoBranches, RepoClone,
-    RepoRemove, RepoSwitchBranch, SettingsGet, SettingsQueueLimitsGet, SettingsQueueLimitsSet,
-    SettingsUpdate, Subscribe, SystemActivity, SystemInfo, TaskGet, TaskRespond, TeamDeleteAgent,
-    TeamList, TeamSaveAgent, TerminalClose, TerminalList, TerminalOpen, TerminalRead,
-    TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage,
-    ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask,
-    ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
+    FeatureStart, FilesRead, FilesTree, GitDiff, Handshake, InboxList, Method, Ping,
+    ProjectAgentRulesGet, ProjectAgentRulesSet, ProjectContextSet, ProjectCreate, ProjectDelete,
+    ProjectKnowledge, ProjectList, ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete,
+    ProjectNoteSave, ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh,
+    RepoAdd, RepoBranches, RepoClone, RepoRemove, RepoSwitchBranch, SettingsQueueLimitsGet,
+    SettingsQueueLimitsSet, Subscribe, SystemActivity, SystemInfo, TaskGet, TaskRespond,
+    TeamDeleteAgent, TeamList, TeamSaveAgent, TerminalClose, TerminalList, TerminalOpen,
+    TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
+    ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
+    ThreadCreateTask, ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
     ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadPlanAdvise, ThreadPlanAgent,
-    ThreadPlanAssign, ThreadPlanClassify, ThreadPlanDelivery, ThreadPlanRules,
-    ThreadPlanSaveWorkflow, ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates,
-    WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList,
-    WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
-    WorktreesCleanup, WorktreesList,
+    ThreadPlanAssign, ThreadPlanClassify, ThreadPlanDelivery, ThreadPlanRules, ThreadWaves,
+    Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate,
+    WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
+    WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -146,8 +144,6 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(WorkflowSaveTemplate);
     method!(FeatureCreate);
     method!(FeatureApplyWorkflow);
-    method!(FeatureSuggestWorkflow);
-    method!(FeatureUpdateWorkflowDraft);
     method!(FeatureStart);
     method!(FeatureSetSize);
     method!(FeaturePause);
@@ -173,8 +169,6 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(TerminalResize);
     method!(TerminalClose);
     method!(SystemActivity);
-    method!(SettingsGet);
-    method!(SettingsUpdate);
     method!(BrowserInstall);
     method!(WorkspaceTestUsersSet);
     method!(WorkspaceTestUsersList);
@@ -219,7 +213,6 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ThreadPlanAgent);
     method!(ThreadPlanAssign);
     method!(ThreadPlanDelivery);
-    method!(ThreadPlanSaveWorkflow);
     method!(ThreadPlanAdvise);
     method!(ThreadMove);
     method!(ThreadCreateTask);

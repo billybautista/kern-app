@@ -811,7 +811,6 @@ async fn a_task_only_works_on_the_repos_of_its_project() {
             feature_id: created.id.clone(),
             yaml: None,
             template_id: Some("completo".to_owned()),
-            draft_revision: None,
         })
         .await
         .unwrap();

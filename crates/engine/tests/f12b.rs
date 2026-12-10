@@ -12,25 +12,22 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agents::{
-    AgentError, AgentEvent, AgentProvider, AgentRequestKind, AgentRequestResponse, AuthState,
-    BoxFuture, FakeProvider, ProviderCapabilities, ProviderModel, ProviderRegistry, ProviderStatus,
+    AgentError, AgentEvent, AgentProvider, AgentRequestKind, AgentRequestResponse, BoxFuture,
+    FakeProvider, ProviderCapabilities, ProviderModel, ProviderRegistry, ProviderStatus,
     SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
 use engine::{
     EngineConfig, EngineHandle, KernStepContext, KernStepKind, KernStepRunner,
-    ProductionKernStepRunner, StepResult, builtin_prompt_for, find_builtin_template,
+    ProductionKernStepRunner, StepResult, builtin_prompt_for, builtin_templates,
     parse_and_validate_workflow, pending_manual_checks,
 };
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskKind, HumanTaskResponse, REDACTED};
-use protocol::{
-    Brief, BriefAcceptanceCriterion, BriefAffectedRepo, BriefUseCase, FeatureApplyWorkflowParams,
-    FeatureCreateParams, FeatureStatus, FeatureUpdateWorkflowDraftParams, VerificationMethod,
-};
+use protocol::{FeatureApplyWorkflowParams, FeatureCreateParams, FeatureStatus};
 use serde_json::{Value, json};
 use store::{
     DelegatedCommandRecord, FeaturePlanRecord, InboxFilter, NewRepository, NewWorkspace,
-    RepoCommands, RepoStack, RoleSettingRecord, ServicePermissionRecord, Store,
+    RepoCommands, RepoStack, ServicePermissionRecord, Store,
 };
 
 const SECRET: &str = "supersecretvalue-for-test";
@@ -568,7 +565,6 @@ async fn launch(
             feature_id: feature.id.clone(),
             yaml: Some(yaml.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -630,212 +626,6 @@ fn authenticated_fake(id: &str, turns: Vec<String>) -> FakeProvider {
     FakeProvider::from_jsonl_turns(turns).with_id(id)
 }
 
-#[tokio::test]
-async fn suggest_picks_template_developers_and_rejects_a_bad_draft() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
-    let ws = store
-        .create_workspace(NewWorkspace {
-            name: "Suggest".to_owned(),
-            root_path: None,
-            repositories: vec![
-                NewRepository {
-                    name: "api".to_owned(),
-                    path: dir.path().join("api").to_string_lossy().into_owned(),
-                    stack: RepoStack::Rust,
-                    package_manager: None,
-                    commands: RepoCommands::default(),
-                    port: None,
-                    env_files: vec![],
-                },
-                NewRepository {
-                    name: "web".to_owned(),
-                    path: dir.path().join("web").to_string_lossy().into_owned(),
-                    stack: RepoStack::Node,
-                    package_manager: None,
-                    commands: RepoCommands::default(),
-                    port: None,
-                    env_files: vec![],
-                },
-                NewRepository {
-                    name: "worker".to_owned(),
-                    path: dir.path().join("worker").to_string_lossy().into_owned(),
-                    stack: RepoStack::Go,
-                    package_manager: None,
-                    commands: RepoCommands::default(),
-                    port: None,
-                    env_files: vec![],
-                },
-            ],
-        })
-        .await
-        .unwrap();
-    store
-        .replace_workspace_role_settings(
-            &ws.workspace.id,
-            &[RoleSettingRecord {
-                role_id: "developer".to_owned(),
-                provider_id: "fake".to_owned(),
-                model_id: Some("preferred-model".to_owned()),
-                permissions: Some("write".to_owned()),
-            }],
-        )
-        .await
-        .unwrap();
-
-    let fake = FakeProvider::from_jsonl_turns(Vec::<String>::new())
-        .with_id("fake")
-        .with_models(vec![
-            ProviderModel {
-                id: "fake-default".to_owned(),
-                name: "Fake Default".to_owned(),
-                is_default: true,
-                efforts: Vec::new(),
-            },
-            ProviderModel {
-                id: "preferred-model".to_owned(),
-                name: "Preferred".to_owned(),
-                is_default: false,
-                efforts: Vec::new(),
-            },
-        ]);
-    let offline = FakeProvider::from_jsonl_turns(Vec::<String>::new())
-        .with_id("offline")
-        .with_status(ProviderStatus {
-            installed: true,
-            version: None,
-            authenticated: AuthState::Unauthenticated,
-            binary_path: None,
-            status_note: None,
-        });
-    let engine = EngineHandle::new(EngineConfig::new(
-        store.clone(),
-        ProviderRegistry::new(vec![Arc::new(fake.clone()), Arc::new(offline)]),
-        GitConfig::new(dir.path().join("worktrees")),
-    ));
-
-    let bare = feature_with_brief(
-        &store,
-        &ws.workspace.id,
-        &[("api", "backend del servicio")],
-        "Cambia la API.",
-    )
-    .await;
-    let solo = engine.suggest_workflow(&bare).await.unwrap();
-    assert_eq!(solo.template_id, "solo-back");
-    assert!(solo.yaml.contains("Solo back"), "{}", solo.yaml);
-    assert!(
-        solo.assignments
-            .iter()
-            .any(|item| item.agent_id == "backend")
-    );
-    assert!(solo.assignments.iter().all(|item| item.provider == "fake"));
-    assert!(solo.assignments.iter().all(|item| !item.reason.is_empty()));
-    assert!(!solo.yaml.contains("id: qa"));
-
-    let full_id = feature_with_brief(
-        &store,
-        &ws.workspace.id,
-        &[
-            ("api", "backend"),
-            ("web", "pantalla"),
-            ("worker", "worker"),
-        ],
-        "Tres repos.",
-    )
-    .await;
-    let full = engine.suggest_workflow(&full_id).await.unwrap();
-    assert_eq!(full.template_id, "completo");
-    assert!(full.yaml.contains("Completo"), "{}", full.yaml);
-    for name in ["api", "web", "worker"] {
-        assert!(
-            full.yaml.contains(&format!("developer-{name}")),
-            "missing developer-{name} in {}",
-            full.yaml
-        );
-    }
-    let developers: Vec<_> = full
-        .assignments
-        .iter()
-        .filter(|item| item.agent_id.starts_with("developer"))
-        .collect();
-    assert_eq!(developers.len(), 3);
-    assert!(
-        developers
-            .iter()
-            .all(|item| item.model == "preferred-model")
-    );
-    assert!(
-        developers
-            .iter()
-            .all(|item| item.reason.contains("preferencia"))
-    );
-    assert!(full.assignments.iter().any(|item| {
-        item.agent_id == "setter" && item.model == "fake-default" && item.reason.contains("defecto")
-    }));
-    assert!(
-        full.assignments
-            .iter()
-            .all(|item| item.provider != "offline")
-    );
-
-    let invalid = engine
-        .update_workflow_draft(FeatureUpdateWorkflowDraftParams {
-            feature_id: full_id.clone(),
-            revision: full.revision,
-            yaml: "name: [".to_owned(),
-        })
-        .await
-        .unwrap();
-    assert!(!invalid.applied);
-    assert!(!invalid.issues.is_empty());
-    assert_eq!(invalid.revision, full.revision);
-
-    let stale = engine
-        .update_workflow_draft(FeatureUpdateWorkflowDraftParams {
-            feature_id: full_id.clone(),
-            revision: full.revision + 9,
-            yaml: full.yaml.clone(),
-        })
-        .await;
-    assert!(stale.is_err());
-
-    engine
-        .apply_workflow(FeatureApplyWorkflowParams {
-            feature_id: full_id.clone(),
-            yaml: None,
-            template_id: None,
-            draft_revision: Some(full.revision),
-        })
-        .await
-        .unwrap();
-    let applied = store.get_feature_workflow(&full_id).await.unwrap().unwrap();
-    fake.set_status(ProviderStatus {
-        installed: true,
-        version: None,
-        authenticated: AuthState::Unauthenticated,
-        binary_path: None,
-        status_note: None,
-    });
-    let rejected = engine
-        .apply_workflow(FeatureApplyWorkflowParams {
-            feature_id: full_id.clone(),
-            yaml: None,
-            template_id: None,
-            draft_revision: Some(full.revision),
-        })
-        .await;
-    assert!(rejected.is_err());
-    let still = store.get_feature_workflow(&full_id).await.unwrap().unwrap();
-    assert_eq!(still.yaml, applied.yaml);
-
-    let empty = feature_row(&store, &ws.workspace.id).await;
-    let missing = engine.suggest_workflow(&empty).await;
-    assert!(missing.is_err());
-    assert!(store.get_feature_workflow(&empty).await.unwrap().is_none());
-    assert!(store.get_workflow_draft(&empty).await.unwrap().is_none());
-}
-
 async fn feature_row(store: &Store, workspace_id: &str) -> String {
     store
         .create_running_feature_at(
@@ -851,62 +641,10 @@ async fn feature_row(store: &Store, workspace_id: &str) -> String {
         .id
 }
 
-async fn feature_with_brief(
-    store: &Store,
-    workspace_id: &str,
-    repos: &[(&str, &str)],
-    summary: &str,
-) -> String {
-    let id = feature_row(store, workspace_id).await;
-    let brief = Brief {
-        affected_repos: repos
-            .iter()
-            .map(|(name, reason)| BriefAffectedRepo {
-                repo: (*name).to_owned(),
-                reason: (*reason).to_owned(),
-                changes: vec!["Cambio".to_owned()],
-            })
-            .collect(),
-        summary: summary.to_owned(),
-        use_cases: vec![BriefUseCase {
-            title: "Uso".to_owned(),
-            description: "Funciona".to_owned(),
-            edge_case: false,
-        }],
-        acceptance_criteria: vec![BriefAcceptanceCriterion {
-            id: "AC-1".to_owned(),
-            statement: "El cambio queda cubierto.".to_owned(),
-            verification: VerificationMethod::Integration,
-        }],
-        questions: Vec::new(),
-        suggested_template: None,
-        suggested_size: None,
-        size_reason: None,
-        scope_risks: None,
-        features_plan: None,
-        developer_plan: Vec::new(),
-    };
-    let record = store
-        .create_feature_brief(&id, &serde_json::to_string(&brief).unwrap())
-        .await
-        .unwrap();
-    store
-        .approve_feature_brief(&id, record.version)
-        .await
-        .unwrap();
-    id
-}
-
 #[test]
 fn builtin_templates_keep_qa_off_and_an_explicit_step_validates() {
-    for id in [
-        "completo",
-        "solo-back",
-        "solo-front",
-        "hotfix",
-        "investigar",
-    ] {
-        let template = find_builtin_template(id).unwrap();
+    for template in builtin_templates() {
+        let id = &template.id;
         assert!(!template.yaml.contains("\n  - id: qa\n"), "{id}");
         assert!(!template.yaml.contains("agent: qa"), "{id}");
         parse_and_validate_workflow(&template.yaml, None).unwrap();
@@ -2058,6 +1796,75 @@ async fn qa_reverts_product_edits_and_keeps_tagged_tests_as_evidence() {
     );
 }
 
+/// A backend-only workflow with functional tests and a manual check after the PR.
+const BACKEND_WORKFLOW: &str = r"name: Solo back
+description: Flujo enfocado en cambios de backend con Setter, plan, desarrollo, checks, tests funcionales, review y PR.
+repos: setter
+
+agents:
+  - id: setter
+    name: Setter
+    provider: claude
+    permissions: read
+    responsibility: Identificar servicios backend afectados y redactar el brief con criterios de aceptación verificables.
+    rules:
+      - Operar en modo solo lectura.
+    deliverable: brief
+
+  - id: backend
+    name: Backend Developer
+    provider: claude
+    permissions: write
+    responsibility: Implementar endpoints, lógica de dominio, migraciones y tests unitarios e integración de backend.
+    rules:
+      - Mantener compatibilidad de contratos y migraciones aditivas.
+      - Nunca escribir secretos en código o fixtures.
+    deliverable: code
+
+  - id: reviewer
+    name: Reviewer
+    provider: claude
+    permissions: read
+    responsibility: Auditar cambios de backend, seguridad, transacciones y cobertura de tests.
+    rules:
+      - Reportar hallazgos claros con archivo y motivo.
+    deliverable: review
+
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: backend
+    agent: backend
+  - id: checks
+    kern: checks
+    on_failure:
+      go_to: backend
+      max_cycles: 3
+  - id: functional_tests
+    kern: functional_tests
+    on_failure:
+      go_to: backend
+      max_cycles: 2
+  - id: reviewer
+    agent: reviewer
+    on_failure:
+      go_to: backend
+      max_cycles: 2
+  - id: delivery_approval
+    approval: delivery
+  - id: commit
+    kern: commit
+  - id: pull_request
+    kern: pull_request
+  - id: manual_verification
+    kern: manual_verification
+    on_failure:
+      go_to: backend
+      max_cycles: 2
+";
+
 #[tokio::test]
 async fn manual_checks_reach_the_post_pr_checklist_without_a_permission_task() {
     let dev = RecordingProvider::new(authenticated_fake(
@@ -2100,11 +1907,10 @@ async fn manual_checks_reach_the_post_pr_checklist_without_a_permission_task() {
             "El endpoint de salud responde contra la base real",
         )],
     );
-    let template = find_builtin_template("solo-back").unwrap();
     let started = launch(
         one_repo(RepoCommands::default(), vec![".env".to_owned()]),
         ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
-        &template.yaml,
+        BACKEND_WORKFLOW,
         "setter_p",
         pass_runner(),
         |repos| {

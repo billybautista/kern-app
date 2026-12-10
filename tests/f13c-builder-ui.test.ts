@@ -525,7 +525,7 @@ describe("F-13c Builder against kernd", () => {
     ).toHaveLength(1);
 
     const builtin = readFileSync(
-      join(repoRoot, "templates", "investigar.yaml"),
+      join(repoRoot, "templates", "completo.yaml"),
       "utf8",
     );
     const builtinResult = await client.request("workflow.validate", {

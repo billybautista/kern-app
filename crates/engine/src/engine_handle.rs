@@ -31,9 +31,7 @@ use crate::events::{
     KernStepRunner, NoopAgentTurnObserver, NoopEngineEvents,
 };
 use crate::feature_runner::{RunnerCommand, emit_feature_event, run_feature_loop};
-use crate::role_assignments::{
-    overlay_role_settings, persist_workflow_assignments, snapshot_setter_assignment,
-};
+use crate::role_assignments::snapshot_setter_assignment;
 use crate::setter::{
     SETTER_STEP, approve_brief_version, core_status_to_protocol, feature_to_summary,
     task_record_to_protocol,
@@ -434,29 +432,6 @@ impl EngineHandle {
         &self,
         params: FeatureApplyWorkflowParams,
     ) -> Result<FeatureDetail, EngineError> {
-        let selected = [
-            params.yaml.is_some(),
-            params.template_id.is_some(),
-            params.draft_revision.is_some(),
-        ]
-        .into_iter()
-        .filter(|present| *present)
-        .count();
-        if selected != 1 {
-            return Err(EngineError::InvalidInput(
-                "indicá exactamente uno de yaml, templateId o draftRevision".to_owned(),
-            ));
-        }
-        if let Some(revision) = params.draft_revision {
-            let feature = self.shared.store.get_feature(&params.feature_id).await?;
-            if feature.workflow_started_at.is_some() {
-                return Err(EngineError::InvalidState(
-                    "la task ya empezó: su workflow no se puede cambiar".to_owned(),
-                ));
-            }
-            crate::suggestion::apply_draft(&self.shared, &params.feature_id, revision).await?;
-            return self.get_feature(&params.feature_id).await;
-        }
         let (yaml, source) = match (params.yaml, params.template_id) {
             (Some(y), None) => (y, "custom".to_owned()),
             (None, Some(tid)) => {
@@ -466,7 +441,7 @@ impl EngineHandle {
             }
             _ => {
                 return Err(EngineError::InvalidInput(
-                    "indicá exactamente uno de yaml, templateId o draftRevision".to_owned(),
+                    "indicá exactamente uno de yaml o templateId".to_owned(),
                 ));
             }
         };
@@ -500,17 +475,8 @@ impl EngineHandle {
             resolved_repos: None,
         };
 
-        let mut workflow =
+        let workflow =
             parse_and_validate_workflow(&yaml, Some(&ctx)).map_err(EngineError::WorkflowInvalid)?;
-        if source == "builtin" {
-            let settings = self
-                .shared
-                .store
-                .list_workspace_role_settings(&feature.workspace_id)
-                .await?;
-            overlay_role_settings(&mut workflow, &settings);
-            persist_workflow_assignments(&self.shared, &params.feature_id, &workflow).await?;
-        }
         let model_json = serde_json::to_string(&workflow)?;
 
         self.shared
@@ -935,20 +901,6 @@ impl EngineHandle {
         self.ensure_runner_spawned(feature_id);
         self.send_cmd(feature_id, RunnerCommand::Resume);
         self.get_feature(feature_id).await
-    }
-
-    pub async fn suggest_workflow(
-        &self,
-        feature_id: &str,
-    ) -> Result<protocol::FeatureSuggestWorkflowResult, EngineError> {
-        crate::suggestion::suggest_workflow(&self.shared, feature_id).await
-    }
-
-    pub async fn update_workflow_draft(
-        &self,
-        params: protocol::FeatureUpdateWorkflowDraftParams,
-    ) -> Result<protocol::FeatureUpdateWorkflowDraftResult, EngineError> {
-        crate::suggestion::update_workflow_draft(&self.shared, params).await
     }
 
     pub async fn install_browser(&self) -> Result<protocol::BrowserInstallResult, EngineError> {
@@ -1474,13 +1426,6 @@ impl EngineHandle {
         params: protocol::ThreadPlanDeliveryParams,
     ) -> Result<protocol::Backlog, EngineError> {
         crate::thread_backlog::set_delivery(&self.shared, params).await
-    }
-
-    pub async fn save_thread_plan_workflow(
-        &self,
-        params: protocol::ThreadPlanSaveWorkflowParams,
-    ) -> Result<protocol::Backlog, EngineError> {
-        crate::thread_backlog::save_workflow(&self.shared, params).await
     }
 
     /// Asks the orchestrator for a new version of the backlog, in the background.

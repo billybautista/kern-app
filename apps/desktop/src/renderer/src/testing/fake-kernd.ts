@@ -26,7 +26,6 @@ import {
   type QueueLimitsResult,
   type QueueLimitsSetParams,
   type RepositoryConfig,
-  type RoleSetting,
   type TeamAgent,
   type TeamSaveAgentParams,
   type ThreadCreateTaskParams,
@@ -98,10 +97,6 @@ export interface FakeKerndClient extends KerndClient {
   setQueueLimits(limits: QueueLimitsResult): void;
   appendBriefVersion(featureId: string, version: BriefVersion): void;
   setTemplates(templates: WorkflowTemplateInfo[]): void;
-  setRoleSettings(
-    workspaceId: string,
-    roles: Record<string, RoleSetting>,
-  ): void;
 }
 
 function clone<T>(value: T): T {
@@ -198,7 +193,6 @@ export function createFakeKerndClient(
     };
   }
 
-  const roleSettings = new Map<string, Record<string, RoleSetting>>();
   const teams = new Map<string, TeamAgent[]>();
   const projectAgentRules = new Map<string, Record<string, string[]>>();
   let nextAgent = 1;
@@ -551,10 +545,6 @@ export function createFakeKerndClient(
 
     setTemplates(next) {
       templates = clone(next);
-    },
-
-    setRoleSettings(workspaceId, roles) {
-      roleSettings.set(workspaceId, clone(roles));
     },
 
     subscribe(topic) {
@@ -1028,31 +1018,6 @@ export function createFakeKerndClient(
           return finish({
             topics: [...topics].sort(),
           }) as MethodMap[M]["result"];
-        }
-
-        case "settings.get": {
-          const workspaceId = (params as { workspaceId: string }).workspaceId;
-          return {
-            roles: clone(roleSettings.get(workspaceId) ?? {}),
-          } as MethodMap[M]["result"];
-        }
-
-        case "settings.update": {
-          const body = params as {
-            workspaceId: string;
-            roles: Record<
-              string,
-              { providerId: string; permissions?: string | null }
-            >;
-          };
-          if (body.roles.setter?.permissions === "write") {
-            throw new RpcRequestError(ErrorCode.InvalidState, "read only");
-          }
-          roleSettings.set(
-            body.workspaceId,
-            body.roles as Record<string, RoleSetting>,
-          );
-          return { roles: body.roles } as MethodMap[M]["result"];
         }
 
         case "team.list": {

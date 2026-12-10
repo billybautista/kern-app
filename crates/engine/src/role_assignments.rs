@@ -1,81 +1,21 @@
-//! Resolves workspace role settings onto the Setter and built-in templates.
+//! Resolves the Setter of a feature from the PM of the workspace team.
 //!
-//! Effective assignments are snapshotted onto the feature so a later settings
-//! change does not swap the provider of a session that already started.
+//! The assignment is snapshotted onto the feature so a later change to the
+//! team does not swap the provider of a session that already started.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use agents::AgentProvider;
-use store::{Feature, FeatureRoleAssignment, RoleSettingRecord};
+use store::{Feature, FeatureRoleAssignment};
 
-use crate::builtin_templates::builtin_templates;
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
-use crate::workflow_model::{AgentPermission, Deliverable, Workflow};
-use crate::workflow_validate::parse_and_validate_workflow;
 
-/// Role ids that built-in templates require to stay read-only.
-pub fn read_only_builtin_roles() -> BTreeSet<String> {
-    let mut ids = BTreeSet::from(["setter".to_owned()]);
-    for template in builtin_templates() {
-        let Ok(workflow) = parse_and_validate_workflow(&template.yaml, None) else {
-            continue;
-        };
-        for agent in workflow.agents {
-            if agent.id == "setter" || agent.deliverable.requires_read_only() {
-                ids.insert(agent.id);
-            }
-        }
-    }
-    ids
-}
-
-/// Overlays workspace preferences onto a built-in workflow.
+/// Persists the Setter provider chosen for a new feature: the one configured
+/// on the daemon, else the first model of the team's PM when its provider is
+/// registered, else the default Setter.
 ///
-/// Omitted roles keep the template provider, model and permission. A write
-/// permission is ignored for roles whose deliverable must stay read-only.
-pub fn overlay_role_settings(workflow: &mut Workflow, settings: &[RoleSettingRecord]) {
-    let by_id: BTreeMap<&str, &RoleSettingRecord> = settings
-        .iter()
-        .map(|setting| (setting.role_id.as_str(), setting))
-        .collect();
-    for agent in &mut workflow.agents {
-        let Some(setting) = by_id.get(agent.id.as_str()) else {
-            continue;
-        };
-        agent.provider.clone_from(&setting.provider_id);
-        if setting.model_id.is_some() {
-            agent.model.clone_from(&setting.model_id);
-        }
-        if let Some(permission) = setting.permissions.as_deref() {
-            apply_permission(
-                agent.id.as_str(),
-                agent.deliverable,
-                permission,
-                &mut agent.permissions,
-            );
-        }
-    }
-}
-
-fn apply_permission(
-    role_id: &str,
-    deliverable: Deliverable,
-    permission: &str,
-    target: &mut AgentPermission,
-) {
-    let protected = role_id == "setter" || deliverable.requires_read_only();
-    match permission {
-        "read" => *target = AgentPermission::Read,
-        "write" if !protected => *target = AgentPermission::Write,
-        _ => {}
-    }
-}
-
-/// Persists the Setter provider chosen for a new feature.
-///
-/// Features created before role settings existed have no row and keep using
+/// Features created before assignments existed have no row and keep using
 /// the provider already stored on their agent session.
 pub(crate) async fn snapshot_setter_assignment(
     shared: &EngineShared,
@@ -89,12 +29,20 @@ pub(crate) async fn snapshot_setter_assignment(
     {
         return Ok(());
     }
-    let setting = shared
-        .store
-        .get_workspace_role_setting(&feature.workspace_id, "setter")
-        .await?;
-    let (provider_id, model_id) = if let Some(setting) = setting {
-        (setting.provider_id, setting.model_id)
+    // A Setter provider configured on the daemon overrides the team.
+    let configured = shared
+        .setter_provider
+        .as_deref()
+        .filter(|id| shared.providers.get(id).is_some());
+    let team = crate::team_workflow::load(shared, &feature.workspace_id, None).await?;
+    let pm_model = team
+        .pm()
+        .and_then(|pm| pm.model_chain.first())
+        .filter(|model| shared.providers.get(&model.provider).is_some());
+    let (provider_id, model_id) = if let Some(id) = configured {
+        (id.to_owned(), None)
+    } else if let Some(model) = pm_model {
+        (model.provider.clone(), model.model.clone())
     } else if let Ok(provider) = shared.resolve_setter_provider() {
         (provider.id().to_owned(), None)
     } else {
@@ -113,34 +61,10 @@ pub(crate) async fn snapshot_setter_assignment(
     Ok(())
 }
 
-pub(crate) async fn persist_workflow_assignments(
-    shared: &EngineShared,
-    feature_id: &str,
-    workflow: &Workflow,
-) -> Result<(), EngineError> {
-    for agent in &workflow.agents {
-        let permissions = match agent.permissions {
-            AgentPermission::Read => "read",
-            AgentPermission::Write => "write",
-        };
-        shared
-            .store
-            .upsert_feature_role_assignment(FeatureRoleAssignment {
-                feature_id: feature_id.to_owned(),
-                role_id: agent.id.clone(),
-                provider_id: agent.provider.clone(),
-                model_id: agent.model.clone(),
-                permissions: Some(permissions.to_owned()),
-            })
-            .await?;
-    }
-    Ok(())
-}
-
 /// Provider and model for the Setter of one feature.
 ///
-/// An existing session wins over a newer workspace preference so resuming
-/// does not switch agents.
+/// An existing session wins over a newer team change so resuming does not
+/// switch agents.
 pub(crate) async fn resolve_feature_setter(
     shared: &EngineShared,
     feature_id: &str,

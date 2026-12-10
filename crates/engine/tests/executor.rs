@@ -526,7 +526,6 @@ async fn e2e_workflow_runs_steps_approvals_permissions_delivery_edit_and_complet
             feature_id: feat.id.clone(),
             yaml: Some(TEST_WORKFLOW_YAML.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -817,7 +816,6 @@ steps:
             feature_id: feat.id.clone(),
             yaml: Some(simple_wf.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -1123,7 +1121,6 @@ steps:
             feature_id: f_fail.id.clone(),
             yaml: Some(fail_wf.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -1277,7 +1274,6 @@ steps:
             feature_id: fa.id.clone(),
             yaml: Some(wf_a.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -1286,7 +1282,6 @@ steps:
             feature_id: fb.id.clone(),
             yaml: Some(wf_b.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -1423,7 +1418,6 @@ steps:
             feature_id: feat.id.clone(),
             yaml: Some(wf_yaml.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -1841,7 +1835,6 @@ steps:
             feature_id: feat_pause.id.clone(),
             yaml: Some(wf_pause.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -1982,7 +1975,6 @@ steps:
             feature_id: feat_crash.id.clone(),
             yaml: Some(wf_crash.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -2180,7 +2172,6 @@ async fn repo_turn_crash_reuses_first_repo_and_runs_only_the_second() {
             feature_id: feat.id.clone(),
             yaml: Some(SHORT_DEV_WF.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -2297,7 +2288,6 @@ async fn assert_interrupted_write_turn_runs_again(with_pending_question: bool) {
             feature_id: feat.id.clone(),
             yaml: Some(SHORT_DEV_WF.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -2476,7 +2466,6 @@ steps:
             feature_id: feat.id.clone(),
             yaml: Some(wf.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -2564,7 +2553,6 @@ steps:
             feature_id: feat2.id.clone(),
             yaml: Some(SHORT_DEV_WF.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -2674,7 +2662,6 @@ steps:
             feature_id: feat.id.clone(),
             yaml: Some(wf.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();

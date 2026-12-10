@@ -14,6 +14,7 @@ pub mod f12d;
 pub mod f12e;
 pub mod f12f;
 pub mod f14c;
+pub mod feature_roles;
 pub mod features;
 pub mod human_tasks;
 pub mod models;
@@ -21,7 +22,6 @@ pub mod project_knowledge;
 pub mod projects;
 pub mod repositories;
 pub mod review_state;
-pub mod role_settings;
 pub mod task_sizes;
 pub mod team;
 pub mod threads;
@@ -58,6 +58,7 @@ pub use f12d::{FeatureTaskRecord, FeatureTaskStatus, FeatureTaskUpdate, NewFeatu
 pub use f12e::{TaskModelChoice, TaskModelChoiceRecord};
 pub use f12f::{NewFixTask, ReviewFixRecord, ReviewFixRef, ReviewFixStatus};
 pub use f14c::{BlockedResumePlan, BlockedResumeReceipt, RepoTurnRef, TurnRecovery};
+pub use feature_roles::FeatureRoleAssignment;
 pub use human_tasks::{
     CreateHumanTaskReceipt, HumanTaskRecord, InboxFilter, NewHumanTask, RespondHumanTaskReceipt,
 };
@@ -68,7 +69,6 @@ pub use models::{
 };
 pub use project_knowledge::{MemoryStatus, ProjectMemory, ProjectNote};
 pub use projects::{GENERAL_PROJECT_NAME, Project, ProjectUpdate};
-pub use role_settings::{FeatureRoleAssignment, RoleSettingRecord};
 pub use task_sizes::{PlanReviewRecord, TaskSizeRecord};
 pub use team::{MAX_MODEL_CHAIN, ModelRefRecord, TeamAgentInput, TeamAgentRecord};
 pub use threads::{TaskTarget, Thread};

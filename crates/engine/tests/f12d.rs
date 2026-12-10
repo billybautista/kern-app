@@ -641,7 +641,6 @@ async fn approved_feature_with(
             feature_id: feature.id.clone(),
             yaml: Some(workflow.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();

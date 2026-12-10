@@ -341,32 +341,6 @@ pub async fn handle_brief_approve(
     to_value(&brief)
 }
 
-pub async fn handle_suggest_workflow(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: FeatureIdParams = parse_params(params)?;
-    let result = ctx
-        .engine
-        .suggest_workflow(&params.feature_id)
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&result)
-}
-
-pub async fn handle_update_workflow_draft(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: protocol::FeatureUpdateWorkflowDraftParams = parse_params(params)?;
-    let result = ctx
-        .engine
-        .update_workflow_draft(params)
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&result)
-}
-
 pub async fn handle_browser_install(
     params: Option<Value>,
     ctx: &RpcContext,

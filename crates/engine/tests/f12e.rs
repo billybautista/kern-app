@@ -697,7 +697,6 @@ async fn approved_feature_without_plan(env: &Env, title: &str, workflow: &str) -
             feature_id: feature.id.clone(),
             yaml: Some(workflow.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();

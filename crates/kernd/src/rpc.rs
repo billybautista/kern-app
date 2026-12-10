@@ -1031,9 +1031,6 @@ impl Connection {
             methods::THREAD_PLAN_DELIVERY => {
                 project_rpc::handle_thread_plan_delivery(params, ctx).await?
             }
-            methods::THREAD_PLAN_SAVE_WORKFLOW => {
-                project_rpc::handle_thread_plan_save_workflow(params, ctx).await?
-            }
             methods::THREAD_WAVES => project_rpc::handle_thread_waves(params, ctx).await?,
             methods::THREAD_DELIVERY_GET => {
                 project_rpc::handle_thread_delivery_get(params, ctx).await?
@@ -1077,12 +1074,6 @@ impl Connection {
             methods::FEATURE_CREATE => feature_rpc::handle_create(params, ctx).await?,
             methods::FEATURE_APPLY_WORKFLOW => {
                 feature_rpc::handle_apply_workflow(params, ctx).await?
-            }
-            methods::FEATURE_SUGGEST_WORKFLOW => {
-                feature_rpc::handle_suggest_workflow(params, ctx).await?
-            }
-            methods::FEATURE_UPDATE_WORKFLOW_DRAFT => {
-                feature_rpc::handle_update_workflow_draft(params, ctx).await?
             }
             methods::BROWSER_INSTALL => feature_rpc::handle_browser_install(params, ctx).await?,
             methods::WORKSPACE_TEST_USERS_SET => {
@@ -1139,8 +1130,6 @@ impl Connection {
                 parse_params::<protocol::methods::EmptyParams>(params)?;
                 to_value(&crate::activity::activity_snapshot(ctx).await?)?
             }
-            methods::SETTINGS_GET => settings_rpc::handle_get(params, ctx).await?,
-            methods::SETTINGS_UPDATE => settings_rpc::handle_update(params, ctx).await?,
             methods::FEATURE_SET_TASK_MODEL => {
                 feature_rpc::handle_set_task_model(params, ctx).await?
             }

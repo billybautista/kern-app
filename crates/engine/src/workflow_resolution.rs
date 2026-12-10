@@ -58,7 +58,6 @@ pub(crate) async fn resolve(
         parse_and_validate_workflow(yaml, Some(&context)).map_err(EngineError::WorkflowInvalid)
     };
 
-    // The workspace preferences apply to what Kern ships, not to what the user wrote.
     let (mut workflow, written, source) = match (&project.workflow_yaml, &shared.backlog_workflow) {
         (Some(yaml), _) => (parse(yaml)?, Some(yaml.clone()), "project"),
         (None, Some(yaml)) if backlog => (parse(yaml)?, Some(yaml.clone()), "custom"),

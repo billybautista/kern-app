@@ -429,7 +429,6 @@ impl Env {
                 feature_id: id.clone(),
                 yaml: Some(yaml.to_owned()),
                 template_id: None,
-                draft_revision: None,
             })
             .await
             .unwrap();

@@ -485,7 +485,7 @@ pub fn plan_execution_cursor(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::builtin_templates::TEMPLATE_HOTFIX_YAML;
+    use crate::builtin_templates::TEMPLATE_CORTO_YAML;
     use crate::workflow_validate::parse_and_validate_workflow;
 
     fn done_rec(idx: usize, step_id: &str, cycle: u32) -> FeatureStepRecord {
@@ -506,8 +506,9 @@ mod tests {
 
     #[test]
     fn step_planner_advances_loops_on_failure_and_blocks_after_max_cycles() {
-        let wf = parse_and_validate_workflow(TEMPLATE_HOTFIX_YAML, None).unwrap();
-        // Hotfix steps: 0=setter, 1=brief_approval, 2=developer, 3=checks(max=2), 4=reviewer(max=2), 5=delivery, 6=commit, 7=pr
+        let mut wf = parse_and_validate_workflow(TEMPLATE_CORTO_YAML, None).unwrap();
+        // Corto steps: 0=setter, 1=brief_approval, 2=developer, 3=checks, 4=reviewer(max=2), 5=delivery, 6=commit, 7=pr
+        wf.steps[3].on_failure.as_mut().unwrap().max_cycles = 2;
         let mut records = Vec::new();
         let mut cycles = BTreeMap::new();
 
@@ -584,7 +585,6 @@ mod tests {
         records.push(done_rec(5, "delivery_approval", 1));
         records.push(done_rec(6, "commit", 1));
         records.push(done_rec(7, "pull_request", 1));
-        records.push(done_rec(8, "manual_verification", 1));
         assert_eq!(
             plan_next_step(&wf, &records, &cycles),
             PlannerDecision::Complete

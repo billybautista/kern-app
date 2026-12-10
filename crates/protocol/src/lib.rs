@@ -42,8 +42,7 @@ pub use backlog::{
     ThreadBacklogSaveParams, ThreadBacklogVersionsResult, ThreadDeliveryApproveParams,
     ThreadDeliveryRejectParams, ThreadPlanAdviseParams, ThreadPlanAgentParams,
     ThreadPlanAssignParams, ThreadPlanClassifyParams, ThreadPlanDeliveryParams,
-    ThreadPlanRulesParams, ThreadPlanSaveWorkflowParams, ThreadWavesResult, Understanding,
-    WorkflowRoute,
+    ThreadPlanRulesParams, ThreadWavesResult, Understanding, WorkflowRoute,
 };
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
@@ -74,12 +73,11 @@ pub use features::{
     FeatureReasonParams, FeatureRejectCriterionParams, FeatureReport, FeatureReportParams,
     FeatureRequestChangeParams, FeatureRevisionParams, FeatureSetSizeParams,
     FeatureSetTaskModelParams, FeatureSetTaskModelResult, FeatureSizeInfo, FeatureStepInfo,
-    FeatureSuggestWorkflowResult, FeatureSummary, FeatureTaskInfo,
-    FeatureUpdateWorkflowDraftParams, FeatureUpdateWorkflowDraftResult, FeatureUpdatedParams,
-    FeatureWorktreeInfo, FindingInfo, FindingObservationInfo, FindingResponseInfo, LimitWaitInfo,
-    ModelFallbackInfo, RepairAttemptInfo, ReportCriterion, ReportPullRequest, ScopeRiskInfo,
-    ScopeSizeInfo, StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, TaskUsageInfo,
-    VerificationMethod, WorkSlotInfo, WorkflowAssignmentInfo, WorktreeStateInfo,
+    FeatureSummary, FeatureTaskInfo, FeatureUpdatedParams, FeatureWorktreeInfo, FindingInfo,
+    FindingObservationInfo, FindingResponseInfo, LimitWaitInfo, ModelFallbackInfo,
+    RepairAttemptInfo, ReportCriterion, ReportPullRequest, ScopeRiskInfo, ScopeSizeInfo,
+    StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, TaskUsageInfo,
+    VerificationMethod, WorkSlotInfo, WorktreeStateInfo,
 };
 pub use incoming::{Incoming, classify};
 pub use methods::{
@@ -89,21 +87,20 @@ pub use methods::{
     FeatureBriefVersions, FeatureCancel, FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate,
     FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeaturePlannedTasks,
     FeatureRejectCriterion, FeatureReopen, FeatureReportMethod, FeatureRequestChange,
-    FeatureResume, FeatureSetSize, FeatureSetTaskModel, FeatureStart, FeatureSuggestWorkflow,
-    FeatureUpdateWorkflowDraft, FilesRead, FilesTree, GitDiff, Handshake, HandshakeParams,
-    HandshakeResult, InboxList, Method, Ping, Pong, ProjectCreate, ProjectDelete, ProjectList,
-    ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd,
-    RepoRemove, SettingsGet, SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate,
-    Subscribe, SubscriptionParams, SubscriptionResult, SystemActivity, SystemInfo,
-    SystemInfoResult, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen,
+    FeatureResume, FeatureSetSize, FeatureSetTaskModel, FeatureStart, FilesRead, FilesTree,
+    GitDiff, Handshake, HandshakeParams, HandshakeResult, InboxList, Method, Ping, Pong,
+    ProjectCreate, ProjectDelete, ProjectList, ProjectUpdate, ProtocolVersionMismatchData,
+    ProvidersList, ProvidersRefresh, RepoAdd, RepoRemove, SettingsQueueLimitsGet,
+    SettingsQueueLimitsSet, Subscribe, SubscriptionParams, SubscriptionResult, SystemActivity,
+    SystemInfo, SystemInfoResult, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen,
     TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
     ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
     ThreadCreateTask, ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
     ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadPlanAdvise, ThreadPlanClassify,
-    ThreadPlanRules, ThreadPlanSaveWorkflow, ThreadWaves, Unsubscribe, WorkflowSaveTemplate,
-    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
-    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
-    WorkspaceUpdate, WorktreesCleanup, WorktreesList,
+    ThreadPlanRules, ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates,
+    WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList,
+    WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet, WorkspaceUpdate,
+    WorktreesCleanup, WorktreesList,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
@@ -133,10 +130,7 @@ pub use repo_files::{
 pub use repo_git::{
     RepoBranchesParams, RepoBranchesResult, RepoCloneParams, RepoSwitchBranchParams,
 };
-pub use settings::{
-    QueueLimitValues, QueueLimitsResult, QueueLimitsSetParams, RolePermission, RoleSetting,
-    SettingsGetParams, SettingsResult, SettingsUpdateParams,
-};
+pub use settings::{QueueLimitValues, QueueLimitsResult, QueueLimitsSetParams};
 pub use system::{
     ActivityFeatureSummary, SystemActivityChangedParams, SystemActivityResult,
     SystemFeatureFinishedParams,

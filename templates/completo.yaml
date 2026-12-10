@@ -1,4 +1,4 @@
-name: Completo
+name: Equipo
 description: Flujo completo con Setter, arquitectura, desarrollo, checks, review y entrega por PR. QA no forma parte de esta plantilla.
 repos: setter
 

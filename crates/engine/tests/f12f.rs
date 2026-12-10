@@ -445,7 +445,6 @@ async fn start(env: &Env, yaml: &str) -> String {
             feature_id: feature.id.clone(),
             yaml: Some(yaml.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -705,7 +704,7 @@ async fn ac_2_each_large_blocking_finding_becomes_a_task_with_only_that_finding(
 }
 
 #[tokio::test]
-async fn ac_3_ac_4_the_quick_template_reaches_the_pull_requests_with_usage_per_task() {
+async fn ac_3_ac_4_a_workflow_with_models_by_size_reaches_the_pull_requests_with_usage_per_task() {
     let plan = json!({"repos": [{"repo": "app", "tasks": [
         {"id": "t1", "title": "Primera", "size": "small", "criteria": ["AC-1"]},
         {"id": "t2", "title": "Segunda", "size": "normal", "dependsOn": ["t1"],
@@ -728,10 +727,10 @@ async fn ac_3_ac_4_the_quick_template_reaches_the_pull_requests_with_usage_per_t
         "reviewer" => review(call, Vec::new()),
         other => panic!("unexpected role {other}"),
     });
-    // The template names the provider `claude`.
+    // The workflow names the provider `claude`.
     let env = environment("claude", script).await;
-    let template = engine::find_builtin_template("rapido").unwrap();
-    let id = start(&env, &template.yaml).await;
+    let yaml = include_str!("fixtures/workflows/models_by_size.yaml");
+    let id = start(&env, yaml).await;
     approve(&env, &id, "plan_approval").await;
     approve(&env, &id, "delivery_approval").await;
     until_status(&env, &id, FeatureStatus::Completed).await;

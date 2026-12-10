@@ -10,9 +10,9 @@ use crate::error::StoreError;
 
 /// Highest schema version supported by this binary.
 /// Must be bumped whenever a new migration file is added under `migrations/`.
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 30;
-const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 30";
-const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 30);
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 31;
+const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 31";
+const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 31);
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -253,7 +253,6 @@ mod tests {
             "repositories",
             "threads",
             "time_intervals",
-            "workspace_role_settings",
             "workspace_agents",
             "project_agent_rules",
             "workspaces",
@@ -263,6 +262,10 @@ mod tests {
                 "missing table {expected}, found {tables:?}"
             );
         }
+        assert!(
+            tables.iter().all(|t| t != "workspace_role_settings"),
+            "the team replaced workspace role settings: {tables:?}"
+        );
 
         let columns = store.agent_performance_columns().await.unwrap();
         for forbidden in ["prompt", "code", "secret", "diff", "body"] {

@@ -940,10 +940,6 @@ export async function startFollowDouble(
           edit: { type: "ruled", step },
         });
       }
-      case "thread.plan_save_workflow": {
-        const latest = editablePlan(params);
-        return latest;
-      }
       case "thread.backlog_approve": {
         const threadId = String(params.threadId);
         const versions = backlogs.get(threadId) ?? [];
@@ -1166,8 +1162,6 @@ export async function startFollowDouble(
       }
       case "terminal.list":
         return { sessions: [] };
-      case "settings.get":
-        return { roles: {} };
       case "feature.list":
         return { features: [summary()] };
       case "feature.get":
