@@ -466,6 +466,7 @@ function SidebarThread({
         data-thread-id={thread.id}
         data-waits={waits ? "true" : "false"}
         aria-current={selected ? "page" : undefined}
+        aria-label={thread.title}
         title={
           status === null
             ? thread.title
