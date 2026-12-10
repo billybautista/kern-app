@@ -77,6 +77,55 @@ export const boardWidthStore = createPersistedStore<number>(
   BOARD_DEFAULT_WIDTH,
 );
 
+export const SESSION_PANEL_TABS = [
+  "plan",
+  "tasks",
+  "changes",
+  "context",
+  "memory",
+] as const;
+
+export type SessionPanelTab = (typeof SESSION_PANEL_TABS)[number];
+
+function parseSessionPanelTab(raw: unknown): SessionPanelTab | undefined {
+  return SESSION_PANEL_TABS.find((tab) => tab === raw);
+}
+
+export const SESSION_PANEL_DEFAULT_WIDTH = 420;
+export const SESSION_PANEL_MIN_WIDTH = 320;
+export const SESSION_PANEL_MAX_WIDTH = 900;
+
+/** The panel beside a session's chat: plan, tasks, changes, context and memory. */
+export const sessionPanelOpenStore = createPersistedStore<boolean>(
+  "kern.sessionPanel.open",
+  parseBoolean,
+  false,
+);
+
+export const sessionPanelTabStore = createPersistedStore<SessionPanelTab>(
+  "kern.sessionPanel.tab",
+  parseSessionPanelTab,
+  "plan",
+);
+
+export const sessionPanelWidthStore = createPersistedStore<number>(
+  "kern.sessionPanel.width",
+  (raw) =>
+    typeof raw === "number" && Number.isFinite(raw)
+      ? Math.min(
+          SESSION_PANEL_MAX_WIDTH,
+          Math.max(SESSION_PANEL_MIN_WIDTH, Math.round(raw)),
+        )
+      : undefined,
+  SESSION_PANEL_DEFAULT_WIDTH,
+);
+
+/** Opens the session panel on one tab. */
+export function openSessionPanel(tab: SessionPanelTab): void {
+  sessionPanelTabStore.set(tab);
+  sessionPanelOpenStore.set(true);
+}
+
 /** The sidebar shrinks to a rail of icons. */
 export const sidebarCollapsedStore = createPersistedStore<boolean>(
   "kern.sidebar.collapsed",

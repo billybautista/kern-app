@@ -1,7 +1,7 @@
 import type { ProjectNoteInfo } from "protocol-ts";
 import { useEffect, useState } from "react";
 import { Badge, Button, Input, Textarea } from "ui";
-import { useI18n } from "../i18n";
+import { type I18nKey, useI18n } from "../i18n";
 import { useProjectKnowledge } from "../kernd-data";
 
 const MUTED =
@@ -299,6 +299,87 @@ function NotesSection({
         <p className={MUTED}>{t("project.notes.empty")}</p>
       ) : null}
     </section>
+  );
+}
+
+function KnowledgeError({ error }: { error: I18nKey | null }) {
+  const { t } = useI18n();
+  return error !== null ? (
+    <p role="alert" className="text-[var(--kern-color-danger)]">
+      {t(error)}
+    </p>
+  ) : null;
+}
+
+/** The context and the notes of the project, for the panel of a session. */
+export function ProjectContextPanel({ projectId }: { projectId: string }) {
+  const { knowledge, error, run } = useProjectKnowledge(projectId);
+  return (
+    <div
+      data-testid="project-context-panel"
+      className="flex flex-col gap-[var(--kern-space-6)]"
+    >
+      <KnowledgeError error={error} />
+      {knowledge !== null ? (
+        <>
+          <ContextEditor
+            value={knowledge.context}
+            onSave={(context) =>
+              run((client) =>
+                client.request("project.context.set", { projectId, context }),
+              )
+            }
+          />
+          <NotesSection
+            notes={knowledge.notes}
+            onSave={(draft) =>
+              run((client) =>
+                client.request("project.note.save", {
+                  projectId,
+                  noteId: draft.id,
+                  title: draft.title,
+                  body: draft.body,
+                  shared: draft.shared,
+                }),
+              )
+            }
+            onDelete={(noteId) =>
+              void run((client) =>
+                client.request("project.note.delete", { noteId }),
+              )
+            }
+          />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** The memories of the project, for the panel of a session. */
+export function ProjectMemoryPanel({ projectId }: { projectId: string }) {
+  const { knowledge, error, run } = useProjectKnowledge(projectId);
+  return (
+    <div
+      data-testid="project-memory-panel"
+      className="flex flex-col gap-[var(--kern-space-4)]"
+    >
+      <KnowledgeError error={error} />
+      {knowledge !== null ? (
+        <MemoryList
+          memories={knowledge.memories}
+          onAdd={(text) =>
+            run((client) =>
+              client.request("project.memory.add", { projectId, text }),
+            )
+          }
+          onDecide={(memoryId, accept) =>
+            void run((client) =>
+              client.request("project.memory.decide", { memoryId, accept }),
+            )
+          }
+        />
+      ) : null}
+    </div>
   );
 }
 

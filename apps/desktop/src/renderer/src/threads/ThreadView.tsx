@@ -1,4 +1,4 @@
-import { ArrowLeft, Folder, SquareKanban, X } from "lucide-react";
+import { ArrowLeft, Folder, PanelRight, SquareKanban, X } from "lucide-react";
 import type {
   HumanTaskItem,
   ProjectInfo,
@@ -14,7 +14,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { Badge, Button, Select } from "ui";
+import { Badge, Button, Select, Toggle } from "ui";
 import { ChangesChip } from "../chat/ChangesChip";
 import { ChatActivity } from "../chat/ChatActivity";
 import { ChatHistory } from "../chat/ChatHistory";
@@ -35,13 +35,14 @@ import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { useProviders, useWorkspace } from "../kernd-data";
 import { useChatChanges } from "../kernd-data/use-chat-changes";
-import { boardOpenStore } from "../state/layout-store";
+import { boardOpenStore, sessionPanelOpenStore } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
 import { BacklogCard } from "./BacklogCard";
 import { BoardPage } from "./BoardPage";
 import { HomeWork } from "./HomeWork";
 import { PlanPage, PlanPageButton, SessionSubpage } from "./PlanPage";
 import { SessionBoard } from "./SessionBoard";
+import { SessionPanel } from "./SessionPanel";
 import { StarterSuggestions } from "./StarterSuggestions";
 
 export interface ThreadViewProps {
@@ -264,6 +265,7 @@ export function ThreadView({
   // only one. A task without a chat has nothing to show beside it.
   const several = hasChat ? taskCount >= 1 : taskCount > 1;
   const boardOpen = usePersistedStore(boardOpenStore);
+  const sessionPanelOpen = usePersistedStore(sessionPanelOpenStore);
   const [inlineTask, setInlineTask] = useState<HTMLDivElement | null>(null);
   const [closedTaskId, setClosedTaskId] = useState<string | null>(null);
   const showTask = taskId !== null && (!hasChat || taskId !== closedTaskId);
@@ -478,6 +480,26 @@ export function ThreadView({
                   {t("session.task.show")}
                 </Button>
               ) : null}
+              {hasChat && threadId !== null ? (
+                <Toggle
+                  aria-label={
+                    sessionPanelOpen
+                      ? t("session.panel.close")
+                      : t("session.panel.open")
+                  }
+                  title={
+                    sessionPanelOpen
+                      ? t("session.panel.close")
+                      : t("session.panel.open")
+                  }
+                  data-testid="session-panel-toggle"
+                  pressed={sessionPanelOpen}
+                  onPressedChange={(open) => sessionPanelOpenStore.set(open)}
+                  className="h-7 w-7 px-0!"
+                >
+                  <PanelRight aria-hidden size={18} strokeWidth={1.75} />
+                </Toggle>
+              ) : null}
               {several && !boardOpen ? (
                 <Button
                   size="sm"
@@ -586,7 +608,21 @@ export function ThreadView({
         ) : null}
       </div>
       {hasChat && !boardPageOpen ? task : null}
-      {planOpen && (!showTask || !hasChat) ? (
+      {sessionPanelOpen && hasChat && threadId !== null ? (
+        <SessionPanel
+          workspaceId={workspaceId}
+          threadId={threadId}
+          chatRunning={running}
+          projectId={project?.id ?? null}
+          projectRepoIds={project?.repoIds ?? null}
+          openTaskId={taskId}
+          repositories={workspace.data?.repositories ?? []}
+          onOpenFeature={(featureId) => {
+            setClosedTaskId(null);
+            onOpenFeature(featureId);
+          }}
+        />
+      ) : planOpen && (!showTask || !hasChat) ? (
         <aside
           aria-label={t("backlog.title")}
           data-testid="plan-panel"
