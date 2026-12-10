@@ -79,6 +79,7 @@ export const boardWidthStore = createPersistedStore<number>(
 
 export const SESSION_PANEL_TABS = [
   "plan",
+  "workflow",
   "tasks",
   "changes",
   "context",

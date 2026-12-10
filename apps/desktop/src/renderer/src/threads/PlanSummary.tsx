@@ -1,6 +1,5 @@
 import type { Backlog } from "protocol-ts";
 import { useI18n } from "../i18n";
-import { PlanWorkflow } from "../workflow/PlanWorkflow";
 
 const MUTED =
   "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
@@ -10,26 +9,13 @@ const HEADING =
 
 /**
  * One version of the plan as text that reads on its own, in named sections so
- * each proposal shows what it adds: the features understood, the tasks with a
- * line each, the workflow with who runs each step, the route with its reason
- * and, only if there are any, the steps whose agent or model differ. With
- * `threadId` each agent opens in the side panel, to change it for this request.
+ * each proposal shows what it adds: the features understood, and the tasks with a
+ * line each. The workflow has its own view.
  */
-export function PlanSummary({
-  backlog,
-  threadId,
-}: {
-  backlog: Backlog;
-  threadId?: string | undefined;
-}) {
+export function PlanSummary({ backlog }: { backlog: Backlog }) {
   const { t } = useI18n();
-  const phase = backlog.phase ?? "tasks";
   const understanding = backlog.understanding ?? null;
-  const advice = backlog.advice ?? [];
   const stages = backlog.stages ?? [];
-  const showRoute =
-    phase !== "understanding" &&
-    (backlog.route === "short" || backlog.routeReason != null);
   return (
     <div
       data-testid="plan-summary"
@@ -86,48 +72,6 @@ export function PlanSummary({
             </li>
           ))}
         </ol>
-      ) : null}
-      {(backlog.workflowSteps ?? []).length > 0 ? (
-        <div
-          data-testid="plan-summary-steps"
-          className="flex flex-col gap-[var(--kern-space-1)]"
-        >
-          <h4 className={HEADING}>{t("plan.workflow.title")}</h4>
-          <PlanWorkflow backlog={backlog} threadId={threadId} />
-        </div>
-      ) : null}
-      {showRoute || advice.length > 0 ? (
-        <div data-testid="plan-summary-workflow">
-          {showRoute ? (
-            <p className={BODY}>
-              {backlog.route === "short"
-                ? t("plan.workflow.short")
-                : t("plan.workflow.full")}
-              {backlog.routeReason != null ? (
-                <span className="text-[var(--kern-color-text-muted)]">
-                  {" "}
-                  {backlog.routeReason}
-                </span>
-              ) : null}
-            </p>
-          ) : null}
-          {advice.length > 0 ? (
-            <ul className={`list-inside list-disc ${BODY}`}>
-              {advice.map((step) => (
-                <li key={step.step}>
-                  <span className="font-medium">{step.agent}</span>:{" "}
-                  {[step.provider, step.model].filter(Boolean).join(" · ")}
-                  {step.note !== "" ? (
-                    <span className="text-[var(--kern-color-text-muted)]">
-                      {" "}
-                      — {step.note}
-                    </span>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
       ) : null}
     </div>
   );

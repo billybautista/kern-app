@@ -51,6 +51,7 @@ import { SessionBoard } from "./SessionBoard";
 import { SessionPanel } from "./SessionPanel";
 import { SessionSummaryCard } from "./SessionSummaryCard";
 import { StarterSuggestions } from "./StarterSuggestions";
+import { WorkflowCard } from "./WorkflowCard";
 
 export interface ThreadViewProps {
   workspace: WorkspaceSummary;
@@ -598,6 +599,13 @@ export function ThreadView({
                   chatRunning={running}
                   onOpenFeature={onOpenFeature}
                   onOpenBoard={() => setBoardPageFor(threadId)}
+                />
+              ) : null}
+              {threadId !== null && thread?.chatId != null ? (
+                <WorkflowCard
+                  key={`workflow-${threadId}`}
+                  threadId={threadId}
+                  chatRunning={running}
                 />
               ) : null}
               <div ref={setInlineTask} />

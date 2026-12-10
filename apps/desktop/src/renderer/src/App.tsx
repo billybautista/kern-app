@@ -456,7 +456,6 @@ export function App() {
           environmentLabel={environmentLabel}
           onSelectWorkspace={openWorkspace}
           onCreateWorkspace={() => setExplicitView("workspace-create")}
-          onOpenHome={() => openNewThread(null)}
           onOpenSettings={() => setExplicitView("workspace-settings")}
           inboxTasks={inbox.tasks}
           onOpenInbox={() => setExplicitView("inbox")}
