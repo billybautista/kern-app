@@ -333,7 +333,7 @@ function ChatHistoryList({
         data-history-first-seq={first?.seq ?? ""}
         data-history-last-seq={last?.seq ?? ""}
         aria-label={t("chat.history.aria")}
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="min-h-0 flex-1 overflow-y-auto pr-[var(--kern-chat-gutter,0px)]"
         onScroll={onScroll}
       >
         {loading && messages.length === 0 ? (

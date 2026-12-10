@@ -1,4 +1,4 @@
-import { ArrowLeft, Folder, PanelRight, SquareKanban, X } from "lucide-react";
+import { ArrowLeft, Folder, ListTodo, PanelRight, X } from "lucide-react";
 import type {
   HumanTaskItem,
   ProjectInfo,
@@ -7,6 +7,7 @@ import type {
   WorkspaceSummary,
 } from "protocol-ts";
 import {
+  type CSSProperties,
   type ReactNode,
   useCallback,
   useEffect,
@@ -15,7 +16,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button, Select, Toggle } from "ui";
-import { ChangesChip } from "../chat/ChangesChip";
 import { ChatActivity } from "../chat/ChatActivity";
 import { ChatHistory } from "../chat/ChatHistory";
 import {
@@ -35,14 +35,21 @@ import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { useProviders, useWorkspace } from "../kernd-data";
 import { useChatChanges } from "../kernd-data/use-chat-changes";
-import { boardOpenStore, sessionPanelOpenStore } from "../state/layout-store";
+import {
+  boardOpenStore,
+  sessionDetailsOpenStore,
+  sessionPanelFullscreenStore,
+  sessionPanelOpenStore,
+  sessionPanelWidthStore,
+} from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
 import { BacklogCard } from "./BacklogCard";
 import { BoardPage } from "./BoardPage";
 import { HomeWork } from "./HomeWork";
-import { PlanPage, PlanPageButton, SessionSubpage } from "./PlanPage";
+import { PlanPage, SessionSubpage } from "./PlanPage";
 import { SessionBoard } from "./SessionBoard";
 import { SessionPanel } from "./SessionPanel";
+import { SessionSummaryCard } from "./SessionSummaryCard";
 import { StarterSuggestions } from "./StarterSuggestions";
 
 export interface ThreadViewProps {
@@ -80,6 +87,11 @@ function statusKey(status: "idle" | "running" | "archived" | null) {
  * The home and every thread. They are one component so the first message and
  * its draft survive the moment the new conversation gets its id.
  */
+/** Width the chat leaves free for the summary card, plus its margin. */
+const SUMMARY_GUTTER = "19rem";
+/** Width of the drag handle between the chat and the side panel. */
+const PANEL_SEPARATOR = 4;
+
 export function ThreadView({
   workspace: summary,
   projects,
@@ -266,6 +278,25 @@ export function ThreadView({
   const several = hasChat ? taskCount >= 1 : taskCount > 1;
   const boardOpen = usePersistedStore(boardOpenStore);
   const sessionPanelOpen = usePersistedStore(sessionPanelOpenStore);
+  const detailsOpen = usePersistedStore(sessionDetailsOpenStore);
+
+  // Every session opens with its details showing and the side panel closed;
+  // what the user does with them lasts until they switch to another session.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the effect resets on a session change, so it depends on the id without reading it
+  useEffect(() => {
+    sessionDetailsOpenStore.set(true);
+    sessionPanelOpenStore.set(false);
+    sessionPanelFullscreenStore.set(false);
+  }, [threadId]);
+  const panelWidth = usePersistedStore(sessionPanelWidthStore);
+  const fullscreenStored = usePersistedStore(sessionPanelFullscreenStore);
+  const panelFullscreen = fullscreenStored && sessionPanelOpen;
+  // Closing the panel leaves the full view, so it reopens beside the chat.
+  useEffect(() => {
+    if (!sessionPanelOpen) {
+      sessionPanelFullscreenStore.set(false);
+    }
+  }, [sessionPanelOpen]);
   const [inlineTask, setInlineTask] = useState<HTMLDivElement | null>(null);
   const [closedTaskId, setClosedTaskId] = useState<string | null>(null);
   const showTask = taskId !== null && (!hasChat || taskId !== closedTaskId);
@@ -411,12 +442,40 @@ export function ThreadView({
 
   // One tree for the home, the chat and the task: the composer keeps its place
   // in it, so what the user wrote survives going from one to another.
+  const [summaryVisible, setSummaryVisible] = useState(false);
+  const summaryEligible =
+    detailsOpen &&
+    hasChat &&
+    threadId !== null &&
+    !panelFullscreen &&
+    !showTask &&
+    !planOpen;
+  const summaryOpen = summaryEligible && summaryVisible;
+  // With the side panel open the chat is narrow already, so the card covers it.
+  const reserveSummarySpace = summaryOpen && !sessionPanelOpen;
   const chatView = (
-    <div className="flex h-full min-h-0">
+    <div
+      className="relative flex h-full min-h-0"
+      style={
+        reserveSummarySpace
+          ? ({ "--kern-chat-gutter": SUMMARY_GUTTER } as CSSProperties)
+          : undefined
+      }
+    >
       <div
         data-testid="chat-view"
         data-chat-id={session.chat?.id ?? ""}
-        className={`flex h-full min-h-0 min-w-0 flex-1 flex-col ${isNew ? "overflow-y-auto" : ""}`}
+        // With the side panel open the card floats over the chat, so working
+        // in the chat puts it away. The header keeps its own toggle.
+        onPointerDownCapture={(event) => {
+          if (
+            sessionPanelOpen &&
+            !(event.target instanceof Element && event.target.closest("header"))
+          ) {
+            sessionDetailsOpenStore.set(false);
+          }
+        }}
+        className={`flex h-full min-h-0 min-w-0 flex-1 flex-col ${isNew ? "overflow-y-auto" : ""} ${panelFullscreen ? "hidden" : ""}`}
       >
         {!isNew && (hasChat || several) ? (
           <header className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-3)] border-b border-[var(--kern-color-border)] pl-[var(--kern-space-6)] pr-[var(--kern-space-3)]">
@@ -459,60 +518,52 @@ export function ThreadView({
               ) : null}
             </div>
             <div className="flex shrink-0 items-center gap-[var(--kern-space-2)]">
-              {threadId !== null && thread?.chatId != null ? (
-                <PlanPageButton
-                  threadId={threadId}
-                  chatRunning={running}
-                  onOpen={() => {
-                    setPlanOpenFor(null);
-                    setPlanPageFor(threadId);
-                  }}
-                />
-              ) : null}
-              {changes !== null ? <ChangesChip changes={changes} /> : null}
               {interruptButton}
-              {taskId !== null && !showTask ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setClosedTaskId(null)}
-                >
-                  {t("session.task.show")}
-                </Button>
-              ) : null}
               {hasChat && threadId !== null ? (
-                <Toggle
-                  aria-label={
-                    sessionPanelOpen
-                      ? t("session.panel.close")
-                      : t("session.panel.open")
-                  }
-                  title={
-                    sessionPanelOpen
-                      ? t("session.panel.close")
-                      : t("session.panel.open")
-                  }
-                  data-testid="session-panel-toggle"
-                  pressed={sessionPanelOpen}
-                  onPressedChange={(open) => sessionPanelOpenStore.set(open)}
-                  className="h-7 w-7 px-0!"
-                >
-                  <PanelRight aria-hidden size={18} strokeWidth={1.75} />
-                </Toggle>
-              ) : null}
-              {several && !boardOpen ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  data-testid="session-board-open"
-                  onClick={() => {
-                    boardOpenStore.set(true);
-                    onShowChat();
-                  }}
-                >
-                  <SquareKanban aria-hidden size={14} strokeWidth={1.75} />
-                  {t("board.open")}
-                </Button>
+                <>
+                  <Toggle
+                    aria-label={t(
+                      detailsOpen
+                        ? "session.details.hide"
+                        : "session.details.show",
+                    )}
+                    title={t(
+                      detailsOpen
+                        ? "session.details.hide"
+                        : "session.details.show",
+                    )}
+                    data-testid="session-details-toggle"
+                    pressed={detailsOpen}
+                    onPressedChange={(open) =>
+                      sessionDetailsOpenStore.set(open)
+                    }
+                    className="h-8 w-8 px-0!"
+                  >
+                    <ListTodo aria-hidden size={18} strokeWidth={1.75} />
+                  </Toggle>
+                  {sessionPanelOpen ? null : (
+                    <Toggle
+                      aria-label={t(
+                        sessionPanelOpen
+                          ? "session.panel.close"
+                          : "session.panel.open",
+                      )}
+                      title={t(
+                        sessionPanelOpen
+                          ? "session.panel.close"
+                          : "session.panel.open",
+                      )}
+                      data-testid="session-panel-toggle"
+                      pressed={sessionPanelOpen}
+                      onPressedChange={(open) =>
+                        sessionPanelOpenStore.set(open)
+                      }
+                      className="h-8 w-8 px-0!"
+                    >
+                      <PanelRight aria-hidden size={18} strokeWidth={1.75} />
+                    </Toggle>
+                  )}
+                </>
               ) : null}
             </div>
           </header>
@@ -555,7 +606,10 @@ export function ThreadView({
         ) : (
           task
         )}
-        <div data-testid="session-composer" className="shrink-0">
+        <div
+          data-testid="session-composer"
+          className="shrink-0 pr-[var(--kern-chat-gutter,0px)]"
+        >
           {chatNotices}
           <Composer
             providers={providers.data ?? NO_PROVIDERS}
@@ -608,6 +662,16 @@ export function ThreadView({
         ) : null}
       </div>
       {hasChat && !boardPageOpen ? task : null}
+      {summaryEligible && threadId !== null ? (
+        <SessionSummaryCard
+          threadId={threadId}
+          repoName={project?.name ?? null}
+          changes={changes}
+          chatRunning={running}
+          rightOffset={sessionPanelOpen ? panelWidth + PANEL_SEPARATOR : 0}
+          onVisibleChange={setSummaryVisible}
+        />
+      ) : null}
       {sessionPanelOpen && hasChat && threadId !== null ? (
         <SessionPanel
           workspaceId={workspaceId}

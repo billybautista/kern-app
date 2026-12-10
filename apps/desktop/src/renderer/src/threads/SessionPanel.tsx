@@ -1,5 +1,17 @@
-import { X } from "lucide-react";
-import { Button, ResizablePanel, Tabs } from "ui";
+import {
+  BookOpen,
+  Brain,
+  FileDiff,
+  ListChecks,
+  type LucideIcon,
+  Maximize2,
+  Minimize2,
+  PanelRight,
+  Plus,
+  SquareCheck,
+  X,
+} from "lucide-react";
+import { Button, Menu, ResizablePanel, Tabs } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { useBacklog, useBoard } from "../kernd-data";
 import {
@@ -8,12 +20,16 @@ import {
 } from "../projects/ProjectKnowledge";
 import { RepoDiffSurface } from "../repo-view/RepoDiffSurface";
 import {
+  closeSessionPanelTab,
   openSessionPanel,
   SESSION_PANEL_MAX_WIDTH,
   SESSION_PANEL_MIN_WIDTH,
   SESSION_PANEL_TABS,
   type SessionPanelTab,
+  sessionDetailsOpenStore,
+  sessionPanelFullscreenStore,
   sessionPanelOpenStore,
+  sessionPanelOpenTabsStore,
   sessionPanelTabStore,
   sessionPanelWidthStore,
 } from "../state/layout-store";
@@ -28,6 +44,14 @@ const TAB_LABEL_KEYS: Record<SessionPanelTab, I18nKey> = {
   changes: "session.panel.tab.changes",
   context: "session.panel.tab.context",
   memory: "session.panel.tab.memory",
+};
+
+const TAB_ICONS: Record<SessionPanelTab, LucideIcon> = {
+  plan: ListChecks,
+  tasks: SquareCheck,
+  changes: FileDiff,
+  context: BookOpen,
+  memory: Brain,
 };
 
 const MUTED =
@@ -141,8 +165,196 @@ export function SessionPanel({
 }: SessionPanelProps) {
   const { t } = useI18n();
   const width = usePersistedStore(sessionPanelWidthStore);
-  const tab = usePersistedStore(sessionPanelTabStore);
+  const fullscreen = usePersistedStore(sessionPanelFullscreenStore);
+  const storedTab = usePersistedStore(sessionPanelTabStore);
+  const openTabs = usePersistedStore(sessionPanelOpenTabsStore);
+  const tab = openTabs.includes(storedTab)
+    ? storedTab
+    : (openTabs[0] ?? storedTab);
+  const closedTabs = SESSION_PANEL_TABS.filter((id) => !openTabs.includes(id));
 
+  const content = (
+    <Tabs.Root
+      value={tab}
+      // Working in the panel puts the floating details away.
+      onPointerDownCapture={() => sessionDetailsOpenStore.set(false)}
+      className="h-full min-h-0 gap-0"
+    >
+      <div className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-2)] px-[var(--kern-space-2)]">
+        <div
+          role="tablist"
+          aria-label={t("session.panel.title")}
+          className="flex min-w-0 items-center gap-[var(--kern-space-1)] overflow-x-auto"
+        >
+          {openTabs.map((id) => {
+            const Icon = TAB_ICONS[id];
+            const active = id === tab;
+            return (
+              <div
+                key={id}
+                className={`flex h-8 shrink-0 items-center rounded-[var(--kern-radius-lg)] border ${
+                  active
+                    ? "border-[var(--kern-color-border)] bg-[var(--kern-color-surface)] text-[var(--kern-color-text)]"
+                    : "border-transparent text-[var(--kern-color-text-muted)] hover:text-[var(--kern-color-text)]"
+                }`}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`session-panel-tab-${id}`}
+                  onClick={() => sessionPanelTabStore.set(id)}
+                  className="kern-focus-ring flex h-full cursor-pointer items-center gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] pl-[var(--kern-space-3)] pr-[var(--kern-space-1)] text-[length:var(--kern-font-size-md)]"
+                >
+                  <Icon aria-hidden size={16} strokeWidth={1.75} />
+                  {t(TAB_LABEL_KEYS[id])}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("session.panel.closeTab", {
+                    name: t(TAB_LABEL_KEYS[id]),
+                  })}
+                  onClick={() => closeSessionPanelTab(id)}
+                  className="kern-focus-ring mr-[var(--kern-space-1)] flex size-6 cursor-pointer items-center justify-center rounded-[var(--kern-radius-md)] hover:bg-[var(--kern-color-surface)]"
+                >
+                  <X aria-hidden size={14} strokeWidth={1.75} />
+                </button>
+              </div>
+            );
+          })}
+          {closedTabs.length > 0 ? (
+            <Menu.Root>
+              <Menu.Trigger asChild>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="w-8 shrink-0 px-0!"
+                  aria-label={t("session.panel.addTab")}
+                  title={t("session.panel.addTab")}
+                >
+                  <Plus aria-hidden size={16} strokeWidth={1.75} />
+                </Button>
+              </Menu.Trigger>
+              <Menu.Content align="start">
+                {closedTabs.map((id) => (
+                  <Menu.Item key={id} onSelect={() => openSessionPanel(id)}>
+                    {t(TAB_LABEL_KEYS[id])}
+                  </Menu.Item>
+                ))}
+              </Menu.Content>
+            </Menu.Root>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-[var(--kern-space-1)]">
+          {fullscreen ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="session-panel-exit-fullscreen"
+              onClick={() => sessionPanelFullscreenStore.set(false)}
+            >
+              <Minimize2 aria-hidden size={14} strokeWidth={1.75} />
+              {t("session.panel.exitFullscreen")}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="w-8 px-0!"
+              data-testid="session-panel-fullscreen"
+              aria-label={t("session.panel.fullscreen")}
+              title={t("session.panel.fullscreen")}
+              onClick={() => sessionPanelFullscreenStore.set(true)}
+            >
+              <Maximize2 aria-hidden size={16} strokeWidth={1.75} />
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-8 shrink-0 bg-[var(--kern-color-surface)]! px-0!"
+            aria-label={t("session.panel.close")}
+            title={t("session.panel.close")}
+            onClick={() => sessionPanelOpenStore.set(false)}
+          >
+            <PanelRight aria-hidden size={18} strokeWidth={1.75} />
+          </Button>
+        </div>
+      </div>
+      <Tabs.Content
+        value="plan"
+        className="overflow-y-auto p-[var(--kern-space-4)] [overflow-wrap:anywhere]"
+      >
+        {threadId !== null ? (
+          <PlanTab threadId={threadId} chatRunning={chatRunning} />
+        ) : (
+          <p className={MUTED}>{t("session.panel.plan.empty")}</p>
+        )}
+      </Tabs.Content>
+      <Tabs.Content
+        value="tasks"
+        className="overflow-y-auto p-[var(--kern-space-4)]"
+      >
+        {threadId !== null ? (
+          <TasksTab
+            threadId={threadId}
+            openTaskId={openTaskId}
+            repositories={repositories}
+            onOpenFeature={onOpenFeature}
+          />
+        ) : (
+          <p className={MUTED}>{t("session.panel.tasks.empty")}</p>
+        )}
+      </Tabs.Content>
+      <Tabs.Content
+        value="changes"
+        className="overflow-y-auto p-[var(--kern-space-3)]"
+      >
+        <GitCard
+          repositories={repositories.filter(
+            (repo) =>
+              projectRepoIds === null || projectRepoIds.includes(repo.id),
+          )}
+        />
+        <RepoDiffSurface
+          workspaceId={workspaceId}
+          featureId={openTaskId}
+          repoIds={projectRepoIds}
+        />
+      </Tabs.Content>
+      <Tabs.Content
+        value="context"
+        className="overflow-y-auto p-[var(--kern-space-4)]"
+      >
+        {projectId !== null ? (
+          <ProjectContextPanel projectId={projectId} />
+        ) : (
+          <p className={MUTED}>{t("session.panel.noProject")}</p>
+        )}
+      </Tabs.Content>
+      <Tabs.Content
+        value="memory"
+        className="overflow-y-auto p-[var(--kern-space-4)]"
+      >
+        {projectId !== null ? (
+          <ProjectMemoryPanel projectId={projectId} />
+        ) : (
+          <p className={MUTED}>{t("session.panel.noProject")}</p>
+        )}
+      </Tabs.Content>
+    </Tabs.Root>
+  );
+
+  if (fullscreen) {
+    return (
+      <aside
+        data-testid="session-panel"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[var(--kern-color-bg)]"
+      >
+        {content}
+      </aside>
+    );
+  }
   return (
     <ResizablePanel
       side="right"
@@ -153,104 +365,7 @@ export function SessionPanel({
       onWidthChange={sessionPanelWidthStore.set}
       data-testid="session-panel"
     >
-      <Tabs.Root
-        value={tab}
-        onValueChange={(next) => {
-          const found = SESSION_PANEL_TABS.find((item) => item === next);
-          if (found !== undefined) {
-            sessionPanelTabStore.set(found);
-          }
-        }}
-        className="h-full min-h-0 gap-0"
-      >
-        <div className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-2)] border-b border-[var(--kern-color-border)] px-[var(--kern-space-2)]">
-          <Tabs.List
-            aria-label={t("session.panel.title")}
-            className="min-w-0 self-center! overflow-x-auto"
-          >
-            {SESSION_PANEL_TABS.map((id) => (
-              <Tabs.Trigger
-                key={id}
-                value={id}
-                className="px-[var(--kern-space-2)]!"
-              >
-                {t(TAB_LABEL_KEYS[id])}
-              </Tabs.Trigger>
-            ))}
-          </Tabs.List>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="w-7 shrink-0 px-0!"
-            aria-label={t("session.panel.close")}
-            title={t("session.panel.close")}
-            onClick={() => sessionPanelOpenStore.set(false)}
-          >
-            <X aria-hidden size={16} strokeWidth={1.75} />
-          </Button>
-        </div>
-        <Tabs.Content
-          value="plan"
-          className="overflow-y-auto p-[var(--kern-space-4)] [overflow-wrap:anywhere]"
-        >
-          {threadId !== null ? (
-            <PlanTab threadId={threadId} chatRunning={chatRunning} />
-          ) : (
-            <p className={MUTED}>{t("session.panel.plan.empty")}</p>
-          )}
-        </Tabs.Content>
-        <Tabs.Content
-          value="tasks"
-          className="overflow-y-auto p-[var(--kern-space-4)]"
-        >
-          {threadId !== null ? (
-            <TasksTab
-              threadId={threadId}
-              openTaskId={openTaskId}
-              repositories={repositories}
-              onOpenFeature={onOpenFeature}
-            />
-          ) : (
-            <p className={MUTED}>{t("session.panel.tasks.empty")}</p>
-          )}
-        </Tabs.Content>
-        <Tabs.Content
-          value="changes"
-          className="overflow-y-auto p-[var(--kern-space-3)]"
-        >
-          <GitCard
-            repositories={repositories.filter(
-              (repo) =>
-                projectRepoIds === null || projectRepoIds.includes(repo.id),
-            )}
-          />
-          <RepoDiffSurface
-            workspaceId={workspaceId}
-            featureId={openTaskId}
-            repoIds={projectRepoIds}
-          />
-        </Tabs.Content>
-        <Tabs.Content
-          value="context"
-          className="overflow-y-auto p-[var(--kern-space-4)]"
-        >
-          {projectId !== null ? (
-            <ProjectContextPanel projectId={projectId} />
-          ) : (
-            <p className={MUTED}>{t("session.panel.noProject")}</p>
-          )}
-        </Tabs.Content>
-        <Tabs.Content
-          value="memory"
-          className="overflow-y-auto p-[var(--kern-space-4)]"
-        >
-          {projectId !== null ? (
-            <ProjectMemoryPanel projectId={projectId} />
-          ) : (
-            <p className={MUTED}>{t("session.panel.noProject")}</p>
-          )}
-        </Tabs.Content>
-      </Tabs.Root>
+      {content}
     </ResizablePanel>
   );
 }
