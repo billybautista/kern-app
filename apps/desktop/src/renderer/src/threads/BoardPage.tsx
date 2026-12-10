@@ -45,7 +45,9 @@ function BoardPageCard({
       <span className="break-words text-[length:var(--kern-font-size-lg)] font-medium leading-snug">
         {card.feature.title}
       </span>
-      {card.stepLabel != null && card.column !== "done" ? (
+      {card.stepLabel != null &&
+      card.column !== "done" &&
+      (card.agents ?? []).length === 0 ? (
         <span
           data-testid="board-card-step"
           className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)]"
@@ -115,7 +117,7 @@ export function BoardPage({
           {t(board.error)}
         </p>
       ) : null}
-      <div className="grid grid-cols-1 gap-[var(--kern-space-5)] md:grid-cols-3 xl:grid-cols-5">
+      <div className="grid auto-cols-[minmax(14rem,1fr)] grid-flow-col gap-[var(--kern-space-5)] overflow-x-auto pb-[var(--kern-space-2)]">
         {BOARD_COLUMNS.map((column) => {
           const cards = board.cards.filter((card) => card.column === column.id);
           return (

@@ -1,4 +1,4 @@
-import { ListChecks, Maximize2, PanelRight } from "lucide-react";
+import { ListChecks, Maximize2, PanelRight, SquareKanban } from "lucide-react";
 import type { Backlog } from "protocol-ts";
 import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -59,6 +59,7 @@ export function BacklogCard({
   onOpenPanel,
   onClosePanel,
   onOpenLarge,
+  onOpenBoard,
   onOpenFeature,
 }: {
   threadId: string;
@@ -72,6 +73,8 @@ export function BacklogCard({
   onOpenLarge: () => void;
   /** Open one task of the session. */
   onOpenFeature: (featureId: string) => void;
+  /** Open the board of the session on a page of its own. */
+  onOpenBoard: () => void;
 }) {
   const { t } = useI18n();
   const { state, error, reload } = useBacklog(threadId, chatRunning);
@@ -305,7 +308,20 @@ export function BacklogCard({
             ) : null}
           </div>
         ) : null}
-        <PlanSummary backlog={backlog} />
+        {approved ? (
+          // Once approved the tasks above are what matters: what was agreed
+          // stays one click away instead of repeating the whole plan.
+          <details data-testid="plan-approved-details">
+            <summary className={`cursor-pointer ${MUTED}`}>
+              {t("plan.details")}
+            </summary>
+            <div className="mt-[var(--kern-space-2)]">
+              <PlanSummary backlog={backlog} />
+            </div>
+          </details>
+        ) : (
+          <PlanSummary backlog={backlog} />
+        )}
         {notices}
         {approveFailed !== null ? (
           <p
@@ -325,6 +341,17 @@ export function BacklogCard({
               onClick={() => void approve()}
             >
               {t(CONFIRM_KEYS[backlog.phase ?? "tasks"])}
+            </Button>
+          ) : null}
+          {approved && board.cards.length > 0 ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="plan-open-board"
+              onClick={onOpenBoard}
+            >
+              <SquareKanban aria-hidden size={14} strokeWidth={1.75} />
+              {t("plan.openBoard")}
             </Button>
           ) : null}
           {big ? (

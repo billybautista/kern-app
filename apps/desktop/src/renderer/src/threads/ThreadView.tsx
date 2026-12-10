@@ -252,6 +252,8 @@ export function ThreadView({
   const planPageOpen = threadId !== null && planPageFor === threadId;
   const [boardPageFor, setBoardPageFor] = useState<string | null>(null);
   const boardPageOpen = threadId !== null && boardPageFor === threadId;
+  // The task open from the board page shows beside it, not instead of it.
+  const [boardTaskId, setBoardTaskId] = useState<string | null>(null);
   // A task that was just created has no known session for a moment.
   const sessionKnown = taskId === null || thread !== null;
   const hasChat =
@@ -522,6 +524,7 @@ export function ThreadView({
                   }}
                   chatRunning={running}
                   onOpenFeature={onOpenFeature}
+                  onOpenBoard={() => setBoardPageFor(threadId)}
                 />
               ) : null}
               <div ref={setInlineTask} />
@@ -582,7 +585,7 @@ export function ThreadView({
           </div>
         ) : null}
       </div>
-      {hasChat ? task : null}
+      {hasChat && !boardPageOpen ? task : null}
       {planOpen && (!showTask || !hasChat) ? (
         <aside
           aria-label={t("backlog.title")}
@@ -644,16 +647,53 @@ export function ThreadView({
             thread?.title ?? session.chat?.title ?? t("chat.loading")
           }
           pageTitle={t("board.page")}
-          onBack={() => setBoardPageFor(null)}
+          onBack={() => {
+            setBoardTaskId(null);
+            setBoardPageFor(null);
+          }}
           onProject={onNewThread}
+          aside={
+            boardTaskId !== null ? (
+              <FeatureFocusView
+                key={boardTaskId}
+                featureId={boardTaskId}
+                projectRepoIds={project?.repoIds ?? null}
+                inSessionPanel
+                renderLayout={(content) => (
+                  <aside
+                    aria-label={t("session.task.details")}
+                    data-testid="board-page-task"
+                    className="flex h-full w-[28rem] max-w-[45%] shrink-0 flex-col border-l border-[var(--kern-color-border)] bg-[var(--kern-color-bg)]"
+                  >
+                    <header className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-2)] border-b border-[var(--kern-color-border)] px-[var(--kern-space-4)]">
+                      <h2 className="text-[length:var(--kern-font-size-sm)] font-medium">
+                        {t("session.task.details")}
+                      </h2>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={t("session.task.hide")}
+                        onClick={() => setBoardTaskId(null)}
+                      >
+                        <X aria-hidden size={16} strokeWidth={1.75} />
+                      </Button>
+                    </header>
+                    <div className="min-h-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">
+                      {content}
+                    </div>
+                  </aside>
+                )}
+              />
+            ) : null
+          }
         >
           <BoardPage
             threadId={threadId}
-            openTaskId={taskId}
+            openTaskId={boardTaskId}
             repositories={workspace.data?.repositories ?? []}
             onOpenFeature={(featureId) => {
-              setClosedTaskId(null);
-              setBoardPageFor(null);
+              setBoardTaskId(featureId);
+              // The diff and files of the right panel follow the open task.
               onOpenFeature(featureId);
             }}
           />

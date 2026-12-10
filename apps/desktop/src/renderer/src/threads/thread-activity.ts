@@ -2,6 +2,7 @@ import type { ThreadInfo } from "protocol-ts";
 import { currentTask } from "./thread-state";
 
 export type ThreadActivity =
+  | "blocked"
   | "approval"
   | "question"
   | "working"
@@ -9,13 +10,17 @@ export type ThreadActivity =
   | "done";
 
 /**
- * What a thread is doing right now, for the sidebar. What waits for the user
- * wins over what runs, and what runs wins over what ended.
+ * What a thread is doing right now, for the sidebar. A blocked task wins,
+ * since nothing moves until the user looks; then what waits for the user, what
+ * runs and what ended.
  */
 export function threadActivity(
   thread: ThreadInfo,
   waitsForUser: boolean,
 ): ThreadActivity | null {
+  if (thread.features.some((feature) => feature.status === "blocked")) {
+    return "blocked";
+  }
   if (thread.chatWaiting === "question" || thread.planWaiting === "questions") {
     return "question";
   }

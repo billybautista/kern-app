@@ -496,6 +496,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "features.row.open": "Open {title}",
   "feature.waitsForYou": "Waiting for you",
   "thread.activity.working": "Working",
+  "thread.activity.blocked": "A task is blocked",
   "thread.activity.approval": "Needs your approval",
   "thread.activity.question": "Asked a question",
   "thread.activity.done": "Done",
@@ -510,6 +511,9 @@ export const messagesEn: Record<I18nKey, string> = {
   "feature.start.hint":
     "This task runs with the project workflow. To change it, go to the project settings.",
   "feature.start.run": "Start",
+  "feature.changes.title": "Changes",
+  "feature.changes.count": "{count} files",
+  "feature.changes.open": "Open the diff",
   "feature.planQueue.starting": "Kern is starting it.",
   "feature.planQueue.dependencies":
     "Kern starts it by itself once the tasks it depends on finish.",
@@ -845,6 +849,11 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.kindName.set": "A set of tasks",
   "plan.kindName.stages": "Stages",
   "plan.workflow.title": "Workflow for this request",
+  "plan.section.features": "Features",
+  "plan.section.tasks": "Tasks",
+  "plan.workflow.byKern": "Done by Kern",
+  "plan.details": "See features and workflow",
+  "plan.openBoard": "Open the board",
   "plan.workflow.short":
     "Short route: Developer, checks and review, no architecture.",
   "plan.workflow.full": "The full workflow of the project.",
