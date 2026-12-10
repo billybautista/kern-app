@@ -6,6 +6,7 @@ import {
   type RepoFormDraft,
   validatePort,
 } from "./repo-form";
+import { SettingsRow } from "./SettingsPrimitives";
 
 const COMMAND_LABEL_KEYS: Record<CommandField, I18nKey> = {
   install: "workspace.repo.command.install",
@@ -29,15 +30,15 @@ export function RepoFormCard({ draft, index, onChange }: RepoFormCardProps) {
   const prefix = `repo-${index}`;
 
   return (
-    <fieldset
+    <div
       data-testid={`repo-card-${draft.name}`}
-      className="flex flex-col gap-[var(--kern-space-4)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)] p-[var(--kern-space-4)]"
+      className="flex flex-col gap-[var(--kern-space-2)]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
+      <div className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)] px-[var(--kern-space-1)]">
         <div className="flex items-center gap-[var(--kern-space-2)]">
-          <legend className="text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)]">
+          <h3 className="text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)]">
             {draft.name}
-          </legend>
+          </h3>
           <Badge tone="neutral">{draft.stack}</Badge>
           {draft.packageManager !== null ? (
             <Badge tone="neutral">{draft.packageManager}</Badge>
@@ -48,59 +49,50 @@ export function RepoFormCard({ draft, index, onChange }: RepoFormCardProps) {
         </span>
       </div>
 
-      <div className="flex flex-col gap-[var(--kern-space-2)]">
-        <p className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
-          {t("workspace.repo.commandsHeading")}
-        </p>
-        <div className="grid grid-cols-1 gap-[var(--kern-space-3)] sm:grid-cols-2">
-          {COMMAND_FIELDS.map((field) => {
-            const inputId = `${prefix}-cmd-${field}`;
-            return (
-              <div
-                key={field}
-                className="flex flex-col gap-[var(--kern-space-1)]"
-              >
-                <label
-                  htmlFor={inputId}
-                  className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
-                >
-                  {t(COMMAND_LABEL_KEYS[field])}
-                </label>
-                <Input
-                  id={inputId}
-                  value={draft.commands[field]}
-                  className="font-[family-name:var(--kern-font-mono)]"
-                  onChange={(event) => {
-                    onChange({
-                      ...draft,
-                      commands: {
-                        ...draft.commands,
-                        [field]: event.target.value,
-                      },
-                    });
-                  }}
-                />
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-[var(--kern-space-3)] sm:grid-cols-2">
-        <div className="flex flex-col gap-[var(--kern-space-1)]">
-          <label
-            htmlFor={`${prefix}-port`}
-            className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
-          >
-            {t("workspace.repo.portLabel")}
-          </label>
+      <div className="flex flex-col divide-y divide-[var(--kern-color-border)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)]">
+        {COMMAND_FIELDS.map((field) => {
+          const inputId = `${prefix}-cmd-${field}`;
+          return (
+            <SettingsRow
+              key={field}
+              title={t(COMMAND_LABEL_KEYS[field])}
+              htmlFor={inputId}
+            >
+              <Input
+                id={inputId}
+                value={draft.commands[field]}
+                className="w-80 font-[family-name:var(--kern-font-mono)]"
+                onChange={(event) => {
+                  onChange({
+                    ...draft,
+                    commands: {
+                      ...draft.commands,
+                      [field]: event.target.value,
+                    },
+                  });
+                }}
+              />
+            </SettingsRow>
+          );
+        })}
+        <SettingsRow
+          title={t("workspace.repo.portLabel")}
+          htmlFor={`${prefix}-port`}
+          description={
+            !portCheck.valid ? (
+              <span className="text-[var(--kern-color-danger)]">
+                {t("workspace.repo.portInvalid")}
+              </span>
+            ) : undefined
+          }
+        >
           <Input
             id={`${prefix}-port`}
             inputMode="numeric"
             value={draft.portText}
             placeholder={t("workspace.repo.portPlaceholder")}
             aria-invalid={!portCheck.valid}
-            className="font-[family-name:var(--kern-font-mono)]"
+            className="w-32 font-[family-name:var(--kern-font-mono)]"
             onChange={(event) => {
               onChange({
                 ...draft,
@@ -108,18 +100,9 @@ export function RepoFormCard({ draft, index, onChange }: RepoFormCardProps) {
               });
             }}
           />
-          {!portCheck.valid ? (
-            <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-danger)]">
-              {t("workspace.repo.portInvalid")}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="flex flex-col gap-[var(--kern-space-1)]">
-          <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-            {t("workspace.repo.envFiles")}
-          </span>
-          <div className="flex flex-wrap items-center gap-[var(--kern-space-1)] pt-[var(--kern-space-1)]">
+        </SettingsRow>
+        <SettingsRow title={t("workspace.repo.envFiles")}>
+          <div className="flex flex-wrap justify-end gap-[var(--kern-space-1)]">
             {draft.envFiles.length === 0 ? (
               <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
                 {t("workspace.repo.envFilesNone")}
@@ -136,8 +119,8 @@ export function RepoFormCard({ draft, index, onChange }: RepoFormCardProps) {
               ))
             )}
           </div>
-        </div>
+        </SettingsRow>
       </div>
-    </fieldset>
+    </div>
   );
 }

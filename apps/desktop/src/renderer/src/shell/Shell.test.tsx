@@ -86,6 +86,7 @@ describe("Shell layout, theme, and right panel @AC-2", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Ajustes del workspace" }),
     );
+    fireEvent.click(await screen.findByRole("button", { name: "Apariencia" }));
     const themeSelect = await screen.findByRole("combobox", { name: "Tema" });
     themeSelect.focus();
     fireEvent.keyDown(themeSelect, { key: "ArrowDown" });

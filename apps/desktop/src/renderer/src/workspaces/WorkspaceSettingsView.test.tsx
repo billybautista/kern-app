@@ -82,11 +82,13 @@ describe("WorkspaceSettingsView and workspace switching @AC-3", () => {
       "Tiempo máximo sin actividad del agente (segundos)",
     )) as HTMLInputElement;
     expect(input.value).toBe("600");
-    const save = screen.getByRole("button", { name: "Guardar cambios" });
     const updates = () =>
       fake.requests.filter((req) => req.method === "workspace.update");
 
     fireEvent.change(input, { target: { value: "120" } });
+    const save = await screen.findByRole("button", {
+      name: "Guardar cambios",
+    });
     fireEvent.click(save);
     expect((await screen.findByRole("alert")).textContent).toContain(
       "mayor que 120",
@@ -114,6 +116,11 @@ describe("WorkspaceSettingsView and workspace switching @AC-3", () => {
     });
     fireEvent.click(settingsBtn);
 
+    fireEvent.click(
+      within(
+        await screen.findByRole("navigation", { name: "Secciones de ajustes" }),
+      ).getByRole("button", { name: "Repositorios" }),
+    );
     const webCard = await screen.findByTestId("repo-card-web");
     const lintInput = within(webCard).getByLabelText("Lint (lint)");
     fireEvent.change(lintInput, { target: { value: "pnpm biome check ." } });
@@ -150,6 +157,11 @@ describe("WorkspaceSettingsView and workspace switching @AC-3", () => {
       }),
     );
 
+    fireEvent.click(
+      within(
+        await screen.findByRole("navigation", { name: "Secciones de ajustes" }),
+      ).getByRole("button", { name: "Repositorios" }),
+    );
     const reloadedWebCard = await screen.findByTestId("repo-card-web");
     const reloadedLint = within(reloadedWebCard).getByLabelText(
       "Lint (lint)",

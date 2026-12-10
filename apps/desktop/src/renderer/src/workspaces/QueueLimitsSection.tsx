@@ -7,6 +7,12 @@ import { useEffect, useState } from "react";
 import { Button, Select } from "ui";
 import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
+import {
+  SettingsError,
+  SettingsGroup,
+  SettingsHint,
+  SettingsRow,
+} from "./SettingsPrimitives";
 
 type LimitField = keyof QueueLimitValues;
 
@@ -63,50 +69,28 @@ export function QueueLimitsSection() {
   ];
 
   return (
-    <section
+    <div
       data-testid="queue-limits"
-      aria-labelledby="queue-limits-title"
-      className="flex flex-col gap-[var(--kern-space-3)]"
+      className="flex flex-col gap-[var(--kern-space-4)]"
     >
-      <h3
-        id="queue-limits-title"
-        className="text-[length:var(--kern-font-size-md)] font-medium"
-      >
-        {t("settings.queue.title")}
-      </h3>
-      <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-        {t("settings.queue.hint")} {t("settings.queue.scope")}
-      </p>
       {failed ? (
-        <p
-          role="alert"
-          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
-        >
-          {t("settings.queue.error")}
-        </p>
+        <SettingsError>{t("settings.queue.error")}</SettingsError>
       ) : null}
-      {limits === null ? (
-        failed ? null : (
-          <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-            {t("settings.queue.loading")}
-          </p>
-        )
-      ) : (
-        <>
-          <div className="flex flex-wrap gap-[var(--kern-space-4)]">
+      <SettingsGroup
+        title={t("settings.queue.title")}
+        description={`${t("settings.queue.hint")} ${t("settings.queue.scope")}`}
+      >
+        {limits === null ? (
+          failed ? null : (
+            <SettingsHint>{t("settings.queue.loading")}</SettingsHint>
+          )
+        ) : (
+          <>
             {fields.map(({ field, label }) => (
-              <div
-                key={field}
-                className="flex flex-col gap-[var(--kern-space-1)]"
-              >
-                <span
-                  aria-hidden
-                  className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]"
-                >
-                  {label}
-                </span>
+              <SettingsRow key={field} title={label}>
                 <Select
                   aria-label={label}
+                  className="min-w-20"
                   value={String(limits.current[field])}
                   options={rangeOptions(limits.max[field])}
                   disabled={saving}
@@ -114,34 +98,38 @@ export function QueueLimitsSection() {
                     void save({ [field]: Number(value) })
                   }
                 />
-              </div>
+              </SettingsRow>
             ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)]">
-            <span data-testid="queue-limits-recommended">
-              {t("settings.queue.recommended", {
-                agents: limits.recommended.agents,
-                heavy: limits.recommended.heavy,
-              })}
-            </span>
-            {limits.customized ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                data-testid="queue-limits-reset"
-                disabled={saving}
-                onClick={() => void save({ reset: true })}
-              >
-                {t("settings.queue.reset")}
-              </Button>
-            ) : (
-              <span className="text-[var(--kern-color-text-muted)]">
-                {t("settings.queue.following")}
-              </span>
-            )}
-          </div>
-        </>
-      )}
-    </section>
+            <SettingsRow
+              title={t("settings.queue.recommendedTitle")}
+              description={
+                <span data-testid="queue-limits-recommended">
+                  {t("settings.queue.recommended", {
+                    agents: limits.recommended.agents,
+                    heavy: limits.recommended.heavy,
+                  })}
+                </span>
+              }
+            >
+              {limits.customized ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-testid="queue-limits-reset"
+                  disabled={saving}
+                  onClick={() => void save({ reset: true })}
+                >
+                  {t("settings.queue.reset")}
+                </Button>
+              ) : (
+                <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+                  {t("settings.queue.following")}
+                </span>
+              )}
+            </SettingsRow>
+          </>
+        )}
+      </SettingsGroup>
+    </div>
   );
 }
