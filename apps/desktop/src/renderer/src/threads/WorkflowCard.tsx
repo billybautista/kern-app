@@ -1,7 +1,11 @@
 import { Workflow } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useBacklog } from "../kernd-data";
-import { WorkflowView, workflowVersion } from "../workflow/WorkflowView";
+import {
+  WorkflowView,
+  workflowPreparing,
+  workflowVersion,
+} from "../workflow/WorkflowView";
 
 /** The workflow of the request, in the chat and apart from the plan card. */
 export function WorkflowCard({
@@ -13,7 +17,8 @@ export function WorkflowCard({
 }) {
   const { t } = useI18n();
   const { state, reload } = useBacklog(threadId, chatRunning);
-  if (state === null || workflowVersion(state) === undefined) {
+  const preparing = workflowPreparing(state);
+  if (state === null || (!preparing && workflowVersion(state) === undefined)) {
     return null;
   }
   return (
@@ -26,7 +31,16 @@ export function WorkflowCard({
         <Workflow aria-hidden size={16} strokeWidth={2} />
         {t("workflow.card.title")}
       </h3>
-      <WorkflowView threadId={threadId} state={state} reload={reload} />
+      {preparing ? (
+        <p
+          data-testid="workflow-preparing"
+          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
+        >
+          {t("backlog.running.workflow")}
+        </p>
+      ) : (
+        <WorkflowView threadId={threadId} state={state} reload={reload} />
+      )}
     </section>
   );
 }

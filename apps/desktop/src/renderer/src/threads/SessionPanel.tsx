@@ -38,7 +38,11 @@ import {
 } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
 import { AgentPanelTab } from "../workflow/AgentPanelTab";
-import { WorkflowView, workflowVersion } from "../workflow/WorkflowView";
+import {
+  WorkflowView,
+  workflowPreparing,
+  workflowVersion,
+} from "../workflow/WorkflowView";
 import { GitCard } from "./GitCard";
 import { PlanView } from "./PlanView";
 import type { PlanChat } from "./plan-chat";
@@ -110,6 +114,9 @@ function WorkflowTab({
 }) {
   const { t } = useI18n();
   const { state, reload } = useBacklog(threadId, chatRunning);
+  if (workflowPreparing(state)) {
+    return <p className={MUTED}>{t("backlog.running.workflow")}</p>;
+  }
   if (state === null || workflowVersion(state) === undefined) {
     return <p className={MUTED}>{t("session.panel.workflow.empty")}</p>;
   }

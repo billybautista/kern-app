@@ -32,7 +32,10 @@ export interface PlanAnchors {
    * it: it closes the conversation, as before.
    */
   current: string | null;
-  /** The earlier proposals, each after the message it came after. */
+  /**
+   * The earlier proposals of the step the plan is in, each after the message
+   * it came after.
+   */
   earlier: ReadonlyMap<string, readonly Backlog[]>;
 }
 
@@ -56,7 +59,9 @@ export function planAnchors(
     return index < 0 ? undefined : index;
   };
 
-  const shown = shownVersion(versions);
+  // The plan sits where its last proposal came: confirming a step stores a
+  // copy for the next one, which is the same plan and does not move it.
+  const shown = versions.findLast(isProposal) ?? shownVersion(versions);
   const shownAt = shown === undefined ? undefined : anchorOf(shown);
   const current =
     shownAt === undefined || shownAt === last
@@ -68,7 +73,9 @@ export function planAnchors(
     if (
       shown === undefined ||
       version.version >= shown.version ||
-      !isProposal(version)
+      !isProposal(version) ||
+      // An earlier step was confirmed, not replaced: the plan still shows it.
+      (version.phase ?? "tasks") !== (shown.phase ?? "tasks")
     ) {
       continue;
     }

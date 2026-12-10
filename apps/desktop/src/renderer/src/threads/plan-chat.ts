@@ -77,6 +77,7 @@ export function updatedAfterLastAsk(
   const asked = conversation.findLast((message) => message.role === "user");
   return (
     asked !== undefined &&
-    Date.parse(current.createdAt) > Date.parse(asked.createdAt)
+    current.version > 1 &&
+    Date.parse(current.createdAt) >= Date.parse(asked.createdAt)
   );
 }

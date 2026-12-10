@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
+import { backlogChanged } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { PlanWorkflow } from "./PlanWorkflow";
 
@@ -18,11 +19,32 @@ const MUTED =
 export function workflowVersion(
   state: ThreadBacklogVersionsResult | null,
 ): Backlog | undefined {
-  if (state?.versions.at(-1)?.phase === "understanding") {
+  if (
+    state?.versions.at(-1)?.phase === "understanding" ||
+    workflowPreparing(state)
+  ) {
     return undefined;
   }
   return state?.versions.findLast(
     (version) => (version.workflowSteps ?? []).length > 0,
+  );
+}
+
+/**
+ * The agent is writing the first workflow of the request. Confirming what was
+ * understood stores a version with the project's own steps right away; it is
+ * not the agent's proposal, so it is not shown as the workflow.
+ */
+export function workflowPreparing(
+  state: ThreadBacklogVersionsResult | null,
+): boolean {
+  if (state === null || !state.running) {
+    return false;
+  }
+  const latest = state.versions.at(-1);
+  return (
+    latest?.phase === "workflow" &&
+    state.versions.find((version) => version.phase === "workflow") === latest
   );
 }
 
@@ -64,6 +86,8 @@ export function WorkflowView({
       setFailed(mapKerndErrorToI18nKey(err));
     }
     await reload();
+    // Other views of this plan (the bar over the composer) keep their own copy.
+    backlogChanged(threadId);
     setBusy(false);
   };
   return (

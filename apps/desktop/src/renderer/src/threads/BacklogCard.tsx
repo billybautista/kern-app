@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 import { Badge, Button } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
-import { useBacklog, useBoard } from "../kernd-data";
+import { backlogChanged, useBacklog, useBoard } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import {
   boardOpenStore,
@@ -126,16 +126,15 @@ export function BacklogCard({
   const runningKey: I18nKey =
     backlog === undefined || backlog.phase === "understanding"
       ? "backlog.running.understanding"
-      : backlog.phase === "workflow" &&
-          (backlog.workflowSteps ?? []).length === 0
-        ? "backlog.running.workflow"
-        : backlog.items.length > 0
-          ? "backlog.running.update"
-          : "backlog.running";
+      : backlog.items.length > 0
+        ? "backlog.running.update"
+        : "backlog.running";
+  // While the workflow is being written or changed, its own card says so.
+  const workflowStep = latest?.phase === "workflow";
 
   const notices = (
     <>
-      {state.running ? (
+      {state.running && !workflowStep ? (
         <p data-testid="backlog-running" className={MUTED}>
           {t(runningKey)}
         </p>
@@ -212,6 +211,8 @@ export function BacklogCard({
       setApproveFailed(mapKerndErrorToI18nKey(err));
     }
     await reload();
+    // Other views of this plan (the bar over the composer) keep their own copy.
+    backlogChanged(threadId);
     setApproving(false);
   };
   // A single task that Kern started by itself has nothing to confirm: the
