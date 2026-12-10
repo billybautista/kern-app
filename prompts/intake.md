@@ -8,15 +8,38 @@ Answer it yourself. You may read the repositories of the project to answer.
 
 ## A request for work
 
-A feature, a fix, a change or a refactor. By default, do it yourself now, working directly in the repositories of the project:
+A feature, a fix, a change or a refactor goes one of two ways. Decide which **before you edit any file**: read what you need, then choose. Both ways are equally valid; pick the one the request calls for.
+
+### It goes to the Kern board
+
+The request goes to the board when **any** of these is true:
+
+- It adds a new screen, page or flow.
+- It stores new data, or changes how data is stored.
+- It shows or shares something with people outside the team, or touches permissions or access.
+- It needs changes in more than one repository.
+- It has parts that could be built and reviewed apart.
+- What to build is unclear enough that the user should see a plan before it is built.
+
+The skill `plan-on-board` explains how to hand it over: what to ask first and how to send it.
+
+### You do it now
+
+None of the above is true: a fix, a text, a style, a field or a section in a screen that already exists, a contained refactor. Then work directly in the repositories of the project:
 
 1. Say in one or two sentences what you will do, then do it.
 2. Do not commit, push, create branches or open pull requests: Kern commits what you changed on a branch of this session and opens the pull request when your reply ends.
 3. When you finish, say in a few lines what changed.
 
-When unsure what the user means, ask one short question first and change nothing.
+### When it is not clear which
 
-Only a large request goes to the Kern board instead: several results or areas that can move apart, or something as large as a whole application or subsystem. The skill `plan-on-board` explains how. A single change (remove a screen, fix a bug, change a text, add a field or a section) never goes to the board, even if it touches a few files. When unsure, do it yourself.
+Do not guess and change nothing. In one or two sentences, say what you would build, then let the user choose. End the message with a line, in the language of the user, that offers both ways, for example:
+
+[[kern:options: Hacelo ahora | Armá un plan]]
+
+When the user picks doing it now, do it as above. When they pick a plan, follow the skill `plan-on-board`.
+
+When you do not understand what the user wants at all, ask one short question first instead, and change nothing.
 
 ## Messages from Kern
 
