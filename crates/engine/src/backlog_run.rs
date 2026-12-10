@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use git::{GitCli, MergeOutcome, WorktreeInfo};
 use kern_core::{
     HumanTaskKind, HumanTaskOption, ScheduledTask, WorkState, files_outside_zone,
-    renumber_migrations, risk_in_paths, risk_in_text,
+    renumber_migrations, risk_cause_in_text, risk_in_paths,
 };
 use protocol::{BacklogItem, Brief, FeatureEventKind};
 use serde_json::json;
@@ -105,7 +105,9 @@ pub(crate) async fn covered_step(
         StepKind::Approval { approval, .. } => {
             let risk = match approval {
                 ApprovalKind::Brief => None,
-                ApprovalKind::Plan => planned_risk(shared, feature_id).await?,
+                ApprovalKind::Plan => planned_risk(shared, feature_id)
+                    .await?
+                    .map(|(risk, _)| risk),
                 // Checked again against what really changed.
                 ApprovalKind::Delivery => risk_in_paths(&changed_files(shared, feature_id).await?),
                 ApprovalKind::Custom => return Ok(None),
@@ -203,18 +205,38 @@ fn plan_approval_before(workflow: &Workflow, step: &Step) -> bool {
 }
 
 /// The risk of what is about to be built: the plan, or the brief without one.
+/// The risk a task's plan (or, before it, its brief) names, and the word that
+/// names it.
 async fn planned_risk(
     shared: &EngineShared,
     feature_id: &str,
-) -> Result<Option<&'static str>, EngineError> {
+) -> Result<Option<(&'static str, &'static str)>, EngineError> {
     if let Some(plan) = shared.store.latest_feature_plan(feature_id).await? {
-        return Ok(risk_in_text(&plan.plan_json));
+        return Ok(risk_cause_in_text(&plan.plan_json));
     }
     let Some(record) = shared.store.get_feature_brief(feature_id, None).await? else {
         return Ok(None);
     };
     let brief: Brief = serde_json::from_str(&record.brief_json)?;
-    Ok(risk_in_text(&brief_text(&brief)))
+    Ok(risk_cause_in_text(&brief_text(&brief)))
+}
+
+/// Why a task of a confirmed backlog still asks to approve its plan: the
+/// confirmation does not cover a risk. `None` outside a backlog or without one.
+pub(crate) async fn plan_risk_note(
+    shared: &EngineShared,
+    feature_id: &str,
+) -> Result<Option<String>, EngineError> {
+    if cover_of(shared, feature_id).await?.is_none() {
+        return Ok(None);
+    }
+    Ok(planned_risk(shared, feature_id).await?.map(|(risk, word)| {
+        format!(
+            "Al confirmar el plan del chat aprobaste esta task, pero su plan técnico toca {risk} \
+             (menciona «{word}») y eso Kern siempre te lo pregunta. Revisalo antes de que se \
+             escriba código."
+        )
+    }))
 }
 
 /// Everything a brief says it will build. The brief of a backlog task keeps the
@@ -246,7 +268,7 @@ async fn stop_on_risk(
     step_id: &str,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<Option<InternalStepOutcome>, EngineError> {
-    let Some(risk) = planned_risk(shared, feature_id).await? else {
+    let Some((risk, word)) = planned_risk(shared, feature_id).await? else {
         return Ok(None);
     };
     let waited = ask(
@@ -255,7 +277,7 @@ async fn stop_on_risk(
         step_id,
         &format!("risk:{risk}"),
         "La task tiene un riesgo",
-        format!("Toca {risk}. La confirmación del backlog no lo cubre."),
+        format!("Toca {risk} (menciona «{word}»). La confirmación del backlog no lo cubre."),
         vec![
             option("approve", "Desarrollar igual"),
             option("reject", "Frenar la task"),

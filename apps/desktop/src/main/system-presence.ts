@@ -42,6 +42,8 @@ export interface TaskCreatedNotice {
   featureId: string;
   workspaceId: string;
   title: string;
+  /** A technical block: the task stopped and cannot go on by itself. */
+  blocked?: boolean;
 }
 
 export interface FeatureFinishedNotice {
@@ -96,8 +98,10 @@ export class SystemPresence {
 
   private notifyTask(task: TaskCreatedNotice, workspaceId: string): void {
     this.host.notify({
-      title: this.copy.taskTitle,
-      body: this.copy.taskBody(task.title),
+      title: task.blocked ? this.copy.blockedTitle : this.copy.taskTitle,
+      body: task.blocked
+        ? this.copy.blockedBody(task.title)
+        : this.copy.taskBody(task.title),
       target: { workspaceId, featureId: task.featureId },
     });
   }

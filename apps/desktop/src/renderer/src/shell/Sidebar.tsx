@@ -364,6 +364,13 @@ const ACTIVITY_STYLES = {
     spin: true,
     pill: false,
   },
+  blocked: {
+    icon: CircleX,
+    tone: "text-[var(--kern-color-danger)]",
+    soft: "bg-[color-mix(in_srgb,var(--kern-color-danger)_18%,transparent)]",
+    spin: false,
+    pill: true,
+  },
   approval: {
     icon: CircleAlert,
     tone: "text-[var(--kern-color-warning)]",

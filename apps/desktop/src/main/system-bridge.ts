@@ -43,6 +43,7 @@ export function bindSystemPresence(
           featureId: task.featureId,
           workspaceId: "",
           title: task.title,
+          blocked: task.kind === "technical_block",
         });
       });
       client.on("system.feature_finished", (params) => {

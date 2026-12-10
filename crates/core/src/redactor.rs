@@ -134,14 +134,19 @@ impl RedactorBuilder {
         self
     }
 
-    /// Parses `.env` content in memory and registers all non-trivial values.
+    /// Parses `.env` content in memory and registers the values that are secrets.
     ///
-    /// Trivial configuration values (`true`, `false`, `null`, `none`, `undefined`,
-    /// `localhost`, empty/short `< 4`-byte strings, and short numeric values like
-    /// port numbers) are skipped so normal text and configuration flags are not corrupted.
+    /// A value is a secret when its name says so (`*_TOKEN`, `*_PASSWORD`, `*_KEY`…)
+    /// or when it looks generated (letters mixed with digits or symbols, or very
+    /// long). Plain configuration such as `events`, `development` or a public URL
+    /// is skipped: hiding it would turn ordinary words of the code into
+    /// `[REDACTED]` and stop commits that only use them. Trivial values (`true`,
+    /// `localhost`, ports, anything under 4 bytes) are never registered.
     pub fn add_dotenv_content(&mut self, content: &str) -> &mut Self {
-        for (_key, value) in parse_dotenv_values(content) {
-            if !is_trivial_dotenv_value(&value) {
+        for (key, value) in parse_dotenv_values(content) {
+            if !is_trivial_dotenv_value(&value)
+                && (is_secret_dotenv_name(&key) || looks_generated(&value))
+            {
                 self.add_secret(&value);
             }
         }
@@ -549,6 +554,54 @@ fn find_aws_key_spans(text: &str, spans: &mut Vec<(usize, usize)>) {
         }
         search_from = label_end;
     }
+}
+
+/// Words that make a variable a secret by its name alone.
+const SECRET_NAME_WORDS: [&str; 14] = [
+    "SECRET",
+    "TOKEN",
+    "KEY",
+    "PASS",
+    "PWD",
+    "CREDENTIAL",
+    "AUTH",
+    "PRIVATE",
+    "SALT",
+    "SIGNING",
+    "CERT",
+    "COOKIE",
+    "SESSION",
+    "DSN",
+];
+
+/// Values this long are treated as secrets whatever they contain.
+const LONG_DOTENV_VALUE: usize = 32;
+
+fn is_secret_dotenv_name(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    SECRET_NAME_WORDS.iter().any(|word| upper.contains(word))
+}
+
+/// Whether a value looks like a generated credential rather than a word: letters
+/// with digits, symbols beyond the separators of names and URLs, or a long run.
+fn looks_generated(value: &str) -> bool {
+    if value.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let public_url =
+        (value.starts_with("http://") || value.starts_with("https://")) && !value.contains('@');
+    if public_url {
+        return false;
+    }
+    if value.len() >= LONG_DOTENV_VALUE {
+        return true;
+    }
+    let letters = value.chars().any(|c| c.is_ascii_alphabetic());
+    let digits = value.chars().any(|c| c.is_ascii_digit());
+    let symbols = value
+        .chars()
+        .any(|c| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-' | '.' | '/' | ':'));
+    (letters && digits) || symbols
 }
 
 fn is_trivial_dotenv_value(value: &str) -> bool {
@@ -1049,7 +1102,7 @@ mod tests {
              FLAG=on\n\
              export API_SECRET={env_secret} # inline comment\n\
              QUOTED=\"{quoted_secret}\"\n\
-             SINGLE='single_secret_val'\n"
+             SESSION_SECRET='single_secret_val'\n"
         );
 
         let parsed = parse_dotenv_values(&dotenv);
@@ -1220,6 +1273,26 @@ mod tests {
         out.push_str(&stream.push("f8_val_999 — ñandú"));
         out.push_str(&stream.finish());
         assert_eq!(out, "café — [REDACTED] — ñandú");
+    }
+
+    #[test]
+    fn plain_configuration_words_of_a_dotenv_are_not_secrets() {
+        let generated = ["k7Qp", "2xVz", "9LmN"].concat();
+        let dotenv = format!(
+            "DB_NAME=events\n\
+             APP_ENV=development\n\
+             API_URL=https://api.example.test/v1\n\
+             TABLE=travel_planner_db\n\
+             DB_PASSWORD=events_pw\n\
+             BUILD_ID={generated}\n"
+        );
+        let redactor = RedactorBuilder::new().add_dotenv_content(&dotenv).build();
+
+        let code = "db.events uses development at https://api.example.test/v1 in travel_planner_db";
+        assert_eq!(redactor.redact(code), code);
+        // A secret by its name, or by its look, is still hidden.
+        assert_eq!(redactor.redact("p=events_pw"), "p=[REDACTED]");
+        assert_eq!(redactor.redact(&format!("id={generated}")), "id=[REDACTED]");
     }
 
     #[test]

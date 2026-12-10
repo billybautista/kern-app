@@ -525,6 +525,7 @@ export const messagesEs = {
   "features.row.open": "Abrir {title}",
   "feature.waitsForYou": "Te espera",
   "thread.activity.working": "Trabajando",
+  "thread.activity.blocked": "Una task se bloqueó",
   "thread.activity.approval": "Necesita tu aprobación",
   "thread.activity.question": "Hizo una pregunta",
   "thread.activity.done": "Terminó",
@@ -539,6 +540,9 @@ export const messagesEs = {
   "feature.start.hint":
     "Esta task corre con el workflow del proyecto. Para cambiarlo, andá a los ajustes del proyecto.",
   "feature.start.run": "Empezar",
+  "feature.changes.title": "Cambios",
+  "feature.changes.count": "{count} archivos",
+  "feature.changes.open": "Ver el diff",
   "feature.planQueue.starting": "Kern la está empezando.",
   "feature.planQueue.dependencies":
     "Kern la empieza sola cuando terminen las tasks de las que depende.",
@@ -877,6 +881,11 @@ export const messagesEs = {
   "plan.kindName.set": "Un conjunto de tasks",
   "plan.kindName.stages": "Etapas",
   "plan.workflow.title": "Workflow de este pedido",
+  "plan.section.features": "Funcionalidades",
+  "plan.section.tasks": "Tasks",
+  "plan.workflow.byKern": "Lo hace Kern",
+  "plan.details": "Ver funcionalidades y workflow",
+  "plan.openBoard": "Ver el tablero",
   "plan.workflow.short":
     "Camino corto: Developer, checks y review, sin arquitectura.",
   "plan.workflow.full": "Workflow completo del proyecto.",

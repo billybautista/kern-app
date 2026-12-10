@@ -202,6 +202,21 @@ async fn agents_at_work(
 }
 
 /// One line for the last tool an agent started: its name and what it worked on.
+/// Path parts an absolute path keeps on the card: the worktree's own location
+/// says nothing to the user, the end of the path says which file.
+const PATH_TAIL: usize = 3;
+
+fn short_path(word: &str) -> String {
+    if !word.starts_with('/') {
+        return word.to_owned();
+    }
+    let parts: Vec<&str> = word.split('/').filter(|part| !part.is_empty()).collect();
+    if parts.len() <= PATH_TAIL {
+        return word.to_owned();
+    }
+    format!("…/{}", parts[parts.len() - PATH_TAIL..].join("/"))
+}
+
 fn activity_line(payload: &Value) -> Option<String> {
     let name = payload.get("name")?.as_str()?.trim();
     if name.is_empty() {
@@ -219,7 +234,12 @@ fn activity_line(payload: &Value) -> Option<String> {
     ]
     .iter()
     .find_map(|key| input?.get(key)?.as_str())
-    .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+    .map(|text| {
+        text.split_whitespace()
+            .map(short_path)
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
     .filter(|text| !text.is_empty());
     let line = match detail {
         Some(detail) => format!("{name}: {detail}"),
@@ -404,5 +424,16 @@ mod tests {
         assert_eq!(long.chars().count(), ACTIVITY_CHARS);
         assert!(long.ends_with('…'));
         assert_eq!(activity_line(&json!({ "input": {} })), None);
+        assert_eq!(
+            activity_line(&json!({
+                "name": "Edit",
+                "input": { "file_path": "/Users/me/.kern/worktrees/app/session-1/web/src/db/records.ts" }
+            })),
+            Some("Edit: …/src/db/records.ts".to_owned())
+        );
+        assert_eq!(
+            activity_line(&json!({ "name": "Bash", "input": { "command": "cat /etc/hosts" } })),
+            Some("Bash: cat /etc/hosts".to_owned())
+        );
     }
 }

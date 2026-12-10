@@ -84,7 +84,9 @@ export function TaskSummary({
     >
       <span className="flex w-full min-w-0 flex-col gap-[var(--kern-space-1)]">
         <span className="break-words">{card.feature.title}</span>
-        {card.stepLabel != null && card.column !== "done" ? (
+        {card.stepLabel != null &&
+        card.column !== "done" &&
+        (card.agents ?? []).length === 0 ? (
           <span
             data-testid="board-card-step"
             className="text-[length:var(--kern-font-size-sm)]"

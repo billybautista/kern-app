@@ -7,6 +7,7 @@ import { FeaturePlanQueueNote } from "./FeaturePlanQueueNote";
 import { FeatureStartPanel } from "./FeatureStartPanel";
 import { featureStatusKey, featureStatusTone } from "./feature-status";
 import { SetterReview } from "./SetterReview";
+import { TaskChanges } from "./TaskChanges";
 import { TaskSizePanel } from "./TaskSizePanel";
 import { useFeatureActions } from "./use-feature-actions";
 import { useFeatureSession } from "./use-feature-session";
@@ -154,6 +155,13 @@ export function FeatureFocusView({
           repoNames={Object.fromEntries(
             repositories.map((repo) => [repo.id, repo.name]),
           )}
+        />
+      ) : null}
+      {started ? (
+        <TaskChanges
+          workspaceId={feature.workspaceId}
+          featureId={feature.id}
+          live={feature.status === "running"}
         />
       ) : null}
       {planQueue !== null ? <FeaturePlanQueueNote reason={planQueue} /> : null}

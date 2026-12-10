@@ -39,7 +39,9 @@ pub use state_machine::{
     TransitionError, TransitionOutcome, transition,
 };
 
-pub use integration_rules::{files_outside_zone, renumber_migrations, risk_in_paths, risk_in_text};
+pub use integration_rules::{
+    files_outside_zone, renumber_migrations, risk_cause_in_text, risk_in_paths, risk_in_text,
+};
 /// Version of the Kern core crate.
 pub use model_catalog::{
     ModelCapabilities, ModelCatalog, ModelEntry, ModelTier, ProviderAvailability,
