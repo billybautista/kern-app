@@ -219,6 +219,7 @@ export function App() {
     const cleanups = [
       registerSurface({
         id: "diff",
+        order: 30,
         titleKey: "shell.surface.diff",
         render: () => (
           <RepoDiffSurface
@@ -230,6 +231,7 @@ export function App() {
       }),
       registerSurface({
         id: "files",
+        order: 60,
         titleKey: "shell.surface.files",
         render: () => (
           <FilesSurface
@@ -241,6 +243,7 @@ export function App() {
       }),
       registerSurface({
         id: "browser",
+        order: 70,
         titleKey: "shell.surface.browser",
         render: () => (
           <BrowserSurface
@@ -260,6 +263,7 @@ export function App() {
   useEffect(() => {
     return registerSurface({
       id: "terminal",
+      order: 80,
       titleKey: "shell.surface.terminal",
       render: () => (
         <TerminalSurface

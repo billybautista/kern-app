@@ -36,17 +36,18 @@ import { useProviders, useWorkspace } from "../kernd-data";
 import { useChatChanges } from "../kernd-data/use-chat-changes";
 import {
   boardOpenStore,
-  openSessionPanel,
-  sessionPanelOpenStore,
+  setRightPanelOpen,
+  useRightPanelOpen,
 } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
+import { openDiffPanel } from "../state/right-panel-focus";
 import { BacklogCard } from "./BacklogCard";
 import { BoardPage } from "./BoardPage";
 import { HomeWork } from "./HomeWork";
 import { PlanPage, SessionSubpage } from "./PlanPage";
 import { SessionBoard } from "./SessionBoard";
 import { SessionHeaderMenu, ThreadHeaderMenu } from "./SessionHeaderMenu";
-import { SessionPanel } from "./SessionPanel";
+import { useSessionSurfaces } from "./SessionSurfaces";
 import { StarterSuggestions } from "./StarterSuggestions";
 
 export interface ThreadViewProps {
@@ -269,7 +270,7 @@ export function ThreadView({
   // only one. A task without a chat has nothing to show beside it.
   const several = hasChat ? taskCount >= 1 : taskCount > 1;
   const boardOpen = usePersistedStore(boardOpenStore);
-  const sessionPanelOpen = usePersistedStore(sessionPanelOpenStore);
+  const rightPanelOpen = useRightPanelOpen();
   const [inlineTask, setInlineTask] = useState<HTMLDivElement | null>(null);
   const [closedTaskId, setClosedTaskId] = useState<string | null>(null);
   const showTask = taskId !== null && (!hasChat || taskId !== closedTaskId);
@@ -371,6 +372,18 @@ export function ThreadView({
     />
   ) : null;
 
+  useSessionSurfaces({
+    threadId: thread?.chatId != null ? threadId : null,
+    chatRunning: running,
+    projectId: project?.id ?? null,
+    openTaskId: taskId,
+    repositories: workspace.data?.repositories ?? [],
+    onOpenFeature: (featureId) => {
+      setClosedTaskId(null);
+      onOpenFeature(featureId);
+    },
+  });
+
   const headerMenu = {
     changes,
     repoName:
@@ -384,7 +397,7 @@ export function ThreadView({
       boardOpenStore.set(true);
       onShowChat();
     },
-    onOpenChanges: () => openSessionPanel("changes"),
+    onOpenChanges: () => openDiffPanel(),
   };
 
   const firstTask = (thread?.features.length ?? 0) === 0;
@@ -497,21 +510,21 @@ export function ThreadView({
                 />
               )}
               {interruptButton}
-              {hasChat && threadId !== null ? (
+              {!isNew ? (
                 <Toggle
                   aria-label={
-                    sessionPanelOpen
+                    rightPanelOpen
                       ? t("session.panel.close")
                       : t("session.panel.open")
                   }
                   title={
-                    sessionPanelOpen
+                    rightPanelOpen
                       ? t("session.panel.close")
                       : t("session.panel.open")
                   }
                   data-testid="session-panel-toggle"
-                  pressed={sessionPanelOpen}
-                  onPressedChange={(open) => sessionPanelOpenStore.set(open)}
+                  pressed={rightPanelOpen}
+                  onPressedChange={setRightPanelOpen}
                   className="h-7 w-7 px-0!"
                 >
                   <PanelRight aria-hidden size={18} strokeWidth={1.75} />
@@ -611,21 +624,8 @@ export function ThreadView({
         ) : null}
       </div>
       {hasChat && !boardPageOpen ? task : null}
-      {sessionPanelOpen && hasChat && threadId !== null ? (
-        <SessionPanel
-          workspaceId={workspaceId}
-          threadId={threadId}
-          chatRunning={running}
-          projectId={project?.id ?? null}
-          projectRepoIds={project?.repoIds ?? null}
-          openTaskId={taskId}
-          repositories={workspace.data?.repositories ?? []}
-          onOpenFeature={(featureId) => {
-            setClosedTaskId(null);
-            onOpenFeature(featureId);
-          }}
-        />
-      ) : planOpen && (!showTask || !hasChat) ? (
+      {rightPanelOpen && hasChat && threadId !== null ? null : planOpen &&
+        (!showTask || !hasChat) ? (
         <aside
           aria-label={t("backlog.title")}
           data-testid="plan-panel"
