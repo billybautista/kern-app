@@ -24,6 +24,8 @@ pub(crate) struct WorkflowStep {
     pub model: Option<String>,
     /// The rules the project workflow gives this step.
     pub rules: Vec<String>,
+    /// What the agent of the step does, as the project workflow says it.
+    pub responsibility: String,
 }
 
 /// What the agent proposes, as it writes it.
@@ -209,6 +211,7 @@ fn steps_of(workflow: &Workflow) -> Vec<WorkflowStep> {
                     provider: agent.provider.clone(),
                     model: agent.model.clone(),
                     rules: step.rules.clone(),
+                    responsibility: agent.responsibility.trim().to_owned(),
                 })
             }
             // The pull request has no agent, but its rules write the PR text.
@@ -220,6 +223,7 @@ fn steps_of(workflow: &Workflow) -> Vec<WorkflowStep> {
                 provider: String::new(),
                 model: None,
                 rules: step.rules.clone(),
+                responsibility: String::new(),
             }),
             _ => None,
         })
@@ -368,6 +372,7 @@ mod tests {
             provider: provider.to_owned(),
             model: model.map(str::to_owned),
             rules: Vec::new(),
+            responsibility: String::new(),
         }
     }
 

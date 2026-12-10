@@ -191,6 +191,16 @@ export type Brief = {
 	suggestedSize?: ScopeSizeInfo | null,
 	sizeReason?: string | null,
 	scopeRisks?: ScopeRiskInfo[] | null,
+	/**
+	 *  For a task of a plan: the Features Plan the user confirmed for the
+	 *  whole request. The task is one part of it.
+	 */
+	featuresPlan?: Understanding | null,
+	/**
+	 *  For a task of a plan: the steps for the developer the user confirmed
+	 *  in the Technical Plan, in order.
+	 */
+	developerPlan?: string[],
 };
 
 export type BriefAcceptanceCriterion = {
@@ -1009,6 +1019,11 @@ export type PlanStepInfo = {
 	provider?: string,
 	model?: string | null,
 	rules?: string[],
+	/**
+	 *  What the agent of the step does, from the project workflow. Empty for
+	 *  a Kern step.
+	 */
+	responsibility?: string,
 };
 
 /**  What the plan of a session waits for from the user. */

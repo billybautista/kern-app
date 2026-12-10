@@ -572,7 +572,15 @@ pub(crate) async fn reject(
     fix.summary = note.to_owned();
     fix.criteria = vec![note.to_owned()];
     fix.depends_on = vec![source.key.clone()];
-    fix.feature_id = Some(thread_backlog::create_task(shared, &params.thread_id, &fix).await?);
+    // The fix follows the note, not the steps planned for the original task.
+    fix.developer_plan = Vec::new();
+    let features_plan = thread_backlog::latest_confirmed(shared, &params.thread_id)
+        .await?
+        .and_then(|backlog| backlog.understanding);
+    fix.feature_id = Some(
+        thread_backlog::create_task(shared, &params.thread_id, &fix, features_plan.as_ref())
+            .await?,
+    );
     items.push(fix.clone());
     draft_items.push(fix);
     let confirmed_items = shared.redactor.redact(&serde_json::to_string(&items)?);

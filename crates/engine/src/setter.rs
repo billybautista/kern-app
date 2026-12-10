@@ -211,7 +211,8 @@ pub(crate) async fn run_setter_turn(
             }
             return Ok(());
         }
-        SetterTurnOutcome::Valid(b) => {
+        SetterTurnOutcome::Valid(boxed) => {
+            let b = *boxed;
             let outside = verify_against_baselines(&git_cli, &baselines).await;
             if !outside.is_empty() {
                 let reason = format_outside_writes_reason(&outside);
@@ -265,7 +266,8 @@ pub(crate) async fn run_setter_turn(
                     }
                     return Ok(());
                 }
-                SetterTurnOutcome::Valid(b) => {
+                SetterTurnOutcome::Valid(boxed) => {
+                    let b = *boxed;
                     let outside = verify_against_baselines(&git_cli, &baselines).await;
                     if !outside.is_empty() {
                         let reason = format_outside_writes_reason(&outside);
@@ -583,7 +585,7 @@ pub(crate) async fn approve_brief_version(
 }
 
 enum SetterTurnOutcome {
-    Valid(Brief),
+    Valid(Box<Brief>),
     Invalid(Vec<String>),
     /// Silence ended the turn and closed its session.
     TimedOut(Vec<String>),
@@ -822,7 +824,7 @@ async fn one_setter_turn(
         })
         .await;
     match validate_brief_output(structured_output.as_ref(), &final_text, repo_names) {
-        Ok(brief) => Some(SetterTurnOutcome::Valid(brief)),
+        Ok(brief) => Some(SetterTurnOutcome::Valid(Box::new(brief))),
         Err(errs) => Some(SetterTurnOutcome::Invalid(errs)),
     }
 }

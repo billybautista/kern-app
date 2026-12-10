@@ -8,7 +8,7 @@ use protocol::{
     Backlog, BacklogItem, BacklogStage, Brief, BriefAcceptanceCriterion, BriefAffectedRepo,
     BriefUseCase, TaskSizeInfo, ThreadBacklogResult, ThreadBacklogSaveParams,
     ThreadBacklogVersionsResult, ThreadPlanAdviseParams, ThreadPlanClassifyParams,
-    ThreadWavesResult, VerificationMethod,
+    ThreadWavesResult, Understanding, VerificationMethod,
 };
 use serde::{Deserialize, Serialize};
 use store::{BacklogRecord, TaskTarget};
@@ -203,6 +203,9 @@ async fn fill_steps(shared: &EngineShared, plan: &mut Backlog) {
         crate::workflow_proposal::runnable_steps(shared, &thread.project_id, route)
             .await
             .into_iter()
+            // A task of a plan starts with its brief written from the plan:
+            // the Setter never runs for it, so the plan does not show it.
+            .filter(|step| step.id != SETTER_STEP)
             .map(|step| {
                 let exception = advice
                     .iter()
@@ -217,6 +220,7 @@ async fn fill_steps(shared: &EngineShared, plan: &mut Backlog) {
                     provider,
                     model,
                     rules: step.rules,
+                    responsibility: step.responsibility,
                 }
             })
             .collect();
@@ -581,12 +585,13 @@ pub(crate) async fn approve(
             }
         }
     }
+    let features_plan = current.understanding.clone();
     for position in 0..current.items.len() {
         let item = &current.items[position];
         if item.feature_id.is_some() || !in_stage(item, &current.stages, stage.as_deref()) {
             continue;
         }
-        let feature_id = create_task(shared, thread_id, item).await?;
+        let feature_id = create_task(shared, thread_id, item, features_plan.as_ref()).await?;
         current.items[position].feature_id = Some(feature_id);
         // Recorded one by one: a retry after a failure does not create them twice.
         record(shared, &current, false).await?;
@@ -675,6 +680,7 @@ pub(crate) async fn create_task(
     shared: &EngineShared,
     thread_id: &str,
     item: &BacklogItem,
+    features_plan: Option<&Understanding>,
 ) -> Result<String, EngineError> {
     let (feature, _) = shared
         .store
@@ -687,7 +693,7 @@ pub(crate) async fn create_task(
         )
         .await?;
     snapshot_setter_assignment(shared, &feature).await?;
-    let brief = serde_json::to_string(&brief_of(item))?;
+    let brief = serde_json::to_string(&brief_of(item, features_plan))?;
     shared
         .store
         .publish_brief_version(&feature.id, &shared.redactor.redact(&brief), None)
@@ -702,7 +708,10 @@ pub(crate) async fn create_task(
     Ok(feature.id)
 }
 
-fn brief_of(item: &BacklogItem) -> Brief {
+/// The brief of a task of a plan, written from the plan the user confirmed:
+/// no Setter runs for it. It carries the Features Plan and the steps for the
+/// developer, so the agents of the task work on what was confirmed.
+fn brief_of(item: &BacklogItem, features_plan: Option<&Understanding>) -> Brief {
     let criteria = if item.criteria.is_empty() {
         std::slice::from_ref(&item.title)
     } else {
@@ -743,6 +752,8 @@ fn brief_of(item: &BacklogItem) -> Brief {
         suggested_size: None,
         size_reason: None,
         scope_risks: None,
+        features_plan: features_plan.cloned(),
+        developer_plan: item.developer_plan.clone(),
     }
 }
 

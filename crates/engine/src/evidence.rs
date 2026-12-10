@@ -372,6 +372,8 @@ mod tests {
             suggested_size: None,
             size_reason: None,
             scope_risks: None,
+            features_plan: None,
+            developer_plan: Vec::new(),
         }
     }
 
