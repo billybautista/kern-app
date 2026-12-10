@@ -70,9 +70,20 @@ test("a change asked in the chat brings a new version and the old one collapses 
   await expect(
     card.getByTestId("plan-summary-tasks").getByRole("listitem"),
   ).toHaveCount(3);
-  const old = card.getByTestId("plan-previous-version");
-  await expect(old).toHaveCount(1);
-  await expect(old).not.toHaveAttribute("open", "");
+  // The chat shows the plan as it is; how it changed is in the full plan.
+  await expect(card.getByTestId("plan-history")).toHaveCount(0);
+  const tab = page.getByTestId("session-panel-tab-plan");
+  if (!(await tab.isVisible())) {
+    await page.getByTestId("session-panel-toggle").click();
+  }
+  await tab.click();
+  await page
+    .getByTestId("session-panel")
+    .getByTestId("plan-history-open")
+    .click();
+  const history = page.getByTestId("plan-history");
+  await expect(history.getByTestId("plan-history-version")).toHaveCount(2);
+  await expect(history).toContainText("Nuevas:");
 });
 
 test("saying so in the chat confirms the plan like the button @AC-4", async ({

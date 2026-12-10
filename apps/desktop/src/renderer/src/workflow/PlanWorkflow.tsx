@@ -119,6 +119,8 @@ export interface PlanAgent {
   rules: string[];
   /** The plan changed who runs it or its rules, for this request only. */
   changed: boolean;
+  /** Why the planner set the agent up this way, when it said. */
+  note: string;
 }
 
 /**
@@ -143,6 +145,9 @@ export function planAgents(
         model,
         rules: rulesInPlan(backlog, step),
         changed: (backlog.advice ?? []).some((entry) => entry.step === step.id),
+        note:
+          (backlog.advice ?? []).find((entry) => entry.step === step.id)
+            ?.note ?? "",
       },
     ];
   });

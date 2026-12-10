@@ -83,6 +83,11 @@ function AgentDetails({
             {t("workflow.graph.changed")}
           </span>
         ) : null}
+        {agent.note !== "" ? (
+          <p data-testid="agent-panel-note" className={MUTED}>
+            {agent.note}
+          </p>
+        ) : null}
       </header>
 
       <Section title={t("workflow.inspector.runner")}>
