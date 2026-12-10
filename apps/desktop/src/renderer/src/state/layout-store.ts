@@ -66,9 +66,9 @@ export function setRightPanelWidth(width: number): void {
 
 /** The board beside the chat of a session with several tasks. */
 export const boardOpenStore = createPersistedStore<boolean>(
-  "kern.board.open",
+  "kern.board.docked.open",
   parseBoolean,
-  true,
+  false,
 );
 
 export const boardWidthStore = createPersistedStore<number>(
@@ -120,10 +120,63 @@ export const sessionPanelWidthStore = createPersistedStore<number>(
   SESSION_PANEL_DEFAULT_WIDTH,
 );
 
-/** Opens the session panel on one tab. */
+/** The floating summary of the session: changes, plan and tasks. */
+export const sessionDetailsOpenStore = createPersistedStore<boolean>(
+  "kern.sessionDetails.open",
+  parseBoolean,
+  true,
+);
+
+/** The side panel takes the whole session area instead of sitting beside the chat. */
+export const sessionPanelFullscreenStore = createPersistedStore<boolean>(
+  "kern.sessionPanel.fullscreen",
+  parseBoolean,
+  false,
+);
+
+const SESSION_PANEL_DEFAULT_TABS: readonly SessionPanelTab[] = ["changes"];
+
+/** The tabs the user has open in the panel, in the order they were opened. */
+export const sessionPanelOpenTabsStore = createPersistedStore<
+  readonly SessionPanelTab[]
+>(
+  "kern.sessionPanel.openTabs",
+  (raw) =>
+    Array.isArray(raw)
+      ? SESSION_PANEL_TABS.filter((tab) => raw.includes(tab))
+      : undefined,
+  SESSION_PANEL_DEFAULT_TABS,
+);
+
+/**
+ * Opens the panel on one tab. A closed panel starts with just that tab; one
+ * that is already open gets the tab added beside the others.
+ */
 export function openSessionPanel(tab: SessionPanelTab): void {
+  const open = sessionPanelOpenStore.get()
+    ? sessionPanelOpenTabsStore.get()
+    : [];
+  if (!open.includes(tab)) {
+    sessionPanelOpenTabsStore.set([...open, tab]);
+  }
   sessionPanelTabStore.set(tab);
   sessionPanelOpenStore.set(true);
+}
+
+/** Closes one tab; closing the last one closes the panel. */
+export function closeSessionPanelTab(tab: SessionPanelTab): void {
+  const open = sessionPanelOpenTabsStore.get();
+  const next = open.filter((item) => item !== tab);
+  if (next.length === 0) {
+    sessionPanelOpenTabsStore.set(SESSION_PANEL_DEFAULT_TABS);
+    sessionPanelOpenStore.set(false);
+    return;
+  }
+  sessionPanelOpenTabsStore.set(next);
+  if (sessionPanelTabStore.get() === tab) {
+    const index = open.indexOf(tab);
+    sessionPanelTabStore.set(next[Math.min(index, next.length - 1)] ?? tab);
+  }
 }
 
 /** The sidebar shrinks to a rail of icons. */

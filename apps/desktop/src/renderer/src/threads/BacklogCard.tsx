@@ -6,7 +6,7 @@ import {
   SquareKanban,
 } from "lucide-react";
 import type { Backlog } from "protocol-ts";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
@@ -99,13 +99,6 @@ export function BacklogCard({
     setRetrying(false);
   };
   const board = useBoard(threadId);
-  const approvedNow = state?.versions.at(-1)?.approvedAt != null;
-  // Approving by saying so in the chat opens the board too, not only the button.
-  useEffect(() => {
-    if (approvedNow) {
-      boardOpenStore.set(true);
-    }
-  }, [approvedNow]);
 
   if (state === null) {
     return error === null ? null : (
