@@ -755,7 +755,6 @@ export const messagesEs = {
 
   // Projects, sessions and board
   "shell.sidebar.noProjects": "Todavía no hay proyectos.",
-  "project.open": "Abrir {name}",
   "project.workflow.title": "Workflow",
   "project.workflow.default":
     "Las tasks usan la plantilla Completo hasta que elijas otra.",
@@ -992,7 +991,6 @@ export const messagesEs = {
   "board.resizeAria": "Cambiar el ancho del tablero",
   "composer.task.placeholder": "Describí otra task para esta sesión",
   "shell.view.thread": "Sesión",
-  "shell.view.project": "Proyecto",
   "shell.sidebar.projects": "Proyectos",
   "shell.sidebar.showMore": "Ver más ({count})",
   "shell.sidebar.collapseProject": "Ocultar las sesiones de {name}",

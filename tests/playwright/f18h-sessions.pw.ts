@@ -40,14 +40,13 @@ async function createProject(page: Page, name: string): Promise<void> {
   const dialog = page.getByTestId("project-dialog");
   await dialog.getByRole("textbox", { name: "Nombre" }).fill(name);
   await dialog.getByTestId("project-save").click();
-  await expect(page.getByTestId("project-view")).toBeVisible();
+  await expect(page.getByTestId("composer-chat-textarea")).toBeVisible();
 }
 
 /** Opens a session in a new project, with its first message sent. */
 async function startSession(page: Page, message: string): Promise<void> {
   await openApp(page);
   await createProject(page, "Tienda");
-  await page.getByTestId("project-new-thread").click();
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill(message);
   await composer.press("Enter");
@@ -99,12 +98,6 @@ test("creates a workspace, a project with two repos and a session that only offe
   await dialog.getByRole("checkbox", { name: "docs" }).uncheck();
   await dialog.getByTestId("project-save").click();
 
-  const repos = page.getByTestId("project-repos").getByRole("listitem");
-  await expect(repos).toHaveCount(2);
-  await expect(repos.first()).toContainText("api");
-  await expect(repos.last()).toContainText("mobile");
-
-  await page.getByTestId("project-new-thread").click();
   await expect(
     page.getByRole("combobox", { name: "Proyecto de la sesión" }),
   ).toContainText("Tienda");
@@ -129,17 +122,17 @@ test("creates a workspace, a project with two repos and a session that only offe
   ]);
 
   // The repositories can be changed later from the project.
-  await page.getByTestId("sidebar-project-open").click();
-  await page.getByTestId("project-change-repos").click();
+  await page
+    .getByTestId("sidebar")
+    .getByRole("button", { name: "Acciones de Tienda" })
+    .click();
+  await page.getByRole("menuitem", { name: "Editar proyecto" }).click();
   await dialog.getByTestId("project-add-folder").click();
   await folder.getByRole("textbox").fill("/tmp/web");
   await folder.getByRole("button", { name: "Usar carpeta" }).click();
   await expect(dialog.getByRole("checkbox", { name: "web" })).toBeChecked();
   await dialog.getByRole("checkbox", { name: "api" }).uncheck();
   await dialog.getByTestId("project-save").click();
-  await expect(repos).toHaveCount(2);
-  await expect(page.getByTestId("project-repos")).toContainText("web");
-  await expect(repos.getByText("api", { exact: true })).toHaveCount(0);
 });
 
 test("starts a session, edits and deletes a project from the sidebar @AC-1", async ({
@@ -166,8 +159,6 @@ test("starts a session, edits and deletes a project from the sidebar @AC-1", asy
     .filter({ hasText: "Local" });
   await expect(project).toBeVisible();
 
-  await project.click();
-  await expect(page.getByTestId("project-view")).toBeVisible();
   await page.getByRole("button", { name: "Acciones de Local" }).click();
   await page.getByRole("menuitem", { name: "Borrar proyecto" }).click();
   await page.getByTestId("project-delete-confirm").click();

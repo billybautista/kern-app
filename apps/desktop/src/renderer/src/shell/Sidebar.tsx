@@ -138,7 +138,6 @@ export interface SidebarProps {
   activeWorkspaceId: string | null;
   view: ShellView;
   work: UseThreadsResult;
-  openProjectId: string | null;
   openThreadId: string | null;
   environmentLabel: string;
   onSelectWorkspace: (workspaceId: string) => void;
@@ -146,7 +145,6 @@ export interface SidebarProps {
   onOpenHome: () => void;
   onOpenSettings: () => void;
   onOpenInbox: () => void;
-  onOpenProject: (projectId: string) => void;
   onNewThread: (project: ProjectInfo) => void;
   onOpenThread: (thread: ThreadInfo) => void;
   /** A session was deleted for good; the app leaves it if it was on screen. */
@@ -161,7 +159,6 @@ export function Sidebar({
   activeWorkspaceId,
   view,
   work,
-  openProjectId,
   openThreadId,
   environmentLabel,
   onSelectWorkspace,
@@ -169,7 +166,6 @@ export function Sidebar({
   onOpenHome,
   onOpenSettings,
   onOpenInbox,
-  onOpenProject,
   onNewThread,
   onOpenThread,
   onThreadDeleted,
@@ -324,13 +320,10 @@ export function Sidebar({
               workspaceId={activeWorkspaceId}
               work={work}
               inboxTasks={inboxTasks}
-              openProjectId={view === "project" ? openProjectId : null}
               openThreadId={view === "thread" ? openThreadId : null}
-              onOpenProject={onOpenProject}
               onNewThread={onNewThread}
               onOpenThread={onOpenThread}
               onThreadDeleted={onThreadDeleted}
-              onOpenProjectDeleted={onOpenHome}
             />
           </div>
         </>
@@ -521,10 +514,8 @@ function SidebarThread({
 function SidebarProject({
   project,
   threads,
-  projectOpen,
   openThreadId,
   inboxTasks,
-  onOpenProject,
   onNewThread,
   onOpenThread,
   onThreadDeleted,
@@ -532,10 +523,8 @@ function SidebarProject({
 }: {
   project: ProjectInfo;
   threads: readonly ThreadInfo[];
-  projectOpen: boolean;
   openThreadId: string | null;
   inboxTasks: readonly HumanTaskItem[];
-  onOpenProject: () => void;
   onNewThread: () => void;
   onOpenThread: (thread: ThreadInfo) => void;
   onThreadDeleted: (thread: ThreadInfo) => void;
@@ -574,10 +563,9 @@ function SidebarProject({
         <button
           type="button"
           data-testid="sidebar-project-open"
-          aria-current={projectOpen ? "page" : undefined}
-          title={t("project.open", { name: project.name })}
-          onClick={onOpenProject}
-          className={`${itemClass(projectOpen)} pr-16! font-medium`}
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed(!collapsed)}
+          className={`${itemClass(false)} pr-16! font-medium`}
         >
           <Folder
             aria-hidden
@@ -706,25 +694,18 @@ function SidebarProjects({
   workspaceId,
   work,
   inboxTasks,
-  openProjectId,
   openThreadId,
-  onOpenProject,
   onNewThread,
   onOpenThread,
   onThreadDeleted,
-  onOpenProjectDeleted,
 }: {
   workspaceId: string;
   work: UseThreadsResult;
   inboxTasks: readonly HumanTaskItem[];
-  openProjectId: string | null;
   openThreadId: string | null;
-  onOpenProject: (projectId: string) => void;
   onNewThread: (project: ProjectInfo) => void;
   onOpenThread: (thread: ThreadInfo) => void;
   onThreadDeleted: (thread: ThreadInfo) => void;
-  /** The project on screen no longer exists. */
-  onOpenProjectDeleted: () => void;
 }) {
   const { t } = useI18n();
   const [creating, setCreating] = useState(false);
@@ -736,7 +717,6 @@ function SidebarProjects({
   const projects = work.projects.filter(
     (project) =>
       !project.isGeneral ||
-      project.id === openProjectId ||
       work.threads.some(
         (thread) => thread.projectId === project.id && !thread.archived,
       ),
@@ -800,18 +780,12 @@ function SidebarProjects({
           key={project.id}
           project={project}
           threads={work.threads}
-          projectOpen={project.id === openProjectId}
           openThreadId={openThreadId}
           inboxTasks={inboxTasks}
-          onOpenProject={() => onOpenProject(project.id)}
           onNewThread={() => onNewThread(project)}
           onOpenThread={onOpenThread}
           onThreadDeleted={onThreadDeleted}
-          onDeleted={() => {
-            if (project.id === openProjectId) {
-              onOpenProjectDeleted();
-            }
-          }}
+          onDeleted={() => {}}
         />
       ))}
       <ProjectDialog
@@ -819,7 +793,7 @@ function SidebarProjects({
         onOpenChange={setCreating}
         workspaceId={workspaceId}
         project={null}
-        onSaved={(project) => onOpenProject(project.id)}
+        onSaved={onNewThread}
       />
     </section>
   );

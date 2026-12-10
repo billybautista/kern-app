@@ -770,7 +770,6 @@ export const messagesEn: Record<I18nKey, string> = {
 
   // Projects, sessions and board
   "shell.sidebar.noProjects": "No projects yet.",
-  "project.open": "Open {name}",
   "project.workflow.title": "Workflow",
   "project.workflow.default":
     "Tasks use the Completo template until you choose another one.",
@@ -959,7 +958,6 @@ export const messagesEn: Record<I18nKey, string> = {
   "board.resizeAria": "Change the width of the board",
   "composer.task.placeholder": "Describe another task for this session",
   "shell.view.thread": "Session",
-  "shell.view.project": "Project",
   "shell.sidebar.projects": "Projects",
   "shell.sidebar.showMore": "Show more ({count})",
   "shell.sidebar.collapseProject": "Hide the sessions of {name}",

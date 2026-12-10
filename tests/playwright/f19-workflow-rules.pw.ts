@@ -38,7 +38,6 @@ async function openSession(page: Page, request: string): Promise<void> {
   await folder.getByRole("textbox").fill("/tmp/api");
   await folder.getByRole("button", { name: "Usar carpeta" }).click();
   await dialog.getByTestId("project-save").click();
-  await page.getByTestId("project-new-thread").click();
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill(request);
   await composer.press("Enter");
