@@ -30,8 +30,8 @@ use crate::secrets::{SecretRegistry, redact_rpc_error, redact_task_item};
 use crate::terminal::TerminalService;
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
 use crate::{
-    chat_rpc, diagnostics_rpc, feature_rpc, project_knowledge_rpc, project_rpc, repo_view_rpc,
-    settings_rpc, terminal_rpc, workflow_rpc, worktrees_rpc,
+    chat_rpc, diagnostics_rpc, feature_rpc, project_knowledge_rpc, project_rpc, repo_git_rpc,
+    repo_view_rpc, settings_rpc, terminal_rpc, workflow_rpc, worktrees_rpc,
 };
 
 /// Used when serializing a response fails, so the client still gets valid JSON.
@@ -420,6 +420,41 @@ fn repo_update_to_store(update: RepositoryUpdate) -> store::UpdateRepository {
     }
 }
 
+/// Detects the stack of a folder and adds it as a repository of the workspace.
+pub(crate) async fn repo_add(
+    params: RepoAddParams,
+    ctx: &RpcContext,
+) -> Result<RepositoryConfig, RpcError> {
+    let path = PathBuf::from(&params.path);
+    let detected = tokio::task::spawn_blocking(move || detect_single_repo(&path))
+        .await
+        .map_err(|err| RpcError::internal_error(err.to_string()))?
+        .map_err(map_detect_error)?;
+
+    let new_repo = store::NewRepository {
+        name: params.name.unwrap_or(detected.name),
+        path: detected.path,
+        stack: stack_to_store(params.stack.unwrap_or(detected.stack)),
+        package_manager: params
+            .package_manager
+            .or(detected.package_manager)
+            .map(pm_to_store),
+        commands: commands_to_store(params.commands.unwrap_or(detected.commands)),
+        port: params.port.or(detected.port),
+        env_files: params.env_files.unwrap_or(detected.env_files),
+    };
+
+    let added = ctx
+        .store
+        .add_repository_in(&params.workspace_id, params.project_id.as_deref(), new_repo)
+        .await
+        .map_err(|err| map_store_error(err, &ctx.secrets))?;
+    ctx.secrets
+        .load_repo_env_files(std::path::Path::new(&added.path), &added.env_files)
+        .await;
+    Ok(repo_from_store(added))
+}
+
 fn repo_from_store(repo: store::Repository) -> RepositoryConfig {
     RepositoryConfig {
         id: repo.id,
@@ -710,35 +745,11 @@ impl Connection {
             }
             methods::REPO_ADD => {
                 let params: RepoAddParams = parse_params(params)?;
-                let path = PathBuf::from(&params.path);
-                let detected = tokio::task::spawn_blocking(move || detect_single_repo(&path))
-                    .await
-                    .map_err(|err| RpcError::internal_error(err.to_string()))?
-                    .map_err(map_detect_error)?;
-
-                let new_repo = store::NewRepository {
-                    name: params.name.unwrap_or(detected.name),
-                    path: detected.path,
-                    stack: stack_to_store(params.stack.unwrap_or(detected.stack)),
-                    package_manager: params
-                        .package_manager
-                        .or(detected.package_manager)
-                        .map(pm_to_store),
-                    commands: commands_to_store(params.commands.unwrap_or(detected.commands)),
-                    port: params.port.or(detected.port),
-                    env_files: params.env_files.unwrap_or(detected.env_files),
-                };
-
-                let added = ctx
-                    .store
-                    .add_repository_in(&params.workspace_id, params.project_id.as_deref(), new_repo)
-                    .await
-                    .map_err(|err| map_store_error(err, &ctx.secrets))?;
-                ctx.secrets
-                    .load_repo_env_files(std::path::Path::new(&added.path), &added.env_files)
-                    .await;
-                to_value(&repo_from_store(added))?
+                to_value(&repo_add(params, ctx).await?)?
             }
+            methods::REPO_CLONE => repo_git_rpc::handle_clone(params, ctx).await?,
+            methods::REPO_BRANCHES => repo_git_rpc::handle_branches(params, ctx).await?,
+            methods::REPO_SWITCH_BRANCH => repo_git_rpc::handle_switch_branch(params, ctx).await?,
             methods::REPO_REMOVE => {
                 let params: RepoRemoveParams = parse_params(params)?;
                 ctx.store

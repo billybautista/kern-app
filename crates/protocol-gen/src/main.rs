@@ -19,16 +19,17 @@ use protocol::methods::{
     GitDiff, Handshake, InboxList, Method, Ping, ProjectContextSet, ProjectCreate, ProjectDelete,
     ProjectKnowledge, ProjectList, ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete,
     ProjectNoteSave, ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh,
-    RepoAdd, RepoRemove, SettingsGet, SettingsQueueLimitsGet, SettingsQueueLimitsSet,
-    SettingsUpdate, Subscribe, SystemActivity, SystemInfo, TaskGet, TaskRespond, TerminalClose,
-    TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog,
-    ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions,
-    ThreadBoard, ThreadCreate, ThreadCreateTask, ThreadDelete, ThreadDeliveryApprove,
-    ThreadDeliveryGet, ThreadDeliveryReject, ThreadDeliveryVerify, ThreadList, ThreadMove,
-    ThreadPlanAdvise, ThreadPlanClassify, ThreadPlanRules, ThreadPlanSaveWorkflow, ThreadWaves,
-    Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate,
-    WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
-    WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
+    RepoAdd, RepoBranches, RepoClone, RepoRemove, RepoSwitchBranch, SettingsGet,
+    SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate, Subscribe, SystemActivity,
+    SystemInfo, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen, TerminalRead,
+    TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage,
+    ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadCreateTask,
+    ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
+    ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadPlanAdvise, ThreadPlanClassify,
+    ThreadPlanRules, ThreadPlanSaveWorkflow, ThreadWaves, Unsubscribe, WorkflowSaveTemplate,
+    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
+    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
+    WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -121,6 +122,9 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(WorkspaceUpdate);
     method!(RepoAdd);
     method!(RepoRemove);
+    method!(RepoClone);
+    method!(RepoBranches);
+    method!(RepoSwitchBranch);
     method!(InboxList);
     method!(TaskGet);
     method!(TaskRespond);

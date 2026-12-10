@@ -12,6 +12,7 @@ import {
 } from "../kernd-data";
 import { folderName } from "../workspaces/folder-picker";
 import { useFolderPicker } from "../workspaces/use-folder-picker";
+import { CloneRepoSection } from "./CloneRepoSection";
 
 /** A repository of a folder the user just picked. `kernd` adds it on save. */
 interface NewRepo {
@@ -231,6 +232,16 @@ function ProjectForm({
                   ? t("workspace.create.detecting")
                   : t("project.form.addFolder")}
               </Button>
+              <CloneRepoSection
+                workspaceId={workspaceId}
+                pickFolder={folderPicker.pickFolder}
+                onCloned={(repo) => {
+                  setRepoIds((current) => [...new Set([...current, repo.id])]);
+                  setName((current) =>
+                    current.trim().length === 0 ? repo.name : current,
+                  );
+                }}
+              />
             </div>
           </div>
         </fieldset>

@@ -131,6 +131,9 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `workspace.update` | `{id, name?, rootPath?, repositories?, agentIdleTimeoutSeconds?}` | `WorkspaceDetail` (ver Actividad en vivo) |
 | `repo.add` | `{workspaceId, projectId?, path, name?, stack?, packageManager?, commands?, port?, envFiles?}` | `RepositoryConfig` |
 | `repo.remove` | `{workspaceId, repoId}` | `{workspaceId, repoId, removed}` |
+| `repo.clone` | `{workspaceId, projectId?, url, parentDir, name?}` | repository |
+| `repo.branches` | `{repoId}` | `{current?, branches[], dirty}` |
+| `repo.switch_branch` | `{repoId, branch, create}` | `{current?, branches[], dirty}` |
 | `inbox.list` | ausentes, `null`, `{}` o `{workspaceId?, featureId?}` | `{tasks: HumanTaskItem[]}` (pendientes, de la más vieja a la más nueva) |
 | `task.get` | `{id}` | `HumanTaskItem` |
 | `task.respond` | `{id, selectedOption?, text?, data?}` | `{task: HumanTaskItem, featureStatus, remainingPendingTasks}` |

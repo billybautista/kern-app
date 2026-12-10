@@ -1271,6 +1271,31 @@ export type RepoAddParams = {
 	envFiles?: string[] | null,
 };
 
+export type RepoBranchesParams = {
+	repoId: string,
+};
+
+export type RepoBranchesResult = {
+	/**  Absent on a detached HEAD. */
+	current?: string | null,
+	branches: string[],
+	/**  The checkout has changes that are not committed. */
+	dirty: boolean,
+};
+
+/**  Clones the repository into `parentDir/name` and adds it like `repo.add`. */
+export type RepoCloneParams = {
+	workspaceId: string,
+	/**  The project that gets the repository. General without it. */
+	projectId?: string | null,
+	/**  `owner/repo` for GitHub, an `https://` or `ssh://` URL, or `git@host:path`. */
+	url: string,
+	/**  An existing folder that will hold the clone. */
+	parentDir: string,
+	/**  Folder of the clone. The name of the repository without it. */
+	name?: string | null,
+};
+
 export type RepoCommands = {
 	install?: string | null,
 	lint?: string | null,
@@ -1293,6 +1318,14 @@ export type RepoRemoveResult = {
 };
 
 export type RepoStack = "node" | "rust" | "python" | "go" | "expo" | "other";
+
+/**  Switching never discards work: with uncommitted changes it is refused. */
+export type RepoSwitchBranchParams = {
+	repoId: string,
+	branch: string,
+	/**  Creates the branch from the current one. */
+	create: boolean,
+};
 
 export type ReportCriterion = {
 	criterionId: string,
@@ -2112,6 +2145,9 @@ export const METHODS = {
 	"workspace.update": "workspace.update",
 	"repo.add": "repo.add",
 	"repo.remove": "repo.remove",
+	"repo.clone": "repo.clone",
+	"repo.branches": "repo.branches",
+	"repo.switch_branch": "repo.switch_branch",
 	"inbox.list": "inbox.list",
 	"task.get": "task.get",
 	"task.respond": "task.respond",
@@ -2221,6 +2257,9 @@ export type MethodMap = {
 	"workspace.update": { params: WorkspaceUpdateParams; result: WorkspaceDetail };
 	"repo.add": { params: RepoAddParams; result: RepositoryConfig };
 	"repo.remove": { params: RepoRemoveParams; result: RepoRemoveResult };
+	"repo.clone": { params: RepoCloneParams; result: RepositoryConfig };
+	"repo.branches": { params: RepoBranchesParams; result: RepoBranchesResult };
+	"repo.switch_branch": { params: RepoSwitchBranchParams; result: RepoBranchesResult };
 	"inbox.list": { params: InboxListParams; result: InboxListResult };
 	"task.get": { params: TaskGetParams; result: HumanTaskItem };
 	"task.respond": { params: TaskRespondParams; result: TaskRespondResult };

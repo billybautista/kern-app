@@ -1246,6 +1246,14 @@ export function createFakeKerndClient(
             memories: [],
           }) as MethodMap[M]["result"];
 
+        case "repo.branches":
+        case "repo.switch_branch":
+          return finish({
+            current: "main",
+            branches: ["main"],
+            dirty: false,
+          }) as MethodMap[M]["result"];
+
         case "thread.list": {
           const { projectId } = params as { projectId: string };
           return finish({

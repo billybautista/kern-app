@@ -10,6 +10,7 @@ pub mod error;
 pub mod gh_cli;
 pub mod git_cli;
 pub mod integration;
+pub mod repo_ops;
 pub mod repo_view;
 pub mod side_branch;
 pub mod worktree;
@@ -31,6 +32,9 @@ pub use gh_cli::{
 };
 pub use git_cli::{DEFAULT_GIT_TIMEOUT, DEFAULT_INSTALL_TIMEOUT, GitCli, GitConfig, GitOutput};
 pub use integration::{MergeOutcome, ensure_integration_worktree, merge_task, task_changed_files};
+pub use repo_ops::{
+    BranchList, clone_folder_name, clone_repository, clone_url, list_branches, switch_branch,
+};
 pub use repo_view::{
     FileContent, FileContentKind, FileReadError, RepoDiffFile, base64_encode, diff_since,
     list_tree, read_worktree_file,

@@ -22,6 +22,7 @@ pub mod projects;
 pub mod providers;
 pub mod repo_diff;
 pub mod repo_files;
+pub mod repo_git;
 pub mod settings;
 pub mod system;
 pub mod tasks;
@@ -125,6 +126,9 @@ pub use providers::{
 pub use repo_diff::{DiffFileInfo, DiffFileStatus, DiffSource, GitDiffParams, GitDiffResult};
 pub use repo_files::{
     FileContentKindInfo, FilesReadParams, FilesReadResult, FilesTreeParams, FilesTreeResult,
+};
+pub use repo_git::{
+    RepoBranchesParams, RepoBranchesResult, RepoCloneParams, RepoSwitchBranchParams,
 };
 pub use settings::{
     QueueLimitValues, QueueLimitsResult, QueueLimitsSetParams, RolePermission, RoleSetting,
