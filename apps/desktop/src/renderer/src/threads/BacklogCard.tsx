@@ -6,7 +6,7 @@ import {
   SquareKanban,
 } from "lucide-react";
 import type { Backlog } from "protocol-ts";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
