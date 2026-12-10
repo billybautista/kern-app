@@ -11,7 +11,6 @@ export type ShellView =
   | "workspace-settings"
   | "workspace-create"
   | "thread"
-  | "project"
   | "inbox";
 
 const VIEW_LABEL_KEYS: Record<ShellView, I18nKey> = {
@@ -20,7 +19,6 @@ const VIEW_LABEL_KEYS: Record<ShellView, I18nKey> = {
   "workspace-settings": "shell.view.workspaceSettings",
   "workspace-create": "shell.view.workspaceCreate",
   thread: "shell.view.thread",
-  project: "shell.view.project",
   inbox: "shell.view.inbox",
 };
 

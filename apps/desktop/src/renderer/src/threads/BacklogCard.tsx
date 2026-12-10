@@ -197,9 +197,11 @@ export function BacklogCard({
     backlog.kind === "stages" ||
     (backlog.stages?.length ?? 0) > 0 ||
     backlog.items.length > BIG_PLAN_TASKS;
+  // The workflow step is confirmed in the workflow's own card.
   const confirmable =
     !approved &&
     !stale &&
+    backlog.phase !== "workflow" &&
     (earlyStep || backlog.items.some((item) => item.featureId == null));
   const history = planHistory(state.versions, backlog);
   const previous = history.previous;
@@ -352,10 +354,7 @@ export function BacklogCard({
             </div>
           </details>
         ) : (
-          <PlanSummary
-            backlog={backlog}
-            threadId={stale ? undefined : threadId}
-          />
+          <PlanSummary backlog={backlog} />
         )}
         {notices}
         {approveFailed !== null ? (

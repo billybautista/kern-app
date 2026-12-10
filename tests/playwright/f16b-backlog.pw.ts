@@ -40,7 +40,6 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
   await folder.getByRole("textbox").fill("/tmp/api");
   await folder.getByRole("button", { name: "Usar carpeta" }).click();
   await dialog.getByTestId("project-save").click();
-  await page.getByTestId("project-new-thread").click();
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill("Quiero varias tasks de reportes (muchas)");
   await composer.press("Enter");
@@ -93,7 +92,6 @@ test("changes the classification and the advice of a step before confirming @AC-
   await folder.getByRole("textbox").fill("/tmp/api");
   await folder.getByRole("button", { name: "Usar carpeta" }).click();
   await dialog.getByTestId("project-save").click();
-  await page.getByTestId("project-new-thread").click();
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill("Quiero varias tasks de reportes (muchas)");
   await composer.press("Enter");

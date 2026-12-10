@@ -138,7 +138,6 @@ test("follows the activity of a chat turn @AC-7-chat", async ({ page }) => {
   const dialog = page.getByTestId("project-dialog");
   await dialog.getByRole("textbox", { name: "Nombre" }).fill("Tienda");
   await dialog.getByTestId("project-save").click();
-  await page.getByTestId("project-new-thread").click();
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill("Mirá el buscador");
   await composer.press("Enter");

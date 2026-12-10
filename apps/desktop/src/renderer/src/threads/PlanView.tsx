@@ -13,7 +13,6 @@ import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { boardOpenStore } from "../state/layout-store";
-import { PlanWorkflow } from "../workflow/PlanWorkflow";
 
 const MUTED =
   "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
@@ -237,13 +236,6 @@ export function PlanView({
   const understanding = backlog.understanding ?? null;
   const pending = backlog.items.filter((item) => item.featureId == null).length;
   const stages = backlog.stages ?? [];
-  const advice = backlog.advice ?? [];
-  // Nothing to say when the project workflow runs as it is.
-  const showWorkflow =
-    phase === "workflow" ||
-    advice.length > 0 ||
-    backlog.route === "short" ||
-    (backlog.route != null && backlog.routeReason != null);
   const editable = !approved && !state.running && !busy;
   const kind: BacklogKind = backlog.kind ?? "set";
   const removed =
@@ -426,30 +418,6 @@ export function PlanView({
           })}
         </p>
       ) : null}
-      {showWorkflow && phase !== "understanding" ? (
-        <section
-          data-testid="plan-workflow"
-          aria-label={t("plan.workflow.title")}
-          className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-2)]"
-        >
-          <h4 className="text-[length:var(--kern-font-size-xl)] font-semibold leading-7">
-            {t("plan.workflow.title")}
-          </h4>
-          <p className="text-[length:var(--kern-font-size-sm)]">
-            {backlog.route === "short"
-              ? t("plan.workflow.short")
-              : t("plan.workflow.full")}
-          </p>
-          {backlog.routeReason != null ? (
-            <p data-testid="plan-route-reason" className={MUTED}>
-              {backlog.routeReason}
-            </p>
-          ) : null}
-        </section>
-      ) : null}
-      {!approved && phase !== "understanding" ? (
-        <PlanWorkflow backlog={backlog} threadId={threadId} />
-      ) : null}
       {state.running ? (
         <p data-testid="backlog-running" className={MUTED}>
           {t("backlog.running")}
@@ -489,7 +457,9 @@ export function PlanView({
           </>
         ) : (
           <>
-            {!approved && (phase !== "tasks" || pending > 0) ? (
+            {!approved &&
+            phase !== "workflow" &&
+            (phase !== "tasks" || pending > 0) ? (
               <Button
                 size="sm"
                 data-testid="backlog-confirm"

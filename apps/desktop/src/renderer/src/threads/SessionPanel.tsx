@@ -10,6 +10,7 @@ import {
   PanelRight,
   Plus,
   SquareCheck,
+  Workflow,
   X,
 } from "lucide-react";
 import { Button, Menu, ResizablePanel, Tabs } from "ui";
@@ -36,12 +37,14 @@ import {
 } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
 import { AgentPanelTab } from "../workflow/AgentPanelTab";
+import { WorkflowView, workflowVersion } from "../workflow/WorkflowView";
 import { GitCard } from "./GitCard";
 import { PlanView } from "./PlanView";
 import { BOARD_COLUMNS, TaskSummary } from "./SessionBoard";
 
 const TAB_LABEL_KEYS: Record<SessionPanelTab, I18nKey> = {
   plan: "session.panel.tab.plan",
+  workflow: "session.panel.tab.workflow",
   tasks: "session.panel.tab.tasks",
   changes: "session.panel.tab.changes",
   context: "session.panel.tab.context",
@@ -51,6 +54,7 @@ const TAB_LABEL_KEYS: Record<SessionPanelTab, I18nKey> = {
 
 const TAB_ICONS: Record<SessionPanelTab, LucideIcon> = {
   plan: ListChecks,
+  workflow: Workflow,
   tasks: SquareCheck,
   changes: FileDiff,
   context: BookOpen,
@@ -81,6 +85,21 @@ function PlanTab({
       onConfirmed={() => openSessionPanel("tasks")}
     />
   );
+}
+
+function WorkflowTab({
+  threadId,
+  chatRunning,
+}: {
+  threadId: string;
+  chatRunning: boolean;
+}) {
+  const { t } = useI18n();
+  const { state, reload } = useBacklog(threadId, chatRunning);
+  if (state === null || workflowVersion(state) === undefined) {
+    return <p className={MUTED}>{t("session.panel.workflow.empty")}</p>;
+  }
+  return <WorkflowView threadId={threadId} state={state} reload={reload} />;
 }
 
 function TasksTab({
@@ -296,6 +315,16 @@ export function SessionPanel({
           <PlanTab threadId={threadId} chatRunning={chatRunning} />
         ) : (
           <p className={MUTED}>{t("session.panel.plan.empty")}</p>
+        )}
+      </Tabs.Content>
+      <Tabs.Content
+        value="workflow"
+        className="overflow-y-auto p-[var(--kern-space-4)]"
+      >
+        {threadId !== null ? (
+          <WorkflowTab threadId={threadId} chatRunning={chatRunning} />
+        ) : (
+          <p className={MUTED}>{t("session.panel.workflow.empty")}</p>
         )}
       </Tabs.Content>
       <Tabs.Content

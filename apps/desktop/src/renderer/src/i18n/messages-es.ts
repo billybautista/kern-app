@@ -755,7 +755,6 @@ export const messagesEs = {
 
   // Projects, sessions and board
   "shell.sidebar.noProjects": "Todavía no hay proyectos.",
-  "project.open": "Abrir {name}",
   "project.workflow.title": "Workflow",
   "project.workflow.default":
     "Las tasks usan la plantilla Completo hasta que elijas otra.",
@@ -992,7 +991,6 @@ export const messagesEs = {
   "board.resizeAria": "Cambiar el ancho del tablero",
   "composer.task.placeholder": "Describí otra task para esta sesión",
   "shell.view.thread": "Sesión",
-  "shell.view.project": "Proyecto",
   "shell.sidebar.projects": "Proyectos",
   "shell.sidebar.showMore": "Ver más ({count})",
   "shell.sidebar.collapseProject": "Ocultar las sesiones de {name}",
@@ -1198,8 +1196,12 @@ export const messagesEs = {
   "session.panel.fullscreen": "Ver en pantalla completa",
   "session.panel.exitFullscreen": "Salir de la vista completa",
   "session.summary.title": "Resumen de la sesión",
+  "session.summary.workflow": "Workflow",
   "session.summary.viewAll": "Ver todo",
   "session.panel.tab.plan": "Plan",
+  "workflow.card.title": "Workflow",
+  "session.panel.tab.workflow": "Workflow",
+  "session.panel.workflow.empty": "Este pedido todavía no tiene un workflow.",
   "session.panel.tab.tasks": "Tareas",
   "session.panel.tab.changes": "Cambios",
   "session.panel.tab.context": "Contexto",

@@ -10,7 +10,6 @@ import { InboxView } from "./features/InboxView";
 import { useI18n } from "./i18n";
 import { useInbox, useThreads, useWorkspaces } from "./kernd-data";
 import { WelcomeView } from "./onboarding";
-import { ProjectView } from "./projects/ProjectView";
 import { FilesSurface } from "./repo-view/FilesSurface";
 import { RepoDiffSurface } from "./repo-view/RepoDiffSurface";
 import { RightPanel } from "./shell/RightPanel";
@@ -72,7 +71,6 @@ export function App() {
 
   const [explicitView, setExplicitView] = useState<ShellView | null>(null);
   const [focusedFeatureId, setFocusedFeatureId] = useState<string | null>(null);
-  const [focusedProjectId, setFocusedProjectId] = useState<string | null>(null);
   /** Where the home starts a session: the last project the user was in. */
   const [newThreadProjectId, setNewThreadProjectId] = useState<string | null>(
     null,
@@ -91,10 +89,6 @@ export function App() {
     );
     setNewThreadProjectId(thread.projectId);
     setExplicitView("thread");
-  }, []);
-  const openProject = useCallback((projectId: string) => {
-    setFocusedProjectId(projectId);
-    setExplicitView("project");
   }, []);
   const showChat = useCallback(() => setFocusedFeatureId(null), []);
   /** The home is a new session. `null` keeps the last project. */
@@ -148,8 +142,6 @@ export function App() {
   const sessionRepoIds =
     work.projects.find((project) => project.id === openedThread?.projectId)
       ?.repoIds ?? null;
-  const focusedProject =
-    work.projects.find((project) => project.id === focusedProjectId) ?? null;
   const newThreadProject =
     work.projects.find((project) => project.id === newThreadProjectId) ??
     work.projects.find((project) => !project.isGeneral) ??
@@ -420,18 +412,6 @@ export function App() {
             onOpenFeature={openFeature}
           />
         );
-      case "project":
-        return focusedProject !== null ? (
-          <ProjectView
-            key={focusedProject.id}
-            project={focusedProject}
-            threads={work.threads}
-            inboxTasks={inbox.tasks}
-            onNewThread={() => openNewThread(focusedProject.id)}
-            onOpenThread={openThread}
-            onDeleted={() => openNewThread(null)}
-          />
-        ) : null;
       case "thread":
       case "workspace-home":
         return activeWorkspace !== null ? (
@@ -472,16 +452,13 @@ export function App() {
           activeWorkspaceId={effectiveWorkspaceId}
           view={currentView}
           work={work}
-          openProjectId={focusedProjectId}
           openThreadId={openedThread?.id ?? null}
           environmentLabel={environmentLabel}
           onSelectWorkspace={openWorkspace}
           onCreateWorkspace={() => setExplicitView("workspace-create")}
-          onOpenHome={() => openNewThread(null)}
           onOpenSettings={() => setExplicitView("workspace-settings")}
           inboxTasks={inbox.tasks}
           onOpenInbox={() => setExplicitView("inbox")}
-          onOpenProject={openProject}
           onNewThread={(project) => openNewThread(project.id)}
           onOpenThread={openThread}
           onThreadDeleted={leaveDeletedThread}
