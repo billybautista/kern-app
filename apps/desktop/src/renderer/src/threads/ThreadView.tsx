@@ -48,6 +48,7 @@ import { BoardPage } from "./BoardPage";
 import { HomeWork } from "./HomeWork";
 import { PlanEarlierCard } from "./PlanEarlierCard";
 import { PlanPage, SessionSubpage } from "./PlanPage";
+import { PlanStepBar } from "./PlanStepBar";
 import { planAnchors } from "./plan-anchors";
 import { SessionBoard } from "./SessionBoard";
 import { SessionPanel } from "./SessionPanel";
@@ -655,6 +656,13 @@ export function ThreadView({
         >
           <div className="pointer-events-auto">
             {chatNotices}
+            {threadId !== null && thread?.chatId != null && !archived ? (
+              <PlanStepBar
+                key={`plan-step-${threadId}`}
+                threadId={threadId}
+                chatRunning={running}
+              />
+            ) : null}
             <Composer
               providers={providers.data ?? NO_PROVIDERS}
               repositories={repositories}

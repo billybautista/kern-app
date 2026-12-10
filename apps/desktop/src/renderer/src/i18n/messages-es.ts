@@ -968,7 +968,7 @@ export const messagesEs = {
   "plan.sideChat.working": "Trabajando…",
   "plan.sideChat.updating": "Actualizando el plan…",
   "plan.sideChat.updated":
-    "Plan actualizado a la versión {n}. Para ver qué cambió, compará con una versión anterior desde el historial.",
+    "Plan actualizado a la versión {n}. Lo que cambió quedó marcado en el plan.",
   "plan.sideChat.unchanged": "El plan todavía no cambió.",
   "plan.change.new": "Nuevo",
   "plan.change.changed": "Cambió",
@@ -992,6 +992,8 @@ export const messagesEs = {
   "plan.understanding.assumptions": "Supuestos",
   "plan.confirm.understanding": "Continuar",
   "plan.confirm.workflow": "Confirmar",
+  "plan.step.later": "Todavía no",
+  "plan.step.close": "Ocultar",
   "plan.developerPlan.title": "Qué hará el developer",
   "plan.advice.providerAria": "Agente del paso {step}",
   "plan.advice.modelAria": "Modelo del paso {step}",

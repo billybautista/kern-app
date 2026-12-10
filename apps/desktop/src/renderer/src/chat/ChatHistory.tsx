@@ -236,8 +236,9 @@ function ChatHistoryList({
     }
   }, [messages]);
 
-  // A footer that grows (the plan gets steps, tasks) keeps the end in view
-  // for a reader who was already at the end.
+  // A footer that grows (the plan gets steps, tasks), or a chat that gets
+  // shorter (a bar over the composer), keeps the end in view for a reader who
+  // was already at the end.
   const footerRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const box = footerRef.current;
@@ -251,6 +252,9 @@ function ChatHistoryList({
       }
     });
     observer.observe(box);
+    if (scrollRef.current !== null) {
+      observer.observe(scrollRef.current);
+    }
     return () => observer.disconnect();
   }, []);
 

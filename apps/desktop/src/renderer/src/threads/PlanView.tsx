@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Select } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
+import { backlogChanged } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { boardOpenStore } from "../state/layout-store";
 import { PlanChangeComposer } from "./PlanChangeComposer";
@@ -23,7 +24,7 @@ import {
   planExchange,
   updatedAfterLastAsk,
 } from "./plan-chat";
-import { planHistory } from "./plan-history";
+import { isProposal, planHistory } from "./plan-history";
 
 const MUTED =
   "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
@@ -67,7 +68,7 @@ function describeEdit(
   });
 }
 
-const CONFIRM_KEYS: Record<BacklogPhase, I18nKey> = {
+export const CONFIRM_KEYS: Record<BacklogPhase, I18nKey> = {
   understanding: "plan.confirm.understanding",
   workflow: "plan.confirm.workflow",
   tasks: "backlog.confirm",
@@ -265,7 +266,13 @@ export function PlanView({
   const [waves, setWaves] = useState<ThreadWavesResult | null>(null);
   // The earlier version the user chose in the history to compare with: only
   // then is what changed marked, so the plan reads clean by default.
-  const [compareWith, setCompareWith] = useState<number | null>(null);
+  // What the user chose in the history for the version on screen: another
+  // version to compare with, or no comparison. Without a choice, a change
+  // the user asked for is compared with the plan as it was when asked.
+  const [choice, setChoice] = useState<{
+    version: number;
+    compareWith: number | null;
+  } | null>(null);
 
   const backlog = state.versions.at(-1);
   const version = backlog?.version;
@@ -293,14 +300,35 @@ export function PlanView({
   // against the one before, so the user sees it was done.
   const updatedSinceAsk =
     backlog !== undefined && updatedAfterLastAsk(backlog, conversation);
+  const samePhase = (other: Backlog) =>
+    (other.phase ?? "tasks") === (backlog?.phase ?? "tasks");
+  const lastAsk = conversation.findLast((message) => message.role === "user");
+  // The plan as it was on screen when the user asked for the last change.
+  const beforeAsk =
+    !updatedSinceAsk || backlog === undefined || lastAsk === undefined
+      ? undefined
+      : state.versions.findLast(
+          (other) =>
+            other.version < backlog.version &&
+            samePhase(other) &&
+            isProposal(other) &&
+            Date.parse(other.createdAt) <= Date.parse(lastAsk.createdAt),
+        );
+  const chosen =
+    choice !== null && choice.version === backlog?.version ? choice : null;
+  const compareWith =
+    chosen === null ? (beforeAsk?.version ?? null) : chosen.compareWith;
   const marksFrom =
     compareWith === null
       ? undefined
       : state.versions.find(
-          (other) =>
-            other.version === compareWith &&
-            (other.phase ?? "tasks") === (backlog?.phase ?? "tasks"),
+          (other) => other.version === compareWith && samePhase(other),
         );
+  const setCompareWith = (version: number | null) => {
+    if (backlog !== undefined) {
+      setChoice({ version: backlog.version, compareWith: version });
+    }
+  };
   const comparedNumber =
     marksFrom === undefined || backlog === undefined
       ? undefined
@@ -330,6 +358,8 @@ export function PlanView({
       setFailed(mapKerndErrorToI18nKey(err));
     }
     await reload();
+    // Other views of this plan (the bar over the composer) keep their own copy.
+    backlogChanged(threadId);
     setBusy(false);
   };
   const propose = (message: string) =>

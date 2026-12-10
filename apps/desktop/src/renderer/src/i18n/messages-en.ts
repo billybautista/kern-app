@@ -935,7 +935,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.sideChat.working": "Working…",
   "plan.sideChat.updating": "Updating the plan…",
   "plan.sideChat.updated":
-    "Plan updated to version {n}. To see what changed, compare it with an earlier version from the history.",
+    "Plan updated to version {n}. What changed is marked in the plan.",
   "plan.sideChat.unchanged": "The plan hasn't changed yet.",
   "plan.change.new": "New",
   "plan.change.changed": "Changed",
@@ -959,6 +959,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.understanding.assumptions": "Assumptions",
   "plan.confirm.understanding": "Continue",
   "plan.confirm.workflow": "Confirm",
+  "plan.step.later": "Not yet",
+  "plan.step.close": "Hide",
   "plan.developerPlan.title": "What the developer will do",
   "plan.advice.providerAria": "Agent of step {step}",
   "plan.advice.modelAria": "Model of step {step}",
