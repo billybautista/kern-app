@@ -3,11 +3,13 @@
 /// The instruction every provider gets, so the same request is classified the same way.
 pub const INTAKE_INSTRUCTIONS: &str = include_str!("../../../prompts/intake.md");
 
-/// The agent loads it only for a large request: how to hand it to the board.
+/// How to hand a request to the board. Whether a request goes there is decided
+/// in the intake instructions, which every provider reads whole; the skill is
+/// only the how, so a provider that loads skills on demand decides the same.
 pub fn board_skill() -> agents::AgentSkill {
     agents::AgentSkill {
         name: "plan-on-board".to_owned(),
-        description: "Hand a large request to the Kern board: several results or areas that can move apart, or something as large as an application or subsystem. Not for a single change such as a fix, a text, a field or a section: do those yourself.".to_owned(),
+        description: "How to hand a request to the Kern board once your instructions send it there, or the user picks a plan: what to ask first, how to send it, and how to change a plan Kern shows.".to_owned(),
         body: include_str!("../../../prompts/skills/plan-on-board.md").to_owned(),
     }
 }

@@ -1,6 +1,6 @@
 # Plan on the Kern board
 
-Kern turns a large request into a plan of tasks, each one done in its own worktree by a team of agents, and opens the pull requests when they are done. You only classify and ask; Kern writes the plan.
+Kern turns a request into a plan of tasks, each one done in its own worktree by a team of agents, and opens the pull requests when they are done. Your instructions already decided that this request goes to the board, or the user picked a plan. You only ask and send it; Kern writes the plan.
 
 ## Asking first
 
