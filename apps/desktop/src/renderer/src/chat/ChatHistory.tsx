@@ -143,6 +143,11 @@ export interface ChatHistoryProps {
    * the plan of a session. It scrolls with the messages, it is not a box apart.
    */
   footer?: ReactNode;
+  /**
+   * Content that belongs after one message, by its id, such as a plan proposed
+   * then: it reads in its place and what was said later stays below it.
+   */
+  afterMessage?: ReadonlyMap<string, ReactNode> | undefined;
 }
 
 function ChatHistoryList({
@@ -155,6 +160,7 @@ function ChatHistoryList({
   changes = null,
   onChoose = null,
   footer = null,
+  afterMessage,
 }: ChatHistoryProps) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -333,7 +339,7 @@ function ChatHistoryList({
         data-history-first-seq={first?.seq ?? ""}
         data-history-last-seq={last?.seq ?? ""}
         aria-label={t("chat.history.aria")}
-        className="min-h-0 flex-1 overflow-y-auto pr-[var(--kern-chat-gutter,0px)]"
+        className="min-h-0 flex-1 overflow-y-auto pr-[var(--kern-chat-gutter,0px)] pb-[var(--kern-space-5)]"
         onScroll={onScroll}
       >
         {loading && messages.length === 0 ? (
@@ -384,6 +390,7 @@ function ChatHistoryList({
                     item.index === messages.length - 1 ? onChoose : null
                   }
                 />
+                {afterMessage?.get(message.id) ?? null}
               </div>
             );
           })}
@@ -395,7 +402,7 @@ function ChatHistoryList({
           type="button"
           data-testid="chat-scroll-to-end"
           onClick={scrollToEnd}
-          className="kern-focus-ring absolute bottom-[var(--kern-space-3)] left-1/2 flex -translate-x-1/2 items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-full)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg-elevated)] px-[var(--kern-space-3)] py-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)] shadow-[var(--kern-shadow-md)] hover:bg-[var(--kern-color-surface)]"
+          className="kern-focus-ring absolute bottom-[calc(var(--kern-space-6)+var(--kern-space-3))] left-1/2 flex -translate-x-1/2 items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-full)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg-elevated)] px-[var(--kern-space-3)] py-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)] shadow-[var(--kern-shadow-md)] hover:bg-[var(--kern-color-surface)]"
         >
           <ChevronDown aria-hidden size={14} strokeWidth={1.75} />
           {t("chat.history.scrollToEnd")}
@@ -406,7 +413,7 @@ function ChatHistoryList({
 }
 
 /** The line Kern sends the agent to start a solo task is not for the reader. */
-const KERN_PROCEED = "[kern:proceed]";
+export const KERN_PROCEED = "[kern:proceed]";
 
 export function ChatHistory(props: ChatHistoryProps) {
   const { messages } = props;
@@ -418,5 +425,39 @@ export function ChatHistory(props: ChatHistoryProps) {
       ),
     [messages],
   );
-  return <ChatHistoryList {...props} messages={visible} />;
+  const { afterMessage } = props;
+  // What follows a message the list hides goes after the one shown before it.
+  const placed = useMemo(() => {
+    if (afterMessage === undefined || visible.length === messages.length) {
+      return afterMessage;
+    }
+    const moved = new Map<string, ReactNode>();
+    let shownBefore: string | null = null;
+    for (const message of messages) {
+      const hidden = !visible.includes(message);
+      if (!hidden) {
+        shownBefore = message.id;
+      }
+      const content = afterMessage.get(message.id);
+      const target = hidden ? shownBefore : message.id;
+      if (content !== undefined && target !== null) {
+        const before = moved.get(target);
+        moved.set(
+          target,
+          before === undefined ? (
+            content
+          ) : (
+            <>
+              {before}
+              {content}
+            </>
+          ),
+        );
+      }
+    }
+    return moved;
+  }, [afterMessage, messages, visible]);
+  return (
+    <ChatHistoryList {...props} messages={visible} afterMessage={placed} />
+  );
 }

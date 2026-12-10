@@ -33,7 +33,7 @@ import { useChatSession } from "../chat/use-chat-session";
 import { FeatureFocusView } from "../features/FeatureFocusView";
 import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
-import { useProviders, useWorkspace } from "../kernd-data";
+import { useBacklog, useProviders, useWorkspace } from "../kernd-data";
 import { useChatChanges } from "../kernd-data/use-chat-changes";
 import {
   boardOpenStore,
@@ -46,7 +46,9 @@ import { usePersistedStore } from "../state/persisted-store";
 import { BacklogCard } from "./BacklogCard";
 import { BoardPage } from "./BoardPage";
 import { HomeWork } from "./HomeWork";
+import { PlanEarlierCard } from "./PlanEarlierCard";
 import { PlanPage, SessionSubpage } from "./PlanPage";
+import { planAnchors } from "./plan-anchors";
 import { SessionBoard } from "./SessionBoard";
 import { SessionPanel } from "./SessionPanel";
 import { SessionSummaryCard } from "./SessionSummaryCard";
@@ -214,6 +216,7 @@ export function ThreadView({
   const renderHistory = (footer: ReactNode) => (
     <ChatHistory
       footer={footer}
+      afterMessage={planInserts}
       messages={session.messages}
       loading={session.loading}
       loadingOlder={session.loadingOlder}
@@ -263,6 +266,17 @@ export function ThreadView({
   const [planSlot, setPlanSlot] = useState<HTMLDivElement | null>(null);
   const planOpen = threadId !== null && planOpenFor === threadId;
   const [planPageFor, setPlanPageFor] = useState<string | null>(null);
+  const planVersions = useBacklog(
+    thread?.chatId != null ? threadId : null,
+    running,
+  ).state?.versions;
+  const anchors = useMemo(
+    () =>
+      planVersions === undefined
+        ? null
+        : planAnchors(planVersions, session.messages),
+    [planVersions, session.messages],
+  );
   const planPageOpen = threadId !== null && planPageFor === threadId;
   const [boardPageFor, setBoardPageFor] = useState<string | null>(null);
   const boardPageOpen = threadId !== null && boardPageFor === threadId;
@@ -441,6 +455,46 @@ export function ThreadView({
     </>
   );
 
+  const backlogCard =
+    threadId !== null && thread?.chatId != null ? (
+      <BacklogCard
+        key={threadId}
+        threadId={threadId}
+        panelOpen={planOpen}
+        panelSlot={planSlot}
+        onOpenPanel={() => {
+          setClosedTaskId(taskId);
+          setPlanOpenFor(threadId);
+        }}
+        onClosePanel={() => setPlanOpenFor(null)}
+        onOpenLarge={() => {
+          setPlanOpenFor(null);
+          setPlanPageFor(threadId);
+        }}
+        chatRunning={running}
+        onOpenFeature={onOpenFeature}
+        onOpenBoard={() => setBoardPageFor(threadId)}
+      />
+    ) : null;
+  // The plans in their place in the conversation: earlier ones as one line,
+  // the one that holds now in full, each after the message it followed.
+  const planInserts = new Map<string, ReactNode>();
+  for (const message of session.messages) {
+    const earlier = anchors?.earlier.get(message.id) ?? [];
+    const current = anchors?.current === message.id ? backlogCard : null;
+    if (earlier.length > 0 || current !== null) {
+      planInserts.set(
+        message.id,
+        <div className="mx-auto w-full max-w-3xl px-[var(--kern-space-6)] py-[var(--kern-space-2)]">
+          {earlier.map((version) => (
+            <PlanEarlierCard key={version.version} backlog={version} />
+          ))}
+          {current}
+        </div>,
+      );
+    }
+  }
+
   // One tree for the home, the chat and the task: the composer keeps its place
   // in it, so what the user wrote survives going from one to another.
   const [summaryVisible, setSummaryVisible] = useState(false);
@@ -581,26 +635,7 @@ export function ThreadView({
           renderHistory(
             <div className="mx-auto w-full max-w-3xl px-[var(--kern-space-6)] pb-[var(--kern-space-4)]">
               {activity}
-              {threadId !== null && thread?.chatId != null ? (
-                <BacklogCard
-                  key={threadId}
-                  threadId={threadId}
-                  panelOpen={planOpen}
-                  panelSlot={planSlot}
-                  onOpenPanel={() => {
-                    setClosedTaskId(taskId);
-                    setPlanOpenFor(threadId);
-                  }}
-                  onClosePanel={() => setPlanOpenFor(null)}
-                  onOpenLarge={() => {
-                    setPlanOpenFor(null);
-                    setPlanPageFor(threadId);
-                  }}
-                  chatRunning={running}
-                  onOpenFeature={onOpenFeature}
-                  onOpenBoard={() => setBoardPageFor(threadId)}
-                />
-              ) : null}
+              {anchors?.current == null ? backlogCard : null}
               {threadId !== null && thread?.chatId != null ? (
                 <WorkflowCard
                   key={`workflow-${threadId}`}
@@ -616,47 +651,49 @@ export function ThreadView({
         )}
         <div
           data-testid="session-composer"
-          className="shrink-0 pr-[var(--kern-chat-gutter,0px)]"
+          className="pointer-events-none relative z-10 -mt-[var(--kern-space-6)] shrink-0 pr-[var(--kern-chat-gutter,0px)]"
         >
-          {chatNotices}
-          <Composer
-            providers={providers.data ?? NO_PROVIDERS}
-            repositories={repositories}
-            lockedConfig={locked}
-            running={running}
-            disabled={archived || !sessionKnown}
-            sending={session.sending}
-            taskReady={isNew || threadId !== null}
-            conversationTitle={
-              session.messages.length > 0 && thread?.features.length === 0
-                ? (session.chat?.title ?? null)
-                : null
-            }
-            projectPicker={
-              isNew && projects.length > 1 ? (
-                <Select
-                  aria-label={t("home.project")}
-                  className={CONTEXT_SELECT}
-                  icon={<Folder size={14} strokeWidth={1.75} />}
-                  value={
-                    newThreadProjectId ??
-                    projects.find((project) => project.isGeneral)?.id
-                  }
-                  options={projects.map((project) => ({
-                    value: project.id,
-                    label: project.name,
-                  }))}
-                  onValueChange={onChooseProject}
-                />
-              ) : null
-            }
-            onSubmit={session.submit}
-            onCreateTask={submitTask}
-            onResolveUncertainTask={resolveUncertainTask}
-            onOpenFeature={onOpenFeature}
-            onTaskCreated={taskCreated}
-            canChat={hasChat}
-          />
+          <div className="pointer-events-auto">
+            {chatNotices}
+            <Composer
+              providers={providers.data ?? NO_PROVIDERS}
+              repositories={repositories}
+              lockedConfig={locked}
+              running={running}
+              disabled={archived || !sessionKnown}
+              sending={session.sending}
+              taskReady={isNew || threadId !== null}
+              conversationTitle={
+                session.messages.length > 0 && thread?.features.length === 0
+                  ? (session.chat?.title ?? null)
+                  : null
+              }
+              projectPicker={
+                isNew && projects.length > 1 ? (
+                  <Select
+                    aria-label={t("home.project")}
+                    className={CONTEXT_SELECT}
+                    icon={<Folder size={14} strokeWidth={1.75} />}
+                    value={
+                      newThreadProjectId ??
+                      projects.find((project) => project.isGeneral)?.id
+                    }
+                    options={projects.map((project) => ({
+                      value: project.id,
+                      label: project.name,
+                    }))}
+                    onValueChange={onChooseProject}
+                  />
+                ) : null
+              }
+              onSubmit={session.submit}
+              onCreateTask={submitTask}
+              onResolveUncertainTask={resolveUncertainTask}
+              onOpenFeature={onOpenFeature}
+              onTaskCreated={taskCreated}
+              canChat={hasChat}
+            />
+          </div>
         </div>
         {isNew ? (
           <div className="mb-auto">
@@ -693,6 +730,23 @@ export function ThreadView({
             setClosedTaskId(null);
             onOpenFeature(featureId);
           }}
+          planChat={
+            archived
+              ? undefined
+              : {
+                  messages: session.messages,
+                  running,
+                  send: (text) =>
+                    session.submit({
+                      text,
+                      provider: chatProvider,
+                      model: chatModel,
+                      effort: chatEffort,
+                      repoId: chatRepoId,
+                      permission: chatPermission ?? "read_only",
+                    }),
+                }
+          }
         />
       ) : planOpen && (!showTask || !hasChat) ? (
         <aside

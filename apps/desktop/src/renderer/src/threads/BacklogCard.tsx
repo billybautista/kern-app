@@ -14,9 +14,14 @@ import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { useBacklog, useBoard } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
-import { boardOpenStore, openSessionPanel } from "../state/layout-store";
+import {
+  boardOpenStore,
+  openSessionPanel,
+  sessionPanelFullscreenStore,
+} from "../state/layout-store";
 import { PlanSummary } from "./PlanSummary";
 import { PlanView } from "./PlanView";
+import { shownVersion } from "./plan-anchors";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
 
 /** Up to this many tasks the plan reads in the chat; more also opens apart. */
@@ -115,17 +120,7 @@ export function BacklogCard({
     );
   }
   const latest = state.versions.at(-1);
-  // While a new version is being prepared (still empty), keep showing the last
-  // one that has something to read instead of making the plan vanish.
-  const backlog =
-    latest !== undefined &&
-    latest.items.length === 0 &&
-    (latest.phase ?? "tasks") === "tasks"
-      ? (state.versions.findLast(
-          (version) =>
-            version.items.length > 0 || (version.phase ?? "tasks") !== "tasks",
-        ) ?? latest)
-      : latest;
+  const backlog = shownVersion(state.versions);
   const stale = backlog !== latest;
   const approved = backlog?.approvedAt != null;
   const runningKey: I18nKey =
@@ -264,7 +259,10 @@ export function BacklogCard({
                 <button
                   type="button"
                   data-testid="backlog-card-open"
-                  onClick={() => openSessionPanel("plan")}
+                  onClick={() => {
+                    openSessionPanel("plan");
+                    sessionPanelFullscreenStore.set(true);
+                  }}
                   className="kern-focus-ring flex cursor-pointer items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-sm)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)] after:absolute after:inset-0 after:content-[''] hover:text-[var(--kern-color-accent-text)]"
                 >
                   {t("plan.openFull")}

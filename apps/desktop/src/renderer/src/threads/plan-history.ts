@@ -7,7 +7,7 @@ import type { Backlog } from "protocol-ts";
  * each change to an agent's model or rules, which changes the workflow, not
  * the plan.
  */
-function isProposal(version: Backlog): boolean {
+export function isProposal(version: Backlog): boolean {
   if (version.edit?.type === "advised" || version.edit?.type === "ruled") {
     return false;
   }

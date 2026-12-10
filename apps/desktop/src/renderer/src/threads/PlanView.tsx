@@ -1,4 +1,4 @@
-import { Check, Minus } from "lucide-react";
+import { Check, LoaderCircle, Minus } from "lucide-react";
 import type {
   Backlog,
   BacklogItem,
@@ -8,14 +8,22 @@ import type {
   ThreadBacklogVersionsResult,
   ThreadWavesResult,
 } from "protocol-ts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Select } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { boardOpenStore } from "../state/layout-store";
 import { PlanChangeComposer } from "./PlanChangeComposer";
+import { PlanSideChat, type PlanSideChatStatus } from "./PlanSideChat";
 import { PlanVersionHistory } from "./PlanVersionHistory";
+import {
+  type PlanChat,
+  planConversation,
+  planExchange,
+  updatedAfterLastAsk,
+} from "./plan-chat";
+import { planHistory } from "./plan-history";
 
 const MUTED =
   "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
@@ -68,78 +76,154 @@ const CONFIRM_KEYS: Record<BacklogPhase, I18nKey> = {
 const SECTION_HEADING =
   "text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wider text-[var(--kern-color-text-muted)]";
 
+/** A line the latest change to the plan added or rewrote: tinted, to find it at a glance. */
+const CHANGED_LINE =
+  "-mx-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] bg-[color-mix(in_srgb,var(--kern-color-accent)_12%,transparent)] px-[var(--kern-space-2)] py-[var(--kern-space-1)]";
+
+function ChangeBadge({ label }: { label: I18nKey }) {
+  const { t } = useI18n();
+  return (
+    <Badge tone="info" data-testid="plan-change-mark">
+      {t(label)}
+    </Badge>
+  );
+}
+
+/** What the latest change removed, kept in sight once and crossed out. */
+function RemovedEntries({ entries }: { entries: readonly string[] }) {
+  return entries.map((entry) => (
+    <li
+      key={`removed:${entry}`}
+      data-testid="plan-change-removed"
+      className="flex items-start gap-[var(--kern-space-3)] leading-relaxed text-[var(--kern-color-text-muted)]"
+    >
+      <Minus
+        aria-hidden
+        size={18}
+        strokeWidth={2}
+        className="mt-[0.25em] shrink-0"
+      />
+      <span>
+        <del>{entry}</del> <ChangeBadge label="plan.change.removed" />
+      </span>
+    </li>
+  ));
+}
+
 function UnderstandingBlock({
   understanding,
+  previous,
 }: {
   understanding: NonNullable<Backlog["understanding"]>;
+  /** The understanding before the change the user just asked for: what differs is marked. */
+  previous: Backlog["understanding"] | undefined;
 }) {
   const { t } = useI18n();
   const scope = understanding.scope ?? [];
   const outOfScope = understanding.outOfScope ?? [];
   const assumptions = understanding.assumptions ?? [];
+  const isNew = (entry: string, before: readonly string[] | null | undefined) =>
+    previous != null && !(before ?? []).includes(entry);
+  const removed = (
+    now: readonly string[],
+    before: readonly string[] | null | undefined,
+  ) =>
+    previous == null
+      ? []
+      : (before ?? []).filter((entry) => !now.includes(entry));
+  const scopeRemoved = removed(scope, previous?.scope);
+  const outRemoved = removed(outOfScope, previous?.outOfScope);
+  const assumptionsRemoved = removed(assumptions, previous?.assumptions);
+  const goalChanged = previous != null && previous.goal !== understanding.goal;
   return (
     <section
       data-testid="plan-understanding"
       className="flex flex-col gap-[var(--kern-space-6)]"
     >
       <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border)] border-l-[3px] border-l-[var(--kern-color-accent)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]">
-        <h4 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
+        <h4 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
           {t("plan.understanding.goal")}
+          {goalChanged ? <ChangeBadge label="plan.change.changed" /> : null}
         </h4>
         <p className="leading-relaxed">{understanding.goal}</p>
       </div>
-      {scope.length > 0 ? (
+      {scope.length + scopeRemoved.length > 0 ? (
         <div className="flex flex-col gap-[var(--kern-space-3)]">
           <h4 className={SECTION_HEADING}>{t("plan.understanding.scope")}</h4>
           <ul className="flex flex-col gap-[var(--kern-space-3)]">
-            {scope.map((entry) => (
-              <li
-                key={entry}
-                className="flex items-start gap-[var(--kern-space-3)] leading-relaxed"
-              >
-                <Check
-                  aria-hidden
-                  size={18}
-                  strokeWidth={2.25}
-                  className="mt-[0.25em] shrink-0 text-[var(--kern-color-accent-text)]"
-                />
-                <span>{entry}</span>
-              </li>
-            ))}
+            {scope.map((entry) => {
+              const added = isNew(entry, previous?.scope);
+              return (
+                <li
+                  key={entry}
+                  className={`flex items-start gap-[var(--kern-space-3)] leading-relaxed ${added ? CHANGED_LINE : ""}`}
+                >
+                  <Check
+                    aria-hidden
+                    size={18}
+                    strokeWidth={2.25}
+                    className="mt-[0.25em] shrink-0 text-[var(--kern-color-accent-text)]"
+                  />
+                  <span>
+                    {entry}{" "}
+                    {added ? <ChangeBadge label="plan.change.new" /> : null}
+                  </span>
+                </li>
+              );
+            })}
+            <RemovedEntries entries={scopeRemoved} />
           </ul>
         </div>
       ) : null}
-      {outOfScope.length > 0 ? (
+      {outOfScope.length + outRemoved.length > 0 ? (
         <div className="flex flex-col gap-[var(--kern-space-3)]">
           <h4 className={SECTION_HEADING}>
             {t("plan.understanding.outOfScope")}
           </h4>
           <ul className="flex flex-col gap-[var(--kern-space-2)]">
-            {outOfScope.map((entry) => (
-              <li
-                key={entry}
-                className="flex items-start gap-[var(--kern-space-3)] leading-relaxed text-[var(--kern-color-text-muted)]"
-              >
-                <Minus
-                  aria-hidden
-                  size={18}
-                  strokeWidth={2}
-                  className="mt-[0.25em] shrink-0"
-                />
-                <span>{entry}</span>
-              </li>
-            ))}
+            {outOfScope.map((entry) => {
+              const added = isNew(entry, previous?.outOfScope);
+              return (
+                <li
+                  key={entry}
+                  className={`flex items-start gap-[var(--kern-space-3)] leading-relaxed text-[var(--kern-color-text-muted)] ${added ? CHANGED_LINE : ""}`}
+                >
+                  <Minus
+                    aria-hidden
+                    size={18}
+                    strokeWidth={2}
+                    className="mt-[0.25em] shrink-0"
+                  />
+                  <span>
+                    {entry}{" "}
+                    {added ? <ChangeBadge label="plan.change.new" /> : null}
+                  </span>
+                </li>
+              );
+            })}
+            <RemovedEntries entries={outRemoved} />
           </ul>
         </div>
       ) : null}
-      {assumptions.length > 0 ? (
-        <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] bg-[var(--kern-color-bg-sunken)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]">
+      {assumptions.length + assumptionsRemoved.length > 0 ? (
+        <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] bg-[var(--kern-color-bg-sunken)] px-[var(--kern-space-4)] py-[var(--kern-space-5)]">
           <h4 className={SECTION_HEADING}>
             {t("plan.understanding.assumptions")}
           </h4>
           <ul className="flex list-outside list-disc flex-col gap-[var(--kern-space-1)] pl-[var(--kern-space-5)] text-[length:var(--kern-font-size-md)] leading-relaxed text-[var(--kern-color-text-muted)]">
-            {assumptions.map((entry) => (
-              <li key={entry}>{entry}</li>
+            {assumptions.map((entry) => {
+              const added = isNew(entry, previous?.assumptions);
+              return (
+                <li key={entry} className={added ? CHANGED_LINE : undefined}>
+                  {entry}{" "}
+                  {added ? <ChangeBadge label="plan.change.new" /> : null}
+                </li>
+              );
+            })}
+            {assumptionsRemoved.map((entry) => (
+              <li key={`removed:${entry}`} data-testid="plan-change-removed">
+                <del>{entry}</del> <ChangeBadge label="plan.change.removed" />
+              </li>
             ))}
           </ul>
         </div>
@@ -158,21 +242,32 @@ export function PlanView({
   state,
   reload,
   onConfirmed,
+  fixedFooter = false,
+  chat,
+  chatBeside = false,
 }: {
   threadId: string;
   state: ThreadBacklogVersionsResult;
   reload: () => Promise<void>;
   /** The user confirmed the plan: the board is what to look at now. */
   onConfirmed: () => void;
+  /** The view fills its parent: the plan scrolls and the chat box stays in place below it. */
+  fixedFooter?: boolean;
+  /** The session's chat: changes asked here go to it, so they show there too. */
+  chat?: PlanChat | undefined;
+  /** Room for the plan's own chat at its right, instead of a box below it. */
+  chatBeside?: boolean;
 }) {
   const { t } = useI18n();
   const client = getKerndClient();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<I18nKey | null>(null);
   const [waves, setWaves] = useState<ThreadWavesResult | null>(null);
+  // The earlier version the user chose in the history to compare with: only
+  // then is what changed marked, so the plan reads clean by default.
+  const [compareWith, setCompareWith] = useState<number | null>(null);
 
   const backlog = state.versions.at(-1);
-  const previous = state.versions.at(-2);
   const version = backlog?.version;
   useEffect(() => {
     if (version === undefined) {
@@ -191,6 +286,37 @@ export function PlanView({
       current = false;
     };
   }, [client, threadId, version]);
+
+  const conversation =
+    chat === undefined ? [] : planConversation(state.versions, chat.messages);
+  // A change asked already brought a new version: what changed is marked
+  // against the one before, so the user sees it was done.
+  const updatedSinceAsk =
+    backlog !== undefined && updatedAfterLastAsk(backlog, conversation);
+  const marksFrom =
+    compareWith === null
+      ? undefined
+      : state.versions.find(
+          (other) =>
+            other.version === compareWith &&
+            (other.phase ?? "tasks") === (backlog?.phase ?? "tasks"),
+        );
+  const comparedNumber =
+    marksFrom === undefined || backlog === undefined
+      ? undefined
+      : planHistory(state.versions, backlog).previous.find(
+          (entry) => entry.version === marksFrom,
+        )?.number;
+  const exchange = chatBeside ? [] : planExchange(conversation);
+  const exchangeTail = exchange.at(-1)?.id;
+  const exchangeRef = useRef<HTMLOListElement>(null);
+  // What was asked from the box below lands at the end of the plan: bring it
+  // into view, wherever the user was reading.
+  useEffect(() => {
+    if (exchangeTail !== undefined) {
+      exchangeRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+    }
+  }, [exchangeTail]);
 
   if (backlog === undefined) {
     return null;
@@ -228,7 +354,7 @@ export function PlanView({
   const editable = !approved && !state.running && !busy;
   const kind: BacklogKind = backlog.kind ?? "set";
   const removed =
-    previous?.items.filter(
+    marksFrom?.items.filter(
       (item) => !backlog.items.some((other) => other.key === item.key),
     ) ?? [];
   const title = (key: string) =>
@@ -238,14 +364,97 @@ export function PlanView({
     return index < 0 ? null : index + 1;
   };
 
-  return (
+  const askChange = async (message: string) => {
+    if (chat === undefined) {
+      await propose(message);
+      return;
+    }
+    setFailed(null);
+    if (!(await chat.send(message))) {
+      setFailed("plan.chat.failed");
+    }
+  };
+
+  const actions =
+    phase !== "workflow" && (phase !== "tasks" || pending > 0) ? (
+      <div className="flex flex-wrap gap-[var(--kern-space-2)]">
+        <Button
+          size="md"
+          variant="primary"
+          className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
+          data-testid="backlog-confirm"
+          disabled={busy || state.running}
+          onClick={() =>
+            void act(async () => {
+              await client.request("thread.backlog_approve", {
+                threadId,
+                version: backlog.version,
+              });
+              if (phase === "tasks") {
+                boardOpenStore.set(true);
+                onConfirmed();
+              }
+            })
+          }
+        >
+          {t(CONFIRM_KEYS[phase])}
+        </Button>
+      </div>
+    ) : null;
+
+  const footer = approved ? null : (
+    <PlanChangeComposer
+      fixed={fixedFooter}
+      actions={actions}
+      disabled={busy}
+      running={state.running}
+      onSend={askChange}
+    />
+  );
+
+  const body = (
     <div
       data-testid="plan-view"
       data-version={backlog.version}
       className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-[var(--kern-space-5)] px-[var(--kern-space-2)] font-[family-name:var(--kern-font-plan)] text-[length:var(--kern-font-size-lg)] leading-6"
     >
-      <div className="-mb-[var(--kern-space-2)] flex justify-end empty:hidden">
-        <PlanVersionHistory versions={state.versions} current={backlog} />
+      <div className="-mb-[var(--kern-space-2)] flex items-center justify-end gap-[var(--kern-space-3)] empty:hidden">
+        {state.running ? (
+          <span
+            data-testid="plan-updating"
+            className="mr-auto flex items-center gap-[var(--kern-space-2)] font-[family-name:var(--kern-font-sans)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
+          >
+            <LoaderCircle aria-hidden size={14} className="animate-spin" />
+            {t("plan.sideChat.updating")}
+          </span>
+        ) : comparedNumber !== undefined ? (
+          <span
+            data-testid="plan-comparing"
+            className="mr-auto flex items-center gap-[var(--kern-space-2)] font-[family-name:var(--kern-font-sans)] text-[length:var(--kern-font-size-sm)]"
+          >
+            <Badge tone="info">
+              {t("plan.compare.with", { version: comparedNumber })}
+            </Badge>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="plan-compare-stop"
+              onClick={() => setCompareWith(null)}
+            >
+              {t("plan.compare.stop")}
+            </Button>
+          </span>
+        ) : updatedSinceAsk ? (
+          <span data-testid="plan-updated" className="mr-auto">
+            <Badge tone="info">{t("plan.status.updated")}</Badge>
+          </span>
+        ) : null}
+        <PlanVersionHistory
+          versions={state.versions}
+          current={backlog}
+          comparing={marksFrom?.version ?? null}
+          onCompare={setCompareWith}
+        />
       </div>
       {phase === "tasks" ? (
         <div
@@ -286,12 +495,21 @@ export function PlanView({
         </p>
       ) : null}
       {backlog.summary != null ? (
-        <p className="text-[length:var(--kern-font-size-xl)] leading-relaxed text-[var(--kern-color-text)]">
+        <p
+          className={`text-[length:var(--kern-font-size-xl)] leading-relaxed text-[var(--kern-color-text)] ${
+            marksFrom !== undefined && marksFrom.summary !== backlog.summary
+              ? CHANGED_LINE
+              : ""
+          }`}
+        >
           {backlog.summary}
         </p>
       ) : null}
       {phase === "understanding" && understanding !== null ? (
-        <UnderstandingBlock understanding={understanding} />
+        <UnderstandingBlock
+          understanding={understanding}
+          previous={marksFrom?.understanding}
+        />
       ) : null}
       {phase === "tasks" && stages.length > 0 ? (
         <ol className={`list-inside list-decimal ${MUTED}`}>
@@ -308,7 +526,8 @@ export function PlanView({
         }`}
       >
         {backlog.items.map((item, index) => {
-          const changed = changeOf(item, previous);
+          const changed =
+            marksFrom === undefined ? null : changeOf(item, marksFrom);
           const wave = waveOf(item.key);
           return (
             <li
@@ -426,40 +645,75 @@ export function PlanView({
           {t(failed)}
         </p>
       ) : null}
-      {!approved &&
-      phase !== "workflow" &&
-      (phase !== "tasks" || pending > 0) ? (
-        <div className="flex flex-wrap gap-[var(--kern-space-2)]">
-          <Button
-            size="md"
-            variant="primary"
-            className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
-            data-testid="backlog-confirm"
-            disabled={busy || state.running}
-            onClick={() =>
-              void act(async () => {
-                await client.request("thread.backlog_approve", {
-                  threadId,
-                  version: backlog.version,
-                });
-                if (phase === "tasks") {
-                  boardOpenStore.set(true);
-                  onConfirmed();
-                }
-              })
-            }
-          >
-            {t(CONFIRM_KEYS[phase])}
-          </Button>
-        </div>
+      {exchange.length > 0 ? (
+        <ol
+          ref={exchangeRef}
+          data-testid="plan-chat-exchange"
+          className="flex flex-col gap-[var(--kern-space-3)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)] font-[family-name:var(--kern-font-sans)] text-[length:var(--kern-font-size-md)]"
+        >
+          {exchange.map((message) =>
+            message.role === "user" ? (
+              <li
+                key={message.id}
+                data-testid="plan-chat-request"
+                className="max-w-[85%] self-end whitespace-pre-wrap rounded-[var(--kern-radius-lg)] bg-[var(--kern-color-surface)] px-[var(--kern-space-3)] py-[var(--kern-space-2)]"
+              >
+                {message.text}
+              </li>
+            ) : (
+              <li
+                key={message.id}
+                data-testid="plan-chat-reply"
+                className="line-clamp-6 whitespace-pre-wrap leading-relaxed text-[var(--kern-color-text-muted)]"
+              >
+                {message.text}
+              </li>
+            ),
+          )}
+        </ol>
       ) : null}
-      {approved ? null : (
-        <PlanChangeComposer
-          disabled={busy}
-          running={state.running}
-          onSend={propose}
-        />
-      )}
+      {fixedFooter ? null : footer}
     </div>
+  );
+  if (!fixedFooter) {
+    return body;
+  }
+  const sideChat = chatBeside && !approved;
+  const sideStatus: PlanSideChatStatus | null = state.running
+    ? { kind: "updating" }
+    : chat?.running
+      ? { kind: "working" }
+      : updatedSinceAsk
+        ? {
+            kind: "updated",
+            version: planHistory(state.versions, backlog).number,
+          }
+        : conversation.at(-1)?.role === "user"
+          ? null
+          : conversation.length > 0
+            ? { kind: "unchanged" }
+            : null;
+  const plan = (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto p-[var(--kern-space-4)] [overflow-wrap:anywhere]">
+        <div className="mx-auto w-full max-w-3xl">{body}</div>
+      </div>
+      {sideChat ? null : footer}
+    </div>
+  );
+  return sideChat ? (
+    <div className="flex min-h-0 flex-1">
+      {plan}
+      <PlanSideChat
+        messages={conversation}
+        disabled={busy}
+        running={state.running}
+        onSend={askChange}
+        actions={actions}
+        status={sideStatus}
+      />
+    </div>
+  ) : (
+    plan
   );
 }

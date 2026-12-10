@@ -34,12 +34,14 @@ import {
   sessionPanelOpenTabsStore,
   sessionPanelTabStore,
   sessionPanelWidthStore,
+  useSessionPanelTab,
 } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
 import { AgentPanelTab } from "../workflow/AgentPanelTab";
 import { WorkflowView, workflowVersion } from "../workflow/WorkflowView";
 import { GitCard } from "./GitCard";
 import { PlanView } from "./PlanView";
+import type { PlanChat } from "./plan-chat";
 import { BOARD_COLUMNS, TaskSummary } from "./SessionBoard";
 
 const TAB_LABEL_KEYS: Record<SessionPanelTab, I18nKey> = {
@@ -68,14 +70,23 @@ const MUTED =
 function PlanTab({
   threadId,
   chatRunning,
+  chat,
+  chatBeside,
 }: {
   threadId: string;
   chatRunning: boolean;
+  chat: PlanChat | undefined;
+  /** The full view: the plan gets a chat of its own at its right. */
+  chatBeside: boolean;
 }) {
   const { t } = useI18n();
   const { state, reload } = useBacklog(threadId, chatRunning);
   if (state === null || state.versions.length === 0) {
-    return <p className={MUTED}>{t("session.panel.plan.empty")}</p>;
+    return (
+      <p className={`p-[var(--kern-space-4)] ${MUTED}`}>
+        {t("session.panel.plan.empty")}
+      </p>
+    );
   }
   return (
     <PlanView
@@ -83,6 +94,9 @@ function PlanTab({
       state={state}
       reload={reload}
       onConfirmed={() => openSessionPanel("tasks")}
+      fixedFooter
+      chat={chat}
+      chatBeside={chatBeside}
     />
   );
 }
@@ -170,6 +184,8 @@ export interface SessionPanelProps {
   openTaskId: string | null;
   repositories: ReadonlyArray<{ id: string; name: string }>;
   onOpenFeature: (featureId: string) => void;
+  /** The session's chat, where changes asked from the plan go. */
+  planChat?: PlanChat | undefined;
 }
 
 /**
@@ -185,15 +201,13 @@ export function SessionPanel({
   openTaskId,
   repositories,
   onOpenFeature,
+  planChat,
 }: SessionPanelProps) {
   const { t } = useI18n();
   const width = usePersistedStore(sessionPanelWidthStore);
   const fullscreen = usePersistedStore(sessionPanelFullscreenStore);
-  const storedTab = usePersistedStore(sessionPanelTabStore);
   const openTabs = usePersistedStore(sessionPanelOpenTabsStore);
-  const tab = openTabs.includes(storedTab)
-    ? storedTab
-    : (openTabs[0] ?? storedTab);
+  const tab = useSessionPanelTab();
   // The agent tab opens from an agent of the plan, never empty from the menu.
   const closedTabs = SESSION_PANEL_TABS.filter(
     (id) => id !== "agent" && !openTabs.includes(id),
@@ -309,12 +323,19 @@ export function SessionPanel({
       </div>
       <Tabs.Content
         value="plan"
-        className="overflow-y-auto p-[var(--kern-space-4)] [overflow-wrap:anywhere]"
+        className="flex min-h-0 flex-col overflow-hidden"
       >
         {threadId !== null ? (
-          <PlanTab threadId={threadId} chatRunning={chatRunning} />
+          <PlanTab
+            threadId={threadId}
+            chatRunning={chatRunning}
+            chat={planChat}
+            chatBeside={fullscreen}
+          />
         ) : (
-          <p className={MUTED}>{t("session.panel.plan.empty")}</p>
+          <p className={`p-[var(--kern-space-4)] ${MUTED}`}>
+            {t("session.panel.plan.empty")}
+          </p>
         )}
       </Tabs.Content>
       <Tabs.Content

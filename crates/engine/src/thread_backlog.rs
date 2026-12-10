@@ -598,22 +598,6 @@ pub(crate) async fn approve(
         .ok_or_else(|| EngineError::NotFound("la sesión no tiene backlog".to_owned()))
 }
 
-/// Moves a plan that just got its workflow on to the tasks without asking: the
-/// user confirms the workflow together with the tasks.
-pub(crate) async fn advance_to_tasks(
-    shared: &EngineShared,
-    thread_id: &str,
-) -> Result<(), EngineError> {
-    let _gate = shared.lifecycle_gate(thread_id).await;
-    let Some(current) = get(shared, thread_id).await?.backlog else {
-        return Ok(());
-    };
-    if current.phase != protocol::BacklogPhase::Workflow || current.approved_at.is_some() {
-        return Ok(());
-    }
-    advance(shared, thread_id, current).await.map(|_| ())
-}
-
 /// Confirms the step the plan is in: what was understood, then the workflow.
 /// The caller starts the orchestrator on the next one.
 async fn advance(

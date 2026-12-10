@@ -1,5 +1,6 @@
 import { ChevronRight, History } from "lucide-react";
 import type { Backlog, BacklogKind } from "protocol-ts";
+import { useState } from "react";
 import { Button, Popover } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { PlanSummary } from "./PlanSummary";
@@ -35,11 +36,18 @@ function taskChanges(
 export function PlanVersionHistory({
   versions,
   current,
+  comparing,
+  onCompare,
 }: {
   versions: readonly Backlog[];
   current: Backlog;
+  /** The earlier version the plan is compared with, if one. */
+  comparing: number | null;
+  /** Compare the plan on screen with an earlier version, or stop. */
+  onCompare: (version: number | null) => void;
 }) {
   const { t, locale } = useI18n();
+  const [open, setOpen] = useState(false);
   const history = planHistory(versions, current);
   if (history.previous.length === 0) {
     return null;
@@ -59,7 +67,7 @@ export function PlanVersionHistory({
     ...history.previous,
   ];
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <Button
           size="sm"
@@ -149,6 +157,31 @@ export function PlanVersionHistory({
                         className="shrink-0 text-[var(--kern-color-text-muted)] transition-transform group-open:rotate-90"
                       />
                       {heading}
+                      <Button
+                        size="sm"
+                        variant={
+                          comparing === version.version ? "secondary" : "ghost"
+                        }
+                        data-testid="plan-history-compare"
+                        aria-pressed={comparing === version.version}
+                        className="ml-auto shrink-0 rounded-[var(--kern-radius-full)]!"
+                        onClick={(event) => {
+                          // The row opens to read the version; this button compares instead.
+                          event.preventDefault();
+                          onCompare(
+                            comparing === version.version
+                              ? null
+                              : version.version,
+                          );
+                          setOpen(false);
+                        }}
+                      >
+                        {t(
+                          comparing === version.version
+                            ? "plan.history.comparing"
+                            : "plan.history.compare",
+                        )}
+                      </Button>
                     </summary>
                     <div className="flex flex-col gap-[var(--kern-space-2)] pt-[var(--kern-space-1)]">
                       {changes}
