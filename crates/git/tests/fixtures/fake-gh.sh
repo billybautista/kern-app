@@ -180,6 +180,27 @@ elif subcmd == "edit":
     if "--body-file" in flags:
         with open(flags["--body-file"], "r", encoding="utf-8") as f:
             found["body"] = f.read()
+    if "--base" in flags:
+        found["base"] = flags["--base"]
+    save_state(state)
+    print(found["url"])
+
+elif subcmd == "comment":
+    positional, flags = parse_flags(rest)
+    selector = positional[0] if positional else ""
+    found = None
+    for pr in state["prs"]:
+        if str(pr["number"]) == selector or pr["head"] == selector:
+            found = pr
+            break
+    if found is None:
+        sys.stderr.write(f"no pull request found for {selector}\n")
+        sys.exit(1)
+    body = flags.get("--body", "")
+    if "--body-file" in flags:
+        with open(flags["--body-file"], "r", encoding="utf-8") as f:
+            body = f.read()
+    found.setdefault("comments", []).append(body)
     save_state(state)
     print(found["url"])
 

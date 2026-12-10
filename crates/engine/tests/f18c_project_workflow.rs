@@ -1162,6 +1162,11 @@ async fn the_team_plans_assigns_and_plays_each_task_with_its_rule_layers() {
         .collect();
     assert_eq!(assignees, [first_dev.id.clone(), bruno.id.clone()]);
     assert_eq!(plan.team.len(), 4);
+    assert_eq!(
+        plan.delivery,
+        protocol::DeliveryMode::PerTask,
+        "a new plan gives each task its pull request"
+    );
 
     let reassigned = world
         .engine

@@ -1075,6 +1075,17 @@ export const messagesEs = {
   "board.wait.paused": "En pausa",
   "board.wait.blocked": "Bloqueada",
   "board.wait.interrupted": "Interrumpida",
+  "board.wait.merge": "Esperando tu merge",
+  "board.wait.pullRequestClosed": "El PR se cerró sin merge",
+  "plan.delivery.label": "Entrega",
+  "plan.delivery.aria": "Cómo se entregan las tasks",
+  "plan.delivery.perTask": "Un PR por task",
+  "plan.delivery.combined": "Un PR al final",
+  "plan.delivery.perTaskHint":
+    "Cada task abre su PR, lo revisa otro dev y queda lista cuando lo mergeás.",
+  "plan.delivery.combinedHint":
+    "Las tasks se juntan y se abre un PR por repositorio cuando están todas.",
+  "plan.edit.delivery": "Cambiaste la entrega: {to}.",
   "board.wait.failed": "Falló",
   "board.wait.dependencies": "Espera dependencias",
   "board.wait.dependencyBlocked": "Una dependencia está bloqueada",

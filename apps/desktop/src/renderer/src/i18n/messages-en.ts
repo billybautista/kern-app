@@ -1041,6 +1041,17 @@ export const messagesEn: Record<I18nKey, string> = {
   "board.wait.paused": "Paused",
   "board.wait.blocked": "Blocked",
   "board.wait.interrupted": "Interrupted",
+  "board.wait.merge": "Waiting for your merge",
+  "board.wait.pullRequestClosed": "The PR was closed without merging",
+  "plan.delivery.label": "Delivery",
+  "plan.delivery.aria": "How the tasks are delivered",
+  "plan.delivery.perTask": "One PR per task",
+  "plan.delivery.combined": "One PR at the end",
+  "plan.delivery.perTaskHint":
+    "Each task opens its PR, another dev reviews it and it is done when you merge it.",
+  "plan.delivery.combinedHint":
+    "The tasks come together and one PR per repository opens when they are all done.",
+  "plan.edit.delivery": "You changed the delivery: {to}.",
   "board.wait.failed": "Failed",
   "board.wait.dependencies": "Waiting for dependencies",
   "board.wait.dependencyBlocked": "A dependency is blocked",

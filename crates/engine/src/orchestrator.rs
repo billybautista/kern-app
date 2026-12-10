@@ -400,6 +400,24 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
             .as_ref()
             .map(|backlog| backlog.team_advice.clone())
             .unwrap_or_default(),
+        // The Tech Lead chooses the delivery with the tasks; a new plan gives
+        // each task its pull request.
+        delivery: match (reached, proposal.delivery) {
+            (BacklogPhase::Tasks, Some(delivery)) => Some(delivery),
+            _ => Some(
+                current
+                    .as_ref()
+                    .map_or(protocol::DeliveryMode::PerTask, |backlog| backlog.delivery),
+            ),
+        },
+        delivery_reason: match reached {
+            BacklogPhase::Tasks if proposal.delivery.is_some() => proposal
+                .delivery_reason
+                .filter(|reason| !reason.trim().is_empty()),
+            _ => current
+                .as_ref()
+                .and_then(|backlog| backlog.delivery_reason.clone()),
+        },
     };
     // One task is not worth a plan: the agent of the chat does it right there,
     // in the checkout, with no workflow and no board. A change asked for
@@ -690,7 +708,7 @@ fn phase_instructions(phase: BacklogPhase) -> &'static str {
             "\n\nPhase: workflow. The understanding is confirmed. Return no tasks: only `workflow`: the route, the steps that should differ from the project and the rules the request implies for a step. The user confirms this workflow first; the tasks are written under it afterwards."
         }
         BacklogPhase::Tasks => {
-            "\n\nPhase: tasks. The understanding and the workflow are confirmed. Propose the tasks. Each one has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks, and an `assignee`: the dev of the team who builds it."
+            "\n\nPhase: tasks. The understanding and the workflow are confirmed. Propose the tasks. Each one has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks, and an `assignee`: the dev of the team who builds it. Choose the `delivery`: `per_task` gives each task its own pull request, reviewed by another dev and done when the user merges it; `combined` joins the tasks and opens one pull request per repository at the end, for tasks that only make sense together. Prefer `per_task` unless a rule of yours or of the project says otherwise, and say why in `deliveryReason`."
         }
     }
 }
@@ -704,6 +722,10 @@ struct Proposal {
     tasks: Vec<BacklogItem>,
     #[serde(default)]
     workflow: Option<RawWorkflow>,
+    #[serde(default)]
+    delivery: Option<protocol::DeliveryMode>,
+    #[serde(default)]
+    delivery_reason: Option<String>,
 }
 
 /// The workflows a request can run, as the agent is told about them.
@@ -838,6 +860,8 @@ fn proposal_schema(phase: BacklogPhase) -> Value {
             "stages": { "type": "array",
                         "items": object(&["name", "summary"], json!({ "name": text, "summary": text })) },
             "tasks": { "type": "array", "items": task },
+            "delivery": { "type": "string", "enum": ["per_task", "combined"] },
+            "deliveryReason": { "type": "string" },
         }),
     )
 }

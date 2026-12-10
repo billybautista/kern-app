@@ -17,6 +17,7 @@ pub mod plan_schema;
 pub(crate) mod plan_tasks;
 mod port_leases;
 mod pr_text;
+mod pr_watch;
 pub mod qa_session;
 mod queue_settings;
 mod review_evidence;

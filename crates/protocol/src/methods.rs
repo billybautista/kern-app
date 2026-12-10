@@ -158,6 +158,7 @@ pub const THREAD_PLAN_ADVISE: &str = "thread.plan_advise";
 pub const THREAD_PLAN_RULES: &str = "thread.plan_rules";
 pub const THREAD_PLAN_AGENT: &str = "thread.plan_agent";
 pub const THREAD_PLAN_ASSIGN: &str = "thread.plan_assign";
+pub const THREAD_PLAN_DELIVERY: &str = "thread.plan_delivery";
 pub const THREAD_PLAN_SAVE_WORKFLOW: &str = "thread.plan_save_workflow";
 pub const THREAD_MOVE: &str = "thread.move";
 pub const THREAD_CREATE_TASK: &str = "thread.create_task";
@@ -168,7 +169,7 @@ pub const FILES_TREE: &str = "files.tree";
 pub const FILES_READ: &str = "files.read";
 
 /// Every request method name.
-pub const ALL: [&str; 115] = [
+pub const ALL: [&str; 116] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -276,6 +277,7 @@ pub const ALL: [&str; 115] = [
     THREAD_PLAN_RULES,
     THREAD_PLAN_AGENT,
     THREAD_PLAN_ASSIGN,
+    THREAD_PLAN_DELIVERY,
     THREAD_PLAN_SAVE_WORKFLOW,
     THREAD_MOVE,
     THREAD_CREATE_TASK,
@@ -400,6 +402,7 @@ pub struct ThreadPlanAdvise;
 pub struct ThreadPlanRules;
 pub struct ThreadPlanAgent;
 pub struct ThreadPlanAssign;
+pub struct ThreadPlanDelivery;
 pub struct ThreadPlanSaveWorkflow;
 pub struct ThreadMove;
 pub struct ThreadCreateTask;
@@ -1048,6 +1051,12 @@ impl Method for ThreadPlanAgent {
 impl Method for ThreadPlanAssign {
     const NAME: &'static str = THREAD_PLAN_ASSIGN;
     type Params = crate::backlog::ThreadPlanAssignParams;
+    type Result = Backlog;
+}
+
+impl Method for ThreadPlanDelivery {
+    const NAME: &'static str = THREAD_PLAN_DELIVERY;
+    type Params = crate::backlog::ThreadPlanDeliveryParams;
     type Result = Backlog;
 }
 

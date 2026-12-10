@@ -526,7 +526,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
     assert_eq!(methods::SettingsGet::NAME, "settings.get");
     assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 115);
+    assert_eq!(methods::ALL.len(), 116);
     assert_eq!(methods::FeatureSetSize::NAME, "feature.set_size");
     assert_eq!(methods::ProjectCreate::NAME, "project.create");
     assert_eq!(methods::ProjectList::NAME, "project.list");
@@ -1939,6 +1939,7 @@ fn a_board_card_carries_its_column_its_wait_and_the_agents_at_work() {
             repo_ids: vec!["r1".into()],
             subtasks_done: 1,
             subtasks_total: 2,
+            pr_urls: Vec::new(),
         },
         json!({
             "threadId": "t1",
@@ -1968,6 +1969,7 @@ fn a_board_card_carries_its_column_its_wait_and_the_agents_at_work() {
             repo_ids: Vec::new(),
             subtasks_done: 0,
             subtasks_total: 0,
+            pr_urls: Vec::new(),
         },
         json!({
             "threadId": "t1",

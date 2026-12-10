@@ -329,8 +329,10 @@ async fn run_feature_loop_inner(
                     // Nothing runs in a completed feature, so its services stop first.
                     shared.test_sessions.of(feature_id).close().await;
                     crate::worktree_cleanup::clean_completed(shared, feature_id).await;
-                    // The last task of a backlog opens the pull requests of its stage.
+                    // The last task of a backlog opens the pull requests of its stage;
+                    // a task delivered on its own already opened its own.
                     if let Ok(Some(cover)) = crate::backlog_run::cover_of(shared, feature_id).await
+                        && !cover.per_task()
                     {
                         let shared = shared.clone();
                         tokio::spawn(async move {
@@ -4007,9 +4009,17 @@ async fn execute_pr_step(
                 pushed_sha: None,
                 pr_number: Some(pr.number),
                 pr_url: Some(pr.url.clone()),
-                stage: "pr_opened".to_owned(),
+                stage: crate::pr_watch::OPEN.to_owned(),
             })
             .await?;
+        // Another dev reviewed the task: their review goes on its pull request.
+        if !pr.reused
+            && crate::backlog_run::cover_of(shared, feature_id)
+                .await?
+                .is_some_and(|cover| cover.per_task())
+        {
+            crate::pr_watch::post_review(shared, feature_id, &repo.id, &wt_path, pr.number).await;
+        }
 
         emit_feature_event(
             shared,

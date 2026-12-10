@@ -4,6 +4,7 @@ import type {
   BacklogItem,
   BacklogKind,
   BacklogPhase,
+  DeliveryMode,
   PlanEdit,
   ThreadBacklogVersionsResult,
   ThreadWavesResult,
@@ -59,6 +60,9 @@ function describeEdit(
   edit: PlanEdit,
   t: ReturnType<typeof useI18n>["t"],
 ): string | null {
+  if (edit.type === "delivery") {
+    return t("plan.edit.delivery", { to: t(DELIVERY_KEYS[edit.delivery]) });
+  }
   if (edit.type !== "classified") {
     return null;
   }
@@ -67,6 +71,16 @@ function describeEdit(
     to: t(KIND_KEYS[edit.to]),
   });
 }
+
+const DELIVERY_KEYS: Record<DeliveryMode, I18nKey> = {
+  per_task: "plan.delivery.perTask",
+  combined: "plan.delivery.combined",
+};
+
+const DELIVERY_HINTS: Record<DeliveryMode, I18nKey> = {
+  per_task: "plan.delivery.perTaskHint",
+  combined: "plan.delivery.combinedHint",
+};
 
 export const CONFIRM_KEYS: Record<BacklogPhase, I18nKey> = {
   understanding: "plan.confirm.understanding",
@@ -385,6 +399,14 @@ export function PlanView({
         assignee,
       }),
     );
+  const setDelivery = (delivery: DeliveryMode) =>
+    act(() =>
+      client.request("thread.plan_delivery", {
+        threadId,
+        version: backlog.version,
+        delivery,
+      }),
+    );
   const devs = (backlog.team ?? []).filter((agent) => agent.role === "dev");
   const devName = (id: string | null | undefined) =>
     devs.find((agent) => agent.id === id)?.name ?? devs[0]?.name ?? "";
@@ -404,6 +426,7 @@ export function PlanView({
   const stages = backlog.stages ?? [];
   const editable = !approved && !state.running && !busy;
   const kind: BacklogKind = backlog.kind ?? "set";
+  const delivery: DeliveryMode = backlog.delivery ?? "combined";
   const removed =
     marksFrom?.items.filter(
       (item) => !backlog.items.some((other) => other.key === item.key),
@@ -539,6 +562,35 @@ export function PlanView({
           {!approved && kind === "set" && backlog.items.length > 1 ? (
             <p className={MUTED}>{t("plan.classify.hint")}</p>
           ) : null}
+          <div
+            data-testid="plan-delivery"
+            data-delivery={delivery}
+            className="flex flex-wrap items-center gap-[var(--kern-space-2)]"
+          >
+            <span className="font-semibold">{t("plan.delivery.label")}</span>
+            {approved ||
+            backlog.items.some((item) => item.featureId != null) ? (
+              <Badge tone="neutral">{t(DELIVERY_KEYS[delivery])}</Badge>
+            ) : (
+              <Select
+                aria-label={t("plan.delivery.aria")}
+                value={delivery}
+                disabled={!editable}
+                options={(["per_task", "combined"] as const).map((option) => ({
+                  value: option,
+                  label: t(DELIVERY_KEYS[option]),
+                }))}
+                onValueChange={(next) => {
+                  if (next !== delivery) {
+                    void setDelivery(next as DeliveryMode);
+                  }
+                }}
+              />
+            )}
+          </div>
+          <p className={MUTED}>
+            {backlog.deliveryReason ?? t(DELIVERY_HINTS[delivery])}
+          </p>
         </div>
       ) : null}
       {edit !== null ? (

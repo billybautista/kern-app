@@ -36,6 +36,10 @@ pub enum BoardWait {
     Blocked,
     Interrupted,
     Failed,
+    /// Its pull request is open: the user's merge makes it done.
+    Merge,
+    /// Its pull request was closed without merging.
+    PullRequestClosed,
 }
 
 /// How far the workflow of the task got.
@@ -106,9 +110,39 @@ pub fn place_task(
     BoardPlacement { column, wait }
 }
 
+/// A task delivered on its own finished its work: it is done once the user
+/// merges its pull requests and stays in review until then.
+pub fn place_delivered(placed: BoardPlacement, open: bool, closed: bool) -> BoardPlacement {
+    match (closed, open) {
+        (true, _) => BoardPlacement {
+            column: BoardColumn::Review,
+            wait: Some(BoardWait::PullRequestClosed),
+        },
+        (false, true) => BoardPlacement {
+            column: BoardColumn::Review,
+            wait: Some(BoardWait::Merge),
+        },
+        (false, false) => placed,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_delivered_task_waits_in_review_for_its_merge() {
+        let done = place_task(FeatureStatus::Completed, BoardStage::Review, None);
+        assert_eq!(done.column, BoardColumn::Done);
+        let waiting = place_delivered(done, true, false);
+        assert_eq!(
+            (waiting.column, waiting.wait),
+            (BoardColumn::Review, Some(BoardWait::Merge))
+        );
+        let closed = place_delivered(done, true, true);
+        assert_eq!(closed.wait, Some(BoardWait::PullRequestClosed));
+        assert_eq!(place_delivered(done, false, false), done);
+    }
 
     #[test]
     fn every_status_has_its_column_and_its_wait() {

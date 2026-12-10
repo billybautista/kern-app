@@ -19,7 +19,9 @@ pub mod task_traits;
 pub mod waves;
 
 pub use backlog::{BacklogEntry, BacklogError, WorkState, Zone, validate_backlog};
-pub use board::{BoardColumn, BoardPlacement, BoardStage, BoardWait, QueueWait, place_task};
+pub use board::{
+    BoardColumn, BoardPlacement, BoardStage, BoardWait, QueueWait, place_delivered, place_task,
+};
 pub use clock::{
     Clock, ClockError, ClockInterval, FakeClock, FeatureDurations, IntervalKind,
     OrphanRecoveryPlan, compute_durations, format_rfc3339_ms, parse_rfc3339_ms,
