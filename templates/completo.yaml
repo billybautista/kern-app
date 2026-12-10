@@ -1,5 +1,5 @@
 name: Equipo
-description: Flujo completo con Setter, arquitectura, desarrollo, checks, review y entrega por PR. QA no forma parte de esta plantilla.
+description: Flujo completo con Setter, arquitectura, desarrollo, review y entrega por PR.
 repos: setter
 
 agents:
@@ -53,16 +53,6 @@ steps:
     approval: plan
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 3
-  - id: functional_tests
-    kern: functional_tests
-    on_failure:
-      go_to: developer
-      max_cycles: 2
   - id: reviewer
     agent: reviewer
     on_failure:
@@ -74,8 +64,3 @@ steps:
     kern: commit
   - id: pull_request
     kern: pull_request
-  - id: manual_verification
-    kern: manual_verification
-    on_failure:
-      go_to: developer
-      max_cycles: 2

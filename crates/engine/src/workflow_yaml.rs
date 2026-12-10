@@ -120,12 +120,8 @@ pub fn render_workflow_yaml(workflow: &Workflow) -> String {
 
 fn kern_name(kind: KernStepKind) -> &'static str {
     match kind {
-        KernStepKind::Checks => "checks",
-        KernStepKind::FunctionalTests => "functional_tests",
-        KernStepKind::BrowserTests => "browser_tests",
         KernStepKind::Commit => "commit",
         KernStepKind::PullRequest => "pull_request",
-        KernStepKind::ManualVerification => "manual_verification",
     }
 }
 

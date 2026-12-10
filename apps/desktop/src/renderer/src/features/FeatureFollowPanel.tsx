@@ -568,14 +568,7 @@ export function FeatureFollowPanel({
       ) : null}
 
       <PendingDecisions tasks={waiting}>
-        {(task) => (
-          <TaskCard
-            key={task.id}
-            task={task}
-            actions={actions}
-            deliveryRevision={feature.deliveryRevision ?? null}
-          />
-        )}
+        {(task) => <TaskCard key={task.id} task={task} actions={actions} />}
       </PendingDecisions>
 
       {compact ? null : activity}

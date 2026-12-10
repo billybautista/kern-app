@@ -6,9 +6,7 @@ use serde_json::{Value, json};
 use store::{FeatureStepRecord, Repository, StepStatus};
 
 use crate::step_planner::required_cycle_for_step;
-use crate::workflow_model::{
-    AgentPermission, ApprovalKind, Deliverable, KernStepKind, StepKind, Workflow,
-};
+use crate::workflow_model::{AgentPermission, ApprovalKind, Deliverable, StepKind, Workflow};
 
 #[derive(Default)]
 pub(crate) struct ReviewEvidence {
@@ -214,31 +212,7 @@ impl ReviewRun<'_> {
             }) else {
                 continue;
             };
-            let kern = match producer.kind {
-                StepKind::Kern { kern } => Some(kern),
-                _ => None,
-            };
-            let is_check = kern == Some(KernStepKind::Checks);
-            let is_test = matches!(
-                kern,
-                Some(KernStepKind::FunctionalTests | KernStepKind::BrowserTests)
-            );
             if run.status == StepStatus::Failed {
-                let mut failure =
-                    json!({"stepId": producer.id, "cycle": cycle, "status": "failed"});
-                if self.single_repo {
-                    failure["findings"] = run
-                        .findings_json
-                        .as_deref()
-                        .and_then(|raw| serde_json::from_str(raw).ok())
-                        .unwrap_or_else(|| json!([]));
-                }
-                if is_check {
-                    checks.push(failure.clone());
-                }
-                if is_test {
-                    tests.push(failure);
-                }
                 continue;
             }
             let Some(value) =
@@ -248,10 +222,10 @@ impl ReviewRun<'_> {
             };
             let evidence = value.get("evidence").unwrap_or(&value);
             let record = |item: &Value| json!({"stepId": producer.id, "result": item});
-            if let Some(item) = evidence.get("checks").or(is_check.then_some(&value)) {
+            if let Some(item) = evidence.get("checks") {
                 checks.push(record(item));
             }
-            if let Some(item) = evidence.get("tests").or(is_test.then_some(&value)) {
+            if let Some(item) = evidence.get("tests") {
                 tests.push(record(item));
             }
             if let Some(item) = evidence.get("qaReport").filter(|item| !item.is_null()) {

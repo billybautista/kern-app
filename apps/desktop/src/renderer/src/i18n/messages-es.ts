@@ -467,7 +467,7 @@ export const messagesEs = {
   "plan.rules.placeholder": "Sin reglas: el paso sigue las del proyecto",
   "plan.rules.apply": "Aplicar a este pedido",
   "plan.rules.guarantees":
-    "Las garantías de Kern son fijas y ninguna regla las desactiva: worktree aislado, sin secretos, checks y tests corridos por Kern, nada se sube sin tu aprobación.",
+    "Las garantías de Kern son fijas y ninguna regla las desactiva: worktree aislado, sin secretos, un review de cada cambio, nada se sube sin tu aprobación.",
   "workflow.stepRules.placeholder": "Una regla por línea",
   "feature.brief.title": "Brief",
   "feature.brief.summary": "Brief y workflow",
@@ -532,17 +532,6 @@ export const messagesEs = {
   "task.delivery.prTitle": "Título del PR",
   "task.delivery.prBody": "Descripción del PR",
   "task.delivery.changes": "Archivos cambiados ({count})",
-  "task.manual.noRevision":
-    "Esta entrega todavía no tiene una revisión activa.",
-  "task.manual.confirm": "Confirmar checklist",
-  "task.manual.reject": "Rechazar un criterio",
-  "task.manual.change": "Pedir un cambio",
-  "task.manual.waive": "Completar con dispensa",
-  "task.manual.reason": "Motivo",
-  "task.manual.rejectSubmit": "Rechazar criterio",
-  "task.manual.changeDescription": "Qué hay que cambiar",
-  "task.manual.changeSubmit": "Pedir cambio",
-  "task.manual.waiveSubmit": "Completar tal cual",
   "connection.incompatible":
     "Ya corre otra versión de kernd ({runningVersion}); esta app necesita la {expectedVersion}. Cerrá la otra y volvé a abrir Kern.",
   "diagnostics.title": "Diagnóstico",
@@ -645,8 +634,7 @@ export const messagesEs = {
   "size.small": "Chica",
   "size.normal": "Normal",
   "size.large": "Grande",
-  "size.route.small":
-    "Desarrollo, checks y review. Aprobás una sola vez, la entrega.",
+  "size.route.small": "Desarrollo y review. Aprobás una sola vez, la entrega.",
   "size.route.normal":
     "Aprobás el brief y el plan juntos, y después la entrega.",
   "size.route.large":
@@ -756,8 +744,6 @@ export const messagesEs = {
   "delivery.queued.decisions": "primero respondé lo pendiente",
   "delivery.ready": "Todo está integrado y verificado.",
   "delivery.opening": "Kern está abriendo los PRs.",
-  "delivery.verify": "Volver a verificar lo integrado",
-  "delivery.verifying": "Verificando lo integrado…",
   "delivery.approve": "Reintentar abrir los PRs",
   "delivery.pr": "PR de {repo}",
   "delivery.problem": "Marcar un problema",
@@ -816,8 +802,7 @@ export const messagesEs = {
   "plan.workflow.byKern": "Lo hace Kern",
   "plan.details": "Ver funcionalidades y workflow",
   "plan.openBoard": "Ver el tablero",
-  "plan.workflow.short":
-    "Camino corto: Developer, checks y review, sin arquitectura.",
+  "plan.workflow.short": "Camino corto: Developer y review, sin arquitectura.",
   "plan.workflow.full": "Workflow completo del proyecto.",
   "plan.workflow.exceptions": "Distinto del workflow del proyecto",
   "plan.workflow.hint":
@@ -1022,13 +1007,9 @@ export const messagesEs = {
   "browser.picked": "Elemento {selector}",
   "browser.cropAlt": "Recorte del elemento",
   "browser.note": "Qué hay que cambiar",
-  "browser.targetRepo": "Repo del pedido",
-  "browser.criterion": "Criterio",
   "browser.attachChange": "Adjuntar a un pedido de cambio",
-  "browser.attachReject": "Rechazar criterio con esto",
   "browser.discardPick": "Descartar",
   "browser.sentChange": "Pedido de cambio enviado con el elemento.",
-  "browser.sentReject": "Criterio rechazado con el elemento.",
   "browser.needsDelivery":
     "Se puede adjuntar cuando la task está en la entrega.",
   "browser.invalidUrl": "Esa dirección no es válida (solo http y https).",

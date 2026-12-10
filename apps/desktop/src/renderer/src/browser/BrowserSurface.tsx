@@ -1,7 +1,6 @@
 import { ArrowLeft, ArrowRight, Crosshair, RotateCw } from "lucide-react";
-import type { ReportCriterion } from "protocol-ts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Input, Select, Textarea } from "ui";
+import { Button, Input, Textarea } from "ui";
 import type { BrowserPick, BrowserState } from "../../../shared/kern-api";
 import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
@@ -29,7 +28,7 @@ export function BrowserSurface({
   const { t } = useI18n();
   const browser = window.kern?.browser;
   const workspace = useWorkspace(workspaceId);
-  const { repos, deliveryRevision } = useFeatureRepos(workspaceId, featureId);
+  const { deliveryRevision } = useFeatureRepos(workspaceId, featureId);
   const areaRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<BrowserState | null>(null);
   const [address, setAddress] = useState("");
@@ -37,12 +36,9 @@ export function BrowserSurface({
   const [picking, setPicking] = useState(false);
   const [pick, setPick] = useState<BrowserPick | null>(null);
   const [note, setNote] = useState("");
-  const [criteria, setCriteria] = useState<ReportCriterion[]>([]);
-  const [criterionId, setCriterionId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [targetRepo, setTargetRepo] = useState<string | null>(null);
 
   const currentBounds = useCallback(() => {
     const element = areaRef.current;
@@ -127,17 +123,7 @@ export function BrowserSurface({
     setNotice(null);
     setErrorText(null);
     try {
-      const result = await browser.pickElement();
-      setPick(result);
-      if (result !== null && featureId !== null) {
-        void getKerndClient()
-          .request("feature.report", { featureId })
-          .then((report) => {
-            setCriteria(report.criteria);
-            setCriterionId(report.criteria[0]?.criterionId ?? null);
-          })
-          .catch(() => setCriteria([]));
-      }
+      setPick(await browser.pickElement());
     } finally {
       setPicking(false);
     }
@@ -171,34 +157,20 @@ export function BrowserSurface({
     }
   }
 
-  const repoForRequest = targetRepo ?? repos[0]?.id ?? null;
-
-  async function attach(kind: "change" | "criterion"): Promise<void> {
+  async function attach(): Promise<void> {
     if (pick === null || featureId === null || deliveryRevision === null) {
       return;
     }
     setBusy(true);
     setErrorText(null);
     try {
-      const text = describePick(pick, note);
-      if (kind === "change") {
-        await getKerndClient().request("feature.request_change", {
-          featureId,
-          revision: deliveryRevision,
-          description: text,
-          ...(repoForRequest !== null ? { repoId: repoForRequest } : {}),
-        });
-      } else if (criterionId !== null) {
-        await getKerndClient().request("feature.reject_criterion", {
-          featureId,
-          revision: deliveryRevision,
-          criterionId,
-          reason: text,
-        });
-      }
-      setNotice(
-        t(kind === "change" ? "browser.sentChange" : "browser.sentReject"),
-      );
+      // The picked element reopens the delivered task in a new revision.
+      await getKerndClient().request("feature.reopen", {
+        featureId,
+        revision: deliveryRevision,
+        reason: describePick(pick, note),
+      });
+      setNotice(t("browser.sentChange"));
       setPick(null);
       setNote("");
     } catch (error) {
@@ -361,46 +333,14 @@ export function BrowserSurface({
             value={note}
             onChange={(event) => setNote(event.target.value)}
           />
-          {repos.length > 1 ? (
-            <Select
-              aria-label={t("browser.targetRepo")}
-              value={repoForRequest ?? ""}
-              onValueChange={setTargetRepo}
-              options={repos.map((repo) => ({
-                value: repo.id,
-                label: repo.name,
-              }))}
-            />
-          ) : null}
           <div className="flex flex-wrap gap-[var(--kern-space-2)]">
             <Button
               size="sm"
               disabled={!canAttach || busy}
-              onClick={() => void attach("change")}
+              onClick={() => void attach()}
             >
               {t("browser.attachChange")}
             </Button>
-            {criteria.length > 0 ? (
-              <>
-                <Select
-                  aria-label={t("browser.criterion")}
-                  value={criterionId ?? ""}
-                  onValueChange={setCriterionId}
-                  options={criteria.map((criterion) => ({
-                    value: criterion.criterionId,
-                    label: criterion.criterionId,
-                  }))}
-                />
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={!canAttach || busy || criterionId === null}
-                  onClick={() => void attach("criterion")}
-                >
-                  {t("browser.attachReject")}
-                </Button>
-              </>
-            ) : null}
             <Button size="sm" variant="ghost" onClick={() => setPick(null)}>
               {t("browser.discardPick")}
             </Button>

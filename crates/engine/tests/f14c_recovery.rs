@@ -20,10 +20,7 @@ use agents::{
     SessionRequest, TurnInput, TurnStream,
 };
 use engine::work_queue::WorkLimits;
-use engine::{
-    CrashPoint, EngineConfig, EngineEvents, EngineHandle, FeatureNotification, KernStepContext,
-    KernStepKind, KernStepRunner, StepResult,
-};
+use engine::{CrashPoint, EngineConfig, EngineEvents, EngineHandle, FeatureNotification};
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskKind, HumanTaskResponse};
 use protocol::{FeatureApplyWorkflowParams, FeatureCreateParams, FeatureStatus};
@@ -101,11 +98,6 @@ steps:
     approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 2
 ";
 
 /// A developer step with no failure rule: a failed turn blocks the feature.
@@ -159,11 +151,6 @@ steps:
     approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 2
   - id: delivery_approval
     approval: delivery
   - id: commit
@@ -470,23 +457,6 @@ impl AgentProvider for ScriptProvider {
     }
 }
 
-struct CheckRunner {
-    calls: AtomicUsize,
-}
-
-struct SharedRunner(Arc<CheckRunner>);
-
-impl KernStepRunner for SharedRunner {
-    fn run(&self, _ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        self.0.calls.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {
-            StepResult::Passed {
-                output: Some(json!({"ok": true})),
-            }
-        })
-    }
-}
-
 // --- the environment ---
 
 struct Env {
@@ -497,7 +467,6 @@ struct Env {
     workspace_id: String,
     hub: Arc<Hub>,
     dev: ScriptProvider,
-    runner: Arc<CheckRunner>,
     providers: ProviderRegistry,
 }
 
@@ -518,7 +487,6 @@ fn engine_config(env: &Env, crash: Option<engine::CrashHook>) -> EngineConfig {
     cfg.data_dir = env.root.join("kern-data");
     cfg.work_limits = WorkLimits::new(2, 1);
     cfg.events = Arc::new(HubEvents(Arc::clone(&env.hub)));
-    cfg.kern_runner = Arc::new(SharedRunner(Arc::clone(&env.runner)));
     cfg.crash_hook = crash;
     cfg
 }
@@ -566,9 +534,6 @@ async fn environment(
     .with_id("setter_p");
     setter.share_turns_across_sessions();
     let providers = ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]);
-    let runner = Arc::new(CheckRunner {
-        calls: AtomicUsize::new(0),
-    });
     let mut env = Env {
         engine: EngineHandle::new(EngineConfig::new(
             store.clone(),
@@ -581,7 +546,6 @@ async fn environment(
         workspace_id: ws.workspace.id,
         hub,
         dev,
-        runner,
         providers,
     };
     env.engine = EngineHandle::new(engine_config(&env, options.crash));
@@ -727,7 +691,6 @@ async fn a_pause_in_a_write_turn_without_tasks_continues_on_resume_in_a_new_sess
         .await
         .unwrap();
     assert_eq!(turns[0].recoveries, 0, "a pause does not count");
-    assert_eq!(env.runner.calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

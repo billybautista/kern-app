@@ -8,8 +8,7 @@ use protocol::{
     FeatureApplyWorkflowParams, FeatureBriefApproveParams, FeatureBriefMessageParams,
     FeatureBriefMessageResult, FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams,
     FeatureCreateParams, FeatureFindingsParams, FeatureIdParams, FeatureListParams,
-    FeatureListResult, FeatureReasonParams, FeatureRejectCriterionParams, FeatureReportParams,
-    FeatureRequestChangeParams, FeatureRevisionParams, FeatureUpdatedParams, RpcError,
+    FeatureListResult, FeatureReasonParams, FeatureReportParams, FeatureUpdatedParams, RpcError,
     ServerNotification, Topic,
 };
 use serde_json::{Value, json};
@@ -341,63 +340,6 @@ pub async fn handle_brief_approve(
     to_value(&brief)
 }
 
-pub async fn handle_browser_install(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    parse_params::<protocol::methods::EmptyParams>(params)?;
-    let result = ctx
-        .engine
-        .install_browser()
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&result)
-}
-
-pub async fn handle_test_users_set(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: protocol::WorkspaceTestUsersSetParams = parse_params(params)?;
-    let variables: Vec<(String, String)> = params
-        .variables
-        .into_iter()
-        .map(|item| (item.name, item.value))
-        .collect();
-    let names = ctx
-        .engine
-        .set_test_users(&params.workspace_id, &variables)
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&protocol::WorkspaceTestUserNamesResult { names })
-}
-
-pub async fn handle_test_users_list(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: protocol::WorkspaceTestUsersListParams = parse_params(params)?;
-    let names = ctx
-        .engine
-        .list_test_user_names(&params.workspace_id)
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&protocol::WorkspaceTestUserNamesResult { names })
-}
-
-pub async fn handle_test_users_remove(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: protocol::WorkspaceTestUsersRemoveParams = parse_params(params)?;
-    let names = ctx
-        .engine
-        .remove_test_user_names(&params.workspace_id, &params.names)
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&protocol::WorkspaceTestUserNamesResult { names })
-}
-
 pub async fn handle_findings(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
     let params: FeatureFindingsParams = parse_params(params)?;
     let result = ctx
@@ -416,68 +358,6 @@ pub async fn handle_report(params: Option<Value>, ctx: &RpcContext) -> Result<Va
         .await
         .map_err(|e| map_engine_error(e, &ctx.secrets))?;
     to_value(&result)
-}
-
-pub async fn handle_confirm_manual(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: FeatureRevisionParams = parse_params(params)?;
-    let detail = ctx
-        .engine
-        .confirm_manual(&params.feature_id, params.revision)
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&detail)
-}
-
-pub async fn handle_reject_criterion(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: FeatureRejectCriterionParams = parse_params(params)?;
-    let detail = ctx
-        .engine
-        .reject_criterion(
-            &params.feature_id,
-            params.revision,
-            &params.criterion_id,
-            &params.reason,
-        )
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&detail)
-}
-
-pub async fn handle_request_change(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: FeatureRequestChangeParams = parse_params(params)?;
-    let detail = ctx
-        .engine
-        .request_change(
-            &params.feature_id,
-            params.revision,
-            &params.description,
-            params.repo_id.as_deref(),
-        )
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&detail)
-}
-
-pub async fn handle_complete_as_is(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: FeatureReasonParams = parse_params(params)?;
-    let detail = ctx
-        .engine
-        .complete_as_is(&params.feature_id, params.revision, &params.reason)
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&detail)
 }
 
 pub async fn handle_reopen(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {

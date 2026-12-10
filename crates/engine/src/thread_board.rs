@@ -48,8 +48,7 @@ async fn card(
         .store
         .get_feature_workflow(&feature.id)
         .await?
-        .map(|record| serde_json::from_str(&record.model_json))
-        .transpose()?;
+        .and_then(|record| crate::workflow_model::stored_workflow(&record.model_json));
     let current_step = feature.current_step.as_deref();
     let started = feature.workflow_started_at.is_some();
     let sessions: Vec<String> = shared
@@ -381,14 +380,9 @@ mod tests {
                 &["architect", "developer"][..],
                 BoardColumn::InProgress,
             ),
-            ("checks", &["developer"][..], BoardColumn::Review),
             ("reviewer", &["developer"][..], BoardColumn::Review),
             ("delivery_approval", &["developer"][..], BoardColumn::Review),
-            (
-                "manual_verification",
-                &["developer"][..],
-                BoardColumn::Review,
-            ),
+            ("pull_request", &["developer"][..], BoardColumn::Review),
         ] {
             assert_eq!(column(&workflow, step, sessions), expected, "{step}");
         }

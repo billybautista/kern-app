@@ -18,10 +18,7 @@ use agents::{
     RedactedEventSender, SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
 use engine::work_queue::WorkLimits;
-use engine::{
-    CrashPoint, EngineConfig, EngineEvents, EngineHandle, FeatureNotification, KernStepContext,
-    KernStepKind, KernStepRunner, StepResult,
-};
+use engine::{CrashPoint, EngineConfig, EngineEvents, EngineHandle, FeatureNotification};
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskResponse};
 use protocol::{
@@ -101,11 +98,6 @@ steps:
     approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 2
 ";
 
 fn workflow_with_architect() -> String {
@@ -467,52 +459,6 @@ impl AgentProvider for ScriptProvider {
     }
 }
 
-// --- the kern runner that counts and can hold the checks ---
-
-struct CheckRunner {
-    calls: AtomicUsize,
-    in_flight: AtomicUsize,
-    max_in_flight: AtomicUsize,
-    gate: Option<Semaphore>,
-    hub: Arc<Hub>,
-}
-
-impl CheckRunner {
-    fn new(hub: &Arc<Hub>, gated: bool) -> Arc<Self> {
-        Arc::new(Self {
-            calls: AtomicUsize::new(0),
-            in_flight: AtomicUsize::new(0),
-            max_in_flight: AtomicUsize::new(0),
-            gate: gated.then(|| Semaphore::new(0)),
-            hub: Arc::clone(hub),
-        })
-    }
-}
-
-struct SharedRunner(Arc<CheckRunner>);
-
-impl KernStepRunner for SharedRunner {
-    fn run(&self, _ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        let runner = Arc::clone(&self.0);
-        Box::pin(async move {
-            runner.calls.fetch_add(1, Ordering::SeqCst);
-            let now = runner.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
-            runner.max_in_flight.fetch_max(now, Ordering::SeqCst);
-            runner.hub.0.notify_waiters();
-            if let Some(gate) = &runner.gate
-                && let Ok(permit) = gate.acquire().await
-            {
-                permit.forget();
-            }
-            runner.in_flight.fetch_sub(1, Ordering::SeqCst);
-            runner.hub.0.notify_waiters();
-            StepResult::Passed {
-                output: Some(json!({"ok": true})),
-            }
-        })
-    }
-}
-
 // --- the environment ---
 
 struct Env {
@@ -523,14 +469,12 @@ struct Env {
     workspace_id: String,
     hub: Arc<Hub>,
     dev: ScriptProvider,
-    runner: Arc<CheckRunner>,
     providers: ProviderRegistry,
 }
 
 struct Options {
     limits: WorkLimits,
     resume: bool,
-    gate_checks: bool,
     install: Option<String>,
     crash: Option<engine::CrashHook>,
 }
@@ -540,7 +484,6 @@ impl Options {
         Self {
             limits: WorkLimits::new(agents, heavy),
             resume: true,
-            gate_checks: false,
             install: None,
             crash: None,
         }
@@ -588,8 +531,6 @@ async fn environment(
     let mut cfg = engine_config(&root, &store, providers.clone());
     cfg.work_limits = options.limits;
     cfg.events = Arc::new(HubEvents(Arc::clone(&hub)));
-    let runner = CheckRunner::new(&hub, options.gate_checks);
-    cfg.kern_runner = Arc::new(SharedRunner(Arc::clone(&runner)));
     if let Some(crash) = options.crash {
         cfg.crash_hook = Some(crash);
     }
@@ -601,7 +542,6 @@ async fn environment(
         workspace_id: ws.workspace.id,
         hub,
         dev,
-        runner,
         providers,
     }
 }
@@ -729,7 +669,7 @@ fn statuses(feature: &FeatureDetail) -> Vec<(String, TaskStatusInfo)> {
 // --- AC-2 ---
 
 #[tokio::test]
-async fn ac_2_tasks_run_in_order_in_one_worktree_with_a_session_each_and_checks_run_once() {
+async fn ac_2_tasks_run_in_order_in_one_worktree_with_a_session_each() {
     let env = environment(Options::new(2, 1), reply_per_task).await;
     let id = approved_feature(&env, "Tres tasks", &three_task_plan()).await;
     env.engine.start_feature(&id).await.unwrap();
@@ -770,11 +710,6 @@ async fn ac_2_tasks_run_in_order_in_one_worktree_with_a_session_each_and_checks_
             ("t2".to_owned(), TaskStatusInfo::Done),
             ("t3".to_owned(), TaskStatusInfo::Done)
         ]
-    );
-    assert_eq!(
-        env.runner.calls.load(Ordering::SeqCst),
-        1,
-        "checks run once"
     );
 
     let turns = env
@@ -896,7 +831,6 @@ async fn ac_3_restarting_between_two_tasks_continues_with_the_next_one() {
     let mut cfg = engine_config(&env.root, &env.store, env.providers.clone());
     cfg.work_limits = WorkLimits::new(2, 1);
     cfg.events = Arc::new(HubEvents(Arc::clone(&env.hub)));
-    cfg.kern_runner = Arc::new(SharedRunner(Arc::clone(&env.runner)));
     let restarted = EngineHandle::new(cfg);
     drop(env.engine);
     restarted.resume_all_on_startup().await.unwrap();
@@ -934,7 +868,6 @@ async fn ac_3_a_crash_in_the_middle_of_a_task_continues_with_that_task_and_a_not
 
     let mut cfg = engine_config(&env.root, &env.store, env.providers.clone());
     cfg.events = Arc::new(HubEvents(Arc::clone(&env.hub)));
-    cfg.kern_runner = Arc::new(SharedRunner(Arc::clone(&env.runner)));
     let restarted = EngineHandle::new(cfg);
     drop(env.engine);
     restarted.resume_all_on_startup().await.unwrap();
@@ -1034,38 +967,6 @@ async fn ac_4_two_features_never_run_more_agents_than_the_slots_and_the_queue_sh
     until_status(&env, &second, FeatureStatus::Completed).await;
     assert_eq!(env.dev.max_in_flight(), 1, "never more agents than slots");
     assert_eq!(detail(&env, &waiting).await.waiting_for, None);
-}
-
-#[tokio::test]
-async fn ac_4_two_features_never_run_more_heavy_jobs_than_the_slots() {
-    let mut options = Options::new(2, 1);
-    options.gate_checks = true;
-    let env = environment(options, reply_per_task).await;
-    let runner = Arc::clone(&env.runner);
-    let plan = json!({"repos": [{"repo": "app"}]});
-    let first = approved_feature(&env, "Primera", &plan).await;
-    let second = approved_feature(&env, "Segunda", &plan).await;
-    env.engine.start_feature(&first).await.unwrap();
-    env.engine.start_feature(&second).await.unwrap();
-
-    until(&env.hub, || async {
-        runner.in_flight.load(Ordering::SeqCst) == 1
-    })
-    .await;
-    // The second feature reaches its checks and waits for the heavy slot.
-    until(&env.hub, || async {
-        let one = detail(&env, &first).await.waiting_for;
-        let two = detail(&env, &second).await.waiting_for;
-        one == Some(WorkSlotInfo::Heavy) || two == Some(WorkSlotInfo::Heavy)
-    })
-    .await;
-    assert_eq!(runner.in_flight.load(Ordering::SeqCst), 1);
-
-    runner.gate.as_ref().unwrap().add_permits(2);
-    until_status(&env, &first, FeatureStatus::Completed).await;
-    until_status(&env, &second, FeatureStatus::Completed).await;
-    assert_eq!(runner.max_in_flight.load(Ordering::SeqCst), 1);
-    assert_eq!(runner.calls.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -1190,63 +1091,6 @@ async fn ac_4_a_feature_paused_in_the_queue_resumes_without_blocking() {
         2,
         "its write turn started once, after the resume"
     );
-}
-
-#[tokio::test]
-async fn ac_4_a_pause_while_the_reinstall_waits_neither_blocks_nor_repeats_the_task() {
-    let mut options = Options::new(2, 1);
-    options.gate_checks = true;
-    options.install = Some("true".to_owned());
-    let env = environment(options, |call| {
-        if call.prompt.contains("Instala") {
-            Behavior::Gated("listo".to_owned())
-        } else {
-            Behavior::Reply("listo".to_owned())
-        }
-    })
-    .await;
-    let installs = approved_feature(&env, "Instala", &three_task_plan()).await;
-    let busy = approved_feature(&env, "Ocupa", &json!({"repos": [{"repo": "app"}]})).await;
-    env.engine.start_feature(&installs).await.unwrap();
-    until(&env.hub, || async { env.dev.turn_count() == 1 }).await;
-    // The other feature keeps the only heavy slot with its checks.
-    env.engine.start_feature(&busy).await.unwrap();
-    until(&env.hub, || async {
-        env.runner.in_flight.load(Ordering::SeqCst) == 1
-    })
-    .await;
-
-    // The first task changes a manifest, so Kern has to install before closing it.
-    let worktree = env.store.list_feature_worktrees(&installs).await.unwrap()[0]
-        .path
-        .clone();
-    std::fs::write(Path::new(&worktree).join("Cargo.toml"), "[package]\n").unwrap();
-    env.dev.let_through(1);
-    until_waiting(&env, &installs, WorkSlotInfo::Heavy).await;
-    env.engine.pause_feature(&installs).await.unwrap();
-    until_status(&env, &installs, FeatureStatus::Paused).await;
-
-    env.runner.gate.as_ref().unwrap().add_permits(2);
-    until(&env.hub, || async {
-        statuses(&detail(&env, &installs).await)[0].1 == TaskStatusInfo::Done
-    })
-    .await;
-    until_status(&env, &busy, FeatureStatus::Completed).await;
-    let paused = detail(&env, &installs).await;
-    assert_eq!(paused.status, FeatureStatus::Paused);
-    assert_eq!(statuses(&paused)[1].1, TaskStatusInfo::Pending);
-
-    env.dev.let_through(2);
-    env.engine.resume_feature(&installs).await.unwrap();
-    until_status(&env, &installs, FeatureStatus::Completed).await;
-    let order: Vec<String> = env
-        .dev
-        .prompts("developer")
-        .iter()
-        .filter(|prompt| prompt.contains("Instala"))
-        .map(|prompt| task_of(prompt))
-        .collect();
-    assert_eq!(order, ["t1", "t2", "t3"]);
 }
 
 // --- AC-6 ---

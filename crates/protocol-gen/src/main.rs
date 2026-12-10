@@ -9,27 +9,25 @@ use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use protocol::methods::{
-    BrowserInstall, ChatArchive, ChatChanges, ChatCreate, ChatGet, ChatInterrupt, ChatList,
-    ChatRespond, ChatSend, ChatSteer, DiagnosticsExport, DiagnosticsGet, FeatureApplyWorkflow,
-    FeatureBrief, FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel,
-    FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate, FeatureFindings, FeatureGet,
-    FeatureList, FeaturePause, FeaturePlannedTasks, FeatureRejectCriterion, FeatureReopen,
-    FeatureReportMethod, FeatureRequestChange, FeatureResume, FeatureSetSize, FeatureSetTaskModel,
-    FeatureStart, FilesRead, FilesTree, GitDiff, Handshake, InboxList, Method, Ping,
-    ProjectAgentRulesGet, ProjectAgentRulesSet, ProjectContextSet, ProjectCreate, ProjectDelete,
-    ProjectKnowledge, ProjectList, ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete,
-    ProjectNoteSave, ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh,
-    RepoAdd, RepoBranches, RepoClone, RepoRemove, RepoSwitchBranch, SettingsQueueLimitsGet,
+    ChatArchive, ChatChanges, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond, ChatSend,
+    ChatSteer, DiagnosticsExport, DiagnosticsGet, FeatureApplyWorkflow, FeatureBrief,
+    FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel, FeatureCreate,
+    FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeaturePlannedTasks, FeatureReopen,
+    FeatureReportMethod, FeatureResume, FeatureSetSize, FeatureSetTaskModel, FeatureStart,
+    FilesRead, FilesTree, GitDiff, Handshake, InboxList, Method, Ping, ProjectAgentRulesGet,
+    ProjectAgentRulesSet, ProjectContextSet, ProjectCreate, ProjectDelete, ProjectKnowledge,
+    ProjectList, ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete, ProjectNoteSave,
+    ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd,
+    RepoBranches, RepoClone, RepoRemove, RepoSwitchBranch, SettingsQueueLimitsGet,
     SettingsQueueLimitsSet, Subscribe, SystemActivity, SystemInfo, TaskGet, TaskRespond,
     TeamDeleteAgent, TeamList, TeamSaveAgent, TerminalClose, TerminalList, TerminalOpen,
     TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
     ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
     ThreadCreateTask, ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
-    ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadPlanAdvise, ThreadPlanAgent,
-    ThreadPlanAssign, ThreadPlanClassify, ThreadPlanDelivery, ThreadPlanRules, ThreadWaves,
-    Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate,
-    WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove,
-    WorkspaceTestUsersSet, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
+    ThreadList, ThreadMove, ThreadPlanAdvise, ThreadPlanAgent, ThreadPlanAssign,
+    ThreadPlanClassify, ThreadPlanDelivery, ThreadPlanRules, ThreadWaves, Unsubscribe,
+    WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect,
+    WorkspaceGet, WorkspaceList, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -157,10 +155,6 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(FeatureBriefApprove);
     method!(FeatureFindings);
     method!(FeatureReportMethod);
-    method!(FeatureConfirmManual);
-    method!(FeatureRejectCriterion);
-    method!(FeatureRequestChange);
-    method!(FeatureCompleteAsIs);
     method!(FeatureReopen);
     method!(TerminalOpen);
     method!(TerminalList);
@@ -169,10 +163,6 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(TerminalResize);
     method!(TerminalClose);
     method!(SystemActivity);
-    method!(BrowserInstall);
-    method!(WorkspaceTestUsersSet);
-    method!(WorkspaceTestUsersList);
-    method!(WorkspaceTestUsersRemove);
     method!(DiagnosticsGet);
     method!(DiagnosticsExport);
     method!(FeatureSetTaskModel);
@@ -202,18 +192,17 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ThreadBacklogSave);
     method!(ThreadWaves);
     method!(ThreadDeliveryGet);
-    method!(ThreadDeliveryVerify);
     method!(ThreadDeliveryApprove);
     method!(ThreadDeliveryReject);
     method!(ThreadBacklogMessage);
     method!(ThreadBacklogVersions);
     method!(ThreadBacklogApprove);
     method!(ThreadPlanClassify);
+    method!(ThreadPlanAdvise);
     method!(ThreadPlanRules);
     method!(ThreadPlanAgent);
     method!(ThreadPlanAssign);
     method!(ThreadPlanDelivery);
-    method!(ThreadPlanAdvise);
     method!(ThreadMove);
     method!(ThreadCreateTask);
     method!(WorktreesList);

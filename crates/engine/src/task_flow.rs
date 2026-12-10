@@ -214,7 +214,7 @@ async fn feature_workflow(
         .store
         .get_feature_workflow(feature_id)
         .await?
-        .and_then(|record| serde_json::from_str(&record.model_json).ok()))
+        .and_then(|record| crate::workflow_model::stored_workflow(&record.model_json)))
 }
 
 pub(crate) fn size_of(raw: &str) -> TaskSize {

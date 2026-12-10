@@ -43,7 +43,7 @@ Cada entrada en `agents` declara un rol del equipo:
 | `repos` | `string[]` | No | Subconjunto de repositorios en los que corre este agente. |
 | `responsibility` | string | Sí | Responsabilidad principal que se agrega al prompt base del rol. |
 | `rules` | `string[]` | No | Lista de reglas concretas para el agente. |
-| `deliverable` | `"brief"` \| `"plan"` \| `"code"` \| `"tests"` \| `"review"` \| `"answer"` | Sí | Entregable esperado del rol. |
+| `deliverable` | `"brief"` \| `"plan"` \| `"code"` \| `"review"` \| `"answer"` | Sí | Entregable esperado del rol. |
 
 ## Tipos de paso (`steps`)
 
@@ -75,18 +75,16 @@ Valores permitidos:
 ### 3. Paso determinista de Kern (`kern`)
 
 ```yaml
-- id: checks
-  kern: checks
+- id: commit
+  kern: commit
 ```
 
 Valores permitidos:
 
-- `checks`: corre lint, typecheck, build y tests unitarios configurados en el repo.
-- `functional_tests`: corre tests funcionales / integración.
-- `browser_tests`: corre pruebas de navegador (Playwright).
 - `commit`: escanea secretos staged, commitea con trailers `Kern-Feature` y `Kern-Step` y pushea fast-forward.
 - `pull_request`: crea o reutiliza el PR con `gh` y linkea PRs entre sí en features multi-repo.
-- `manual_verification`: abre la checklist de verificación manual después de los PRs. Si el paso no está en el workflow, Kern igual abre esa tarea al entregar cuando hay criterios manuales.
+
+Kern no corre checks ni tests por su cuenta: la tarea la construye un Developer, la revisa otro, y el merge del PR por parte del usuario es la verificación final. Los workflows guardados con `checks`, `functional_tests`, `browser_tests` o `manual_verification` ya no validan.
 
 ## Ciclos de fallo (`on_failure`)
 
@@ -111,14 +109,14 @@ Apagado por defecto: sin `fixes`, el Reviewer es de solo lectura. Con `fixes: sm
 1. El Reviewer revisa en solo lectura y marca cada hallazgo como chico o grande.
 2. En un segundo turno, con escritura en el worktree, corrige los chicos (bloqueantes o no). Un hallazgo en un manifiesto de dependencias nunca es chico. Si el provider pide permiso para editar uno de esos archivos, lo decide el usuario, igual que con el Developer; los comandos y los otros archivos se niegan solos.
 3. Kern compara el worktree con `git`. Si cambió algo fuera de los archivos de esos hallazgos, o hubo un commit, descarta la corrección entera.
-4. Los checks que ya habían pasado vuelven a correr antes de la entrega, porque el código cambió. Los que van después de la review corren una sola vez. Cuánto cuesta una corrección está medido en [token-usage.md](token-usage.md).
-5. Los hallazgos bloqueantes que quedan vuelven al Developer como **tasks nuevas**, una por hallazgo, cada una en su propia sesión. Si además falló un check, o es un intento de escalamiento, el Developer recibe un solo turno de reparación como siempre.
+4. Cuánto cuesta una corrección está medido en [token-usage.md](token-usage.md).
+5. Los hallazgos bloqueantes que quedan vuelven al Developer como **tasks nuevas**, una por hallazgo, cada una en su propia sesión. Si es un intento de escalamiento, el Developer recibe un solo turno de reparación como siempre.
 
 Si un paso `review` no declara `on_failure`, Kern vuelve al último Developer (agente de escritura con `deliverable: code`) anterior a ese paso y usa un máximo de dos ciclos.
 
 El destino de reparación de un `review` tiene que ser un Developer que pueda escribir en todos los repositorios revisados. Una aprobación, un paso `kern` o un agente de lectura se rechazan.
 
-Un criterio rechazado, un cambio pedido o una reapertura abren una **revisión de entrega**. Dentro de esa revisión valen las mismas reglas `on_failure`: un check fallido o un hallazgo bloqueante vuelve a `go_to`, y los hallazgos pasan por el intento enfocado y el rescate antes de bloquear. Cada revisión cuenta sus fallos desde cero contra `max_cycles` y no suma ciclos a la feature. Las aprobaciones que están después de un agente de escritura se piden de nuevo: ningún código nuevo se commitea con la aprobación de una entrega anterior.
+Un criterio rechazado, un cambio pedido o una reapertura abren una **revisión de entrega**. Dentro de esa revisión valen las mismas reglas `on_failure`: un hallazgo bloqueante vuelve a `go_to`, y los hallazgos pasan por el intento enfocado y el rescate antes de bloquear. Cada revisión cuenta sus fallos desde cero contra `max_cycles` y no suma ciclos a la feature. Las aprobaciones que están después de un agente de escritura se piden de nuevo: ningún código nuevo se commitea con la aprobación de una entrega anterior.
 
 ### Agente de rescate
 
@@ -131,7 +129,7 @@ Un criterio rechazado, un cambio pedido o una reapertura abren una **revisión d
 
 Un proyecto guarda una copia de un workflow. Sus tasks la usan al empezar salvo que tengan uno propio; sin ninguno, "completo". Cambiarlo no afecta a las empezadas.
 
-Una task chica sin workflow propio ni backlog usa `templates/corto.yaml`: Setter, aprobación del brief (la da `feature.start`), desarrollo, checks, review, aprobación de entrega, commit y PR. No levanta la app. Si el proyecto tiene workflow, toma de él el provider y el modelo de cada tipo de agente.
+Una task chica sin workflow propio ni backlog usa `templates/corto.yaml`: Setter, aprobación del brief (la da `feature.start`), desarrollo, review, aprobación de entrega, commit y PR. Si el proyecto tiene workflow, toma de él el provider y el modelo de cada tipo de agente.
 
 En una task `normal`, `approval: brief` y `approval: plan` se contestan en una sola decisión, antes de que corra ningún agente que escriba.
 
@@ -143,12 +141,11 @@ Las garantías de seguridad e integridad de Kern **no se pueden apagar ni modifi
 2. **Escaneo de secretos**: Kern escanea lo staged antes de commitear y redacta toda salida.
 3. **Setter primero y solo lectura**: todo workflow comienza con `agent: setter` (`permissions: read`) seguido de `approval: brief`.
 4. **Roles de análisis en solo lectura**: todo agente cuyo `deliverable` sea `brief`, `plan`, `review` o `answer` debe tener `permissions: read`.
-5. **Checks obligatorios antes de commitear**: si hay `kern: commit`, debe existir `kern: checks` después del último agente de escritura y antes del commit.
-6. **Aprobación de entrega antes del commit**: `kern: commit` requiere un paso `approval: delivery` previo sin agentes de escritura intermedios.
-7. **Orden de entrega**: `kern: pull_request` solo puede ejecutarse después de `kern: commit`.
-8. **Sin entrega en flujos de solo lectura**: los workflows sin agentes `write` no pueden incluir `kern: commit` ni `kern: pull_request`.
-9. **Sin force push**: el push siempre es fast-forward.
-10. **Claves bloqueadas**: cualquier intento de declarar claves como `worktree`, `isolation`, `secret_scan`, `skip_checks`, `force_push` o `guarantees` se rechaza con el código `guarantee_locked`.
+5. **Aprobación de entrega antes del commit**: `kern: commit` requiere un paso `approval: delivery` previo sin agentes de escritura intermedios.
+6. **Orden de entrega**: `kern: pull_request` solo puede ejecutarse después de `kern: commit`.
+7. **Sin entrega en flujos de solo lectura**: los workflows sin agentes `write` no pueden incluir `kern: commit` ni `kern: pull_request`.
+8. **Sin force push**: el push siempre es fast-forward.
+9. **Claves bloqueadas**: cualquier intento de declarar claves como `worktree`, `isolation`, `secret_scan`, `skip_checks`, `force_push` o `guarantees` se rechaza con el código `guarantee_locked`.
 
 ## Códigos de error de validación
 
@@ -182,7 +179,7 @@ Cada error devuelto por `workflow.validate` incluye `{ code, field, line, column
 ```yaml
 # Nombre y descripción visibles en el selector de workflows
 name: Feature estándar
-description: Ejemplo completo con Setter, desarrollo, checks obligatorios, review y PR.
+description: Ejemplo completo con Setter, desarrollo, review y PR.
 
 # Dejar que el Setter elija los repositorios afectados en el brief
 repos: setter
@@ -225,15 +222,10 @@ steps:
     approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer # Si fallan los checks, vuelve a developer con los hallazgos
-      max_cycles: 3
   - id: reviewer
     agent: reviewer
     on_failure:
-      go_to: developer
+      go_to: developer # Si hay hallazgos bloqueantes, vuelve a developer con ellos
       max_cycles: 2
   - id: delivery_approval
     approval: delivery # El usuario revisa y edita mensaje de commit y PR

@@ -27,7 +27,9 @@ pub(crate) async fn resolve(
 ) -> Result<Resolved, EngineError> {
     if let Some(own) = shared.store.get_feature_workflow(feature_id).await? {
         return Ok(Resolved {
-            workflow: serde_json::from_str(&own.model_json)?,
+            workflow: crate::workflow_model::stored_workflow(&own.model_json).ok_or_else(|| {
+                EngineError::InvalidState(crate::workflow_model::LEGACY_WORKFLOW_REASON.to_owned())
+            })?,
             yaml: own.yaml,
             snapshot: None,
         });

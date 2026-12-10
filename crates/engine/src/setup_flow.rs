@@ -84,21 +84,6 @@ pub(crate) async fn prepare_before_step(
             other => return Ok(other),
         }
     }
-    // QA always needs the browser, also in workflows without an Architect.
-    if deliverable == Some(Deliverable::Tests) && !browser_marker(&shared.data_dir).is_file() {
-        let setup = LocalSetup {
-            action: "browser.install".to_owned(),
-            target: "chromium".to_owned(),
-            consumer_step: step_id.to_owned(),
-            repo: None,
-            command: None,
-            writes_outside: false,
-            sudo: false,
-            downloads_unnamed: false,
-        };
-        let key = format!("local:qa-browser:{step_id}");
-        return run_local_setup(shared, feature_id, step_id, &key, &setup, cmd_rx).await;
-    }
     Ok(SetupGate::Continue)
 }
 

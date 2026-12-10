@@ -1,9 +1,8 @@
-//! Errors that prevent a verification run from producing a report.
+//! Errors that prevent a command from running.
 
 use std::io;
 
-/// Failure while preparing evidence or spawning a process, before a
-/// check or suite result can be classified.
+/// Failure while preparing the run directory or spawning the process.
 #[derive(Debug, thiserror::Error)]
 pub enum VerifyError {
     #[error("io error: {0}")]

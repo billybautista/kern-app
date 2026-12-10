@@ -265,11 +265,6 @@ export type BriefVersion = {
 	approvedAt?: string | null,
 };
 
-export type BrowserInstallResult = {
-	status: string,
-	path: string,
-};
-
 export type ChatAckResult = Record<string, never>;
 
 export type ChatArchiveParams = {
@@ -692,13 +687,6 @@ export type FeatureReasonParams = {
 	reason: string,
 };
 
-export type FeatureRejectCriterionParams = {
-	featureId: string,
-	revision: number,
-	criterionId: string,
-	reason: string,
-};
-
 export type FeatureReport = {
 	featureId: string,
 	status: FeatureStatus,
@@ -717,18 +705,6 @@ export type FeatureReport = {
 
 export type FeatureReportParams = {
 	featureId: string,
-};
-
-export type FeatureRequestChangeParams = {
-	featureId: string,
-	revision: number,
-	description: string,
-	repoId?: string | null,
-};
-
-export type FeatureRevisionParams = {
-	featureId: string,
-	revision: number,
 };
 
 export type FeatureSetSizeParams = {
@@ -1504,10 +1480,8 @@ export type ScopeSizeInfo = "small" | "normal" | "large";
 export type ServerNotification = { method: "system.log"; params: SystemLogParams } | { method: "task.created"; params: TaskCreatedParams } | { method: "task.resolved"; params: TaskResolvedParams } | { method: "providers.changed"; params: ProvidersChangedParams } | { method: "chat.event"; params: ChatEventParams } | { method: "chat.updated"; params: ChatUpdatedParams } | { method: "feature.event"; params: FeatureEventParams } | { method: "feature.updated"; params: FeatureUpdatedParams } | { method: "system.activity_changed"; params: SystemActivityChangedParams } | { method: "system.feature_finished"; params: SystemFeatureFinishedParams } | { method: "turn.activity"; params: TurnActivityParams } | { method: "turn.idle"; params: TurnIdleParams };
 
 export type StageDelivery = {
-	/**  Every task is integrated and verified. */
+	/**  Every task is integrated. */
 	ready: boolean,
-	verifying?: boolean | null,
-	verificationError?: string | null,
 	tasks: StageTask[],
 	waveSeconds: number[],
 	heads: StageHead[],
@@ -1815,15 +1789,6 @@ export type TerminalSessionStatus = "running" | "exited" | "closed";
 export type TerminalWriteParams = {
 	sessionId: string,
 	text: string,
-};
-
-/**
- *  One test-user variable sent on the authenticated connection.
- *  Responses never echo `value`.
- */
-export type TestUserVariable = {
-	name: string,
-	value: string,
 };
 
 export type ThreadBacklogApproveParams = {
@@ -2184,24 +2149,6 @@ export type WorkspaceSummary = {
 	updatedAt: string,
 };
 
-export type WorkspaceTestUserNamesResult = {
-	names: string[],
-};
-
-export type WorkspaceTestUsersListParams = {
-	workspaceId: string,
-};
-
-export type WorkspaceTestUsersRemoveParams = {
-	workspaceId: string,
-	names: string[],
-};
-
-export type WorkspaceTestUsersSetParams = {
-	workspaceId: string,
-	variables: TestUserVariable[],
-};
-
 export type WorkspaceUpdateParams = {
 	id: string,
 	name?: string | null,
@@ -2310,10 +2257,6 @@ export const METHODS = {
 	"feature.brief_approve": "feature.brief_approve",
 	"feature.findings": "feature.findings",
 	"feature.report": "feature.report",
-	"feature.confirm_manual": "feature.confirm_manual",
-	"feature.reject_criterion": "feature.reject_criterion",
-	"feature.request_change": "feature.request_change",
-	"feature.complete_as_is": "feature.complete_as_is",
 	"feature.reopen": "feature.reopen",
 	"terminal.open": "terminal.open",
 	"terminal.list": "terminal.list",
@@ -2322,10 +2265,6 @@ export const METHODS = {
 	"terminal.resize": "terminal.resize",
 	"terminal.close": "terminal.close",
 	"system.activity": "system.activity",
-	"browser.install": "browser.install",
-	"workspace.test_users.set": "workspace.test_users.set",
-	"workspace.test_users.list": "workspace.test_users.list",
-	"workspace.test_users.remove": "workspace.test_users.remove",
 	"diagnostics.get": "diagnostics.get",
 	"diagnostics.export": "diagnostics.export",
 	"feature.set_task_model": "feature.set_task_model",
@@ -2355,18 +2294,17 @@ export const METHODS = {
 	"thread.backlog_save": "thread.backlog_save",
 	"thread.waves": "thread.waves",
 	"thread.delivery_get": "thread.delivery_get",
-	"thread.delivery_verify": "thread.delivery_verify",
 	"thread.delivery_approve": "thread.delivery_approve",
 	"thread.delivery_reject": "thread.delivery_reject",
 	"thread.backlog_message": "thread.backlog_message",
 	"thread.backlog_versions": "thread.backlog_versions",
 	"thread.backlog_approve": "thread.backlog_approve",
 	"thread.plan_classify": "thread.plan_classify",
+	"thread.plan_advise": "thread.plan_advise",
 	"thread.plan_rules": "thread.plan_rules",
 	"thread.plan_agent": "thread.plan_agent",
 	"thread.plan_assign": "thread.plan_assign",
 	"thread.plan_delivery": "thread.plan_delivery",
-	"thread.plan_advise": "thread.plan_advise",
 	"thread.move": "thread.move",
 	"thread.create_task": "thread.create_task",
 	"worktrees.list": "worktrees.list",
@@ -2425,10 +2363,6 @@ export type MethodMap = {
 	"feature.brief_approve": { params: FeatureBriefApproveParams; result: BriefVersion };
 	"feature.findings": { params: FeatureFindingsParams; result: FeatureFindingsResult };
 	"feature.report": { params: FeatureReportParams; result: FeatureReport };
-	"feature.confirm_manual": { params: FeatureRevisionParams; result: FeatureDetail };
-	"feature.reject_criterion": { params: FeatureRejectCriterionParams; result: FeatureDetail };
-	"feature.request_change": { params: FeatureRequestChangeParams; result: FeatureDetail };
-	"feature.complete_as_is": { params: FeatureReasonParams; result: FeatureDetail };
 	"feature.reopen": { params: FeatureReasonParams; result: FeatureDetail };
 	"terminal.open": { params: TerminalOpenParams; result: TerminalOpenResult };
 	"terminal.list": { params: TerminalListParams; result: TerminalListResult };
@@ -2437,10 +2371,6 @@ export type MethodMap = {
 	"terminal.resize": { params: TerminalResizeParams; result: TerminalOkResult };
 	"terminal.close": { params: TerminalCloseParams; result: TerminalOkResult };
 	"system.activity": { params: EmptyParams; result: SystemActivityResult };
-	"browser.install": { params: EmptyParams; result: BrowserInstallResult };
-	"workspace.test_users.set": { params: WorkspaceTestUsersSetParams; result: WorkspaceTestUserNamesResult };
-	"workspace.test_users.list": { params: WorkspaceTestUsersListParams; result: WorkspaceTestUserNamesResult };
-	"workspace.test_users.remove": { params: WorkspaceTestUsersRemoveParams; result: WorkspaceTestUserNamesResult };
 	"diagnostics.get": { params: DiagnosticsParams; result: DiagnosticsReport };
 	"diagnostics.export": { params: DiagnosticsParams; result: DiagnosticsExportResult };
 	"feature.set_task_model": { params: FeatureSetTaskModelParams; result: FeatureSetTaskModelResult };
@@ -2470,18 +2400,17 @@ export type MethodMap = {
 	"thread.backlog_save": { params: ThreadBacklogSaveParams; result: Backlog };
 	"thread.waves": { params: ThreadIdParams; result: ThreadWavesResult };
 	"thread.delivery_get": { params: ThreadIdParams; result: StageDelivery };
-	"thread.delivery_verify": { params: ThreadIdParams; result: StageDelivery };
 	"thread.delivery_approve": { params: ThreadDeliveryApproveParams; result: StageDelivery };
 	"thread.delivery_reject": { params: ThreadDeliveryRejectParams; result: StageDelivery };
 	"thread.backlog_message": { params: ThreadBacklogMessageParams; result: ThreadBacklogMessageResult };
 	"thread.backlog_versions": { params: ThreadIdParams; result: ThreadBacklogVersionsResult };
 	"thread.backlog_approve": { params: ThreadBacklogApproveParams; result: Backlog };
 	"thread.plan_classify": { params: ThreadPlanClassifyParams; result: Backlog };
+	"thread.plan_advise": { params: ThreadPlanAdviseParams; result: Backlog };
 	"thread.plan_rules": { params: ThreadPlanRulesParams; result: Backlog };
 	"thread.plan_agent": { params: ThreadPlanAgentParams; result: Backlog };
 	"thread.plan_assign": { params: ThreadPlanAssignParams; result: Backlog };
 	"thread.plan_delivery": { params: ThreadPlanDeliveryParams; result: Backlog };
-	"thread.plan_advise": { params: ThreadPlanAdviseParams; result: Backlog };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
 	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };
 	"worktrees.list": { params: WorktreesParams; result: WorktreesResult };

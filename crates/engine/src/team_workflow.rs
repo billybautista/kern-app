@@ -123,7 +123,7 @@ impl Team {
         match deliverable {
             Deliverable::Brief | Deliverable::Answer => self.pm(),
             Deliverable::Plan => self.tech_lead(),
-            Deliverable::Code | Deliverable::Tests => self.dev(assignee),
+            Deliverable::Code => self.dev(assignee),
             Deliverable::Review => self.dev(assignee).map(|author| self.reviewer_for(author)),
         }
     }

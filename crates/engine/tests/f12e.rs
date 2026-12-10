@@ -20,10 +20,7 @@ use agents::{
     RedactedEventSender, SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
 use engine::work_queue::WorkLimits;
-use engine::{
-    EngineConfig, EngineEvents, EngineHandle, FeatureNotification, KernStepContext, KernStepKind,
-    KernStepRunner, StepResult,
-};
+use engine::{EngineConfig, EngineEvents, EngineHandle, FeatureNotification};
 use git::GitConfig;
 use kern_core::{Clock, EnvPolicy, FakeClock, format_rfc3339_ms};
 use protocol::{
@@ -109,11 +106,6 @@ steps:
     approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 2
 ";
 
 /// The same workflow with a read-only Architect before the Developer.
@@ -519,26 +511,6 @@ impl AgentProvider for ScriptProvider {
     }
 }
 
-// --- the kern runner that counts the checks ---
-
-struct CheckRunner {
-    calls: AtomicUsize,
-}
-
-struct SharedRunner(Arc<CheckRunner>);
-
-impl KernStepRunner for SharedRunner {
-    fn run(&self, _ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        let runner = Arc::clone(&self.0);
-        Box::pin(async move {
-            runner.calls.fetch_add(1, Ordering::SeqCst);
-            StepResult::Passed {
-                output: Some(json!({"ok": true})),
-            }
-        })
-    }
-}
-
 // --- the environment ---
 
 type Script = Box<dyn Fn(&TurnCall) -> Behavior + Send + Sync>;
@@ -555,7 +527,6 @@ struct Env {
     dev: ScriptProvider,
     cheap: ScriptProvider,
     top: ScriptProvider,
-    runner: Arc<CheckRunner>,
     providers: ProviderRegistry,
 }
 
@@ -624,15 +595,11 @@ async fn environment_at(limits: WorkLimits, clock: Arc<FakeClock>, scripts: Scri
         Arc::new(cheap.clone()),
         Arc::new(top.clone()),
     ]);
-    let runner = Arc::new(CheckRunner {
-        calls: AtomicUsize::new(0),
-    });
     let mut cfg = engine_config(&root, &store, providers.clone());
     cfg.work_limits = limits;
     let events = Arc::new(HubEvents(Arc::clone(&hub)));
     let engine_events = Arc::downgrade(&events);
     cfg.events = events;
-    cfg.kern_runner = Arc::new(SharedRunner(Arc::clone(&runner)));
     cfg.clock = clock.clone();
     Env {
         engine: EngineHandle::new(cfg),
@@ -646,7 +613,6 @@ async fn environment_at(limits: WorkLimits, clock: Arc<FakeClock>, scripts: Scri
         dev,
         cheap,
         top,
-        runner,
         providers,
     }
 }
@@ -656,7 +622,6 @@ fn restart(env: &Env) -> EngineHandle {
     let mut cfg = engine_config(&env.root, &env.store, env.providers.clone());
     cfg.work_limits = WorkLimits::new(2, 1);
     cfg.events = Arc::new(HubEvents(Arc::clone(&env.hub)));
-    cfg.kern_runner = Arc::new(SharedRunner(Arc::clone(&env.runner)));
     cfg.clock = env.clock.clone();
     EngineHandle::new(cfg)
 }
@@ -964,7 +929,6 @@ async fn ac_1_each_task_uses_the_model_of_its_size_or_the_one_of_the_agent() {
         .map(|task| task.provider.clone())
         .collect();
     assert_eq!(shown, ["cheap_p", "dev_p", "top_p"]);
-    assert_eq!(env.runner.calls.load(Ordering::SeqCst), 1);
 }
 
 // --- AC-2 ---
@@ -1231,7 +1195,6 @@ async fn ac_3_a_failed_task_runs_again_with_the_same_model_and_finished_tasks_ar
     let info = task_info(&env, &id, "t2").await;
     assert_eq!((info.attempts, info.escalated), (1, false));
     assert!(escalations(&env, &id).await.is_empty());
-    assert_eq!(env.runner.calls.load(Ordering::SeqCst), 1);
 }
 
 fn small_task_scripts(cheap: Script, dev: Script) -> Scripts {
@@ -1297,7 +1260,6 @@ async fn ac_3_if_the_size_above_fails_too_the_step_fails_as_before() {
     assert_eq!((env.cheap.turn_count(), env.dev.turn_count()), (2, 1));
     assert_eq!(task_info(&env, &id, "t1").await.attempts, 3);
     assert_eq!(escalations(&env, &id).await.len(), 1);
-    assert_eq!(env.runner.calls.load(Ordering::SeqCst), 0);
     assert!(
         env.top.tasks().is_empty(),
         "nothing runs after the failed step"
@@ -1824,7 +1786,6 @@ async fn ac_5_new_sessions_get_the_process_limits_of_the_current_number_of_agent
 fn with_short_silence(env: &mut Env) {
     let mut cfg = engine_config(&env.root, &env.store, env.providers.clone());
     cfg.events = Arc::new(HubEvents(Arc::clone(&env.hub)));
-    cfg.kern_runner = Arc::new(SharedRunner(Arc::clone(&env.runner)));
     cfg.clock = env.clock.clone();
     cfg.idle_policy = Some(agents::IdlePolicy {
         warn_after: Duration::from_millis(200),

@@ -1222,7 +1222,7 @@ export async function startFollowDouble(
         );
         announceFeature();
         return detail();
-      case "feature.request_change":
+      case "feature.reopen":
         return detail();
       case "feature.cancel":
         setStatus("cancelled");

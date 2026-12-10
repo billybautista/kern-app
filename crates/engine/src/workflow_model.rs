@@ -32,7 +32,6 @@ pub enum Deliverable {
     Brief,
     Plan,
     Code,
-    Tests,
     Review,
     Answer,
 }
@@ -50,7 +49,6 @@ impl Deliverable {
             Deliverable::Brief => "brief",
             Deliverable::Plan => "plan",
             Deliverable::Code => "code",
-            Deliverable::Tests => "tests",
             Deliverable::Review => "review",
             Deliverable::Answer => "answer",
         }
@@ -151,23 +149,15 @@ impl ApprovalKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KernStepKind {
-    Checks,
-    FunctionalTests,
-    BrowserTests,
     Commit,
     PullRequest,
-    ManualVerification,
 }
 
 impl KernStepKind {
     pub const fn as_str(self) -> &'static str {
         match self {
-            KernStepKind::Checks => "checks",
-            KernStepKind::FunctionalTests => "functional_tests",
-            KernStepKind::BrowserTests => "browser_tests",
             KernStepKind::Commit => "commit",
             KernStepKind::PullRequest => "pull_request",
-            KernStepKind::ManualVerification => "manual_verification",
         }
     }
 }
@@ -319,15 +309,22 @@ impl Step {
                 ApprovalKind::Custom => "Aprobación".to_owned(),
             }),
             StepKind::Kern { kern } => match kern {
-                KernStepKind::Checks => "Checks".to_owned(),
-                KernStepKind::FunctionalTests => "Tests funcionales".to_owned(),
-                KernStepKind::BrowserTests => "Tests de navegador".to_owned(),
                 KernStepKind::Commit => "Commit".to_owned(),
                 KernStepKind::PullRequest => "Pull request".to_owned(),
-                KernStepKind::ManualVerification => "Verificación manual".to_owned(),
             },
         }
     }
+}
+
+/// Why a feature whose stored workflow no longer reads cannot go on.
+pub const LEGACY_WORKFLOW_REASON: &str = "Esta tarea usa un workflow anterior con pasos que Kern ya no ejecuta (checks, tests, QA o verificación manual). Cancelala y creala de nuevo para seguir.";
+
+/// Reads the workflow snapshot stored with a feature. Snapshots saved before
+/// Kern stopped verifying can name step kinds or deliverables that no longer
+/// exist: those return `None`, and the caller skips the workflow or blocks the
+/// feature with [`LEGACY_WORKFLOW_REASON`].
+pub fn stored_workflow(model_json: &str) -> Option<Workflow> {
+    serde_json::from_str(model_json).ok()
 }
 
 /// Validated workflow ready for persistence and execution.
@@ -361,8 +358,8 @@ impl Workflow {
 
     /// Whether `step` repairs the findings of a review step: its `on_failure.go_to`, or
     /// a later Developer for other repositories in a workflow with one per repository.
-    /// Other write steps (such as `qa` in `completo.yaml`) keep their normal prompt
-    /// and do not overwrite the Developer's finding responses.
+    /// Other write steps keep their normal prompt and do not overwrite the
+    /// Developer's finding responses.
     pub fn is_review_repair_step(&self, step: &Step) -> bool {
         self.steps.iter().any(|candidate| {
             self.is_review_step(candidate)

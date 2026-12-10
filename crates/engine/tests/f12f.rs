@@ -15,9 +15,7 @@ use agents::{
     ProviderModel, ProviderRegistry, ProviderStatus, RedactedEventSender, SessionHandle, SessionId,
     SessionRequest, TurnInput, TurnStream,
 };
-use engine::{
-    EngineConfig, EngineHandle, KernStepContext, KernStepKind, KernStepRunner, StepResult,
-};
+use engine::{EngineConfig, EngineHandle};
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskResponse};
 use protocol::{FeatureApplyWorkflowParams, FeatureCreateParams, FeatureStatus, TaskStatusInfo};
@@ -222,42 +220,6 @@ impl AgentProvider for Scripted {
     }
 }
 
-// --- the checks: they pass, prove the criteria and are counted ---
-
-struct Checks {
-    store: Store,
-    runs: Arc<Mutex<Vec<&'static str>>>,
-}
-
-impl KernStepRunner for Checks {
-    fn run(&self, ctx: KernStepContext, kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        self.runs.lock().unwrap().push(kind.as_str());
-        Box::pin(async move {
-            for repo in &ctx.repos {
-                self.store
-                    .upsert_criterion_evidence(&store::CriterionEvidenceRecord {
-                        id: store::new_row_id(),
-                        feature_id: ctx.feature_id.clone(),
-                        criterion_id: "AC-1".to_owned(),
-                        repo_id: Some(repo.repo_id.clone()),
-                        step_id: ctx.step_id.clone(),
-                        cycle: ctx.cycle,
-                        status: "PASSED".to_owned(),
-                        steps_text: None,
-                        expected_text: None,
-                        reason: None,
-                        created_at: String::new(),
-                    })
-                    .await
-                    .unwrap();
-            }
-            StepResult::Passed {
-                output: Some(json!({"ok": true})),
-            }
-        })
-    }
-}
-
 // --- repository and answers ---
 
 fn git_ok(cwd: &Path, args: &[&str]) -> String {
@@ -372,7 +334,6 @@ struct Env {
     engine: EngineHandle,
     workspace_id: String,
     agent: Scripted,
-    checks: Arc<Mutex<Vec<&'static str>>>,
 }
 
 async fn environment(provider: &str, script: Script) -> Env {
@@ -412,18 +373,12 @@ async fn environment(provider: &str, script: Script) -> Env {
     );
     cfg.setter_provider = Some(provider.to_owned());
     cfg.data_dir = dir.path().join("kern-data");
-    let checks = Arc::new(Mutex::new(Vec::new()));
-    cfg.kern_runner = Arc::new(Checks {
-        store: store.clone(),
-        runs: Arc::clone(&checks),
-    });
     Env {
         engine: EngineHandle::new(cfg),
         workspace_id: workspace.workspace.id,
         dir,
         store,
         agent,
-        checks,
     }
 }
 
@@ -544,11 +499,6 @@ steps:
     approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 2
   - id: reviewer
     agent: reviewer
     fixes: small
@@ -587,13 +537,12 @@ fn one_small_finding(also_touches: Option<&'static str>) -> Script {
 }
 
 #[tokio::test]
-async fn ac_1_a_small_finding_is_fixed_in_the_review_and_the_checks_run_again() {
+async fn ac_1_a_small_finding_is_fixed_in_the_review() {
     let env = environment("agent", one_small_finding(None)).await;
     let id = start(&env, FIXING).await;
     pending(&env, &id, "delivery_approval").await;
 
     assert_eq!(env.agent.calls("developer").len(), 1);
-    assert_eq!(*env.checks.lock().unwrap(), ["checks", "checks"]);
     let reviews = env.agent.calls("reviewer");
     assert_eq!(reviews.len(), 2);
     assert!(!reviews[0].writable);
@@ -737,7 +686,6 @@ async fn ac_3_ac_4_a_workflow_with_models_by_size_reaches_the_pull_requests_with
 
     let detail = env.engine.get_feature(&id).await.unwrap();
     assert!(detail.deliveries[0].pr_url.is_some());
-    assert_eq!(*env.checks.lock().unwrap(), ["checks", "functional_tests"]);
 
     let report = env.engine.feature_report(&id).await.unwrap();
     let per_task: Vec<_> = report

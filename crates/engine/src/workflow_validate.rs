@@ -603,29 +603,6 @@ pub fn validate_parsed_workflow(
                             }
                         }
                     }
-
-                    // Must have `kern: checks` AFTER the last write agent before commit and BEFORE commit.
-                    let last_write_before_commit = wf.steps[..idx].iter().rposition(is_write_step);
-                    if let Some(write_idx) = last_write_before_commit {
-                        let has_checks_after_write =
-                            wf.steps[write_idx + 1..idx].iter().any(|mid| {
-                                matches!(
-                                    mid.kind,
-                                    StepKind::Kern {
-                                        kern: KernStepKind::Checks
-                                    }
-                                )
-                            });
-                        if !has_checks_after_write {
-                            errors.push(issue(
-                                "guarantee_violated",
-                                f,
-                                s.line,
-                                s.column,
-                                "debe existir un paso 'kern: checks' después del último agente de escritura y antes de 'kern: commit'",
-                            ));
-                        }
-                    }
                 }
                 StepKind::Kern {
                     kern: KernStepKind::PullRequest,

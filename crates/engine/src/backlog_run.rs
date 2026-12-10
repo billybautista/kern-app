@@ -2,7 +2,7 @@
 //! skip the approvals the confirmation covers, and join the branch of the
 //! session instead of opening their own pull request.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use git::{GitCli, MergeOutcome, WorktreeInfo};
@@ -10,17 +10,16 @@ use kern_core::{
     HumanTaskKind, HumanTaskOption, ScheduledTask, WorkState, files_outside_zone,
     renumber_migrations,
 };
-use protocol::{BacklogItem, FeatureEventKind};
+use protocol::BacklogItem;
 use serde_json::json;
 use store::{NewHumanTask, Repository, WorktreeState};
 use tokio::sync::mpsc;
 
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
-use crate::events::{FeatureNotification, KernStepContext, KernStepRepo, StepResult};
+use crate::events::FeatureNotification;
 use crate::feature_runner::{
-    InternalStepOutcome, RunnerCommand, TaskWaitOutcome, emit_feature_event,
-    wait_for_task_resolution,
+    InternalStepOutcome, RunnerCommand, TaskWaitOutcome, wait_for_task_resolution,
 };
 use crate::setter::{feature_to_summary, task_record_to_protocol};
 use crate::workflow_model::{ApprovalKind, KernStepKind, Step, StepKind, Workflow};
@@ -122,19 +121,6 @@ pub(crate) async fn covered_step(
             }
             let mut output = json!({ "coveredByBacklog": cover.version });
             match approval {
-                // Missing evidence stops a delivery, approved or covered.
-                ApprovalKind::Delivery => {
-                    let gaps = crate::feature_runner::evidence_gaps(
-                        shared,
-                        feature_id,
-                        workflow,
-                        execution_key,
-                    )
-                    .await?;
-                    if !gaps.is_empty() {
-                        return Ok(None);
-                    }
-                }
                 // The review reads which plan was approved from here.
                 ApprovalKind::Plan => {
                     if let Some(run) = shared
@@ -153,7 +139,7 @@ pub(crate) async fn covered_step(
                         );
                     }
                 }
-                ApprovalKind::Brief | ApprovalKind::Custom => {}
+                ApprovalKind::Brief | ApprovalKind::Delivery | ApprovalKind::Custom => {}
             }
             Ok(Some(InternalStepOutcome::Passed {
                 output: Some(output),
@@ -169,12 +155,12 @@ pub(crate) async fn covered_step(
                 // The commit runs first, and integrates right after.
                 return Ok(None);
             }
-            integrate(shared, feature_id, cover, &step.id, cycle, cmd_rx)
+            integrate(shared, feature_id, cover, &step.id, cmd_rx)
                 .await
                 .map(Some)
         }
         StepKind::Kern {
-            kern: KernStepKind::PullRequest | KernStepKind::ManualVerification,
+            kern: KernStepKind::PullRequest,
         } => Ok(Some(covered(cover))),
         _ => Ok(None),
     }
@@ -233,17 +219,22 @@ fn covered(cover: &Cover) -> InternalStepOutcome {
     }
 }
 
-/// The last delivery step: its failure is what sends the task back to development.
+/// The step where a task of a stage joins the session branch: the pull request
+/// when the workflow has one, else right after the commit.
 pub(crate) fn integration_step(workflow: &Workflow) -> KernStepKind {
-    [KernStepKind::ManualVerification, KernStepKind::PullRequest]
-        .into_iter()
-        .find(|wanted| {
-            workflow
-                .steps
-                .iter()
-                .any(|step| matches!(&step.kind, StepKind::Kern { kern } if kern == wanted))
-        })
-        .unwrap_or(KernStepKind::Commit)
+    let has_pr = workflow.steps.iter().any(|step| {
+        matches!(
+            &step.kind,
+            StepKind::Kern {
+                kern: KernStepKind::PullRequest
+            }
+        )
+    });
+    if has_pr {
+        KernStepKind::PullRequest
+    } else {
+        KernStepKind::Commit
+    }
 }
 
 struct TaskRepo {
@@ -279,14 +270,13 @@ async fn task_repos(shared: &EngineShared, feature_id: &str) -> Result<Vec<TaskR
         .collect())
 }
 
-/// Merges the committed task into the branch of the session and verifies the whole.
-/// What breaks goes back to the task, with the log.
+/// Merges the committed task into the branch of the session. A conflict goes
+/// back to the task.
 pub(crate) async fn integrate(
     shared: &EngineShared,
     feature_id: &str,
     cover: &Cover,
     step_id: &str,
-    cycle: u32,
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<InternalStepOutcome, EngineError> {
     let gate_key = format!("integrate:{}", cover.thread_id);
@@ -409,24 +399,19 @@ pub(crate) async fn integrate(
             }
         }
 
-        let outcome = verify(shared, feature_id, step_id, cycle, &covered, &before, cmd_rx).await?;
-        if matches!(outcome, InternalStepOutcome::Passed { .. }) {
-            let after = stage_delivery::integrated(shared, &cover.thread_id, &covered).await?;
-            for repo in &after {
-                stage_delivery::require_clean(&cli, &repo.worktree).await?;
-                if expected.get(&repo.worktree) != Some(&repo.sha) {
-                    return Err(EngineError::InvalidState("Cambió el código durante la verificación.".to_owned()));
-                }
+        let after = stage_delivery::integrated(shared, &cover.thread_id, &covered).await?;
+        for repo in &after {
+            stage_delivery::require_clean(&cli, &repo.worktree).await?;
+            if expected.get(&repo.worktree) != Some(&repo.sha) {
+                return Err(EngineError::InvalidState("Cambió el código durante la integración.".to_owned()));
             }
-            let snapshot = stage_delivery::snapshot(&covered, &stage_delivery::heads(&after))?;
-            shared.store.finish_integration(&cover.thread_id, Some(&snapshot)).await?;
-            return Ok(InternalStepOutcome::Passed { output: Some(
-                json!({ "integrated": branch, "coveredByBacklog": cover.version }),
-            ) });
         }
-        Ok(outcome)
+        let snapshot = stage_delivery::snapshot(&covered, &stage_delivery::heads(&after))?;
+        shared.store.finish_integration(&cover.thread_id, Some(&snapshot)).await?;
+        Ok(InternalStepOutcome::Passed { output: Some(
+            json!({ "integrated": branch, "coveredByBacklog": cover.version }),
+        ) })
     }.await;
-    shared.test_sessions.forget(feature_id).await;
 
     if !matches!(result, Ok(InternalStepOutcome::Passed { .. })) {
         undo(&cli, &cover.thread_id, &previous).await?;
@@ -655,126 +640,6 @@ async fn renumber(cli: &GitCli, task: &TaskRepo, integration: &Path) -> Result<(
             .await?;
     }
     result
-}
-
-/// Runs the checks and the tests of the criteria on the integrated code.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn verify(
-    shared: &EngineShared,
-    feature_id: &str,
-    step_id: &str,
-    cycle: u32,
-    items: &[BacklogItem],
-    integrated: &[stage_delivery::Integrated],
-    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
-) -> Result<InternalStepOutcome, EngineError> {
-    let feature = shared.store.get_feature(feature_id).await?;
-    let branch = integration_branch(&shared.store.thread_of_feature(feature_id).await?.id);
-    shared.test_sessions.forget(feature_id).await;
-    let mut repos = Vec::new();
-    for done in integrated {
-        if let Some(install) = &done.repo.commands.install {
-            GitCli::new(shared.git_config.clone())
-                .run_install(&done.worktree, install)
-                .await?;
-        }
-        repos.push(KernStepRepo {
-            repo_id: done.repo.id.clone(),
-            repo_name: done.repo.name.clone(),
-            worktree_path: done.worktree.clone(),
-            branch: branch.clone(),
-            base_branch: done.base_branch.clone(),
-        });
-    }
-    let mut suites = vec![(feature_id, KernStepKind::Checks, Vec::new())];
-    let worktrees: Vec<_> = repos
-        .iter()
-        .map(|repo| (repo.repo_id.clone(), repo.worktree_path.clone()))
-        .collect();
-    let mut ports = BTreeSet::new();
-    for id in items.iter().filter_map(|item| item.feature_id.as_deref()) {
-        let owned: BTreeSet<_> = shared
-            .store
-            .list_feature_worktrees(id)
-            .await?
-            .into_iter()
-            .map(|record| record.repo_id)
-            .collect();
-        if owned.is_empty() {
-            continue;
-        }
-        for (kind, check) in [
-            (KernStepKind::FunctionalTests, "e2e"),
-            (KernStepKind::BrowserTests, "browser"),
-        ] {
-            let only = repos
-                .iter()
-                .filter(|repo| owned.contains(&repo.repo_id))
-                .map(|repo| crate::events::FailedCheck {
-                    repo_id: repo.repo_id.clone(),
-                    check: check.to_owned(),
-                })
-                .collect::<Vec<_>>();
-            if !only.is_empty() {
-                suites.push((id, kind, only));
-            }
-        }
-        let specs = crate::session_services::load_session_services(
-            &shared.store,
-            id,
-            &feature.workspace_id,
-            &worktrees,
-            shared.test_sessions.leases(),
-        )
-        .await?;
-        ports.extend(
-            specs
-                .into_iter()
-                .flat_map(|repo| repo.services)
-                .map(|service| service.port),
-        );
-    }
-    let ports: Vec<_> = ports.into_iter().collect();
-    for (owner, kind, only) in suites {
-        let context = KernStepContext {
-            feature_id: owner.to_owned(),
-            step_id: format!("integration:{step_id}:{feature_id}"),
-            cycle,
-            repos: repos.clone(),
-            only,
-            session: shared.test_sessions.of(feature_id),
-        };
-        let work = shared.kern_runner.run(context, kind);
-        let result = match crate::test_session::run_tests(shared, feature_id, &ports, cmd_rx, work)
-            .await?
-        {
-            Ok(result) => result,
-            Err(crate::work_queue::Halt::Paused) => return Ok(InternalStepOutcome::Paused),
-            Err(crate::work_queue::Halt::Cancelled) => return Ok(InternalStepOutcome::Cancelled),
-        };
-        match result {
-            StepResult::Passed { .. } => {}
-            StepResult::Failed { findings } => {
-                return Ok(InternalStepOutcome::Failed { findings });
-            }
-            StepResult::Blocked { reason } => {
-                return Ok(InternalStepOutcome::Blocked { reason });
-            }
-            StepResult::NeedsServicePermission { host } => {
-                return Ok(InternalStepOutcome::Blocked {
-                    reason: format!("Falta el permiso para levantar las apps ({host})."),
-                });
-            }
-        }
-    }
-    emit_feature_event(
-        shared,
-        feature_id,
-        FeatureEventKind::StepFinished,
-        json!({ "stepId": step_id, "integrationVerified": true }),
-    )
-    .await?;
-    Ok(InternalStepOutcome::Passed { output: None })
 }
 
 /// The tasks of the session that exist, with where each one is.

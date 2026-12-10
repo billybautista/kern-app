@@ -1,13 +1,11 @@
-//! F-12b: workflow drafts, delegated commands, setup, evidence and retry budget.
+//! F-12b: workflow drafts, delegated commands and setup.
 //!
 //! Values are synthetic and created in the test. Nothing reads a real `.env`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,17 +15,15 @@ use agents::{
     SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
 use engine::{
-    EngineConfig, EngineHandle, KernStepContext, KernStepKind, KernStepRunner,
-    ProductionKernStepRunner, StepResult, builtin_prompt_for, builtin_templates,
-    parse_and_validate_workflow, pending_manual_checks,
+    EngineConfig, EngineHandle, builtin_prompt_for, builtin_templates, parse_and_validate_workflow,
 };
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskKind, HumanTaskResponse, REDACTED};
 use protocol::{FeatureApplyWorkflowParams, FeatureCreateParams, FeatureStatus};
 use serde_json::{Value, json};
 use store::{
-    DelegatedCommandRecord, FeaturePlanRecord, InboxFilter, NewRepository, NewWorkspace,
-    RepoCommands, RepoStack, ServicePermissionRecord, Store,
+    DelegatedCommandRecord, InboxFilter, NewRepository, NewWorkspace, RepoCommands, RepoStack,
+    Store,
 };
 
 const SECRET: &str = "supersecretvalue-for-test";
@@ -240,75 +236,6 @@ async fn answer(
     engine.notify_task_resolved(feature_id, task_id);
 }
 
-struct SeqRunner {
-    findings: Mutex<Vec<Option<String>>>,
-    calls: AtomicUsize,
-}
-
-impl KernStepRunner for SeqRunner {
-    fn run(&self, _ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        let n = self.calls.fetch_add(1, Ordering::SeqCst);
-        let finding = self.findings.lock().unwrap().get(n).cloned().flatten();
-        Box::pin(async move {
-            match finding {
-                Some(text) => StepResult::Failed {
-                    findings: vec![text],
-                },
-                None => StepResult::Passed {
-                    output: Some(json!({"ok": true})),
-                },
-            }
-        })
-    }
-}
-
-struct RecordTestsRunner {
-    inner: Arc<dyn KernStepRunner>,
-    store: Store,
-}
-
-impl KernStepRunner for RecordTestsRunner {
-    fn run(&self, ctx: KernStepContext, kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        let inner = Arc::clone(&self.inner);
-        let store = self.store.clone();
-        Box::pin(async move {
-            let result = inner.run(ctx.clone(), kind).await;
-            if matches!(result, StepResult::Passed { .. }) {
-                let rows: Vec<store::VerificationResultRecord> = ctx
-                    .repos
-                    .iter()
-                    .map(|repo| store::VerificationResultRecord {
-                        id: store::new_row_id(),
-                        feature_id: ctx.feature_id.clone(),
-                        repo_id: repo.repo_id.clone(),
-                        step_id: ctx.step_id.clone(),
-                        cycle: ctx.cycle,
-                        check_name: Some("test".to_owned()),
-                        command: Some("stub-test".to_owned()),
-                        status: "passed".to_owned(),
-                        diagnosis: None,
-                        log_ref: None,
-                        created_at: String::new(),
-                    })
-                    .collect();
-                let _ = store.insert_verification_results(&rows).await;
-            }
-            result
-        })
-    }
-}
-
-fn install_fake_playwright(data_dir: &Path, report_json: &str) {
-    let bin = data_dir.join("browsers/node_modules/.bin/playwright");
-    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
-    let report_json = report_json.replace('\'', "'\\''");
-    let script = format!("#!/bin/sh\nprintf '%s\\n' '{report_json}'\n");
-    std::fs::write(&bin, script).unwrap();
-    let mut perms = std::fs::metadata(&bin).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&bin, perms).unwrap();
-}
-
 type OnTurn = Arc<dyn Fn(&str, &Path, &[PathBuf], usize) + Send + Sync>;
 type SessionMap = std::collections::HashMap<String, (String, PathBuf, Vec<PathBuf>)>;
 
@@ -476,7 +403,6 @@ async fn launch(
     providers: ProviderRegistry,
     yaml: &str,
     setter_id: &str,
-    runner: Arc<dyn KernStepRunner>,
     prepare: impl FnOnce(&[(String, PathBuf)]),
     configure: impl FnOnce(&mut EngineConfig),
 ) -> Started {
@@ -530,7 +456,6 @@ async fn launch(
         providers,
         test_git_config(&dir.path().join("worktrees"), &dir.path().join("gh-state")),
     );
-    cfg.kern_runner = runner;
     cfg.setter_provider = Some(setter_id.to_owned());
     cfg.data_dir = data_dir.clone();
     cfg.browser_install_command = "true".to_owned();
@@ -579,13 +504,6 @@ async fn launch(
     }
 }
 
-fn pass_runner() -> Arc<dyn KernStepRunner> {
-    Arc::new(SeqRunner {
-        findings: Mutex::new(Vec::new()),
-        calls: AtomicUsize::new(0),
-    })
-}
-
 fn agent(
     id: &str,
     provider: &str,
@@ -607,12 +525,6 @@ fn dev_workflow(extra_agents: &str) -> String {
     )
 }
 
-fn checks_step(max_cycles: u32) -> String {
-    format!(
-        "  - id: checks\n    kern: checks\n    on_failure:\n      go_to: developer\n      max_cycles: {max_cycles}\n"
-    )
-}
-
 fn one_repo(commands: RepoCommands, env_files: Vec<String>) -> Vec<RepoSpec> {
     vec![RepoSpec {
         name: "app",
@@ -624,21 +536,6 @@ fn one_repo(commands: RepoCommands, env_files: Vec<String>) -> Vec<RepoSpec> {
 
 fn authenticated_fake(id: &str, turns: Vec<String>) -> FakeProvider {
     FakeProvider::from_jsonl_turns(turns).with_id(id)
-}
-
-async fn feature_row(store: &Store, workspace_id: &str) -> String {
-    store
-        .create_running_feature_at(
-            workspace_id,
-            "Sin brief",
-            "Nada",
-            "setter",
-            1_700_000_000_000,
-        )
-        .await
-        .unwrap()
-        .0
-        .id
 }
 
 #[test]
@@ -666,12 +563,6 @@ agents:
     permissions: write
     responsibility: Implementa.
     deliverable: code
-  - id: qa
-    name: QA
-    provider: fake
-    permissions: write
-    responsibility: Tests de navegador.
-    deliverable: tests
 steps:
   - id: setter
     agent: setter
@@ -679,21 +570,12 @@ steps:
     approval: brief
   - id: developer
     agent: developer
-  - id: qa
-    agent: qa
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 1
 ";
     parse_and_validate_workflow(with_qa, None).unwrap();
     let code = engine::workflow_model::Deliverable::Code;
     let plan = engine::workflow_model::Deliverable::Plan;
-    let tests = engine::workflow_model::Deliverable::Tests;
     assert!(builtin_prompt_for("developer-api", code).contains("Kern's Developer"));
     assert!(builtin_prompt_for("architect-generated", plan).contains("Kern's Architect"));
-    assert!(builtin_prompt_for("qa-generated", tests).contains("Kern's QA"));
 }
 
 #[tokio::test]
@@ -733,13 +615,12 @@ async fn delegated_command_redacts_output_and_printenv_still_asks() {
             "Feature passes `stub-test`",
         )],
     );
-    let yaml = format!("{}{}", dev_workflow(""), checks_step(1));
+    let yaml = dev_workflow("");
     let started = launch(
         one_repo(RepoCommands::default(), vec![".env".to_owned()]),
         ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]),
         &yaml,
         "setter_p",
-        pass_runner(),
         |repos| {
             std::fs::write(
                 repos[0].1.join(".env"),
@@ -889,7 +770,6 @@ async fn reused_request_id_with_changed_variables_requires_a_new_decision() {
         ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
         &dev_workflow(""),
         "setter_p",
-        pass_runner(),
         |_| {},
         |_| {},
     )
@@ -929,7 +809,7 @@ async fn reused_request_id_with_changed_variables_requires_a_new_decision() {
 }
 
 #[tokio::test]
-async fn sandbox_rerun_has_no_task_and_env_test_stays_manual() {
+async fn sandbox_rerun_has_no_task_and_env_test_is_deferred() {
     let dev = RecordingProvider::new(authenticated_fake(
         "dev_p",
         vec![format!(
@@ -956,13 +836,12 @@ async fn sandbox_rerun_has_no_task_and_env_test_stays_manual() {
             "Pasa `cargo test`",
         )],
     );
-    let yaml = format!("{}{}", dev_workflow(""), checks_step(2));
+    let yaml = dev_workflow("");
     let started = launch(
         one_repo(RepoCommands::default(), vec![".env".to_owned()]),
         ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
         &yaml,
         "setter_p",
-        pass_runner(),
         |repos| {
             std::fs::write(
                 repos[0].1.join(".env"),
@@ -1017,262 +896,6 @@ async fn sandbox_rerun_has_no_task_and_env_test_stays_manual() {
         inbox
             .iter()
             .all(|task| task.kind != HumanTaskKind::Permission)
-    );
-    let manuals = pending_manual_checks(&started.store, &started.feature_id)
-        .await
-        .unwrap();
-    assert!(manuals.iter().any(|item| item.criterion_id == "AC-1"));
-}
-
-#[tokio::test]
-async fn check_failure_returns_to_the_repo_that_failed_with_the_full_list() {
-    let dev = RecordingProvider::new(authenticated_fake(
-        "dev_p",
-        vec![done("uno", None), done("dos", None), done("tres", None)],
-    ));
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![brief_turn(
-            &[("api", "backend"), ("web", "pantalla")],
-            "Feature passes `stub-test`",
-        )],
-    );
-    let yaml = format!("{}{}", dev_workflow(""), checks_step(2));
-    let api_commands = RepoCommands {
-        lint: Some("echo api-lint".to_owned()),
-        test: Some("echo api-test".to_owned()),
-        ..RepoCommands::default()
-    };
-    let web_commands = RepoCommands {
-        lint: Some("echo web-lint".to_owned()),
-        typecheck: Some("echo web-types".to_owned()),
-        build: Some("echo web-build".to_owned()),
-        ..RepoCommands::default()
-    };
-    let runner = Arc::new(SeqRunner {
-        findings: Mutex::new(vec![Some("web|lint|web broke".to_owned())]),
-        calls: AtomicUsize::new(0),
-    });
-    let started = launch(
-        vec![
-            RepoSpec {
-                name: "api",
-                stack: RepoStack::Rust,
-                commands: api_commands,
-                env_files: vec![],
-            },
-            RepoSpec {
-                name: "web",
-                stack: RepoStack::Node,
-                commands: web_commands,
-                env_files: vec![],
-            },
-        ],
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]),
-        &yaml,
-        "setter_p",
-        runner,
-        |_| {},
-        |cfg| {
-            cfg.kern_runner = Arc::new(RecordTestsRunner {
-                inner: Arc::clone(&cfg.kern_runner),
-                store: cfg.store.clone(),
-            });
-        },
-    )
-    .await;
-    wait_until(Duration::from_secs(8), || async {
-        started
-            .engine
-            .get_feature(&started.feature_id)
-            .await
-            .unwrap()
-            .status
-            == FeatureStatus::Completed
-    })
-    .await;
-    let prompts = dev.prompts("developer");
-    assert!(prompts.len() >= 3, "{prompts:?}");
-    let repair = prompts.last().unwrap();
-    assert!(repair.contains("Name: web"), "{repair}");
-    assert!(repair.contains("web broke"), "{repair}");
-    assert!(repair.contains("echo web-lint"), "{repair}");
-    assert!(repair.contains("echo web-types"), "{repair}");
-    assert!(repair.contains("echo web-build"), "{repair}");
-    assert!(!repair.contains("echo api-lint"), "{repair}");
-}
-
-#[tokio::test]
-async fn missing_evidence_returns_to_the_developer_and_does_not_enable_qa() {
-    let dev = RecordingProvider::new(authenticated_fake(
-        "dev_p",
-        vec![done("primero", None), done("segundo", None)],
-    ));
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![brief_turn(&[("app", "backend")], "Pasa `cargo test`")],
-    );
-    let yaml = format!(
-        "{}{}  - id: delivery_approval\n    approval: delivery\n",
-        dev_workflow(""),
-        checks_step(2)
-    );
-    let started = launch(
-        one_repo(RepoCommands::default(), vec![]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]),
-        &yaml,
-        "setter_p",
-        pass_runner(),
-        |_| {},
-        |_| {},
-    )
-    .await;
-    wait_until(Duration::from_secs(8), || async {
-        dev.prompts("developer").len() >= 2
-    })
-    .await;
-    let repair = dev.prompts("developer").last().cloned().unwrap();
-    assert!(repair.contains("Falta evidencia"), "{repair}");
-    assert!(repair.contains("cargo test"), "{repair}");
-    assert!(dev.prompts("qa").is_empty());
-    let inbox = started
-        .store
-        .list_inbox(InboxFilter {
-            workspace_id: None,
-            feature_id: Some(started.feature_id.clone()),
-        })
-        .await
-        .unwrap();
-    assert!(
-        inbox
-            .iter()
-            .all(|task| task.kind != HumanTaskKind::DeliveryApproval)
-    );
-}
-
-#[tokio::test]
-async fn distinct_failures_repair_until_the_cap_and_resume_renews_only_when_asked() {
-    let dev = RecordingProvider::new(authenticated_fake(
-        "dev_p",
-        (0..6).map(|n| done(&format!("turno {n}"), None)).collect(),
-    ));
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![brief_turn(
-            &[("app", "backend")],
-            "Feature passes `stub-test`",
-        )],
-    );
-    let commands = RepoCommands {
-        lint: Some("echo lint-cmd".to_owned()),
-        typecheck: Some("echo type-cmd".to_owned()),
-        test: Some("echo test-cmd".to_owned()),
-        build: Some("echo build-cmd".to_owned()),
-        ..RepoCommands::default()
-    };
-    let runner = Arc::new(SeqRunner {
-        findings: Mutex::new(vec![
-            Some("app|lint|missing semicolon".to_owned()),
-            Some("app|typecheck|wrong type".to_owned()),
-            Some("app|build|link error".to_owned()),
-            Some("app|docs|missing page".to_owned()),
-        ]),
-        calls: AtomicUsize::new(0),
-    });
-    let yaml = format!("{}{}", dev_workflow(""), checks_step(1));
-    let started = launch(
-        one_repo(commands, vec![]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]),
-        &yaml,
-        "setter_p",
-        runner,
-        |_| {},
-        |cfg| {
-            cfg.kern_runner = Arc::new(RecordTestsRunner {
-                inner: Arc::clone(&cfg.kern_runner),
-                store: cfg.store.clone(),
-            });
-        },
-    )
-    .await;
-    wait_until(Duration::from_secs(8), || async {
-        started
-            .engine
-            .get_feature(&started.feature_id)
-            .await
-            .unwrap()
-            .status
-            == FeatureStatus::Blocked
-    })
-    .await;
-    assert_eq!(dev.prompts("developer").len(), 4);
-    let budget = started
-        .store
-        .get_step_budget(&started.feature_id, "checks")
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(budget.blocked);
-    assert_eq!(budget.cause.as_deref(), Some("cycle_cap"));
-    let cycles_before = started
-        .store
-        .get_step_cycles(&started.feature_id)
-        .await
-        .unwrap();
-    let fresh = EngineHandle::new(EngineConfig::new(
-        started.store.clone(),
-        ProviderRegistry::new(vec![]),
-        GitConfig::new(started.data_dir.join("unused")),
-    ));
-    fresh.resume_all_on_startup().await.unwrap();
-    assert_eq!(
-        started
-            .engine
-            .get_feature(&started.feature_id)
-            .await
-            .unwrap()
-            .status,
-        FeatureStatus::Blocked
-    );
-    assert_eq!(
-        started
-            .store
-            .get_step_cycles(&started.feature_id)
-            .await
-            .unwrap(),
-        cycles_before
-    );
-    started
-        .engine
-        .resume_feature(&started.feature_id)
-        .await
-        .unwrap();
-    wait_until(Duration::from_secs(8), || async {
-        started
-            .engine
-            .get_feature(&started.feature_id)
-            .await
-            .unwrap()
-            .status
-            == FeatureStatus::Completed
-    })
-    .await;
-    let prompts = dev.prompts("developer");
-    assert!(prompts.len() >= 5, "{prompts:?}");
-    let resumed = &prompts[4];
-    assert!(resumed.contains("missing page"), "{resumed}");
-    assert!(resumed.contains("echo lint-cmd"), "{resumed}");
-    assert!(resumed.contains("echo type-cmd"), "{resumed}");
-    assert!(resumed.contains("echo test-cmd"), "{resumed}");
-    assert!(resumed.contains("echo build-cmd"), "{resumed}");
-    let cycles_after = started
-        .store
-        .get_step_cycles(&started.feature_id)
-        .await
-        .unwrap();
-    assert!(
-        cycles_after.get("checks").copied().unwrap_or(0)
-            > cycles_before.get("checks").copied().unwrap_or(0)
     );
 }
 
@@ -1424,18 +1047,16 @@ async fn plan_awaiting_approval(plan: Value) -> Started {
     let architect = authenticated_fake("arch_p", vec![done(&plan.to_string(), Some(plan))]);
     let dev = authenticated_fake("dev_p", vec![done("hecho", None)]);
     let yaml = format!(
-        "name: Plan\ndescription: Plan de prueba.\nrepos: setter\nagents:\n{}{}{}steps:\n  - id: setter\n    agent: setter\n  - id: brief_approval\n    approval: brief\n  - id: architect\n    agent: architect\n  - id: plan_approval\n    approval: plan\n  - id: developer\n    agent: developer\n{}",
+        "name: Plan\ndescription: Plan de prueba.\nrepos: setter\nagents:\n{}{}{}steps:\n  - id: setter\n    agent: setter\n  - id: brief_approval\n    approval: brief\n  - id: architect\n    agent: architect\n  - id: plan_approval\n    approval: plan\n  - id: developer\n    agent: developer\n",
         agent("setter", "setter_p", "read", "brief", "Brief."),
         agent("architect", "arch_p", "read", "plan", "Plan."),
         agent("developer", "dev_p", "write", "code", "Implementa."),
-        checks_step(1)
     );
     let started = launch(
         one_repo(RepoCommands::default(), vec![]),
         ProviderRegistry::new(vec![Arc::new(setter), Arc::new(architect), Arc::new(dev)]),
         &yaml,
         "setter_p",
-        pass_runner(),
         |_| {},
         |_| {},
     )
@@ -1512,7 +1133,6 @@ async fn an_architect_without_a_plan_for_its_repo_does_not_finish_the_step() {
             ProviderRegistry::new(vec![Arc::new(setter), Arc::new(architect.clone())]),
             &yaml,
             "setter_p",
-            pass_runner(),
             |_| {},
             |_| {},
         )
@@ -1543,63 +1163,6 @@ async fn an_architect_without_a_plan_for_its_repo_does_not_finish_the_step() {
 }
 
 #[tokio::test]
-async fn an_unjustified_manual_report_does_not_open_the_evidence_gate() {
-    let dev = authenticated_fake(
-        "dev_p",
-        vec![done(
-            "sigo",
-            Some(json!({
-                "manualChecks": [
-                    {"criterionId": "AC-1", "steps": ["a mano"], "expected": "ok", "reason": "sin test"},
-                    {"criterionId": "AC-9", "steps": ["inventado"], "expected": "ok", "reason": "x"}
-                ]
-            })),
-        )],
-    );
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![brief_turn(&[("app", "backend")], "El endpoint responde")],
-    );
-    let yaml = format!(
-        "{}{}  - id: delivery_approval\n    approval: delivery\n",
-        dev_workflow(""),
-        checks_step(1)
-    );
-    let started = launch(
-        one_repo(RepoCommands::default(), vec![]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
-        &yaml,
-        "setter_p",
-        pass_runner(),
-        |_| {},
-        |_| {},
-    )
-    .await;
-    wait_until(Duration::from_secs(8), || async {
-        started
-            .engine
-            .get_feature(&started.feature_id)
-            .await
-            .unwrap()
-            .status
-            == FeatureStatus::Blocked
-    })
-    .await;
-    assert!(
-        started
-            .store
-            .find_pending_task(&started.feature_id, "delivery_approval")
-            .await
-            .unwrap()
-            .is_none()
-    );
-    let pending = pending_manual_checks(&started.store, &started.feature_id)
-        .await
-        .unwrap();
-    assert!(pending.iter().all(|item| item.criterion_id == "AC-1"));
-}
-
-#[tokio::test]
 async fn dependencies_are_installed_once_before_the_developer_starts() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::clone(&seen);
@@ -1616,7 +1179,7 @@ async fn dependencies_are_installed_once_before_the_developer_starts() {
         "setter_p",
         vec![manual_brief_turn(&[("app", "backend")], "Pasa `stub-test`")],
     );
-    let yaml = format!("{}{}", dev_workflow(""), checks_step(1));
+    let yaml = dev_workflow("");
     let commands = RepoCommands {
         install: Some("echo installed >> installed.log".to_owned()),
         ..RepoCommands::default()
@@ -1626,7 +1189,6 @@ async fn dependencies_are_installed_once_before_the_developer_starts() {
         ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
         &yaml,
         "setter_p",
-        pass_runner(),
         |_| {},
         |_| {},
     )
@@ -1657,495 +1219,6 @@ async fn dependencies_are_installed_once_before_the_developer_starts() {
     assert!(events.iter().any(|event| {
         event.kind == "setup" && event.payload_json.contains("Instalando dependencias")
     }));
-}
-
-#[tokio::test]
-async fn the_e2e_command_configured_for_the_repository_runs() {
-    let dev = authenticated_fake("dev_p", vec![done("hecho", None)]);
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![brief_turn(&[("app", "backend")], "Pasa `echo e2e --ran`")],
-    );
-    let yaml = format!(
-        "{}  - id: functional_tests\n    kern: functional_tests\n    on_failure:\n      go_to: developer\n      max_cycles: 1\n",
-        dev_workflow("")
-    );
-    let commands = RepoCommands {
-        e2e: Some("echo e2e --ran".to_owned()),
-        ..RepoCommands::default()
-    };
-    let started = launch(
-        one_repo(commands, vec![]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
-        &yaml,
-        "setter_p",
-        pass_runner(),
-        |_| {},
-        |cfg| {
-            cfg.kern_runner = ProductionKernStepRunner::new(
-                cfg.store.clone(),
-                cfg.data_dir.clone(),
-                cfg.redactor.clone(),
-            );
-        },
-    )
-    .await;
-    wait_until(Duration::from_secs(10), || async {
-        started
-            .engine
-            .get_feature(&started.feature_id)
-            .await
-            .unwrap()
-            .status
-            == FeatureStatus::Completed
-    })
-    .await;
-    let results = started
-        .store
-        .list_feature_verification_results(&started.feature_id)
-        .await
-        .unwrap();
-    assert!(results.iter().any(|result| {
-        result.command.as_deref() == Some("echo e2e --ran") && result.status == "passed"
-    }));
-}
-
-#[tokio::test]
-async fn qa_reverts_product_edits_and_keeps_tagged_tests_as_evidence() {
-    let dev = RecordingProvider::new(authenticated_fake("dev_p", vec![done("dev", None)]))
-        .with_on_turn(|role, dir, _, _| {
-            if role == "developer" {
-                std::fs::write(dir.join("feature.rs"), "pub fn feature() {}\n").unwrap();
-            }
-        });
-    let qa = RecordingProvider::new(authenticated_fake("qa_p", vec![done("qa", None)]))
-        .with_on_turn(|role, dir, roots, _| {
-            if role == "qa" {
-                std::fs::write(dir.join("src-evil.rs"), "qa\n").unwrap();
-                if let Some(private_dir) = roots.iter().find(|root| {
-                    root.components()
-                        .any(|component| component.as_os_str() == "qa")
-                }) {
-                    std::fs::create_dir_all(private_dir).unwrap();
-                    std::fs::write(
-                        private_dir.join("home.spec.ts"),
-                        "test('@AC-1', () => {})\n",
-                    )
-                    .unwrap();
-                }
-            }
-        });
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![brief_turn(&[("app", "pantalla")], "La pantalla carga")],
-    );
-    let yaml = format!(
-        "name: QA\ndescription: QA explícito.\nrepos: setter\nagents:\n{}{}{}steps:\n  - id: setter\n    agent: setter\n  - id: brief_approval\n    approval: brief\n  - id: developer\n    agent: developer\n  - id: qa\n    agent: qa\n{}  - id: delivery_approval\n    approval: delivery\n",
-        agent("setter", "setter_p", "read", "brief", "Brief."),
-        agent("developer", "dev_p", "write", "code", "Implementa."),
-        agent("qa", "qa_p", "write", "tests", "Tests."),
-        checks_step(1)
-    );
-    let started = launch(
-        one_repo(RepoCommands::default(), vec![]),
-        ProviderRegistry::new(vec![
-            Arc::new(setter),
-            Arc::new(dev.clone()),
-            Arc::new(qa.clone()),
-        ]),
-        &yaml,
-        "setter_p",
-        pass_runner(),
-        |_| {},
-        |cfg| {
-            install_fake_playwright(
-                &cfg.data_dir,
-                r#"{"suites":[{"title":"home.spec.ts","specs":[{"title":"loads @AC-1","tags":["AC-1"],"tests":[{"results":[{"status":"passed","duration":10}]}]}]}]}"#,
-            );
-        },
-    )
-    .await;
-    let delivery = wait_task(&started.store, &started.feature_id, "delivery_approval").await;
-    assert_eq!(delivery.kind, HumanTaskKind::DeliveryApproval);
-    assert!(qa.prompts("qa").len() == 1);
-    let private_dir = engine::qa_session::private_tests_dir(
-        &started.data_dir,
-        &started.feature_id,
-        &started.repos[0].1,
-    );
-    assert!(qa.prompts("qa")[0].contains(&private_dir.display().to_string()));
-    // QA needs the browser even when no Architect planned it.
-    assert!(started.data_dir.join("browsers/chromium.ok").is_file());
-    let worktrees = started
-        .store
-        .list_feature_worktrees(&started.feature_id)
-        .await
-        .unwrap();
-    let worktree = PathBuf::from(&worktrees[0].path);
-    assert!(worktree.join("feature.rs").is_file());
-    assert!(!worktree.join("src-evil.rs").exists());
-    let evidence = started
-        .store
-        .list_criterion_evidence(&started.feature_id)
-        .await
-        .unwrap();
-    assert!(
-        evidence
-            .iter()
-            .any(|row| row.criterion_id == "AC-1" && row.status == "PASSED")
-    );
-}
-
-/// A backend-only workflow with functional tests and a manual check after the PR.
-const BACKEND_WORKFLOW: &str = r"name: Solo back
-description: Flujo enfocado en cambios de backend con Setter, plan, desarrollo, checks, tests funcionales, review y PR.
-repos: setter
-
-agents:
-  - id: setter
-    name: Setter
-    provider: claude
-    permissions: read
-    responsibility: Identificar servicios backend afectados y redactar el brief con criterios de aceptación verificables.
-    rules:
-      - Operar en modo solo lectura.
-    deliverable: brief
-
-  - id: backend
-    name: Backend Developer
-    provider: claude
-    permissions: write
-    responsibility: Implementar endpoints, lógica de dominio, migraciones y tests unitarios e integración de backend.
-    rules:
-      - Mantener compatibilidad de contratos y migraciones aditivas.
-      - Nunca escribir secretos en código o fixtures.
-    deliverable: code
-
-  - id: reviewer
-    name: Reviewer
-    provider: claude
-    permissions: read
-    responsibility: Auditar cambios de backend, seguridad, transacciones y cobertura de tests.
-    rules:
-      - Reportar hallazgos claros con archivo y motivo.
-    deliverable: review
-
-steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
-  - id: backend
-    agent: backend
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: backend
-      max_cycles: 3
-  - id: functional_tests
-    kern: functional_tests
-    on_failure:
-      go_to: backend
-      max_cycles: 2
-  - id: reviewer
-    agent: reviewer
-    on_failure:
-      go_to: backend
-      max_cycles: 2
-  - id: delivery_approval
-    approval: delivery
-  - id: commit
-    kern: commit
-  - id: pull_request
-    kern: pull_request
-  - id: manual_verification
-    kern: manual_verification
-    on_failure:
-      go_to: backend
-      max_cycles: 2
-";
-
-#[tokio::test]
-async fn manual_checks_reach_the_post_pr_checklist_without_a_permission_task() {
-    let dev = RecordingProvider::new(authenticated_fake(
-        "claude",
-        vec![
-            format!(
-                "{}\n{}",
-                kern_command(
-                    "verify-env",
-                    "verify",
-                    "cargo test",
-                    &["DATABASE_URL"],
-                    false
-                ),
-                done(
-                    "sigo",
-                    Some(json!({
-                        "manualChecks": [{
-                            "criterionId": "AC-1",
-                            "steps": ["llamá al endpoint de salud"],
-                            "expected": "responde 200",
-                            "reason": "necesita el .env real"
-                        }]
-                    }))
-                )
-            ),
-            done("review", Some(json!({"findings": []}))),
-        ],
-    ))
-    .with_on_turn(|role, dir, _, _| {
-        if role == "backend" {
-            std::fs::write(dir.join("feature.rs"), "pub fn feature() {}\n").unwrap();
-        }
-    });
-    dev.inner.share_turns_across_sessions();
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![manual_brief_turn(
-            &[("app", "backend")],
-            "El endpoint de salud responde contra la base real",
-        )],
-    );
-    let started = launch(
-        one_repo(RepoCommands::default(), vec![".env".to_owned()]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
-        BACKEND_WORKFLOW,
-        "setter_p",
-        pass_runner(),
-        |repos| {
-            std::fs::write(
-                repos[0].1.join(".env"),
-                format!("DATABASE_URL=postgres://user:{SECRET}@db.example.test:5432/app\n"),
-            )
-            .unwrap();
-        },
-        |_| {},
-    )
-    .await;
-    let delivery = wait_task(&started.store, &started.feature_id, "delivery_approval").await;
-    let permissions = started
-        .store
-        .list_inbox(InboxFilter {
-            workspace_id: None,
-            feature_id: Some(started.feature_id.clone()),
-        })
-        .await
-        .unwrap();
-    assert!(
-        permissions
-            .iter()
-            .all(|task| task.kind != HumanTaskKind::Permission)
-    );
-    answer(
-        &started.store,
-        &started.engine,
-        &started.feature_id,
-        &delivery.id,
-        Some("approve"),
-        None,
-    )
-    .await;
-    let manual = wait_task(&started.store, &started.feature_id, "manual_verification").await;
-    assert_eq!(manual.kind, HumanTaskKind::ManualVerification);
-    assert!(
-        manual.instructions_md.contains("AC-1"),
-        "{}",
-        manual.instructions_md
-    );
-    assert!(
-        manual.instructions_md.contains("Pasos:"),
-        "{}",
-        manual.instructions_md
-    );
-    assert!(
-        manual.instructions_md.contains("Resultado esperado:"),
-        "{}",
-        manual.instructions_md
-    );
-    assert!(
-        manual.instructions_md.contains("necesita el .env real")
-            || manual.instructions_md.contains("entorno real"),
-        "{}",
-        manual.instructions_md
-    );
-    assert!(!manual.instructions_md.contains(SECRET));
-}
-
-#[tokio::test]
-async fn service_permission_shows_only_the_host_and_an_occupied_port_stays_up() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join("app");
-    std::fs::create_dir_all(&repo).unwrap();
-    std::fs::write(
-        repo.join(".env"),
-        format!("DATABASE_URL=postgres://user:{SECRET}@db.example.test:5432/app\n"),
-    )
-    .unwrap();
-    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
-    let ws = store
-        .create_workspace(NewWorkspace {
-            name: "Services".to_owned(),
-            root_path: None,
-            repositories: vec![NewRepository {
-                name: "app".to_owned(),
-                path: repo.to_string_lossy().into_owned(),
-                stack: RepoStack::Rust,
-                package_manager: None,
-                commands: RepoCommands::default(),
-                port: None,
-                env_files: vec![".env".to_owned()],
-            }],
-        })
-        .await
-        .unwrap();
-    let feature_id = feature_row(&store, &ws.workspace.id).await;
-    let repo_id = ws.repositories[0].id.clone();
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let started = dir.path().join("started");
-    let plan = json!({
-        "repos": [{
-            "repo": "app",
-            "steps": ["levantar"],
-            "services": [{
-                "id": "web",
-                "start": format!("touch {}", started.display()),
-                "port": port,
-                "healthPath": "/health",
-                "e2e": "printf ran"
-            }]
-        }]
-    });
-    store
-        .save_feature_plan(&FeaturePlanRecord {
-            feature_id: feature_id.clone(),
-            step_id: "functional_tests".to_owned(),
-            cycle: 1,
-            plan_json: plan.to_string(),
-            created_at: "2026-01-01T00:00:00Z".to_owned(),
-        })
-        .await
-        .unwrap();
-    let runner = ProductionKernStepRunner::new(
-        store.clone(),
-        dir.path().join("data"),
-        kern_core::Redactor::new(),
-    );
-    let ctx = KernStepContext {
-        feature_id: feature_id.clone(),
-        step_id: "functional_tests".to_owned(),
-        cycle: 1,
-        repos: vec![engine::KernStepRepo {
-            repo_id: repo_id.clone(),
-            repo_name: "app".to_owned(),
-            worktree_path: repo.clone(),
-            branch: "main".to_owned(),
-            base_branch: "main".to_owned(),
-        }],
-        ..KernStepContext::default()
-    };
-    let first = runner.run(ctx.clone(), KernStepKind::FunctionalTests).await;
-    match first {
-        StepResult::NeedsServicePermission { host } => {
-            assert_eq!(host, "db.example.test");
-            assert!(!host.contains(SECRET));
-        }
-        other => panic!("expected a service permission, got {other:?}"),
-    }
-    assert!(!started.exists());
-    store
-        .save_service_permission(&ServicePermissionRecord {
-            feature_id: feature_id.clone(),
-            status: "denied".to_owned(),
-            host: Some("db.example.test".to_owned()),
-            decided_at: "2026-01-01T00:00:00Z".to_owned(),
-        })
-        .await
-        .unwrap();
-    let denied = runner.run(ctx.clone(), KernStepKind::FunctionalTests).await;
-    assert!(matches!(denied, StepResult::Blocked { .. }), "{denied:?}");
-    assert!(!started.exists());
-    store
-        .save_service_permission(&ServicePermissionRecord {
-            feature_id: feature_id.clone(),
-            status: "approved".to_owned(),
-            host: Some("db.example.test".to_owned()),
-            decided_at: "2026-01-01T00:00:01Z".to_owned(),
-        })
-        .await
-        .unwrap();
-    let occupied = runner.run(ctx, KernStepKind::FunctionalTests).await;
-    match occupied {
-        // Nothing the Developer can fix: it goes to the user with the port number.
-        StepResult::Blocked { reason } => {
-            assert!(reason.contains("ocupado"), "{reason}");
-            assert!(reason.contains(&port.to_string()), "{reason}");
-        }
-        other => panic!("expected an occupied port, got {other:?}"),
-    }
-    assert!(!started.exists());
-    assert!(
-        std::net::TcpStream::connect_timeout(
-            &listener.local_addr().unwrap(),
-            Duration::from_millis(500)
-        )
-        .is_ok()
-    );
-    drop(listener);
-}
-
-#[tokio::test]
-async fn test_user_file_is_private_and_responses_only_return_names() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
-    let ws = store
-        .create_workspace(NewWorkspace {
-            name: "Users".to_owned(),
-            root_path: None,
-            repositories: vec![],
-        })
-        .await
-        .unwrap();
-    let mut cfg = EngineConfig::new(
-        store.clone(),
-        ProviderRegistry::new(vec![]),
-        GitConfig::new(dir.path().join("worktrees")),
-    );
-    cfg.data_dir = dir.path().join("data");
-    let engine = EngineHandle::new(cfg);
-    let names = engine
-        .set_test_users(
-            &ws.workspace.id,
-            &[("TEST_USER".to_owned(), format!("user-{SECRET}"))],
-        )
-        .await
-        .unwrap();
-    assert_eq!(names, vec!["TEST_USER".to_owned()]);
-    assert!(!names.iter().any(|name| name.contains(SECRET)));
-    let listed = engine.list_test_user_names(&ws.workspace.id).await.unwrap();
-    assert_eq!(listed, vec!["TEST_USER".to_owned()]);
-    let path = dir
-        .path()
-        .join("data")
-        .join(format!("{}.test.env", ws.workspace.id));
-    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600, "mode {mode:o}");
-    let body = std::fs::read_to_string(&path).unwrap();
-    assert!(body.contains(SECRET));
-    let dump = Command::new("sqlite3")
-        .arg(dir.path().join("kern.db"))
-        .arg("SELECT workspace_id, name FROM workspace_test_users;")
-        .output()
-        .unwrap();
-    let dump = String::from_utf8_lossy(&dump.stdout);
-    assert!(dump.contains("TEST_USER"), "{dump}");
-    assert!(!dump.contains(SECRET), "{dump}");
-    let left = engine
-        .remove_test_user_names(&ws.workspace.id, &["TEST_USER".to_owned()])
-        .await
-        .unwrap();
-    assert!(left.is_empty());
 }
 
 #[tokio::test]
@@ -2207,7 +1280,6 @@ async fn non_developer_agents_cannot_run_delegated_commands_or_sandbox_retries()
         ]),
         &yaml,
         "setter_p",
-        pass_runner(),
         |_| {},
         |_| {},
     )
@@ -2306,7 +1378,6 @@ async fn sandbox_blocked_tool_is_rerun_once_and_the_developer_reads_the_output()
         ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]),
         &dev_workflow(""),
         "setter_p",
-        pass_runner(),
         |_| {},
         |_| {},
     )
@@ -2335,449 +1406,6 @@ async fn sandbox_blocked_tool_is_rerun_once_and_the_developer_reads_the_output()
     let worktree = PathBuf::from(&worktrees[0].path);
     assert!(worktree.join("rerun-pty").exists());
     assert!(!worktree.join("rerun-other").exists());
-}
-
-#[tokio::test]
-async fn solo_front_shape_without_qa_reaches_delivery_with_the_developers_tagged_test() {
-    let brief = json!({
-        "affectedRepos": [{"repo": "app", "reason": "ui", "changes": ["Add view"]}],
-        "summary": "UI feature",
-        "useCases": [
-            {"title": "Primary", "description": "Works", "edgeCase": false},
-            {"title": "Empty", "description": "Handles empty", "edgeCase": true}
-        ],
-        "acceptanceCriteria": [
-            {"id": "AC-1", "statement": "La pantalla carga", "verification": "playwright"}
-        ],
-        "questions": []
-    });
-    let setter = authenticated_fake("setter_p", vec![done(&brief.to_string(), Some(brief))]);
-    // The first cycle has no tagged test, so the criterion goes back to the Developer.
-    let dev = RecordingProvider::new(authenticated_fake(
-        "dev_p",
-        vec![done("uno", None), done("dos", None)],
-    ))
-    .with_on_turn(|role, dir, _, turn| {
-        if role == "developer" {
-            // `older` stands for a test of a previous feature with the same tag.
-            let mut report = " ✓ home > older @AC-1\n".to_owned();
-            if turn > 1 {
-                report.push_str(" ✓ home > loads @AC-1\n");
-                std::fs::write(dir.join("home.test.ts"), "it('loads @AC-1', () => {})\n").unwrap();
-            }
-            std::fs::write(dir.join("report.txt"), report).unwrap();
-        }
-    });
-    let yaml = format!(
-        "{}{}  - id: browser_tests\n    kern: browser_tests\n    on_failure:\n      go_to: developer\n      max_cycles: 2\n  - id: delivery_approval\n    approval: delivery\n",
-        dev_workflow(""),
-        checks_step(2)
-    );
-    let started = launch(
-        one_repo(
-            RepoCommands {
-                test: Some("cat report.txt".to_owned()),
-                start: Some("touch app-started".to_owned()),
-                ..RepoCommands::default()
-            },
-            vec![],
-        ),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]),
-        &yaml,
-        "setter_p",
-        pass_runner(),
-        |_| {},
-        |cfg| {
-            cfg.kern_runner = ProductionKernStepRunner::new(
-                cfg.store.clone(),
-                cfg.data_dir.clone(),
-                cfg.redactor.clone(),
-            );
-        },
-    )
-    .await;
-    let delivery = wait_task(&started.store, &started.feature_id, "delivery_approval").await;
-    assert_eq!(delivery.kind, HumanTaskKind::DeliveryApproval);
-    let prompts = dev.prompts("developer");
-    assert_eq!(prompts.len(), 2, "{prompts:?}");
-    assert!(
-        prompts[1].contains("Falta evidencia de AC-1"),
-        "{}",
-        prompts[1]
-    );
-    assert!(!started.data_dir.join("browsers").exists());
-    assert!(
-        started
-            .store
-            .get_service_permission(&started.feature_id)
-            .await
-            .unwrap()
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn production_checks_preserve_cycle_logs_redact_errors_and_filter_per_repo() {
-    let counter_dir = tempfile::tempdir().unwrap();
-    let api_flag = counter_dir.path().join("api-cycle");
-    let web_flag = counter_dir.path().join("web-cycle");
-    let api_script = counter_dir.path().join("run-api.sh");
-    std::fs::write(
-        &api_script,
-        format!(
-            "#!/bin/sh\nif [ ! -f {f} ]; then touch {f}; echo 'api_first_error secret={SECRET}'; exit 1; \
-             elif [ ! -f {f}.2 ]; then touch {f}.2; echo 'api_second_distinct_error'; exit 1; \
-             else echo 'api_ok'; fi\n",
-            f = api_flag.display()
-        ),
-    )
-    .unwrap();
-    let api_cmd = format!("sh {}", api_script.display());
-    let web_cmd = format!(
-        "if [ ! -f {f} ]; then touch {f}; echo 'web_unique_failure'; exit 1; \
-         else echo 'web_ok'; fi",
-        f = web_flag.display()
-    );
-
-    let dev = RecordingProvider::new(authenticated_fake(
-        "dev_p",
-        (0..8).map(|n| done(&format!("turno {n}"), None)).collect(),
-    ));
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![brief_turn(
-            &[("api", "backend"), ("web", "front")],
-            "Tests pass with `printf criterion-proof`",
-        )],
-    );
-    let yaml = format!("{}{}", dev_workflow(""), checks_step(1));
-    let started = launch(
-        vec![
-            RepoSpec {
-                name: "api",
-                stack: RepoStack::Rust,
-                commands: RepoCommands {
-                    test: Some(api_cmd),
-                    build: Some("printf criterion-proof".to_owned()),
-                    ..RepoCommands::default()
-                },
-                env_files: vec![],
-            },
-            RepoSpec {
-                name: "web",
-                stack: RepoStack::Node,
-                commands: RepoCommands {
-                    test: Some(web_cmd),
-                    build: Some("printf criterion-proof".to_owned()),
-                    ..RepoCommands::default()
-                },
-                env_files: vec![],
-            },
-        ],
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]),
-        &yaml,
-        "setter_p",
-        pass_runner(),
-        |_| {},
-        |cfg| {
-            let mut builder = kern_core::RedactorBuilder::new();
-            builder.add_secret(SECRET);
-            let redactor = builder.build();
-            cfg.redactor = redactor.clone();
-            cfg.kern_runner =
-                ProductionKernStepRunner::new(cfg.store.clone(), cfg.data_dir.clone(), redactor);
-        },
-    )
-    .await;
-
-    wait_until(Duration::from_secs(10), || async {
-        started
-            .engine
-            .get_feature(&started.feature_id)
-            .await
-            .unwrap()
-            .status
-            == FeatureStatus::Completed
-    })
-    .await;
-
-    // Both cycle 1 and cycle 2 logs exist under separate cycle directories.
-    let step_evidence = started
-        .data_dir
-        .join("evidence")
-        .join(&started.feature_id)
-        .join("checks");
-    assert!(step_evidence.join("cycle-1").is_dir());
-    assert!(step_evidence.join("cycle-2").is_dir());
-
-    // Findings delivered to each Developer are redacted and filtered to its own repo.
-    let prompts = dev.prompts("developer");
-    let api_repair = prompts
-        .iter()
-        .find(|p| p.contains("Name: api") && p.contains("Failure Findings"))
-        .expect("api repair prompt");
-    assert!(api_repair.contains("api_first_error"), "{api_repair}");
-    assert!(!api_repair.contains(SECRET), "{api_repair}");
-    assert!(api_repair.contains(REDACTED), "{api_repair}");
-    assert!(!api_repair.contains("web_unique_failure"), "{api_repair}");
-
-    let web_repair = prompts
-        .iter()
-        .find(|p| p.contains("Name: web") && p.contains("Failure Findings"))
-        .expect("web repair prompt");
-    assert!(web_repair.contains("web_unique_failure"), "{web_repair}");
-    assert!(!web_repair.contains("api_first_error"), "{web_repair}");
-}
-
-#[tokio::test]
-async fn consolidated_evidence_blocks_missing_non_backtick_criteria_and_defers_to_qa() {
-    // Part A: mandatory criterion without backticks fails when only lint ran (no test).
-    let dev_a = RecordingProvider::new(authenticated_fake(
-        "dev_p",
-        vec![done("d1", None), done("d2", None)],
-    ));
-    let setter_a = authenticated_fake(
-        "setter_p",
-        vec![brief_turn(
-            &[("app", "backend")],
-            "El endpoint responde 200",
-        )],
-    );
-    let yaml_a = format!(
-        "{}{}  - id: delivery_approval\n    approval: delivery\n",
-        dev_workflow(""),
-        checks_step(1)
-    );
-    let started_a = launch(
-        one_repo(
-            RepoCommands {
-                lint: Some("true".to_owned()),
-                ..RepoCommands::default()
-            },
-            vec![],
-        ),
-        ProviderRegistry::new(vec![Arc::new(setter_a), Arc::new(dev_a.clone())]),
-        &yaml_a,
-        "setter_p",
-        pass_runner(),
-        |_| {},
-        |cfg| {
-            cfg.kern_runner = ProductionKernStepRunner::new(
-                cfg.store.clone(),
-                cfg.data_dir.clone(),
-                cfg.redactor.clone(),
-            );
-        },
-    )
-    .await;
-    wait_until(Duration::from_secs(8), || async {
-        dev_a.prompts("developer").len() >= 2
-    })
-    .await;
-    let repair_a = dev_a.prompts("developer").last().cloned().unwrap();
-    assert!(repair_a.contains("Falta evidencia de AC-1"), "{repair_a}");
-    let inbox_a = started_a
-        .store
-        .list_inbox(InboxFilter {
-            workspace_id: None,
-            feature_id: Some(started_a.feature_id.clone()),
-        })
-        .await
-        .unwrap();
-    assert!(
-        inbox_a
-            .iter()
-            .all(|task| task.kind != HumanTaskKind::DeliveryApproval)
-    );
-
-    // Part B: workflow `checks -> qa -> delivery_approval` defers playwright criterion to QA.
-    let brief_b = json!({
-        "affectedRepos": [{"repo": "app", "reason": "ui", "changes": ["Add view"]}],
-        "summary": "UI feature",
-        "useCases": [
-            {"title": "Primary", "description": "Works", "edgeCase": false},
-            {"title": "Empty", "description": "Handles empty", "edgeCase": true}
-        ],
-        "acceptanceCriteria": [
-            {"id": "AC-1", "statement": "La pantalla carga", "verification": "playwright"}
-        ],
-        "questions": []
-    });
-    let setter_b = authenticated_fake("setter_p", vec![done(&brief_b.to_string(), Some(brief_b))]);
-    let dev_b = authenticated_fake("dev_p", vec![done("dev", None)]);
-    let qa_b = RecordingProvider::new(authenticated_fake("qa_p", vec![done("qa", None)]))
-        .with_on_turn(|role, _, roots, _| {
-            if role == "qa"
-                && let Some(private_dir) = roots
-                    .iter()
-                    .find(|root| root.components().any(|c| c.as_os_str() == "qa"))
-            {
-                std::fs::create_dir_all(private_dir).unwrap();
-                std::fs::write(private_dir.join("ui.spec.ts"), "test('@AC-1', () => {})\n")
-                    .unwrap();
-            }
-        });
-    let yaml_b = format!(
-        "name: ChecksThenQA\ndescription: Checks antes de QA.\nrepos: setter\nagents:\n{}{}{}steps:\n  - id: setter\n    agent: setter\n  - id: brief_approval\n    approval: brief\n  - id: developer\n    agent: developer\n{}  - id: qa\n    agent: qa\n  - id: delivery_approval\n    approval: delivery\n",
-        agent("setter", "setter_p", "read", "brief", "Brief."),
-        agent("developer", "dev_p", "write", "code", "Implementa."),
-        agent("qa", "qa_p", "write", "tests", "Tests."),
-        checks_step(1)
-    );
-    let started_b = launch(
-        one_repo(
-            RepoCommands {
-                lint: Some("true".to_owned()),
-                ..RepoCommands::default()
-            },
-            vec![],
-        ),
-        ProviderRegistry::new(vec![
-            Arc::new(setter_b),
-            Arc::new(dev_b),
-            Arc::new(qa_b),
-        ]),
-        &yaml_b,
-        "setter_p",
-        pass_runner(),
-        |_| {},
-        |cfg| {
-            cfg.kern_runner = ProductionKernStepRunner::new(
-                cfg.store.clone(),
-                cfg.data_dir.clone(),
-                cfg.redactor.clone(),
-            );
-            install_fake_playwright(
-                &cfg.data_dir,
-                r#"{"suites":[{"title":"ui.spec.ts","specs":[{"title":"loads @AC-1","tags":["AC-1"],"tests":[{"results":[{"status":"passed","duration":5}]}]}]}]}"#,
-            );
-        },
-    )
-    .await;
-    let delivery = wait_task(&started_b.store, &started_b.feature_id, "delivery_approval").await;
-    assert_eq!(delivery.kind, HumanTaskKind::DeliveryApproval);
-}
-
-#[tokio::test]
-async fn browser_tests_asks_service_permission_even_without_e2e_and_qa_never_fakes_passes() {
-    // Part A: ProductionKernStepRunner::BrowserTests asks permission when service has e2e: None.
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join("web");
-    std::fs::create_dir_all(&repo).unwrap();
-    std::fs::write(
-        repo.join(".env"),
-        format!("DATABASE_URL=postgres://user:{SECRET}@db.example.test:5432/web\n"),
-    )
-    .unwrap();
-    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
-    let ws = store
-        .create_workspace(NewWorkspace {
-            name: "BrowserPerm".to_owned(),
-            root_path: None,
-            repositories: vec![NewRepository {
-                name: "web".to_owned(),
-                path: repo.to_string_lossy().into_owned(),
-                stack: RepoStack::Node,
-                package_manager: None,
-                commands: RepoCommands::default(),
-                port: None,
-                env_files: vec![".env".to_owned()],
-            }],
-        })
-        .await
-        .unwrap();
-    let feature_id = feature_row(&store, &ws.workspace.id).await;
-    let repo_id = ws.repositories[0].id.clone();
-    let plan = json!({
-        "repos": [{
-            "repo": "web",
-            "steps": ["ui"],
-            "services": [{
-                "id": "frontend",
-                "start": "echo start",
-                "port": 5173,
-                "healthPath": "/"
-            }]
-        }]
-    });
-    store
-        .save_feature_plan(&FeaturePlanRecord {
-            feature_id: feature_id.clone(),
-            step_id: "architect".to_owned(),
-            cycle: 1,
-            plan_json: plan.to_string(),
-            created_at: "2026-01-01T00:00:00Z".to_owned(),
-        })
-        .await
-        .unwrap();
-    let runner = ProductionKernStepRunner::new(
-        store.clone(),
-        dir.path().join("data"),
-        kern_core::Redactor::new(),
-    );
-    let qa_tests =
-        engine::qa_session::private_tests_dir(&dir.path().join("data"), &feature_id, &repo_id);
-    std::fs::create_dir_all(&qa_tests).unwrap();
-    std::fs::write(qa_tests.join("a.spec.ts"), "test('@AC-1', () => {})\n").unwrap();
-    let result = runner
-        .run(
-            KernStepContext {
-                feature_id: feature_id.clone(),
-                step_id: "browser_tests".to_owned(),
-                cycle: 1,
-                repos: vec![engine::KernStepRepo {
-                    repo_id: repo_id.clone(),
-                    repo_name: "web".to_owned(),
-                    worktree_path: repo.clone(),
-                    branch: "main".to_owned(),
-                    base_branch: "main".to_owned(),
-                }],
-                ..KernStepContext::default()
-            },
-            KernStepKind::BrowserTests,
-        )
-        .await;
-    match result {
-        StepResult::NeedsServicePermission { host } => {
-            assert_eq!(host, "db.example.test");
-            assert!(!host.contains(SECRET));
-        }
-        other => panic!("expected NeedsServicePermission for BrowserTests, got {other:?}"),
-    }
-
-    // Part B: PlaywrightQaRunner fails/does not mark PASSED when Playwright returns skipped/failed.
-    let qa = engine::PlaywrightQaRunner::new(store.clone(), kern_core::Redactor::new());
-    let data_dir = dir.path().join("qa-data");
-    let tests_dir = engine::qa_session::private_tests_dir(&data_dir, &feature_id, &repo_id);
-    std::fs::create_dir_all(&tests_dir).unwrap();
-    std::fs::write(tests_dir.join("a.spec.ts"), "test('@AC-1', () => {})\n").unwrap();
-    install_fake_playwright(
-        &data_dir,
-        r#"{"suites":[{"title":"a.spec.ts","specs":[{"title":"skip @AC-1","tags":["AC-1"],"tests":[{"results":[{"status":"skipped","duration":0}]}]}]}]}"#,
-    );
-    let outcome = engine::QaRunner::run(
-        qa.as_ref(),
-        engine::QaRunRequest {
-            feature_id,
-            workspace_id: ws.workspace.id,
-            step_id: "qa".to_owned(),
-            cycle: 1,
-            repo_id,
-            worktree: repo.clone(),
-            tests_dir,
-            data_dir,
-            env_files: vec![".env".to_owned()],
-            repo_checkout_path: repo,
-            session: Default::default(),
-        },
-    )
-    .await;
-    match outcome {
-        engine::QaRunOutcome::NeedsServicePermission { host } => {
-            assert_eq!(host, "db.example.test");
-        }
-        other => panic!("expected QA with service plan to ask service permission, got {other:?}"),
-    }
 }
 
 /// Seatbelt does not nest. Kern runs these tests outside an agent's sandbox.
@@ -2873,7 +1501,6 @@ fn opens_a_pty_and_a_port() {
         ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
         &dev_workflow(""),
         "setter_p",
-        pass_runner(),
         |_| {},
         |_| {},
     )
@@ -2916,7 +1543,6 @@ async fn structured_questions_wait_for_the_user_and_resume_the_session() {
         ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]),
         &dev_workflow(""),
         "setter_p",
-        pass_runner(),
         |_| {},
         |_| {},
     )
@@ -2972,7 +1598,6 @@ async fn a_feature_grant_skips_later_asks_except_for_commands_that_could_leak() 
         ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
         &dev_workflow(""),
         "setter_p",
-        pass_runner(),
         |_| {},
         |_| {},
     )

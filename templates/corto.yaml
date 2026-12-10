@@ -1,5 +1,5 @@
 name: Corto
-description: Recorrido de una task chica. Desarrollo, checks, review y aprobación de la entrega, sin levantar la app.
+description: Recorrido de una task chica. Desarrollo, review y aprobación de la entrega.
 repos: setter
 
 agents:
@@ -38,11 +38,6 @@ steps:
     approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 3
   - id: reviewer
     agent: reviewer
     on_failure:

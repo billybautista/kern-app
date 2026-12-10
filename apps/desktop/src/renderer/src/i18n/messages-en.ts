@@ -436,7 +436,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.rules.placeholder": "No rules: the step follows the project's",
   "plan.rules.apply": "Apply to this request",
   "plan.rules.guarantees":
-    "Kern's guarantees are fixed and no rule turns them off: isolated worktree, no secrets, checks and tests run by Kern, nothing is pushed without your approval.",
+    "Kern's guarantees are fixed and no rule turns them off: isolated worktree, no secrets, a review of every change, nothing is pushed without your approval.",
   "workflow.stepRules.placeholder": "One rule per line",
   "session.panel.tab.agent": "Agent",
   "session.panel.agent.empty":
@@ -534,16 +534,6 @@ export const messagesEn: Record<I18nKey, string> = {
   "task.delivery.prTitle": "PR title",
   "task.delivery.prBody": "PR description",
   "task.delivery.changes": "Changed files ({count})",
-  "task.manual.noRevision": "This delivery has no active revision yet.",
-  "task.manual.confirm": "Confirm checklist",
-  "task.manual.reject": "Reject a criterion",
-  "task.manual.change": "Request a change",
-  "task.manual.waive": "Complete with a waiver",
-  "task.manual.reason": "Reason",
-  "task.manual.rejectSubmit": "Reject criterion",
-  "task.manual.changeDescription": "What needs to change",
-  "task.manual.changeSubmit": "Request change",
-  "task.manual.waiveSubmit": "Complete as is",
   "connection.incompatible":
     "Another kernd version ({runningVersion}) is already running; this app needs {expectedVersion}. Close the other one and reopen Kern.",
   "diagnostics.title": "Diagnostics",
@@ -645,8 +635,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "size.small": "Small",
   "size.normal": "Normal",
   "size.large": "Large",
-  "size.route.small":
-    "Development, checks and review. You approve once, the delivery.",
+  "size.route.small": "Development and review. You approve once, the delivery.",
   "size.route.normal":
     "You approve the brief and the plan together, then the delivery.",
   "size.route.large":
@@ -757,8 +746,6 @@ export const messagesEn: Record<I18nKey, string> = {
   "delivery.queued.decisions": "answer what is pending first",
   "delivery.ready": "Everything is integrated and verified.",
   "delivery.opening": "Kern is opening the pull requests.",
-  "delivery.verify": "Verify the integrated code again",
-  "delivery.verifying": "Verifying the integrated code…",
   "delivery.approve": "Retry opening the pull requests",
   "delivery.pr": "PR of {repo}",
   "delivery.problem": "Report a problem",
@@ -783,8 +770,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.workflow.byKern": "Done by Kern",
   "plan.details": "See features and workflow",
   "plan.openBoard": "Open the board",
-  "plan.workflow.short":
-    "Short route: Developer, checks and review, no architecture.",
+  "plan.workflow.short": "Short route: Developer and review, no architecture.",
   "plan.workflow.full": "The full workflow of the project.",
   "plan.workflow.exceptions": "Different from the project workflow",
   "plan.workflow.hint":
@@ -984,13 +970,9 @@ export const messagesEn: Record<I18nKey, string> = {
   "browser.picked": "Element {selector}",
   "browser.cropAlt": "Crop of the element",
   "browser.note": "What needs to change",
-  "browser.targetRepo": "Repo of the request",
-  "browser.criterion": "Criterion",
   "browser.attachChange": "Attach to a change request",
-  "browser.attachReject": "Reject criterion with this",
   "browser.discardPick": "Discard",
   "browser.sentChange": "Change request sent with the element.",
-  "browser.sentReject": "Criterion rejected with the element.",
   "browser.needsDelivery": "It can be attached once the task is at delivery.",
   "browser.invalidUrl": "That address is not valid (http and https only).",
   "browser.loadFailed": "The page could not be loaded: {reason}",

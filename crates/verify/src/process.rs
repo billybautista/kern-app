@@ -23,8 +23,8 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 
-use crate::evidence::prepare_private_dir;
-use crate::types::{CancelToken, ProcessTracker};
+use crate::private_dir::prepare_private_dir;
+use crate::types::CancelToken;
 
 /// Stays in the command's process group until this supervisor reaps it.
 const ANCHOR_SCRIPT: &str = "trap '' INT TERM; while :; do sleep 3600; done";
@@ -32,8 +32,8 @@ const ANCHOR_SCRIPT: &str = "trap '' INT TERM; while :; do sleep 3600; done";
 #[derive(Debug)]
 pub(crate) enum WaitEnd {
     Exited { code: Option<i32> },
-    TimedOut { code: Option<i32> },
-    Cancelled { code: Option<i32> },
+    TimedOut,
+    Cancelled,
 }
 
 pub(crate) struct SpawnRequest<'a> {
@@ -44,8 +44,6 @@ pub(crate) struct SpawnRequest<'a> {
     pub host_env: &'a BTreeMap<String, String>,
     pub redactor: &'a Redactor,
     pub log_path: &'a Path,
-    pub capture_stdout: bool,
-    pub tracker: Option<&'a Arc<dyn ProcessTracker>>,
     pub sandbox_profile: Option<&'a str>,
 }
 
@@ -60,32 +58,14 @@ pub(crate) struct SupervisedProcess {
     exit_code: Option<i32>,
     stdout_task: Option<JoinHandle<()>>,
     stderr_task: Option<JoinHandle<()>>,
-    stdout_buf: Option<Arc<Mutex<Vec<u8>>>>,
     io_finished: bool,
     closed: bool,
-    /// Dropped with the process, after its group is gone.
-    _tracked: Option<TrackedGroup>,
-}
-
-/// Tells the tracker that the group is gone when the process that owns it ends.
-struct TrackedGroup {
-    tracker: Arc<dyn ProcessTracker>,
-    pgid: u32,
-}
-
-impl Drop for TrackedGroup {
-    fn drop(&mut self) {
-        self.tracker.stopped(self.pgid);
-    }
 }
 
 impl SupervisedProcess {
     pub(crate) async fn spawn(request: SpawnRequest<'_>) -> io::Result<Self> {
         let log_file = create_private_file(request.log_path)?;
         let log = Arc::new(Mutex::new(log_file));
-        let stdout_buf = request
-            .capture_stdout
-            .then(|| Arc::new(Mutex::new(Vec::new())));
 
         let resolved = isolated_env(request.host_env, request.env);
         let mut leader_cmd = match request.sandbox_profile {
@@ -114,13 +94,6 @@ impl SupervisedProcess {
             io::Error::other(format!("spawned process '{}' had no pid", request.program))
         })?;
         let pgid = leader_pid;
-        let tracked = request.tracker.map(|tracker| {
-            tracker.started(pgid, request.program);
-            TrackedGroup {
-                tracker: Arc::clone(tracker),
-                pgid,
-            }
-        });
 
         let anchor = match spawn_anchor(leader_pid).await {
             Ok(anchor) => anchor,
@@ -151,16 +124,8 @@ impl SupervisedProcess {
             stdout,
             request.redactor.clone(),
             Arc::clone(&log),
-            stdout_buf.clone(),
-            !request.capture_stdout,
         ));
-        let stderr_task = Some(spawn_drain(
-            stderr,
-            request.redactor.clone(),
-            log,
-            None,
-            true,
-        ));
+        let stderr_task = Some(spawn_drain(stderr, request.redactor.clone(), log));
 
         Ok(Self {
             leader_pid,
@@ -173,10 +138,8 @@ impl SupervisedProcess {
             exit_code: None,
             stdout_task,
             stderr_task,
-            stdout_buf,
             io_finished: false,
             closed: false,
-            _tracked: tracked,
         })
     }
 
@@ -185,6 +148,7 @@ impl SupervisedProcess {
         self.leader_pid
     }
 
+    #[cfg(test)]
     pub(crate) fn pgid(&self) -> u32 {
         self.pgid
     }
@@ -192,16 +156,6 @@ impl SupervisedProcess {
     #[cfg(test)]
     fn anchor_pid(&self) -> u32 {
         self.anchor_pid
-    }
-
-    pub(crate) fn take_stdout(&self) -> Vec<u8> {
-        let Some(buf) = &self.stdout_buf else {
-            return Vec::new();
-        };
-        match buf.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
     }
 
     /// `Some` once the leader has exited. The anchor still holds the group.
@@ -224,15 +178,11 @@ impl SupervisedProcess {
         loop {
             if cancel.is_cancelled() {
                 self.close(Some(grace)).await;
-                return WaitEnd::Cancelled {
-                    code: self.exit_code,
-                };
+                return WaitEnd::Cancelled;
             }
             if Instant::now() >= deadline {
                 self.close(Some(grace)).await;
-                return WaitEnd::TimedOut {
-                    code: self.exit_code,
-                };
+                return WaitEnd::TimedOut;
             }
             if self.poll_leader().is_some() {
                 self.close(None).await;
@@ -509,13 +459,7 @@ fn create_private_file(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-fn spawn_drain<R>(
-    pipe: Option<R>,
-    redactor: Redactor,
-    log: Arc<Mutex<File>>,
-    memory: Option<Arc<Mutex<Vec<u8>>>>,
-    redact: bool,
-) -> JoinHandle<()>
+fn spawn_drain<R>(pipe: Option<R>, redactor: Redactor, log: Arc<Mutex<File>>) -> JoinHandle<()>
 where
     R: AsyncRead + Unpin + Send + 'static,
 {
@@ -524,39 +468,28 @@ where
             return;
         };
         let mut pending = Vec::new();
-        let mut stream = redact.then(|| redactor.stream());
+        let mut stream = redactor.stream();
         let mut buf = [0u8; 4096];
         loop {
             match pipe.read(&mut buf).await {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    if let Some(memory) = &memory {
-                        let mut guard = match memory.lock() {
-                            Ok(guard) => guard,
-                            Err(poisoned) => poisoned.into_inner(),
-                        };
-                        guard.extend_from_slice(&buf[..n]);
-                    }
-                    if let Some(stream) = stream.as_mut() {
-                        pending.extend_from_slice(&buf[..n]);
-                        let decoded = take_decodable(&mut pending);
-                        if !decoded.is_empty() {
-                            let safe = stream.push(&decoded);
-                            write_log(&log, safe.as_bytes());
-                        }
+                    pending.extend_from_slice(&buf[..n]);
+                    let decoded = take_decodable(&mut pending);
+                    if !decoded.is_empty() {
+                        let safe = stream.push(&decoded);
+                        write_log(&log, safe.as_bytes());
                     }
                 }
             }
         }
-        if let Some(mut stream) = stream {
-            if !pending.is_empty() {
-                let lossy = String::from_utf8_lossy(&pending);
-                let safe = stream.push(&lossy);
-                write_log(&log, safe.as_bytes());
-            }
-            let tail = stream.finish();
-            write_log(&log, tail.as_bytes());
+        if !pending.is_empty() {
+            let lossy = String::from_utf8_lossy(&pending);
+            let safe = stream.push(&lossy);
+            write_log(&log, safe.as_bytes());
         }
+        let tail = stream.finish();
+        write_log(&log, tail.as_bytes());
     })
 }
 
@@ -668,8 +601,6 @@ mod tests {
             host_env: &host,
             redactor: &redactor,
             log_path: &log,
-            capture_stdout: false,
-            tracker: None,
             sandbox_profile: None,
         })
         .await
@@ -738,7 +669,7 @@ mod tests {
                 Duration::from_millis(100),
             )
             .await;
-        assert!(matches!(end, WaitEnd::TimedOut { .. }), "{end:?}");
+        assert!(matches!(end, WaitEnd::TimedOut), "{end:?}");
         wait_until_dead(leader).await;
         wait_until_dead(grandchild).await;
     }
@@ -769,8 +700,6 @@ mod tests {
             Some(std::io::Cursor::new(input)),
             redactor,
             Arc::clone(&log),
-            None,
-            true,
         )
         .await
         .unwrap();
@@ -792,7 +721,7 @@ mod tests {
         let end = child
             .wait(Duration::from_secs(5), &cancel, Duration::from_millis(100))
             .await;
-        assert!(matches!(end, WaitEnd::Cancelled { .. }), "{end:?}");
+        assert!(matches!(end, WaitEnd::Cancelled), "{end:?}");
         wait_until_dead(leader).await;
         wait_until_dead(grandchild).await;
     }
@@ -836,8 +765,6 @@ mod tests {
             host_env: &host,
             redactor: &redactor,
             log_path: &log,
-            capture_stdout: false,
-            tracker: None,
             sandbox_profile: None,
         })
         .await

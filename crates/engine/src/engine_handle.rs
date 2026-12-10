@@ -27,8 +27,8 @@ use tokio::task::JoinHandle;
 use crate::builtin_templates::find_builtin_template;
 use crate::error::EngineError;
 use crate::events::{
-    AgentTurnObserver, CrashPoint, DefaultKernStepRunner, EngineEvents, FeatureNotification,
-    KernStepRunner, NoopAgentTurnObserver, NoopEngineEvents,
+    AgentTurnObserver, CrashPoint, EngineEvents, FeatureNotification, NoopAgentTurnObserver,
+    NoopEngineEvents,
 };
 use crate::feature_runner::{RunnerCommand, emit_feature_event, run_feature_loop};
 use crate::role_assignments::snapshot_setter_assignment;
@@ -49,7 +49,6 @@ pub struct EngineConfig {
     pub providers: ProviderRegistry,
     pub git_config: GitConfig,
     pub events: Arc<dyn EngineEvents>,
-    pub kern_runner: Arc<dyn KernStepRunner>,
     pub redactor: Redactor,
     pub setter_provider: Option<String>,
     /// Workflow of the tasks of a confirmed backlog whose project has none. `None` is
@@ -61,13 +60,10 @@ pub struct EngineConfig {
     pub browser_install_command: String,
     /// Program that adds Rust targets.
     pub rustup_program: String,
-    pub qa_runner: Arc<dyn crate::qa_session::QaRunner>,
     /// Agent and heavy slots. Defaults to what the RAM of the machine allows.
     pub work_limits: crate::work_queue::WorkLimits,
     /// Process groups the previous `kernd` left alive are stopped from it at startup.
     pub process_ledger: Option<agents::ProcessLedger>,
-    /// Time without use after which the services of a feature close.
-    pub test_session_idle: std::time::Duration,
     /// Time source for the usage-limit waits.
     pub clock: Arc<dyn kern_core::Clock>,
     /// Replaces the silence limits of every workspace. Only tests set it.
@@ -77,13 +73,11 @@ pub struct EngineConfig {
 impl EngineConfig {
     pub fn new(store: Store, providers: ProviderRegistry, git_config: GitConfig) -> Self {
         let redactor = Redactor::new();
-        let qa_runner = crate::qa_session::PlaywrightQaRunner::new(store.clone(), redactor.clone());
         Self {
             store,
             providers,
             git_config,
             events: Arc::new(NoopEngineEvents),
-            kern_runner: Arc::new(DefaultKernStepRunner),
             redactor,
             setter_provider: None,
             backlog_workflow: None,
@@ -92,10 +86,8 @@ impl EngineConfig {
             data_dir: std::env::temp_dir().join("kern-engine-data"),
             browser_install_command: crate::setup_flow::BROWSER_INSTALL_COMMAND.to_owned(),
             rustup_program: "rustup".to_owned(),
-            qa_runner,
             work_limits: crate::work_queue::WorkLimits::detect(),
             process_ledger: None,
-            test_session_idle: crate::test_session::DEFAULT_IDLE_TIMEOUT,
             clock: Arc::new(agents::SystemClock),
             idle_policy: None,
         }
@@ -107,10 +99,8 @@ pub(crate) struct EngineShared {
     pub(crate) store: Store,
     pub(crate) providers: ProviderRegistry,
     pub(crate) proposals: crate::orchestrator::SessionJobs,
-    pub(crate) stage_verifications: crate::orchestrator::SessionJobs,
     pub(crate) git_config: GitConfig,
     pub(crate) events: Arc<dyn EngineEvents>,
-    pub(crate) kern_runner: Arc<dyn KernStepRunner>,
     pub(crate) redactor: Redactor,
     pub(crate) setter_provider: Option<String>,
     pub(crate) backlog_workflow: Option<String>,
@@ -120,12 +110,10 @@ pub(crate) struct EngineShared {
     pub(crate) data_dir: PathBuf,
     pub(crate) browser_install_command: String,
     pub(crate) rustup_program: String,
-    pub(crate) qa_runner: Arc<dyn crate::qa_session::QaRunner>,
     pub(crate) work_queue: crate::work_queue::WorkQueue,
     /// Cores of the machine, for the process limits of the tools of an agent session.
     cores: usize,
     pub(crate) process_ledger: Option<agents::ProcessLedger>,
-    pub(crate) test_sessions: crate::test_session::TestSessions,
     pub(crate) usage_limits: crate::usage_limits::UsageLimits,
     pub(crate) clock: Arc<dyn kern_core::Clock>,
     pub(crate) turn_gates: crate::turn_watch::TurnGates,
@@ -257,73 +245,6 @@ impl fmt::Debug for EngineHandle {
     }
 }
 
-fn test_env_path(data_dir: &std::path::Path, workspace_id: &str) -> Result<PathBuf, EngineError> {
-    if workspace_id.is_empty()
-        || workspace_id.contains('/')
-        || workspace_id.contains('\\')
-        || workspace_id.contains("..")
-    {
-        return Err(EngineError::InvalidInput(
-            "el id del workspace no es un nombre de archivo válido".to_owned(),
-        ));
-    }
-    Ok(data_dir.join(format!("{workspace_id}.test.env")))
-}
-
-fn read_test_env(path: &std::path::Path) -> BTreeMap<String, String> {
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return BTreeMap::new();
-    };
-    kern_core::parse_dotenv_values(&content)
-        .into_iter()
-        .collect()
-}
-
-fn write_test_env(
-    path: &std::path::Path,
-    values: &BTreeMap<String, String>,
-) -> Result<(), EngineError> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|err| EngineError::InvalidState(err.to_string()))?;
-    }
-    let tmp = path.with_extension("tmp");
-    let mut body = String::new();
-    for (name, value) in values {
-        body.push_str(name);
-        body.push('=');
-        body.push_str(&value.replace(['\n', '\r'], ""));
-        body.push('\n');
-    }
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|err| EngineError::InvalidState(err.to_string()))?;
-        file.write_all(body.as_bytes())
-            .map_err(|err| EngineError::InvalidState(err.to_string()))?;
-    }
-    std::fs::rename(&tmp, path).map_err(|err| EngineError::InvalidState(err.to_string()))?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|err| EngineError::InvalidState(err.to_string()))?;
-    Ok(())
-}
-
-fn valid_env_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-}
-
 impl EngineHandle {
     pub fn new(config: EngineConfig) -> Self {
         Self {
@@ -331,10 +252,8 @@ impl EngineHandle {
                 store: config.store,
                 providers: config.providers,
                 proposals: Default::default(),
-                stage_verifications: Default::default(),
                 git_config: config.git_config,
                 events: config.events,
-                kern_runner: config.kern_runner,
                 redactor: config.redactor,
                 setter_provider: config.setter_provider,
                 backlog_workflow: config.backlog_workflow,
@@ -344,13 +263,8 @@ impl EngineHandle {
                 data_dir: config.data_dir,
                 browser_install_command: config.browser_install_command,
                 rustup_program: config.rustup_program,
-                qa_runner: config.qa_runner,
                 work_queue: crate::work_queue::WorkQueue::new(config.work_limits),
                 cores: std::thread::available_parallelism().map_or(1, usize::from),
-                test_sessions: crate::test_session::TestSessions::new(
-                    config.test_session_idle,
-                    config.process_ledger.clone(),
-                ),
                 process_ledger: config.process_ledger,
                 usage_limits: crate::usage_limits::UsageLimits::default(),
                 clock: config.clock,
@@ -819,8 +733,6 @@ impl EngineHandle {
             )
             .await?;
         self.send_cmd(feature_id, RunnerCommand::Pause);
-        // The runner may be in an agent turn, with the services waiting for the next test.
-        self.shared.test_sessions.of(feature_id).close().await;
         self.shared
             .events
             .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
@@ -903,73 +815,6 @@ impl EngineHandle {
         self.get_feature(feature_id).await
     }
 
-    pub async fn install_browser(&self) -> Result<protocol::BrowserInstallResult, EngineError> {
-        let path = self.shared.data_dir.join("browsers");
-        let log = crate::setup_flow::install_browser(
-            &self.shared.data_dir,
-            &self.shared.browser_install_command,
-        )
-        .await
-        .map_err(EngineError::InvalidState)?;
-        let _ = log;
-        Ok(protocol::BrowserInstallResult {
-            status: "installed".to_owned(),
-            path: path.display().to_string(),
-        })
-    }
-
-    pub async fn set_test_users(
-        &self,
-        workspace_id: &str,
-        variables: &[(String, String)],
-    ) -> Result<Vec<String>, EngineError> {
-        self.shared.store.get_workspace(workspace_id).await?;
-        let path = test_env_path(&self.shared.data_dir, workspace_id)?;
-        let mut merged = read_test_env(&path);
-        for (name, value) in variables {
-            if !valid_env_name(name) {
-                return Err(EngineError::InvalidInput(format!(
-                    "nombre de variable inválido: {name}"
-                )));
-            }
-            merged.insert(name.clone(), value.clone());
-        }
-        write_test_env(&path, &merged)?;
-        let names: Vec<String> = merged.keys().cloned().collect();
-        self.shared
-            .store
-            .upsert_test_user_names(workspace_id, &names)
-            .await?;
-        Ok(self.shared.store.list_test_user_names(workspace_id).await?)
-    }
-
-    pub async fn list_test_user_names(
-        &self,
-        workspace_id: &str,
-    ) -> Result<Vec<String>, EngineError> {
-        self.shared.store.get_workspace(workspace_id).await?;
-        Ok(self.shared.store.list_test_user_names(workspace_id).await?)
-    }
-
-    pub async fn remove_test_user_names(
-        &self,
-        workspace_id: &str,
-        names: &[String],
-    ) -> Result<Vec<String>, EngineError> {
-        self.shared.store.get_workspace(workspace_id).await?;
-        let path = test_env_path(&self.shared.data_dir, workspace_id)?;
-        let mut merged = read_test_env(&path);
-        for name in names {
-            merged.remove(name);
-        }
-        write_test_env(&path, &merged)?;
-        self.shared
-            .store
-            .remove_test_user_names(workspace_id, names)
-            .await?;
-        Ok(self.shared.store.list_test_user_names(workspace_id).await?)
-    }
-
     pub async fn cancel_feature(
         &self,
         feature_id: &str,
@@ -990,7 +835,6 @@ impl EngineHandle {
             // Whatever the runner was using must be gone before its worktrees are.
             let _ = entry.handle.await;
         }
-        self.shared.test_sessions.forget(feature_id).await;
         self.shared.usage_limits.clear_waiting(feature_id);
 
         // Transition feature to `cancelled` (atomically cancels pending Human Tasks too).
@@ -1073,10 +917,15 @@ impl EngineHandle {
             })
             .collect();
 
-        let wf_rec = self.shared.store.get_feature_workflow(feature_id).await?;
-        let (workflow_summary, steps) = match wf_rec {
-            Some(rec) => {
-                let wf: Workflow = serde_json::from_str(&rec.model_json)?;
+        // A legacy snapshot shows the feature without its steps; the runner blocks it.
+        let workflow = self
+            .shared
+            .store
+            .get_feature_workflow(feature_id)
+            .await?
+            .and_then(|record| crate::workflow_model::stored_workflow(&record.model_json));
+        let (workflow_summary, steps) = match workflow {
+            Some(wf) => {
                 let step_records = self.shared.store.list_feature_steps(feature_id).await?;
                 let cycles = self.shared.store.get_step_cycles(feature_id).await?;
 
@@ -1612,13 +1461,6 @@ impl EngineHandle {
         crate::stage_delivery::get(&self.shared, thread_id).await
     }
 
-    pub async fn verify_thread_delivery(
-        &self,
-        thread_id: &str,
-    ) -> Result<protocol::StageDelivery, EngineError> {
-        crate::stage_delivery::start_verification(&self.shared, thread_id).await
-    }
-
     pub async fn approve_thread_delivery(
         &self,
         params: protocol::ThreadDeliveryApproveParams,
@@ -1839,7 +1681,7 @@ impl EngineHandle {
     }
 
     /// Stops every feature without changing its state, so that the next `kernd`
-    /// resumes it, and closes the services they left running.
+    /// resumes it.
     pub async fn shutdown(&self) {
         let entries: Vec<FeatureTaskEntry> = {
             let mut guard = match self.tasks.lock() {
@@ -1854,7 +1696,6 @@ impl EngineHandle {
         for entry in entries {
             let _ = entry.handle.await;
         }
-        self.shared.test_sessions.close_all().await;
     }
 
     /// Two agents must never write one worktree: whatever the previous `kernd`
@@ -1920,74 +1761,6 @@ impl EngineHandle {
         feature_id: &str,
     ) -> Result<protocol::FeatureReport, EngineError> {
         crate::review_flow::build_report(&self.shared, feature_id).await
-    }
-
-    pub async fn confirm_manual(
-        &self,
-        feature_id: &str,
-        revision: u32,
-    ) -> Result<protocol::FeatureDetail, EngineError> {
-        let gate = self.shared.lifecycle_gate(feature_id).await;
-        if crate::review_flow::confirm_manual(&self.shared, feature_id, revision).await? {
-            self.notify_task_resolved(feature_id, "");
-        }
-        drop(gate);
-        crate::worktree_cleanup::clean_completed(&self.shared, feature_id).await;
-        self.get_feature(feature_id).await
-    }
-
-    pub async fn reject_criterion(
-        &self,
-        feature_id: &str,
-        revision: u32,
-        criterion_id: &str,
-        reason: &str,
-    ) -> Result<protocol::FeatureDetail, EngineError> {
-        let _gate = self.shared.lifecycle_gate(feature_id).await;
-        crate::review_flow::reject_criterion(
-            &self.shared,
-            feature_id,
-            revision,
-            criterion_id,
-            reason,
-        )
-        .await?;
-        self.notify_task_resolved(feature_id, "");
-        self.get_feature(feature_id).await
-    }
-
-    pub async fn request_change(
-        &self,
-        feature_id: &str,
-        revision: u32,
-        description: &str,
-        repo_id: Option<&str>,
-    ) -> Result<protocol::FeatureDetail, EngineError> {
-        let _gate = self.shared.lifecycle_gate(feature_id).await;
-        crate::review_flow::request_change(
-            &self.shared,
-            feature_id,
-            revision,
-            description,
-            repo_id,
-        )
-        .await?;
-        self.notify_task_resolved(feature_id, "");
-        self.get_feature(feature_id).await
-    }
-
-    pub async fn complete_as_is(
-        &self,
-        feature_id: &str,
-        revision: u32,
-        reason: &str,
-    ) -> Result<protocol::FeatureDetail, EngineError> {
-        let gate = self.shared.lifecycle_gate(feature_id).await;
-        crate::review_flow::complete_as_is(&self.shared, feature_id, revision, reason).await?;
-        self.notify_task_resolved(feature_id, "");
-        drop(gate);
-        crate::worktree_cleanup::clean_completed(&self.shared, feature_id).await;
-        self.get_feature(feature_id).await
     }
 
     pub async fn reopen_feature(

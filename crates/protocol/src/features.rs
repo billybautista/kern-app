@@ -674,32 +674,6 @@ pub struct FeatureReportParams {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct FeatureRevisionParams {
-    pub feature_id: String,
-    pub revision: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureRejectCriterionParams {
-    pub feature_id: String,
-    pub revision: u32,
-    pub criterion_id: String,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureRequestChangeParams {
-    pub feature_id: String,
-    pub revision: u32,
-    pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
 pub struct FeatureReasonParams {
     pub feature_id: String,
     pub revision: u32,
@@ -748,11 +722,4 @@ pub struct FeatureEventParams {
 #[serde(rename_all = "camelCase")]
 pub struct FeatureUpdatedParams {
     pub feature: FeatureSummary,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowserInstallResult {
-    pub status: String,
-    pub path: String,
 }

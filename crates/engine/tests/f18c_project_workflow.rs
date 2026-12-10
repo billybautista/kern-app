@@ -13,10 +13,7 @@ use agents::{
     ProviderCapabilities, ProviderModel, ProviderRegistry, ProviderStatus, SessionHandle,
     SessionId, SessionRequest, TurnInput, TurnStream,
 };
-use engine::{
-    EngineConfig, EngineError, EngineHandle, KernStepContext, KernStepKind, KernStepRunner,
-    StepResult,
-};
+use engine::{EngineConfig, EngineError, EngineHandle};
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskResponse};
 use protocol::{
@@ -31,7 +28,7 @@ use store::{
 
 const PLANNED: &str = "\
 name: Mi flujo
-description: Plan, development, checks and delivery.
+description: Plan, development and delivery.
 repos: setter
 agents:
   - id: setter
@@ -64,11 +61,6 @@ steps:
     approval: plan
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 2
   - id: delivery_approval
     approval: delivery
   - id: commit
@@ -243,34 +235,6 @@ impl AgentProvider for Roles {
     }
 }
 
-struct PassingChecks(Store);
-
-impl KernStepRunner for PassingChecks {
-    fn run(&self, ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        Box::pin(async move {
-            let rows: Vec<store::VerificationResultRecord> = ctx
-                .repos
-                .iter()
-                .map(|repo| store::VerificationResultRecord {
-                    id: store::new_row_id(),
-                    feature_id: ctx.feature_id.clone(),
-                    repo_id: repo.repo_id.clone(),
-                    step_id: ctx.step_id.clone(),
-                    cycle: ctx.cycle,
-                    check_name: Some("test".to_owned()),
-                    command: Some("stub-test".to_owned()),
-                    status: "passed".to_owned(),
-                    diagnosis: None,
-                    log_ref: None,
-                    created_at: String::new(),
-                })
-                .collect();
-            self.0.insert_verification_results(&rows).await.unwrap();
-            StepResult::Passed { output: None }
-        })
-    }
-}
-
 fn brief(size: &str, risks: &[&str], questions: Value) -> Value {
     json!({
         "affectedRepos": [{ "repo": "app", "reason": "The change", "changes": ["Add a file"] }],
@@ -327,7 +291,6 @@ fn engine_over(store: &Store, roles: &Roles, dir: &Path) -> EngineHandle {
         ProviderRegistry::new(vec![Arc::new(roles.clone())]),
         git,
     );
-    cfg.kern_runner = Arc::new(PassingChecks(store.clone()));
     cfg.setter_provider = Some("claude".to_owned());
     EngineHandle::new(cfg)
 }

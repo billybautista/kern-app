@@ -1,15 +1,9 @@
-//! Engine event sink, pluggable `KernStepRunner` trait and crash-injection hooks.
+//! Engine event sink, agent turn observer and crash-injection hooks.
 
-use std::path::PathBuf;
-
-use agents::BoxFuture;
 use protocol::{
     FeatureEventParams, FeatureStatus, FeatureSummary, HumanTaskItem, TurnActivityParams,
     TurnIdleParams,
 };
-use serde_json::Value;
-
-use crate::workflow_model::KernStepKind;
 
 /// Notifications emitted by the engine for `kernd` to broadcast on `EventBus`.
 #[derive(Debug, Clone)]
@@ -68,104 +62,6 @@ impl AgentTurnObserver for NoopAgentTurnObserver {
     fn agent_turn_finished(&self, _feature_id: &str) {}
 }
 
-/// Repository context passed to a [`KernStepRunner`].
-#[derive(Debug, Clone)]
-pub struct KernStepRepo {
-    pub repo_id: String,
-    pub repo_name: String,
-    pub worktree_path: PathBuf,
-    pub branch: String,
-    pub base_branch: String,
-}
-
-/// One check or suite of one repository that failed in an earlier run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FailedCheck {
-    pub repo_id: String,
-    /// `lint`, `test`, `e2e`, `browser`, … or the criterion (`AC-1`) of a browser case.
-    pub check: String,
-}
-
-impl FailedCheck {
-    pub fn is_criterion(&self) -> bool {
-        self.check
-            .strip_prefix("AC-")
-            .is_some_and(|number| number.bytes().all(|byte| byte.is_ascii_digit()))
-    }
-}
-
-/// Execution context for deterministic `kern:` verification steps.
-#[derive(Debug, Clone, Default)]
-pub struct KernStepContext {
-    pub feature_id: String,
-    pub step_id: String,
-    pub cycle: u32,
-    pub repos: Vec<KernStepRepo>,
-    /// Run only this, after a fix. Empty runs everything.
-    pub only: Vec<FailedCheck>,
-    /// The running services of the feature, shared with its other test steps.
-    pub session: crate::test_session::TestSession,
-}
-
-impl KernStepContext {
-    /// Whether anything of this repository has to run.
-    pub fn includes_repo(&self, repo_id: &str) -> bool {
-        self.only.is_empty() || self.only.iter().any(|item| item.repo_id == repo_id)
-    }
-
-    /// Whether this check of the repository has to run.
-    pub fn includes_check(&self, repo_id: &str, check: &str) -> bool {
-        self.only.is_empty()
-            || self
-                .only
-                .iter()
-                .any(|item| item.repo_id == repo_id && item.check == check)
-    }
-}
-
-/// Outcome returned by [`KernStepRunner::run`].
-#[derive(Debug, Clone, PartialEq)]
-pub enum StepResult {
-    Passed {
-        output: Option<Value>,
-    },
-    Failed {
-        findings: Vec<String>,
-    },
-    Blocked {
-        reason: String,
-    },
-    /// The run would start services and still needs a one-time permission.
-    NeedsServicePermission {
-        host: String,
-    },
-}
-
-/// Pluggable runner for verification steps (`checks`, `functional_tests`, `browser_tests`).
-///
-/// The real verification implementation arrives in F-12; in F-11 production uses
-/// [`DefaultKernStepRunner`], while tests inject deterministic runners.
-pub trait KernStepRunner: Send + Sync {
-    fn run(&self, ctx: KernStepContext, kind: KernStepKind) -> BoxFuture<'_, StepResult>;
-}
-
-/// Production default runner for F-11 until F-12 wires real verification checks.
-#[derive(Debug, Default)]
-pub struct DefaultKernStepRunner;
-
-impl KernStepRunner for DefaultKernStepRunner {
-    fn run(&self, _ctx: KernStepContext, kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        Box::pin(async move {
-            StepResult::Blocked {
-                reason: format!(
-                    "El paso 'kern: {}' no está disponible todavía (se implementa en F-12).",
-                    kind.as_str()
-                ),
-            }
-        })
-    }
-}
-
 /// Injectable crash points for deterministic restart/recovery tests (AC-10).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CrashPoint {
@@ -214,10 +110,6 @@ pub enum CrashPoint {
     AfterRepairAttemptCheckpoint {
         execution_key: String,
     },
-    /// No confirmation intent has been written yet.
-    BeforeManualConfirmationIntent,
-    /// The confirmation intent and every pending edit are durable.
-    AfterManualConfirmationIntent,
     /// All notice edits are durable, but the task and checklist are still open.
     BeforeManualConfirmationFinalized,
     /// The complete decision is durable and the waiting runner has not been notified.
