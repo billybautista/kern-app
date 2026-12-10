@@ -153,6 +153,9 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
       ) : null}
       {stage.ready && !delivered ? (
         <>
+          <p className="text-[length:var(--kern-font-size-sm)] font-medium">
+            {t("delivery.ready")}
+          </p>
           <p className={MUTED}>
             {t("delivery.try", {
               branches: stage.heads

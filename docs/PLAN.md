@@ -80,7 +80,7 @@ El agente arma el plan en tres pasos y el usuario confirma cada uno antes del si
 | Momento | Qué decide |
 |---|---|
 | **Al empezar** | Confirma el backlog. Eso aprueba el brief y los criterios de cada task; el plan de cada una ya no se aprueba aparte |
-| **Mientras corre** | Nada, salvo que una task tenga una duda que no se puede deducir, un riesgo (esquema, permisos o pagos) o un bloqueo. Frena esa task y las que dependen de ella; el resto sigue |
+| **Mientras corre** | Nada, salvo que una task tenga una duda que no se puede deducir o un bloqueo. Frena esa task y las que dependen de ella; el resto sigue |
 | **Al terminar cada etapa** | Hace una sola verificación manual y una sola aprobación de la entrega, con todo integrado. Un backlog sin etapas cuenta como una |
 
 No se sube nada antes de aprobar la entrega de la etapa. Kern sigue corriendo los checks, las pruebas y la review de cada task: lo que se agrupa son las decisiones del usuario, no la verificación. Una task suelta se aprueba según su tamaño.
@@ -1399,7 +1399,7 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 **Pedido para Kern:**
 > **Cuántas a la vez.** Función pura que decide qué tasks de la sesión arrancan ahora según las olas, `max_parallel_features`, los lugares de agente libres y las Human Tasks pendientes (si el usuario tiene muchas sin responder, no arranca más). Las demás quedan en cola con el motivo visible. La cuota y el presupuesto se suman en F-15b.
 >
-> **Sin frenos de más.** Una task de un backlog confirmado no espera la aprobación del brief, del plan, de la verificación manual ni de la entrega propias. Frena con una Human Task solo por una duda que el agente no puede deducir, un cambio de esquema, permisos o pagos, o un bloqueo. El riesgo lo decide Kern con el plan antes de escribir código y lo vuelve a comprobar con el `git diff` antes de integrar. Cada aprobación que se da por hecha queda como evento, con la versión del backlog que la cubre. Las tasks sueltas no cambian.
+> **Sin frenos de más.** Una task de un backlog confirmado no espera la aprobación del brief, del plan, de la verificación manual ni de la entrega propias. Frena con una Human Task solo por una duda que el agente no puede deducir o un bloqueo. Un cambio de esquema, permisos o pagos no la frena: la confirmación del backlog ya lo cubrió. Cada aprobación que se da por hecha queda como evento, con la versión del backlog que la cubre. Las tasks sueltas no cambian.
 >
 > **Bloqueos.** Si una task queda `blocked` o espera al usuario, las que dependen de ella esperan y el resto sigue; la ruta crítica se recalcula. Las tasks en cola arrancan desde la rama de integración actualizada, no desde una vieja.
 
@@ -1407,8 +1407,8 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 - AC-1 Planificador: respeta concurrencia, olas, lugares de agente y Human Tasks pendientes, con el motivo de cada task encolada (tests).
 - AC-2 Task bloqueada o en espera del usuario → sus dependientes esperan y las demás siguen (tests con el provider falso).
 - AC-3 Una task encolada arranca desde la punta actual de la rama de integración (test con repos temporales).
-- AC-4 Una task sin riesgos de un backlog confirmado llega a estar lista para integrar sin ninguna Human Task, y sus eventos nombran la versión del backlog (tests con el provider falso).
-- AC-5 Una duda y cada riesgo frenan la task, también si el riesgo aparece recién en el `git diff`; una task suelta conserva todas sus aprobaciones (tests).
+- AC-4 Una task de un backlog confirmado llega a estar lista para integrar sin ninguna Human Task, y sus eventos nombran la versión del backlog (tests con el provider falso).
+- AC-5 Una duda frena la task; un cambio de esquema, permisos o pagos no; una task suelta conserva todas sus aprobaciones (tests).
 - AC-6 Reiniciar `kernd` con tasks en curso y en cola no repite ni pierde ninguna (tests).
 
 **Depende de:** F-16b, F-16d.

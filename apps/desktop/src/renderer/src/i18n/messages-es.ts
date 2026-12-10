@@ -842,6 +842,10 @@ export const messagesEs = {
   "backlog.version": "Versión {version}",
   "backlog.confirmed": "Confirmadas",
   "backlog.running": "Armando las tasks…",
+  "backlog.failed": "No se pudo armar el plan:",
+  "backlog.retry": "Reintentar",
+  "backlog.retryHint":
+    "Para probar con otro modelo, elegilo abajo y escribí «reintentá»: el chat sigue con lo que ya hablaron.",
   "backlog.confirm": "Aprobar y empezar",
   "backlog.change": "Pedir cambios",
   "backlog.change.label": "Qué querés cambiar",
@@ -859,6 +863,8 @@ export const messagesEs = {
   "delivery.queued.zone": "toca lo mismo que otra en curso",
   "delivery.queued.concurrency": "espera un lugar",
   "delivery.queued.decisions": "primero respondé lo pendiente",
+  "delivery.ready":
+    "Todo está integrado. Falta abrir los PRs: probalo y aprobá.",
   "delivery.verify": "Volver a verificar lo integrado",
   "delivery.verifying": "Verificando lo integrado…",
   "delivery.try": "Probá lo integrado: {branches}",

@@ -104,6 +104,134 @@ pub fn extract_and_validate(text: &str, schema: &Value) -> Result<Value, Vec<Str
     Ok(value)
 }
 
+/// The schema as providers with a strict structured output take it (OpenAI's
+/// `codex`): every object lists all its properties as required and forbids
+/// others. A property that was optional becomes nullable instead, so the
+/// agent still may leave it out by answering `null`.
+pub fn strict_output_schema(schema: &Value) -> Value {
+    let mut strict = schema.clone();
+    make_strict(&mut strict);
+    strict
+}
+
+fn make_strict(node: &mut Value) {
+    let Some(map) = node.as_object_mut() else {
+        if let Some(items) = node.as_array_mut() {
+            items.iter_mut().for_each(make_strict);
+        }
+        return;
+    };
+    // Strict mode rejects string lengths; Kern still checks them on the answer.
+    map.remove("minLength");
+    map.remove("maxLength");
+    for key in ["items", "additionalItems", "not"] {
+        if let Some(child) = map.get_mut(key) {
+            make_strict(child);
+        }
+    }
+    for key in ["anyOf", "oneOf", "allOf", "prefixItems"] {
+        if let Some(Value::Array(children)) = map.get_mut(key) {
+            children.iter_mut().for_each(make_strict);
+        }
+    }
+    for key in ["$defs", "definitions"] {
+        if let Some(Value::Object(defs)) = map.get_mut(key) {
+            defs.values_mut().for_each(make_strict);
+        }
+    }
+    let Some(Value::Object(properties)) = map.get_mut("properties") else {
+        return;
+    };
+    properties.values_mut().for_each(make_strict);
+    let names: Vec<String> = properties.keys().cloned().collect();
+    let required: Vec<String> = map
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(Value::Object(properties)) = map.get_mut("properties") {
+        for (name, property) in properties.iter_mut() {
+            if !required.contains(name) {
+                make_nullable(property);
+            }
+        }
+    }
+    map.insert(
+        "required".to_owned(),
+        Value::Array(names.into_iter().map(Value::String).collect()),
+    );
+    map.entry("additionalProperties".to_owned())
+        .or_insert(Value::Bool(false));
+}
+
+fn make_nullable(property: &mut Value) {
+    let null = Value::String("null".to_owned());
+    match property.get_mut("type") {
+        Some(Value::String(kind)) if kind != "null" => {
+            let kind = Value::String(std::mem::take(kind));
+            property["type"] = Value::Array(vec![kind, null]);
+            // An enum must list the null it now accepts.
+            if let Some(Value::Array(values)) = property.get_mut("enum") {
+                values.push(Value::Null);
+            }
+        }
+        Some(Value::Array(kinds)) => {
+            if !kinds.contains(&null) {
+                kinds.push(null);
+            }
+        }
+        Some(_) => {}
+        None => {
+            let original = std::mem::take(property);
+            *property = serde_json::json!({ "anyOf": [original, { "type": "null" }] });
+        }
+    }
+}
+
+/// Removes the `null` an agent answered for a property the original schema
+/// left optional, as a strict provider must answer every property.
+pub fn drop_optional_nulls(schema: &Value, value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            let required: Vec<&str> = schema
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|list| list.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            fields.retain(|name, field| !field.is_null() || required.contains(&name.as_str()));
+            if let Some(properties) = schema.get("properties").and_then(Value::as_object) {
+                for (name, field) in fields.iter_mut() {
+                    if let Some(property) = properties.get(name) {
+                        drop_optional_nulls(property, field);
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            if let Some(item_schema) = schema.get("items") {
+                for item in items {
+                    drop_optional_nulls(item_schema, item);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// [`extract_and_validate`] for the answer of a strict provider: the `null`s
+/// it gave for optional properties go before validating against `schema`.
+pub fn extract_strict_and_validate(text: &str, schema: &Value) -> Result<Value, Vec<String>> {
+    let mut value = extract_json_value(text).map_err(|err| vec![err])?;
+    drop_optional_nulls(schema, &mut value);
+    validate_json_schema(schema, &value)?;
+    Ok(value)
+}
+
 /// Validates `instance` against `schema`, returning path-annotated error messages on failure.
 pub fn validate_json_schema(schema: &Value, instance: &Value) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
@@ -852,6 +980,57 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_strict_schema_requires_every_property_and_nulls_go_back_out() {
+        let schema = json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["summary"],
+            "properties": {
+                "summary": { "type": "string", "minLength": 1 },
+                "workflow": {
+                    "type": "object",
+                    "required": ["route"],
+                    "properties": {
+                        "route": { "type": "string", "enum": ["short", "full"] },
+                        "reason": { "type": "string" }
+                    }
+                },
+                "plan": { "type": "array", "items": { "type": "string" } }
+            }
+        });
+        let strict = strict_output_schema(&schema);
+        assert_eq!(strict["required"], json!(["plan", "summary", "workflow"]));
+        assert!(strict["properties"]["summary"].get("minLength").is_none());
+        assert_eq!(
+            strict["properties"]["plan"]["type"],
+            json!(["array", "null"])
+        );
+        assert_eq!(
+            strict["properties"]["workflow"]["type"],
+            json!(["object", "null"])
+        );
+        assert_eq!(
+            strict["properties"]["workflow"]["required"],
+            json!(["reason", "route"])
+        );
+        assert_eq!(
+            strict["properties"]["workflow"]["additionalProperties"],
+            json!(false)
+        );
+        assert_eq!(
+            strict["properties"]["workflow"]["properties"]["reason"]["type"],
+            json!(["string", "null"])
+        );
+
+        let answer = r#"{"summary":"s","workflow":{"route":"full","reason":null},"plan":null}"#;
+        let value = extract_strict_and_validate(answer, &schema).unwrap();
+        assert_eq!(
+            value,
+            json!({ "summary": "s", "workflow": { "route": "full" } })
+        );
+    }
 
     #[test]
     fn extracts_raw_and_fenced_json_and_validates_schema() {

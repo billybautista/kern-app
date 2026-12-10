@@ -1,4 +1,10 @@
-import { ListChecks, Maximize2, PanelRight, SquareKanban } from "lucide-react";
+import {
+  ListChecks,
+  Maximize2,
+  PanelRight,
+  RotateCcw,
+  SquareKanban,
+} from "lucide-react";
 import type { Backlog } from "protocol-ts";
 import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -80,6 +86,18 @@ export function BacklogCard({
   const { state, error, reload } = useBacklog(threadId, chatRunning);
   const [approving, setApproving] = useState(false);
   const [approveFailed, setApproveFailed] = useState<I18nKey | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  // The plan is asked again with the agent the chat has now.
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      await getKerndClient().request("thread.backlog_message", { threadId });
+    } catch {
+      // The new failure shows in place of the old one.
+    }
+    await reload();
+    setRetrying(false);
+  };
   const board = useBoard(threadId);
   const approvedNow = state?.versions.at(-1)?.approvedAt != null;
   // Approving by saying so in the chat opens the board too, not only the button.
@@ -127,13 +145,27 @@ export function BacklogCard({
           {t(runningKey)}
         </p>
       ) : null}
-      {state.error != null ? (
-        <p
+      {state.error != null && !state.running ? (
+        <div
           role="alert"
-          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
+          data-testid="backlog-error"
+          className="flex flex-col items-start gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
         >
-          {state.error}
-        </p>
+          <p>
+            {t("backlog.failed")} {state.error}
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid="backlog-retry"
+            disabled={retrying}
+            onClick={() => void retry()}
+          >
+            <RotateCcw aria-hidden size={14} strokeWidth={1.75} />
+            {t("backlog.retry")}
+          </Button>
+          <p className={MUTED}>{t("backlog.retryHint")}</p>
+        </div>
       ) : null}
     </>
   );

@@ -152,7 +152,7 @@ fn spawn_job(shared: EngineShared, job: Job) {
         let proposed = propose(&shared, job).await;
         let chain = matches!(
             &proposed,
-            Ok(stored) if stored.phase == BacklogPhase::Workflow && stored.questions.is_empty()
+            Ok(Some(stored)) if stored.phase == BacklogPhase::Workflow && stored.questions.is_empty()
         );
         let error = proposed
             .err()
@@ -184,7 +184,9 @@ fn spawn_job(shared: EngineShared, job: Job) {
     jobs.handles().insert(key, task.abort_handle());
 }
 
-async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError> {
+/// Stores the new version of the plan. `None` when the request turned out to be
+/// one task and went back to the chat of the session.
+async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, EngineError> {
     let max_criteria = shared
         .store
         .workspace_max_task_criteria(&job.workspace_id)
@@ -354,12 +356,24 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
         kind: None,
         edit: None,
     };
+    // One task is not worth a plan: the agent of the chat does it right there,
+    // in the checkout, with no workflow and no board. A change asked for
+    // afterwards still waits for the user.
+    let single =
+        current.is_none() && reached == BacklogPhase::Tasks && kind == protocol::BacklogKind::Task;
+    if single
+        && let Some(chat_id) = shared.store.get_thread(&job.thread_id).await?.chat_id
+        && let [item] = items.as_slice()
+    {
+        shared.events.publish(FeatureNotification::SoloTaskForChat {
+            chat_id,
+            task: solo_task_text(item),
+        });
+        return Ok(None);
+    }
     let stored = thread_backlog::store_version(shared, &job.thread_id, &items, &notes).await?;
-    // One task is not worth a confirmation: it starts by itself. A change asked
-    // for afterwards, or a question to answer, still waits for the user.
-    if current.is_none()
-        && stored.phase == BacklogPhase::Tasks
-        && stored.kind == protocol::BacklogKind::Task
+    // Without a chat to do it, one task starts by itself through the workflow.
+    if single
         && stored.questions.is_empty()
         && let Err(err) = thread_backlog::approve(shared, &job.thread_id, stored.version).await
     {
@@ -368,7 +382,29 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Backlog, EngineError
             "could not start the single task of a session"
         );
     }
-    Ok(stored)
+    Ok(Some(stored))
+}
+
+/// The one task of a request, as the chat agent reads it before doing it.
+fn solo_task_text(item: &BacklogItem) -> String {
+    let mut text = format!("{}\n{}", item.title, item.summary);
+    if !item.criteria.is_empty() {
+        text.push_str("\nDone when:");
+        for criterion in &item.criteria {
+            text.push_str("\n- ");
+            text.push_str(criterion);
+        }
+    }
+    let zones: Vec<String> = item
+        .zones
+        .iter()
+        .map(|zone| format!("{}: {}", zone.repo, zone.paths.join(", ")))
+        .collect();
+    if !zones.is_empty() {
+        text.push_str("\nWhere: ");
+        text.push_str(&zones.join("; "));
+    }
+    text
 }
 
 async fn turn(

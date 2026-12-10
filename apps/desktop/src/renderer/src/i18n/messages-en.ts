@@ -810,6 +810,10 @@ export const messagesEn: Record<I18nKey, string> = {
   "backlog.version": "Version {version}",
   "backlog.confirmed": "Confirmed",
   "backlog.running": "Preparing the tasks…",
+  "backlog.failed": "The plan could not be made:",
+  "backlog.retry": "Retry",
+  "backlog.retryHint":
+    "To try another model, pick it below and write “retry”: the chat keeps what you already said.",
   "backlog.confirm": "Approve and start",
   "backlog.change": "Ask for changes",
   "backlog.change.label": "What to change",
@@ -827,6 +831,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "delivery.queued.zone": "touches the same files as a running one",
   "delivery.queued.concurrency": "waits for a free place",
   "delivery.queued.decisions": "answer what is pending first",
+  "delivery.ready":
+    "Everything is integrated. The pull requests are next: try it and approve.",
   "delivery.verify": "Verify the integrated code again",
   "delivery.verifying": "Verifying the integrated code…",
   "delivery.try": "Try what was integrated: {branches}",

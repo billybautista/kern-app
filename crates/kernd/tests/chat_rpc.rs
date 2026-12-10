@@ -1313,7 +1313,7 @@ async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
 }
 
 #[tokio::test]
-async fn one_task_starts_without_confirmation() {
+async fn a_plan_of_one_task_goes_back_to_the_chat() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
@@ -1348,7 +1348,7 @@ async fn one_task_starts_without_confirmation() {
                     "stages": [],
                     "workflow": { "route": "short", "reason": "Es un cambio chico",
                                   "steps": [{ "step": "developer", "provider": "fake",
-                                              "model": "", "reason": "Alcanza con el modelo actual" }] },
+                                              "model": "", "reason": "Alcanza con el modelo actual", "rules": [] }] },
                     "tasks": [{ "key": "quitar", "title": "Quitar la página",
                                 "summary": "Borra la página y sus enlaces",
                                 "criteria": ["No quedan enlaces a la página"],
@@ -1356,6 +1356,9 @@ async fn one_task_starts_without_confirmation() {
                                 "dependsOn": [], "size": "small", "stage": "" }],
                 })
                 .to_string(),
+            },
+            ScriptedTurn::QuickReply {
+                reply_text: "Quito la página y sus enlaces. Listo.".to_owned(),
             },
         ],
     );
@@ -1383,22 +1386,6 @@ async fn one_task_starts_without_confirmation() {
             response["result"].clone()
         }};
     }
-    macro_rules! version {
-        ($thread:expr, $count:expr) => {{
-            let started = std::time::Instant::now();
-            loop {
-                let state = ok!("thread.backlog_versions", json!({ "threadId": $thread }));
-                assert!(state["error"].is_null(), "{state}");
-                if state["versions"].as_array().unwrap().len() == $count
-                    && state["running"] == json!(false)
-                {
-                    break state["versions"][$count - 1].clone();
-                }
-                assert!(started.elapsed() < Duration::from_secs(20), "{state}");
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }};
-    }
     let project = ok!(
         "project.create",
         json!({ "workspaceId": workspace.workspace.id, "name": "Tienda",
@@ -1415,34 +1402,27 @@ async fn one_task_starts_without_confirmation() {
         json!({ "chatId": thread["chatId"], "text": "Quiero borrar documentos" })
     );
 
-    let proposed = version!(thread_id, 1);
-    assert_eq!(proposed["kind"], json!("task"));
-    // Nobody confirmed it: one task starts by itself.
-    assert!(
-        proposed["approvedAt"].is_string() || {
-            let latest = ok!("thread.backlog", json!({ "threadId": thread_id }));
-            latest["backlog"]["approvedAt"].is_string()
+    // One task needs no plan: the chat does it in the checkout.
+    let started = std::time::Instant::now();
+    let handed = loop {
+        if let Some(prompt) = provider
+            .prompts()
+            .into_iter()
+            .find(|prompt| prompt.starts_with("[kern:proceed] Kern found"))
+        {
+            break prompt;
         }
-    );
-    let latest = ok!("thread.backlog", json!({ "threadId": thread_id }));
-    assert!(
-        latest["backlog"]["items"][0]["featureId"].is_string(),
-        "{latest}"
-    );
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            provider.prompts()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(handed.contains("Quitar la página"), "{handed}");
+    assert!(handed.contains("No quedan enlaces a la página"), "{handed}");
+    let state = ok!("thread.backlog_versions", json!({ "threadId": thread_id }));
+    assert!(state["versions"].as_array().unwrap().is_empty(), "{state}");
     let board = ok!("thread.board", json!({ "threadId": thread_id }));
-    assert_eq!(board["cards"].as_array().unwrap().len(), 1);
-    // The plan keeps the route and only the steps that differ from the project.
-    assert_eq!(latest["backlog"]["route"], json!("short"));
-    assert_eq!(
-        latest["backlog"]["routeReason"],
-        json!("Es un cambio chico")
-    );
-    let advice = latest["backlog"]["advice"].as_array().unwrap();
-    assert!(
-        advice.iter().any(|step| {
-            step["step"] == json!("developer")
-                && step["note"] == json!("Alcanza con el modelo actual")
-        }),
-        "{advice:?}"
-    );
+    assert!(board["cards"].as_array().unwrap().is_empty(), "{board}");
 }
