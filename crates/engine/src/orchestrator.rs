@@ -150,36 +150,15 @@ fn spawn_job(shared: EngineShared, job: Job) {
     let task = tokio::spawn(async move {
         let thread_id = job.thread_id.clone();
         let proposed = propose(&shared, job).await;
-        let chain = matches!(
-            &proposed,
-            Ok(Some(stored)) if stored.phase == BacklogPhase::Workflow && stored.questions.is_empty()
-        );
         let error = proposed
             .err()
             .map(|err| shared.redactor.redact(&err.to_string()));
         shared.proposals.end(&thread_id, error);
+        // Each step waits for the user: a proposed workflow is confirmed
+        // before the tasks are written under it.
         shared
             .events
             .publish(FeatureNotification::ThreadPlanChanged);
-        // The workflow and the tasks are confirmed together: once the workflow
-        // is chosen the tasks are written under it, and the user sees both.
-        if !chain {
-            return;
-        }
-        if let Err(err) = thread_backlog::advance_to_tasks(&shared, &thread_id).await {
-            tracing::warn!(
-                error = %shared.redactor.redact(&err.to_string()),
-                "could not move on from the workflow to the tasks"
-            );
-            return;
-        }
-        match prepare(&shared, &thread_id, None).await {
-            Ok(next) => spawn_job(shared, next),
-            Err(err) => tracing::warn!(
-                error = %shared.redactor.redact(&err.to_string()),
-                "could not ask for the tasks after the workflow"
-            ),
-        }
     });
     jobs.handles().insert(key, task.abort_handle());
 }
@@ -529,7 +508,7 @@ fn phase_instructions(phase: BacklogPhase) -> &'static str {
             "\n\nPhase: understanding. Say what you understood of the request in `understanding`; state what you took for granted in `assumptions`, never ask questions. Return no tasks. Only when the whole request is small (one to four tasks) and clear, return those tasks, each with its developerPlan, plus `workflow`, and skip the other phases."
         }
         BacklogPhase::Workflow => {
-            "\n\nPhase: workflow. The understanding is confirmed. Return no tasks: only `workflow`: the route, the steps that should differ from the project and the rules the request implies for a step. The tasks are written right after, under this workflow, and the user confirms both together."
+            "\n\nPhase: workflow. The understanding is confirmed. Return no tasks: only `workflow`: the route, the steps that should differ from the project and the rules the request implies for a step. The user confirms this workflow first; the tasks are written under it afterwards."
         }
         BacklogPhase::Tasks => {
             "\n\nPhase: tasks. The understanding and the workflow are confirmed. Propose the tasks. Each one has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks."
