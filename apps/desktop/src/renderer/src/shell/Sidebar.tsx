@@ -55,10 +55,10 @@ const ICON_BUTTON =
   "kern-focus-ring flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--kern-radius-sm)] text-[var(--kern-color-text-muted)] hover:text-[var(--kern-color-text)]";
 
 function itemClass(active: boolean): string {
-  return `kern-focus-ring flex h-8 w-full min-w-0 cursor-pointer items-center gap-[var(--kern-space-3)] border-l-2 pl-[calc(var(--kern-space-4)-2px)] pr-[var(--kern-space-3)] text-left text-[length:var(--kern-font-size-md)] transition-colors ${
+  return `kern-focus-ring mx-[var(--kern-space-2)] flex h-9 w-[calc(100%-var(--kern-space-4))] min-w-0 cursor-pointer items-center gap-[var(--kern-space-3)] rounded-[var(--kern-radius-md)] border pl-[var(--kern-space-3)] pr-[var(--kern-space-3)] text-left text-[length:var(--kern-font-size-md)] transition-colors ${
     active
-      ? "border-[var(--kern-color-accent-text)] bg-[var(--kern-color-accent-soft)] text-[var(--kern-color-text)]"
-      : "border-transparent text-[var(--kern-color-text-muted)] hover:bg-[var(--kern-color-border)] hover:text-[var(--kern-color-text)]"
+      ? "border-[var(--kern-color-border)] bg-[var(--kern-color-surface)] text-[var(--kern-color-text)]"
+      : "border-transparent text-[var(--kern-color-text-muted)] hover:bg-[var(--kern-color-surface)] hover:text-[var(--kern-color-text)]"
   }`;
 }
 
@@ -470,7 +470,7 @@ function SidebarThread({
             : `${thread.title} · ${t(featureStatusKey(status))}`
         }
         onClick={onOpen}
-        className={`${itemClass(selected)} pl-[calc(var(--kern-space-6)-2px)]! group-focus-within:pr-10 group-hover:pr-10`}
+        className={`${itemClass(selected)} pl-[var(--kern-space-4)]! group-focus-within:pr-10 group-hover:pr-10`}
       >
         {providers.length > 0 ? (
           <span
@@ -485,7 +485,9 @@ function SidebarThread({
           emptyDot
         )}
         <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-        {activity === null ? null : <ThreadActivityIcon activity={activity} />}
+        {activity === null || activity === "done" ? null : (
+          <ThreadActivityIcon activity={activity} />
+        )}
       </button>
       <button
         type="button"
@@ -493,7 +495,7 @@ function SidebarThread({
         aria-label={t("shell.sidebar.deleteChatAria", { title: thread.title })}
         title={t("shell.sidebar.deleteChat")}
         onClick={() => setDeleting(true)}
-        className={`${ICON_BUTTON} absolute right-[var(--kern-space-2)] top-1 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100`}
+        className={`${ICON_BUTTON} absolute right-[var(--kern-space-4)] top-1.5 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100`}
       >
         <Trash2 aria-hidden size={14} strokeWidth={1.75} />
       </button>
@@ -581,7 +583,7 @@ function SidebarProject({
               type="button"
               data-testid="sidebar-project-menu"
               aria-label={t("project.actions", { name: project.name })}
-              className={`${ICON_BUTTON} absolute right-[var(--kern-space-2)] top-1`}
+              className={`${ICON_BUTTON} absolute right-[var(--kern-space-4)] top-1.5`}
             >
               <Ellipsis aria-hidden size={16} strokeWidth={1.75} />
             </button>
@@ -651,7 +653,7 @@ function SidebarProject({
           data-testid="sidebar-project-new-thread"
           aria-label={t("project.newThreadIn", { name: project.name })}
           onClick={onNewThread}
-          className={`${itemClass(false)} gap-[var(--kern-space-2)]! pl-[calc(var(--kern-space-6)-6px)]!`}
+          className={`${itemClass(false)} gap-[var(--kern-space-2)]! pl-[var(--kern-space-4)]!`}
         >
           <Plus aria-hidden size={14} strokeWidth={1.75} className="shrink-0" />
           {t("shell.sidebar.newChat")}
