@@ -65,7 +65,6 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
   await expect(plan).toHaveAttribute("data-version", "2");
   await expect(plan.getByTestId("backlog-item")).toHaveCount(6);
   await expect(plan.getByTestId("backlog-item").nth(2)).toContainText("Nueva");
-  await expect(page.getByTestId("session-board")).toHaveCount(0);
 
   // The same plan opens as a subpage of the session, and the session crumb
   // goes back to the chat.
@@ -77,8 +76,8 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
 
   // Opening the large plan closed the one beside the chat: the card confirms.
   await summary.getByTestId("backlog-card-approve").click();
-  await expect(page.getByTestId("session-board")).toBeVisible();
-  await expect(page.getByTestId("board-card")).toHaveCount(6);
+  // The approved plan lists its tasks with where each one is.
+  await expect(summary.getByTestId("backlog-task")).toHaveCount(6);
   await expect(summary.getByTestId("backlog-approved")).toBeVisible();
 });
 

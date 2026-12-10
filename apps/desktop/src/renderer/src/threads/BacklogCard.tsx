@@ -8,7 +8,7 @@ import {
   SquareKanban,
 } from "lucide-react";
 import type { Backlog } from "protocol-ts";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
@@ -16,7 +16,6 @@ import { getKerndClient } from "../kernd-connection";
 import { backlogChanged, useBacklog, useBoard } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import {
-  boardOpenStore,
   openSessionPanel,
   sessionPanelFullscreenStore,
 } from "../state/layout-store";
@@ -116,14 +115,6 @@ export function BacklogCard({
   };
   const board = useBoard(threadId);
   const reportStepButton = useReportPlanStepButton();
-  const approvedNow =
-    part === "technical" && state?.versions.at(-1)?.approvedAt != null;
-  // Approving by saying so in the chat opens the board too, not only the button.
-  useEffect(() => {
-    if (approvedNow) {
-      boardOpenStore.set(true);
-    }
-  }, [approvedNow]);
 
   if (state === null) {
     return error === null ? null : (
@@ -248,7 +239,6 @@ export function BacklogCard({
         version: backlog.version,
       });
       if (part === "technical") {
-        boardOpenStore.set(true);
         onClosePanel();
       }
     } catch (err: unknown) {

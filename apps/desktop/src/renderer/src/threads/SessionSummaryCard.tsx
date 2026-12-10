@@ -2,7 +2,7 @@ import {
   ClipboardList,
   GitBranch,
   ListChecks,
-  SquareCheck,
+  SquareKanban,
   Workflow,
 } from "lucide-react";
 import type { ChatChangesResult } from "protocol-ts";
@@ -18,8 +18,6 @@ import {
 import { workflowVersion } from "../workflow/WorkflowView";
 import { partOf, partVersion } from "./plan-anchors";
 
-const MAX_TASKS = 3;
-
 /** An item opens its tab in the side panel and the card steps aside. */
 function openFromCard(tab: SessionPanelTab): void {
   sessionDetailsOpenStore.set(false);
@@ -34,7 +32,7 @@ const ROW =
 /**
  * A small card floating over the right margin of the chat, which the chat
  * leaves free so its scrollbar stays at the window edge: what the session
- * changed, its plan and its tasks. Each row opens the matching view.
+ * changed, its plans and its board. Each row opens the matching view.
  */
 export function SessionSummaryCard({
   threadId,
@@ -176,34 +174,27 @@ export function SessionSummaryCard({
                 </button>
               </li>
             ) : null}
-            {cards.slice(0, MAX_TASKS).map((card) => (
-              <li key={card.feature.id}>
+            {cards.length > 0 ? (
+              <li>
                 <button
                   type="button"
-                  data-testid="session-summary-task"
+                  data-testid="session-summary-board"
                   onClick={() => openFromCard("tasks")}
                   className={ROW}
                 >
-                  <SquareCheck
+                  <SquareKanban
                     aria-hidden
                     size={16}
                     strokeWidth={1.75}
                     className="shrink-0"
                   />
                   <span className="min-w-0 flex-1 truncate">
-                    {card.feature.title}
+                    {t("board.page")}
                   </span>
-                </button>
-              </li>
-            ))}
-            {cards.length > MAX_TASKS ? (
-              <li>
-                <button
-                  type="button"
-                  onClick={() => openFromCard("tasks")}
-                  className={`${ROW} text-[var(--kern-color-text-muted)]`}
-                >
-                  {t("session.summary.viewAll")}
+                  <span className="shrink-0 text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+                    {cards.filter((card) => card.column === "done").length}/
+                    {cards.length}
+                  </span>
                 </button>
               </li>
             ) : null}
