@@ -212,7 +212,7 @@ test("the board is there from the first task, also with only one @AC-2", async (
   await page.getByRole("button", { name: "Cerrar detalle" }).click();
   await expect(page.getByTestId("session-board")).toBeVisible();
   await expect(page.getByTestId("board-card")).toHaveCount(1);
-  await expect(column(page, "todo").getByTestId("board-card")).toContainText(
+  await expect(column(page, "backlog").getByTestId("board-card")).toContainText(
     "Quitar la página",
   );
 });
@@ -232,7 +232,9 @@ test("the board shows up beside the chat with the second task and follows kernd 
   await expect(page.getByTestId("chat-message-row")).toContainText(
     "Agregar mails",
   );
-  await expect(column(page, "todo").getByTestId("board-card")).toHaveCount(2);
+  await expect(column(page, "backlog").getByTestId("board-card")).toHaveCount(
+    2,
+  );
   await page.evaluate(() => {
     document.body.dataset.sameDocument = "yes";
   });

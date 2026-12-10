@@ -407,7 +407,7 @@ export async function startFollowDouble(
           feature.status === "completed"
             ? "done"
             : feature.currentStep === "setter"
-              ? "todo"
+              ? "backlog"
               : feature.currentStep === "review"
                 ? "review"
                 : "in_progress",

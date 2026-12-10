@@ -510,6 +510,17 @@ export const messagesEn: Record<I18nKey, string> = {
   "feature.start.hint":
     "This task runs with the project workflow. To change it, go to the project settings.",
   "feature.start.run": "Start",
+  "feature.planQueue.starting": "Kern is starting it.",
+  "feature.planQueue.dependencies":
+    "Kern starts it by itself once the tasks it depends on finish.",
+  "feature.planQueue.blocked":
+    "A task it depends on is blocked: once you solve it, Kern goes on with this one.",
+  "feature.planQueue.zone":
+    "Kern starts it by itself once another task that touches the same files finishes.",
+  "feature.planQueue.concurrency":
+    "Kern starts it by itself once an agent is free.",
+  "feature.planQueue.pending_decisions":
+    "Kern starts it once you answer what is pending.",
   "plan.edit.ruled": "Rules of step {step} changed",
   "plan.rules.title": "Rules per step (this feature only)",
   "plan.rules.hint":
@@ -864,6 +875,9 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.edit.advised": "You changed the agent of step {step}: {setup}.",
   "board.title": "Session board",
   "board.open": "Show the board",
+  "board.openPage": "Abrir el tablero en grande",
+  "board.page.heading": "Task board",
+  "board.page": "Tablero",
   "board.close": "Close the board",
   "board.resizeAria": "Change the width of the board",
   "composer.task.placeholder": "Describe another task for this session",
@@ -919,10 +933,11 @@ export const messagesEn: Record<I18nKey, string> = {
   "project.delete.confirm": "Delete",
   "project.delete.busy":
     "The project has tasks in progress. Wait until they finish or cancel them.",
+  "board.column.backlog": "Backlog",
   "board.column.todo": "To do",
   "board.column.inProgress": "In progress",
   "board.column.review": "Code review",
-  "board.column.done": "Done",
+  "board.column.done": "Ready",
   "board.wait.user": "Waiting for you",
   "board.wait.agentSlot": "Waiting for a free agent",
   "board.wait.heavySlot": "Waiting its turn to verify",
@@ -931,6 +946,10 @@ export const messagesEn: Record<I18nKey, string> = {
   "board.wait.blocked": "Blocked",
   "board.wait.interrupted": "Interrupted",
   "board.wait.failed": "Failed",
+  "board.wait.dependencies": "Waiting for dependencies",
+  "board.wait.dependencyBlocked": "A dependency is blocked",
+  "board.wait.zone": "Waits for a task on the same files",
+  "board.agents": "Working now",
   "composer.task.submit": "Create task",
   "composer.task.submitting": "Creating task…",
   "composer.task.hint":

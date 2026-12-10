@@ -282,6 +282,11 @@ pub struct FeatureDetail {
     /// Absent for the tasks of a backlog and for briefs without a size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<FeatureSizeInfo>,
+    /// For a task of a confirmed plan that has not started: Kern starts it by
+    /// itself, and this says why it has not yet (`dependencies`, `blocked`,
+    /// `zone`, `concurrency`, `pending_decisions`) or `starting`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_queue: Option<String>,
 }
 
 // --- Task size ---

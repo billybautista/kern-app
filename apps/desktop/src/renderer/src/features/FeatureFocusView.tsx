@@ -3,6 +3,7 @@ import { Badge } from "ui";
 import { useI18n } from "../i18n";
 import { useProviders, useWorkspace } from "../kernd-data";
 import { FeatureFollowPanel } from "./FeatureFollowPanel";
+import { FeaturePlanQueueNote } from "./FeaturePlanQueueNote";
 import { FeatureStartPanel } from "./FeatureStartPanel";
 import { featureStatusKey, featureStatusTone } from "./feature-status";
 import { SetterReview } from "./SetterReview";
@@ -97,6 +98,8 @@ export function FeatureFocusView({
     session.mismatch !== null ||
     (latest?.brief.questions.length ?? 0) > 0;
   const compact = size?.effective === "small";
+  // A task of a confirmed plan that has not started: Kern starts it by itself.
+  const planQueue = started ? null : (feature.planQueue ?? null);
   const showBrief = !compact || (!started && waitingOnBrief);
   const repositories = (workspace.data?.repositories ?? []).map((repo) => ({
     id: repo.id,
@@ -121,7 +124,9 @@ export function FeatureFocusView({
         <h2 className="min-w-0 break-words text-[length:var(--kern-font-size-lg)] font-medium">
           {feature.title}
         </h2>
-        {started ? null : (
+        {started ? null : planQueue !== null ? (
+          <Badge tone="neutral">{t("board.column.todo")}</Badge>
+        ) : (
           <Badge tone={featureStatusTone(feature.status)}>
             {t(featureStatusKey(feature.status))}
           </Badge>
@@ -151,7 +156,8 @@ export function FeatureFocusView({
           )}
         />
       ) : null}
-      {approved && size === null && !started ? (
+      {planQueue !== null ? <FeaturePlanQueueNote reason={planQueue} /> : null}
+      {approved && size === null && !started && planQueue === null ? (
         <FeatureStartPanel
           featureId={feature.id}
           onFeature={session.replaceFeature}

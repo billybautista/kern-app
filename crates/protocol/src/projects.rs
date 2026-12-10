@@ -103,6 +103,9 @@ pub struct ThreadDeleteResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum BoardColumnInfo {
+    /// The planner details the task, or it waits for the tasks it depends on.
+    Backlog,
+    /// Planned: it waits for a developer.
     Todo,
     InProgress,
     Review,
@@ -113,6 +116,12 @@ pub enum BoardColumnInfo {
 #[serde(rename_all = "snake_case")]
 pub enum BoardWaitInfo {
     User,
+    /// Tasks of the plan it depends on have not finished.
+    Dependencies,
+    /// A task of the plan it depends on is blocked.
+    DependencyBlocked,
+    /// Another task in course touches the same files.
+    Zone,
     AgentSlot,
     HeavySlot,
     UsageLimit,
@@ -134,10 +143,33 @@ pub struct BoardCard {
     /// Name of the workflow step in course: who is working.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_label: Option<String>,
+    /// The agents at work on the task now, several when developers run in
+    /// parallel. Empty while it waits or once it is done.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<BoardAgentInfo>,
+    /// The last thing an agent of the task did, already redacted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
     /// Repositories with a worktree for the task. Empty until it starts.
     pub repo_ids: Vec<String>,
     pub subtasks_done: u32,
     pub subtasks_total: u32,
+}
+
+/// An agent at work on a task of the board.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardAgentInfo {
+    /// Name of the agent in the workflow of the task.
+    pub role: String,
+    pub provider: String,
+    /// The model in use, the one of the task size included. None is the
+    /// provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The part of the work it does when developers run in parallel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
 }
 
 /// Cancelled tasks are not on the board.

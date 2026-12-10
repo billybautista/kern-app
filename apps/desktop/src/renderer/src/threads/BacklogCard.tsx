@@ -10,6 +10,7 @@ import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { boardOpenStore } from "../state/layout-store";
 import { PlanSummary } from "./PlanSummary";
 import { PlanView } from "./PlanView";
+import { planHistory } from "./plan-history";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
 
 /** Up to this many tasks the plan reads in the chat; more also opens apart. */
@@ -165,10 +166,10 @@ export function BacklogCard({
     !approved &&
     !stale &&
     (earlyStep || backlog.items.some((item) => item.featureId == null));
-  const previous = state.versions
-    .filter((version) => version.version < backlog.version)
-    .reverse();
-  const before = previous[0];
+  const history = planHistory(state.versions, backlog);
+  const previous = history.previous;
+  const before = previous[0]?.version;
+  const beforeNumber = previous[0]?.number;
   const beforeTitles = new Set(before?.items.map((item) => item.title) ?? []);
   const nowTitles = new Set(backlog.items.map((item) => item.title));
   const added = backlog.items
@@ -226,7 +227,7 @@ export function BacklogCard({
             <span className={MUTED}>
               {approved
                 ? null
-                : t("backlog.version", { version: backlog.version })}
+                : t("backlog.version", { version: history.number })}
             </span>
             {approved ? (
               <Badge tone="success" data-testid="backlog-approved">
@@ -272,7 +273,9 @@ export function BacklogCard({
                                 ? "board.column.review"
                                 : card.column === "in_progress"
                                   ? "board.column.inProgress"
-                                  : "board.column.todo",
+                                  : card.column === "backlog"
+                                    ? "board.column.backlog"
+                                    : "board.column.todo",
                           )}
                     </Badge>
                   </span>
@@ -292,7 +295,7 @@ export function BacklogCard({
         {changed ? (
           <div data-testid="plan-changes" className={MUTED}>
             <p className="font-medium">
-              {t("plan.changes", { version: before.version })}
+              {t("plan.changes", { version: beforeNumber ?? before.version })}
             </p>
             {added.length > 0 ? (
               <p>{t("plan.changes.added", { items: added.join("; ") })}</p>
@@ -353,13 +356,13 @@ export function BacklogCard({
             data-testid="plan-previous"
             className="flex flex-col gap-[var(--kern-space-1)]"
           >
-            {previous.map((version) => (
+            {previous.map(({ number, version }) => (
               <details
                 key={version.version}
                 data-testid="plan-previous-version"
               >
                 <summary className={`cursor-pointer ${MUTED}`}>
-                  {t("plan.chat.previous", { version: version.version })}
+                  {t("plan.chat.previous", { version: number })}
                 </summary>
                 <div className="pt-[var(--kern-space-1)]">
                   <PlanSummary backlog={version} />

@@ -539,6 +539,17 @@ export const messagesEs = {
   "feature.start.hint":
     "Esta task corre con el workflow del proyecto. Para cambiarlo, andá a los ajustes del proyecto.",
   "feature.start.run": "Empezar",
+  "feature.planQueue.starting": "Kern la está empezando.",
+  "feature.planQueue.dependencies":
+    "Kern la empieza sola cuando terminen las tasks de las que depende.",
+  "feature.planQueue.blocked":
+    "Una task de la que depende está bloqueada: cuando la resuelvas, Kern sigue con esta.",
+  "feature.planQueue.zone":
+    "Kern la empieza sola cuando termine otra task que toca los mismos archivos.",
+  "feature.planQueue.concurrency":
+    "Kern la empieza sola cuando haya un agente libre.",
+  "feature.planQueue.pending_decisions":
+    "Kern la empieza cuando respondas lo que está pendiente.",
   "plan.edit.ruled": "Reglas del paso {step} cambiadas",
   "plan.rules.title": "Reglas por paso (solo para esta feature)",
   "plan.rules.hint":
@@ -896,6 +907,9 @@ export const messagesEs = {
   "plan.edit.advised": "Cambiaste el agente del paso {step}: {setup}.",
   "board.title": "Tablero de la sesión",
   "board.open": "Ver el tablero",
+  "board.openPage": "Abrir el tablero en grande",
+  "board.page.heading": "Tablero de tareas",
+  "board.page": "Tablero",
   "board.close": "Cerrar el tablero",
   "board.resizeAria": "Cambiar el ancho del tablero",
   "composer.task.placeholder": "Describí otra task para esta sesión",
@@ -951,10 +965,11 @@ export const messagesEs = {
   "project.delete.confirm": "Borrar",
   "project.delete.busy":
     "El proyecto tiene tasks en curso. Esperá a que terminen o cancelalas.",
+  "board.column.backlog": "Backlog",
   "board.column.todo": "Por hacer",
   "board.column.inProgress": "En curso",
   "board.column.review": "Code review",
-  "board.column.done": "Hecho",
+  "board.column.done": "Listo",
   "board.wait.user": "Te espera",
   "board.wait.agentSlot": "Espera un agente libre",
   "board.wait.heavySlot": "Espera turno para verificar",
@@ -963,6 +978,10 @@ export const messagesEs = {
   "board.wait.blocked": "Bloqueada",
   "board.wait.interrupted": "Interrumpida",
   "board.wait.failed": "Falló",
+  "board.wait.dependencies": "Espera dependencias",
+  "board.wait.dependencyBlocked": "Una dependencia está bloqueada",
+  "board.wait.zone": "Espera otra task en los mismos archivos",
+  "board.agents": "Trabajando ahora",
   "composer.task.submit": "Crear task",
   "composer.task.submitting": "Creando task…",
   "composer.task.hint":

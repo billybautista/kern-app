@@ -38,6 +38,7 @@ import { useChatChanges } from "../kernd-data/use-chat-changes";
 import { boardOpenStore } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
 import { BacklogCard } from "./BacklogCard";
+import { BoardPage } from "./BoardPage";
 import { HomeWork } from "./HomeWork";
 import { PlanPage, PlanPageButton, SessionSubpage } from "./PlanPage";
 import { SessionBoard } from "./SessionBoard";
@@ -249,6 +250,8 @@ export function ThreadView({
   const planOpen = threadId !== null && planOpenFor === threadId;
   const [planPageFor, setPlanPageFor] = useState<string | null>(null);
   const planPageOpen = threadId !== null && planPageFor === threadId;
+  const [boardPageFor, setBoardPageFor] = useState<string | null>(null);
+  const boardPageOpen = threadId !== null && boardPageFor === threadId;
   // A task that was just created has no known session for a moment.
   const sessionKnown = taskId === null || thread !== null;
   const hasChat =
@@ -274,6 +277,7 @@ export function ThreadView({
           setClosedTaskId(null);
           onOpenFeature(featureId);
         }}
+        onOpenLarge={() => setBoardPageFor(threadId)}
       />
     ) : null;
 
@@ -612,7 +616,9 @@ export function ThreadView({
   // The chat stays mounted behind the page, so the draft and the stream survive.
   return (
     <>
-      <div className={planPageOpen ? "hidden" : "contents"}>{chatView}</div>
+      <div className={planPageOpen || boardPageOpen ? "hidden" : "contents"}>
+        {chatView}
+      </div>
       {planPageOpen && threadId !== null ? (
         <SessionSubpage
           projectName={project?.name ?? null}
@@ -627,6 +633,29 @@ export function ThreadView({
             threadId={threadId}
             chatRunning={running}
             onConfirmed={() => setPlanPageFor(null)}
+          />
+        </SessionSubpage>
+      ) : null}
+      {boardPageOpen && threadId !== null ? (
+        <SessionSubpage
+          wide
+          projectName={project?.name ?? null}
+          threadTitle={
+            thread?.title ?? session.chat?.title ?? t("chat.loading")
+          }
+          pageTitle={t("board.page")}
+          onBack={() => setBoardPageFor(null)}
+          onProject={onNewThread}
+        >
+          <BoardPage
+            threadId={threadId}
+            openTaskId={taskId}
+            repositories={workspace.data?.repositories ?? []}
+            onOpenFeature={(featureId) => {
+              setClosedTaskId(null);
+              setBoardPageFor(null);
+              onOpenFeature(featureId);
+            }}
           />
         </SessionSubpage>
       ) : null}
