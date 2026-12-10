@@ -27,7 +27,7 @@ pub use codex::{
     CodexProvider, CodexThreadConfig, DEFAULT_CODEX_BINARY, build_codex_thread_config,
 };
 pub use contract::{
-    AgentProvider, AgentRequestDecision, AgentRequestResponse, AuthState, BoxFuture,
+    AgentProvider, AgentRequestDecision, AgentRequestResponse, AgentSkill, AuthState, BoxFuture,
     DEFAULT_TURN_TIMEOUT, PermissionMode, ProviderCapabilities, ProviderModel, ProviderStatus,
     ProviderStatusNote, SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };

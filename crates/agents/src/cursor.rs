@@ -573,7 +573,7 @@ async fn run_cursor_turn(
     let effective_timeout = input.timeout.unwrap_or(request.timeout);
 
     let initial_prompt = compose_initial_prompt(
-        &request.instructions,
+        &request.instructions_with_skills(),
         &input.prompt,
         effective_schema.as_ref(),
     );

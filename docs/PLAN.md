@@ -81,7 +81,7 @@ El agente arma el plan en tres pasos y el usuario confirma cada uno antes del si
 |---|---|
 | **Al empezar** | Confirma el backlog. Eso aprueba el brief y los criterios de cada task; el plan de cada una ya no se aprueba aparte |
 | **Mientras corre** | Nada, salvo que una task tenga una duda que no se puede deducir o un bloqueo. Frena esa task y las que dependen de ella; el resto sigue |
-| **Al terminar cada etapa** | Hace una sola verificación manual y una sola aprobación de la entrega, con todo integrado. Un backlog sin etapas cuenta como una |
+| **Al terminar cada etapa** | Nada: con todo integrado y verificado, Kern abre los PRs solo. Un backlog sin etapas cuenta como una |
 
 No se sube nada antes de aprobar la entrega de la etapa. Kern sigue corriendo los checks, las pruebas y la review de cada task: lo que se agrupa son las decisiones del usuario, no la verificación. Una task suelta se aprueba según su tamaño.
 
@@ -130,7 +130,7 @@ El usuario escribe en una sesión. El agente del chat decide si es una pregunta 
 
 | El pedido es | Qué pasa |
 |---|---|
-| **Una task** | La hace directo el agente del chat, en la branch actual de los repos del proyecto (estar en la sesión es el permiso de escritura sobre todos): sin workflow, sin worktree, sin Orquestador y sin checks ni tests de Kern. Si algún repo del proyecto tiene cambios sin commitear, Kern avisa y pide confirmar antes de empezar. |
+| **Una task** | La hace directo el agente del chat, en el checkout de los repos del proyecto (estar en la sesión es el permiso de escritura sobre todos): sin workflow, sin worktree, sin Orquestador y sin checks ni tests de Kern. Al terminar cada respuesta, Kern commitea solo lo que tocó el agente en una branch de la sesión, la sube y abre el PR, sin mover la branch ni los archivos del usuario. |
 | **Un conjunto de tasks** | Se arma un plan. En el chat queda una tarjeta compacta; al hacer clic se abre el plan completo en pantalla grande o en el panel derecho, y desde ahí se confirma o se piden cambios. Nada corre hasta confirmar. |
 | **Un conjunto de conjuntos** | Lo mismo, dividido en etapas. Se detalla solo la primera. |
 
@@ -1424,7 +1424,7 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 >
 > **Zonas y archivos compartidos.** Antes del merge, Kern compara el `git diff` de la task con su zona; tocar fuera de ella es una Human Task con los archivos. Archivos que todos tocan tienen reglas: migraciones se renumeran al siguiente número libre, lockfiles se regeneran, tipos generados se regeneran; nunca se editan a mano. Las reglas por archivo se configuran en el workspace.
 >
-> **Entrega por etapa.** Con todas las tasks de la etapa integradas y una corrida completa en verde, Kern pide una sola verificación manual y una sola aprobación de la entrega. Si el usuario encuentra un problema, vuelve a la task que corresponde, o crea una nueva en la etapa, y se integra y verifica otra vez. Si el código cambia después de aprobar, la aprobación no vale. Al aprobar se abre un PR por task contra la rama base o un PR de integración por repo, según elija el usuario, con el reporte de la etapa: tasks, criterios con evidencia, Execution Time total y por ola, y costo por task y por modelo. La etapa siguiente sale de lo ya integrado. Pedidos: `thread.delivery_get`, `thread.delivery_approve`, `thread.delivery_reject`.
+> **Entrega por etapa.** Con todas las tasks de la etapa integradas y una corrida completa en verde, Kern abre los PRs solo: la confirmación del backlog ya aprobó la entrega. Si falla (sin `gh`, sin remote), la etapa muestra el botón para reintentar. Si el usuario encuentra un problema, vuelve a la task que corresponde, o crea una nueva en la etapa, y se integra y verifica otra vez. Si el código cambia después de aprobar, la aprobación no vale. Al aprobar se abre un PR por task contra la rama base o un PR de integración por repo, según elija el usuario, con el reporte de la etapa: tasks, criterios con evidencia, Execution Time total y por ola, y costo por task y por modelo. La etapa siguiente sale de lo ya integrado. Pedidos: `thread.delivery_get`, `thread.delivery_approve`, `thread.delivery_reject`.
 
 **Criterios de aceptación:**
 - AC-1 Tres tasks mergeadas en orden de dependencias; después de cada merge se verifican las anteriores (tests con repos temporales).
@@ -1490,7 +1490,9 @@ F-18a y F-18b se entregaron con un modelo anterior: repos en el workspace, una t
 **Pedido para Kern:**
 > **El chat decide.** El agente de la sesión decide si es una pregunta o una acción. Si es una acción, la clasifica en task, conjunto de tasks o etapas. La instrucción vive en `prompts/intake.md` y la recibe el proveedor que el usuario tenga en la sesión; la respuesta trae un marcador por caso.
 >
-> **Una task, directo.** El mismo agente la hace en la branch actual de los repos del proyecto: sin workflow, sin worktree, sin Orquestador, sin tarjeta de plan y sin checks ni tests de Kern. El chat no pide permiso de escritura.
+> **Una task, directo.** El mismo agente la hace en el checkout de los repos del proyecto: sin workflow, sin worktree, sin Orquestador, sin tarjeta de plan y sin checks ni tests de Kern. El chat no pide permiso de escritura. Solo un pedido grande va al tablero: el agente lo decide con la skill `plan-on-board` (`prompts/skills/`), que Claude Code carga como plugin con `--plugin-dir` y el resto de los providers recibe en sus instrucciones.
+
+> **PR de la sesión.** Al terminar cada respuesta, Kern commitea solo los archivos que el agente tocó en esa respuesta en la branch `kern/<sesión>` (con un índice propio: no mueve la branch, el índice ni los archivos del usuario), la sube y abre o actualiza un único PR contra la branch en la que estaba el repo. No sube archivos de secretos ni archivos con valores secretos.
 >
 > **Antes de escribir.** Si el repo tiene cambios sin commitear, Kern avisa y pide confirmar antes de empezar. Sin confirmar no escribe.
 >

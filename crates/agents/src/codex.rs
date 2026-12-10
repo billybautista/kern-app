@@ -765,10 +765,11 @@ async fn launch_codex_session(
         "approvalPolicy".to_owned(),
         Value::String(thread_config.approval_policy.clone()),
     );
-    if !request.instructions.trim().is_empty() {
+    let instructions = request.instructions_with_skills();
+    if !instructions.is_empty() {
         thread_params.insert(
             "developerInstructions".to_owned(),
-            Value::String(request.instructions.trim().to_owned()),
+            Value::String(instructions),
         );
     }
     thread_params.insert("config".to_owned(), thread_config.config.clone());

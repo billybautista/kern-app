@@ -24,12 +24,17 @@ use ulid::Ulid;
 const TASK_REPLY: &str = "Entendí, lo hago ahora.\n[[kern:task]]";
 const QUESTION_REPLY: &str = "Es una app de viajes.";
 
+/// A file to write and its content.
+type FileWrite = (PathBuf, String);
+
 /// Answers each turn with the next scripted reply and remembers what it was asked.
 #[derive(Clone)]
 struct MarkerProvider {
     id: String,
     replies: Arc<Mutex<VecDeque<String>>>,
     prompts: Arc<Mutex<Vec<String>>>,
+    /// A file each turn writes, as the agent would.
+    writes: Arc<Mutex<VecDeque<Option<FileWrite>>>>,
 }
 
 impl MarkerProvider {
@@ -40,7 +45,16 @@ impl MarkerProvider {
                 replies.iter().map(|reply| (*reply).to_owned()).collect(),
             )),
             prompts: Arc::new(Mutex::new(Vec::new())),
+            writes: Arc::new(Mutex::new(VecDeque::new())),
         }
+    }
+
+    fn writing(self, writes: Vec<Option<(PathBuf, &str)>>) -> Self {
+        *self.writes.lock().unwrap() = writes
+            .into_iter()
+            .map(|write| write.map(|(path, text)| (path, text.to_owned())))
+            .collect();
+        self
     }
 
     fn prompts(&self) -> Vec<String> {
@@ -117,6 +131,9 @@ impl AgentProvider for MarkerProvider {
         input: TurnInput,
     ) -> BoxFuture<'_, Result<TurnStream, AgentError>> {
         self.prompts.lock().unwrap().push(input.prompt);
+        if let Some(Some((path, text))) = self.writes.lock().unwrap().pop_front() {
+            std::fs::write(path, text).unwrap();
+        }
         let reply = self
             .replies
             .lock()
@@ -542,4 +559,51 @@ async fn sqlx_delete_chat(harness: &Harness, chat_id: &str) {
         .execute(harness.store.pool())
         .await
         .unwrap();
+}
+
+fn git_out(repo: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+#[tokio::test]
+async fn what_a_turn_changes_goes_to_the_branch_of_the_chat_and_the_checkout_stays() {
+    let harness = harness().await;
+    // The user's own work in progress stays out of it.
+    dirty_the_repo(&harness.repo);
+    let provider = MarkerProvider::new("fake_marker", &["Listo, agregué la sección."])
+        .writing(vec![Some((harness.repo.join("stops.txt"), "paradas\n"))]);
+    let ctx = context(&harness, harness.store.clone(), &provider);
+    let mut conn = connect(&ctx).await;
+    let chat_id = create_writing_chat(&mut conn, &ctx, &harness.repo_id).await;
+
+    send(&mut conn, &ctx, &chat_id, "Agregá la sección de paradas").await;
+    until("Kern reports the branch", || async {
+        message_texts(&harness.store, &chat_id)
+            .await
+            .iter()
+            .any(|text| text.starts_with("Guardé los cambios de app en la branch"))
+    })
+    .await;
+
+    let branches = git_out(&harness.repo, &["branch", "--list", "kern/*"]);
+    let branch = branches.trim_start_matches(['*', ' ']).to_owned();
+    assert!(branch.starts_with("kern/solo-"), "{branches}");
+    let files = git_out(&harness.repo, &["ls-tree", "-r", "--name-only", &branch]);
+    assert_eq!(files, "README.md\nstops.txt");
+    // The checkout did not move, and keeps both changes uncommitted.
+    assert_eq!(
+        git_out(&harness.repo, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main"
+    );
+    let status = git_out(&harness.repo, &["status", "--porcelain"]);
+    assert!(
+        status.contains("scratch.txt") && status.contains("stops.txt"),
+        "{status}"
+    );
 }

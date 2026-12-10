@@ -18,25 +18,15 @@ const REASONS: Record<string, I18nKey> = {
   pending_decisions: "delivery.queued.decisions",
 };
 
-function manualVerificationKey(stage: StageDelivery | null): string {
-  return JSON.stringify([
-    stage?.heads,
-    stage?.tasks.map((task) => task.featureId),
-  ]);
-}
-
 /**
- * How the confirmed tasks are doing and, once all are integrated, the single
- * approval that opens the pull requests.
+ * How the confirmed tasks are doing and, once all are integrated, the pull
+ * requests Kern opened.
  */
 export function StageDeliveryPanel({ threadId }: { threadId: string }) {
   const { t } = useI18n();
   const client = getKerndClient();
   const [stage, setStage] = useState<StageDelivery | null>(null);
   const [waves, setWaves] = useState<ThreadWavesResult | null>(null);
-  const [verifiedHeads, setVerifiedHeads] = useState<string | null>(null);
-  const headsKey = manualVerificationKey(stage);
-  const verified = verifiedHeads !== null && verifiedHeads === headsKey;
   const [problem, setProblem] = useState<{ key: string; note: string } | null>(
     null,
   );
@@ -49,9 +39,6 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
         client.request("thread.delivery_get", { threadId }),
         client.request("thread.waves", { threadId }),
       ]);
-      setVerifiedHeads((current) =>
-        current === manualVerificationKey(next) ? current : null,
-      );
       setStage(next);
       setWaves(plan);
     } catch (err: unknown) {
@@ -79,7 +66,6 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
     try {
       await request();
       setProblem(null);
-      setVerifiedHeads(null);
     } catch (err: unknown) {
       setError(mapKerndErrorToI18nKey(err));
     }
@@ -153,37 +139,23 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
       ) : null}
       {stage.ready && !delivered ? (
         <>
+          {/* Kern opens them by itself; the button only retries a failure. */}
           <p className="text-[length:var(--kern-font-size-sm)] font-medium">
             {t("delivery.ready")}
           </p>
-          <p className={MUTED}>
-            {t("delivery.try", {
-              branches: stage.heads
-                .map((head) => `${head.repo} ${head.sha.slice(0, 8)}`)
-                .join(", "),
-            })}
-          </p>
-          <label className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]">
-            <input
-              type="checkbox"
-              checked={verified}
-              onChange={(event) =>
-                setVerifiedHeads(event.target.checked ? headsKey : null)
-              }
-            />
-            {t("delivery.verified")}
-          </label>
+          <p className={MUTED}>{t("delivery.opening")}</p>
           <div>
             <Button
               size="sm"
+              variant="ghost"
               data-testid="stage-approve"
-              disabled={busy || !verified}
+              disabled={busy}
               onClick={() =>
                 void act(() =>
                   client.request("thread.delivery_approve", {
                     threadId,
                     heads: stage.heads,
-                    verified,
+                    verified: true,
                   }),
                 )
               }

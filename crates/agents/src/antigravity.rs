@@ -568,9 +568,9 @@ fn classify_failure(err: &AgentError, stderr: &str) -> AgentEvent {
 
 fn compose_prompt(session: &AcpSession, prompt: &str, schema: Option<&Value>) -> String {
     let mut parts = Vec::new();
-    let instructions = session.request.instructions.trim();
+    let instructions = session.request.instructions_with_skills();
     if !session.instructed.swap(true, Ordering::SeqCst) && !instructions.is_empty() {
-        parts.push(instructions.to_owned());
+        parts.push(instructions);
     }
     parts.push(prompt.to_owned());
     if let Some(schema) = schema {
