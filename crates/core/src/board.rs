@@ -1,11 +1,15 @@
 //! The column of a task on the board of its project, and what it waits for.
 //!
 //! The column comes from what Kern recorded, never from what an agent says.
+//! Each column is a wait or an agent at work: Backlog (the planner details the
+//! task), Por hacer (it waits for a developer), En curso (developers write the
+//! code), Code review (review, checks and the pull request) and Listo.
 
 use crate::state_machine::FeatureStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BoardColumn {
+    Backlog,
     Todo,
     InProgress,
     Review,
@@ -16,6 +20,12 @@ pub enum BoardColumn {
 pub enum BoardWait {
     /// An answer, an approval or a manual check of the user.
     User,
+    /// Tasks of the plan it depends on that have not finished.
+    Dependencies,
+    /// A task of the plan it depends on is blocked: waiting is not enough.
+    DependencyBlocked,
+    /// Another task in course touches the same files.
+    Zone,
     /// A free agent slot in the work queue.
     AgentSlot,
     /// A free heavy slot in the work queue.
@@ -31,17 +41,26 @@ pub enum BoardWait {
 /// How far the workflow of the task got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BoardStage {
-    /// No agent took the work of the approved task yet.
+    /// The workflow did not start: the task waits to be planned.
     NotTaken,
-    /// Planning, development or a fix.
+    /// The steps before the first work step: brief, architecture, plan approval.
+    Planning,
+    /// The plan is approved and the first work step has no agent yet.
+    Ready,
+    /// The first work step up to the last step that writes code, or a fix.
     Development,
-    /// Everything after the last development step.
+    /// Everything after the last step that writes code.
     Review,
 }
 
 /// What a running task waits for inside Kern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QueueWait {
+    Dependencies,
+    DependencyBlocked,
+    Zone,
+    /// The scheduler holds the tasks of the plan until the user answers.
+    Decisions,
     AgentSlot,
     HeavySlot,
     UsageLimit,
@@ -62,12 +81,17 @@ pub fn place_task(
 ) -> BoardPlacement {
     let column = match (status, stage) {
         (FeatureStatus::Completed, _) => BoardColumn::Done,
-        (_, BoardStage::NotTaken) => BoardColumn::Todo,
+        (_, BoardStage::NotTaken | BoardStage::Planning) => BoardColumn::Backlog,
+        (_, BoardStage::Ready) => BoardColumn::Todo,
         (_, BoardStage::Development) => BoardColumn::InProgress,
         (_, BoardStage::Review) => BoardColumn::Review,
     };
     let wait = match status {
         FeatureStatus::Running => queue.map(|queue| match queue {
+            QueueWait::Dependencies => BoardWait::Dependencies,
+            QueueWait::DependencyBlocked => BoardWait::DependencyBlocked,
+            QueueWait::Zone => BoardWait::Zone,
+            QueueWait::Decisions => BoardWait::User,
             QueueWait::AgentSlot => BoardWait::AgentSlot,
             QueueWait::HeavySlot => BoardWait::HeavySlot,
             QueueWait::UsageLimit => BoardWait::UsageLimit,
@@ -100,7 +124,9 @@ mod tests {
         ];
         assert_eq!(waits.map(|(status, _)| status), FeatureStatus::ALL);
         let stages = [
-            (BoardStage::NotTaken, BoardColumn::Todo),
+            (BoardStage::NotTaken, BoardColumn::Backlog),
+            (BoardStage::Planning, BoardColumn::Backlog),
+            (BoardStage::Ready, BoardColumn::Todo),
             (BoardStage::Development, BoardColumn::InProgress),
             (BoardStage::Review, BoardColumn::Review),
         ];
@@ -129,13 +155,34 @@ mod tests {
     }
 
     #[test]
-    fn a_queued_task_says_what_it_waits_for() {
+    fn the_plan_approval_waits_for_the_user_in_the_backlog() {
+        let placed = place_task(FeatureStatus::WaitingForUser, BoardStage::Planning, None);
+        assert_eq!(placed.column, BoardColumn::Backlog);
+        assert_eq!(placed.wait, Some(BoardWait::User));
+    }
+
+    #[test]
+    fn a_task_of_a_plan_that_waits_for_others_stays_in_the_backlog() {
+        for (queue, wait) in [
+            (QueueWait::Dependencies, BoardWait::Dependencies),
+            (QueueWait::DependencyBlocked, BoardWait::DependencyBlocked),
+            (QueueWait::Zone, BoardWait::Zone),
+            (QueueWait::Decisions, BoardWait::User),
+        ] {
+            let placed = place_task(FeatureStatus::Running, BoardStage::NotTaken, Some(queue));
+            assert_eq!(placed.column, BoardColumn::Backlog);
+            assert_eq!(placed.wait, Some(wait));
+        }
+    }
+
+    #[test]
+    fn a_planned_task_waits_for_a_developer_in_todo() {
         for (queue, wait) in [
             (QueueWait::AgentSlot, BoardWait::AgentSlot),
             (QueueWait::HeavySlot, BoardWait::HeavySlot),
             (QueueWait::UsageLimit, BoardWait::UsageLimit),
         ] {
-            let placed = place_task(FeatureStatus::Running, BoardStage::NotTaken, Some(queue));
+            let placed = place_task(FeatureStatus::Running, BoardStage::Ready, Some(queue));
             assert_eq!(placed.column, BoardColumn::Todo);
             assert_eq!(placed.wait, Some(wait));
         }

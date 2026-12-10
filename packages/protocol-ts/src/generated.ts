@@ -126,6 +126,20 @@ export type BacklogZone = {
 	paths?: string[],
 };
 
+/**  An agent at work on a task of the board. */
+export type BoardAgentInfo = {
+	/**  Name of the agent in the workflow of the task. */
+	role: string,
+	provider: string,
+	/**
+	 *  The model in use, the one of the task size included. None is the
+	 *  provider's default.
+	 */
+	model?: string | null,
+	/**  The part of the work it does when developers run in parallel. */
+	task?: string | null,
+};
+
 export type BoardCard = {
 	threadId: string,
 	feature: FeatureSummary,
@@ -134,20 +148,37 @@ export type BoardCard = {
 	waitingFor?: BoardWaitInfo | null,
 	/**  Name of the workflow step in course: who is working. */
 	stepLabel?: string | null,
+	/**
+	 *  The agents at work on the task now, several when developers run in
+	 *  parallel. Empty while it waits or once it is done.
+	 */
+	agents?: BoardAgentInfo[],
+	/**  The last thing an agent of the task did, already redacted. */
+	activity?: string | null,
 	/**  Repositories with a worktree for the task. Empty until it starts. */
 	repoIds: string[],
 	subtasksDone: number,
 	subtasksTotal: number,
 };
 
-export type BoardColumnInfo = "todo" | "in_progress" | "review" | "done";
+export type BoardColumnInfo = 
+/**  The planner details the task, or it waits for the tasks it depends on. */
+"backlog" | 
+/**  Planned: it waits for a developer. */
+"todo" | "in_progress" | "review" | "done";
 
 /**  Cancelled tasks are not on the board. */
 export type BoardResult = {
 	cards: BoardCard[],
 };
 
-export type BoardWaitInfo = "user" | "agent_slot" | "heavy_slot" | "usage_limit" | "paused" | "blocked" | "interrupted" | "failed";
+export type BoardWaitInfo = "user" | 
+/**  Tasks of the plan it depends on have not finished. */
+"dependencies" | 
+/**  A task of the plan it depends on is blocked. */
+"dependency_blocked" | 
+/**  Another task in course touches the same files. */
+"zone" | "agent_slot" | "heavy_slot" | "usage_limit" | "paused" | "blocked" | "interrupted" | "failed";
 
 export type Brief = {
 	affectedRepos: BriefAffectedRepo[],
@@ -543,6 +574,12 @@ export type FeatureDetail = {
 	limitWait?: LimitWaitInfo | null,
 	/**  Absent for the tasks of a backlog and for briefs without a size. */
 	size?: FeatureSizeInfo | null,
+	/**
+	 *  For a task of a confirmed plan that has not started: Kern starts it by
+	 *  itself, and this says why it has not yet (`dependencies`, `blocked`,
+	 *  `zone`, `concurrency`, `pending_decisions`) or `starting`.
+	 */
+	planQueue?: string | null,
 };
 
 export type FeatureDurationsInfo = {
@@ -965,6 +1002,12 @@ export type PlanStepInfo = {
 	id: string,
 	/**  Name of the agent, or of the Kern step when it has none. */
 	agent: string,
+	/**
+	 *  Who runs the step, with the plan's exception applied. Empty for a
+	 *  Kern step that has no agent.
+	 */
+	provider?: string,
+	model?: string | null,
 	rules?: string[],
 };
 

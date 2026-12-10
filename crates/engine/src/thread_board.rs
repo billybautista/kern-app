@@ -3,15 +3,20 @@
 use std::str::FromStr;
 
 use kern_core::{BoardColumn, BoardStage, BoardWait, FeatureStatus, QueueWait, place_task};
-use protocol::{BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo};
-use store::{Feature, FeatureTaskStatus, StepStatus};
+use protocol::{
+    BoardAgentInfo, BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, TaskStatusInfo,
+};
+use serde_json::Value;
+use store::{Feature, FeatureTaskStatus};
 
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
-use crate::setter::{SETTER_STEP, feature_to_summary};
-use crate::step_planner::post_brief_start_index;
+use crate::setter::feature_to_summary;
 use crate::work_queue::WorkKind;
 use crate::workflow_model::{Deliverable, StepKind, Workflow};
+
+/// Longest activity line on a card, in characters.
+const ACTIVITY_CHARS: usize = 90;
 
 /// The tasks of one thread, in the order they were created.
 pub(crate) async fn thread_board(
@@ -44,20 +49,17 @@ async fn card(
         .map(|record| serde_json::from_str(&record.model_json))
         .transpose()?;
     let current_step = feature.current_step.as_deref();
-    let taken = feature.workflow_started_at.is_some()
-        && work_began(shared, &feature.id, workflow.as_ref()).await?;
-    let queue = if shared.usage_limits.waiting(&feature.id).is_some() {
-        Some(QueueWait::UsageLimit)
-    } else {
-        shared
-            .work_queue
-            .waiting_for(&feature.id)
-            .map(|kind| match kind {
-                WorkKind::Agent => QueueWait::AgentSlot,
-                WorkKind::Heavy => QueueWait::HeavySlot,
-            })
-    };
-    let placed = place_task(status, stage(workflow.as_ref(), current_step, taken), queue);
+    let started = feature.workflow_started_at.is_some();
+    let sessions: Vec<String> = shared
+        .store
+        .list_agent_sessions(&feature.id)
+        .await?
+        .into_iter()
+        .map(|session| session.step_id)
+        .collect();
+    let queue = queue_of(shared, &feature.id, started).await?;
+    let stage = stage(workflow.as_ref(), current_step, started, &sessions);
+    let placed = place_task(status, stage, queue);
     let tasks = shared.store.list_feature_tasks(&feature.id).await?;
     let done = tasks
         .iter()
@@ -67,10 +69,35 @@ async fn card(
         let step = &workflow.steps[workflow.step_index(current_step?)?];
         Some(step.label(&workflow.agents))
     });
+    // An agent works while the task runs on an agent step with nothing to wait for.
+    let working = status == FeatureStatus::Running
+        && placed.wait.is_none()
+        && matches!(
+            stage,
+            BoardStage::Planning | BoardStage::Development | BoardStage::Review
+        );
+    let agents = match (working, workflow.as_ref(), current_step) {
+        (true, Some(workflow), Some(step)) => {
+            agents_at_work(shared, &feature.id, workflow, step).await?
+        }
+        _ => Vec::new(),
+    };
+    let activity = if agents.is_empty() {
+        None
+    } else {
+        shared
+            .store
+            .latest_agent_tool_event(&feature.id)
+            .await?
+            .and_then(|payload| serde_json::from_str::<Value>(&payload).ok())
+            .and_then(|payload| activity_line(&payload))
+            .map(|line| shared.redactor.redact(&line))
+    };
     Ok(BoardCard {
         thread_id,
         feature: feature_to_summary(feature),
         column: match placed.column {
+            BoardColumn::Backlog => BoardColumnInfo::Backlog,
             BoardColumn::Todo => BoardColumnInfo::Todo,
             BoardColumn::InProgress => BoardColumnInfo::InProgress,
             BoardColumn::Review => BoardColumnInfo::Review,
@@ -78,6 +105,9 @@ async fn card(
         },
         waiting_for: placed.wait.map(|wait| match wait {
             BoardWait::User => BoardWaitInfo::User,
+            BoardWait::Dependencies => BoardWaitInfo::Dependencies,
+            BoardWait::DependencyBlocked => BoardWaitInfo::DependencyBlocked,
+            BoardWait::Zone => BoardWaitInfo::Zone,
             BoardWait::AgentSlot => BoardWaitInfo::AgentSlot,
             BoardWait::HeavySlot => BoardWaitInfo::HeavySlot,
             BoardWait::UsageLimit => BoardWaitInfo::UsageLimit,
@@ -87,6 +117,8 @@ async fn card(
             BoardWait::Failed => BoardWaitInfo::Failed,
         }),
         step_label,
+        agents,
+        activity,
         repo_ids: shared
             .store
             .list_feature_worktrees(&feature.id)
@@ -99,51 +131,170 @@ async fn card(
     })
 }
 
-/// Whether a step after the brief has an agent or finished. Until then an approved task
-/// is still waiting for someone to take it.
-async fn work_began(
+/// What the task waits for inside Kern: a usage limit, a place in the queue or,
+/// for a task of a plan that has not started, what the scheduler holds it for.
+async fn queue_of(
     shared: &EngineShared,
     feature_id: &str,
-    workflow: Option<&Workflow>,
-) -> Result<bool, EngineError> {
-    let sessions = shared.store.list_agent_sessions(feature_id).await?;
-    if sessions
-        .iter()
-        .any(|session| session.step_id != SETTER_STEP)
-    {
-        return Ok(true);
+    started: bool,
+) -> Result<Option<QueueWait>, EngineError> {
+    if shared.usage_limits.waiting(feature_id).is_some() {
+        return Ok(Some(QueueWait::UsageLimit));
     }
-    let Some(workflow) = workflow else {
-        return Ok(false);
-    };
-    let first = post_brief_start_index(workflow);
-    let steps = shared.store.list_feature_steps(feature_id).await?;
-    Ok(steps.iter().any(|step| {
-        step.status == StepStatus::Done
-            && workflow
-                .step_index(&step.step_id)
-                .is_some_and(|index| index >= first)
-    }))
+    if let Some(kind) = shared.work_queue.waiting_for(feature_id) {
+        return Ok(Some(match kind {
+            WorkKind::Agent => QueueWait::AgentSlot,
+            WorkKind::Heavy => QueueWait::HeavySlot,
+        }));
+    }
+    if started {
+        return Ok(None);
+    }
+    Ok(
+        match crate::backlog_run::plan_queue(shared, feature_id).await? {
+            Some("dependencies") => Some(QueueWait::Dependencies),
+            Some("blocked") => Some(QueueWait::DependencyBlocked),
+            Some("zone") => Some(QueueWait::Zone),
+            Some("concurrency") => Some(QueueWait::AgentSlot),
+            Some("pending_decisions") => Some(QueueWait::Decisions),
+            _ => None,
+        },
+    )
 }
 
-/// Review starts after the last step that writes code. A workflow that writes no code
-/// stays in development until it completes.
-fn stage(workflow: Option<&Workflow>, current_step: Option<&str>, taken: bool) -> BoardStage {
-    if !taken {
+/// Who works on the current step: one developer per repository task that runs
+/// now, with the model of its size, or the agent of the step.
+async fn agents_at_work(
+    shared: &EngineShared,
+    feature_id: &str,
+    workflow: &Workflow,
+    step_id: &str,
+) -> Result<Vec<BoardAgentInfo>, EngineError> {
+    let Some(step) = workflow.steps.iter().find(|step| step.id == step_id) else {
+        return Ok(Vec::new());
+    };
+    let StepKind::Agent { agent_id } = &step.kind else {
+        return Ok(Vec::new());
+    };
+    let Some(agent) = workflow.find_agent(agent_id) else {
+        return Ok(Vec::new());
+    };
+    let running: Vec<BoardAgentInfo> = crate::task_flow::feature_task_infos(shared, feature_id)
+        .await?
+        .into_iter()
+        .filter(|task| task.step_id == step_id && task.status == TaskStatusInfo::Running)
+        .map(|task| BoardAgentInfo {
+            role: agent.name.clone(),
+            provider: task.provider,
+            model: task.model,
+            task: Some(task.title),
+        })
+        .collect();
+    if !running.is_empty() {
+        return Ok(running);
+    }
+    Ok(vec![BoardAgentInfo {
+        role: agent.name.clone(),
+        provider: agent.provider.clone(),
+        model: agent.model.clone(),
+        task: None,
+    }])
+}
+
+/// One line for the last tool an agent started: its name and what it worked on.
+fn activity_line(payload: &Value) -> Option<String> {
+    let name = payload.get("name")?.as_str()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let input = payload.get("input");
+    let detail = [
+        "command",
+        "file_path",
+        "path",
+        "pattern",
+        "url",
+        "query",
+        "description",
+    ]
+    .iter()
+    .find_map(|key| input?.get(key)?.as_str())
+    .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+    .filter(|text| !text.is_empty());
+    let line = match detail {
+        Some(detail) => format!("{name}: {detail}"),
+        None => name.to_owned(),
+    };
+    Some(if line.chars().count() > ACTIVITY_CHARS {
+        let cut: String = line.chars().take(ACTIVITY_CHARS - 1).collect();
+        format!("{cut}…")
+    } else {
+        line
+    })
+}
+
+/// The first step that does the work: the first agent that writes code or, in a
+/// workflow without code, the first agent that delivers neither a brief nor a plan.
+fn first_work_step(workflow: &Workflow) -> Option<usize> {
+    let delivers = |step: &crate::workflow_model::Step, wanted: &dyn Fn(Deliverable) -> bool| {
+        matches!(&step.kind, StepKind::Agent { agent_id }
+            if workflow
+                .find_agent(agent_id)
+                .is_some_and(|agent| wanted(agent.deliverable)))
+    };
+    workflow
+        .steps
+        .iter()
+        .position(|step| delivers(step, &|deliverable| deliverable == Deliverable::Code))
+        .or_else(|| {
+            workflow.steps.iter().position(|step| {
+                delivers(step, &|deliverable| {
+                    !matches!(deliverable, Deliverable::Brief | Deliverable::Plan)
+                })
+            })
+        })
+}
+
+/// Where the workflow of a task is. Before the first work step it is planning;
+/// on it without an agent session it is ready for a developer; up to the last
+/// step that writes code it is in development; after it, in review. A workflow
+/// that writes no code stays in development until it completes.
+fn stage(
+    workflow: Option<&Workflow>,
+    current_step: Option<&str>,
+    started: bool,
+    session_steps: &[String],
+) -> BoardStage {
+    if !started {
         return BoardStage::NotTaken;
     }
-    let position = workflow.and_then(|workflow| {
-        let current = workflow.step_index(current_step?)?;
-        let last_code = workflow.steps.iter().rposition(|step| {
-            matches!(&step.kind, StepKind::Agent { agent_id }
-                if workflow
-                    .find_agent(agent_id)
-                    .is_some_and(|agent| agent.deliverable == Deliverable::Code))
-        })?;
-        Some((current, last_code))
+    let Some(workflow) = workflow else {
+        return BoardStage::Planning;
+    };
+    let Some(current) = current_step.and_then(|step| workflow.step_index(step)) else {
+        return BoardStage::Planning;
+    };
+    let Some(first_work) = first_work_step(workflow) else {
+        return BoardStage::Development;
+    };
+    if current < first_work {
+        return BoardStage::Planning;
+    }
+    if current == first_work
+        && !session_steps
+            .iter()
+            .any(|step| *step == workflow.steps[first_work].id)
+    {
+        return BoardStage::Ready;
+    }
+    let last_code = workflow.steps.iter().rposition(|step| {
+        matches!(&step.kind, StepKind::Agent { agent_id }
+            if workflow
+                .find_agent(agent_id)
+                .is_some_and(|agent| agent.deliverable == Deliverable::Code))
     });
-    match position {
-        Some((current, last_code)) if current > last_code => BoardStage::Review,
+    match last_code {
+        Some(last_code) if current > last_code => BoardStage::Review,
         _ => BoardStage::Development,
     }
 }
@@ -154,39 +305,104 @@ mod tests {
     use super::*;
     use crate::builtin_templates::find_builtin_template;
     use crate::workflow_parse::parse_workflow_yaml;
+    use serde_json::json;
 
     fn template(id: &str) -> Workflow {
         let template = find_builtin_template(id).unwrap();
         parse_workflow_yaml(&template.yaml).unwrap().workflow
     }
 
+    fn column(workflow: &Workflow, step: &str, sessions: &[&str]) -> BoardColumn {
+        let sessions: Vec<String> = sessions.iter().map(|step| (*step).to_owned()).collect();
+        place_task(
+            FeatureStatus::Running,
+            stage(Some(workflow), Some(step), true, &sessions),
+            None,
+        )
+        .column
+    }
+
     #[test]
-    fn the_stage_follows_the_last_step_that_writes_code() {
+    fn ac_2_each_step_of_completo_has_its_column() {
         let workflow = template("completo");
-        for (step, expected) in [
-            ("architect", BoardStage::Development),
-            ("plan_approval", BoardStage::Development),
-            ("developer", BoardStage::Development),
-            ("checks", BoardStage::Review),
-            ("reviewer", BoardStage::Review),
-            ("delivery_approval", BoardStage::Review),
-            ("manual_verification", BoardStage::Review),
+        for (step, sessions, expected) in [
+            ("setter", &[][..], BoardColumn::Backlog),
+            ("architect", &[][..], BoardColumn::Backlog),
+            ("plan_approval", &["architect"][..], BoardColumn::Backlog),
+            ("developer", &["architect"][..], BoardColumn::Todo),
+            (
+                "developer",
+                &["architect", "developer"][..],
+                BoardColumn::InProgress,
+            ),
+            ("checks", &["developer"][..], BoardColumn::Review),
+            ("reviewer", &["developer"][..], BoardColumn::Review),
+            ("delivery_approval", &["developer"][..], BoardColumn::Review),
+            (
+                "manual_verification",
+                &["developer"][..],
+                BoardColumn::Review,
+            ),
         ] {
-            assert_eq!(stage(Some(&workflow), Some(step), true), expected, "{step}");
+            assert_eq!(column(&workflow, step, sessions), expected, "{step}");
         }
+        let done = place_task(
+            FeatureStatus::Completed,
+            stage(Some(&workflow), Some("reviewer"), true, &[]),
+            None,
+        );
+        assert_eq!(done.column, BoardColumn::Done);
         assert_eq!(
-            stage(Some(&workflow), Some("architect"), false),
+            stage(Some(&workflow), Some("architect"), false, &[]),
             BoardStage::NotTaken
         );
     }
 
     #[test]
-    fn a_workflow_without_code_never_reaches_review() {
-        let workflow = template("investigar");
-        let last = workflow.steps.last().unwrap().id.clone();
+    fn ac_3_a_finding_that_goes_back_to_the_developer_is_in_progress_again() {
+        let workflow = template("completo");
+        let sessions = ["architect", "developer", "reviewer"];
         assert_eq!(
-            stage(Some(&workflow), Some(&last), true),
-            BoardStage::Development
+            column(&workflow, "reviewer", &sessions),
+            BoardColumn::Review
         );
+        assert_eq!(
+            column(&workflow, "developer", &sessions),
+            BoardColumn::InProgress
+        );
+    }
+
+    #[test]
+    fn ac_4_a_workflow_without_code_never_reaches_review() {
+        let workflow = template("investigar");
+        let sessions: Vec<&str> = workflow.steps.iter().map(|step| step.id.as_str()).collect();
+        for step in &workflow.steps {
+            assert_ne!(
+                column(&workflow, &step.id, &sessions),
+                BoardColumn::Review,
+                "{}",
+                step.id
+            );
+        }
+        let last = workflow.steps.last().unwrap().id.clone();
+        assert_eq!(column(&workflow, &last, &sessions), BoardColumn::InProgress);
+    }
+
+    #[test]
+    fn the_activity_line_names_the_tool_and_what_it_touched() {
+        assert_eq!(
+            activity_line(&json!({ "name": "Bash", "input": { "command": "pnpm   test\n" } })),
+            Some("Bash: pnpm test".to_owned())
+        );
+        assert_eq!(
+            activity_line(&json!({ "name": "Read", "input": {} })),
+            Some("Read".to_owned())
+        );
+        let long =
+            activity_line(&json!({ "name": "Edit", "input": { "file_path": "a".repeat(200) } }))
+                .unwrap();
+        assert_eq!(long.chars().count(), ACTIVITY_CHARS);
+        assert!(long.ends_with('…'));
+        assert_eq!(activity_line(&json!({ "input": {} })), None);
     }
 }

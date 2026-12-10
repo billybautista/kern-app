@@ -90,6 +90,12 @@ pub struct PlanStepInfo {
     pub id: String,
     /// Name of the agent, or of the Kern step when it has none.
     pub agent: String,
+    /// Who runs the step, with the plan's exception applied. Empty for a
+    /// Kern step that has no agent.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<String>,
 }

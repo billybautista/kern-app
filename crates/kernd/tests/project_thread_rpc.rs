@@ -204,7 +204,7 @@ async fn projects_threads_and_board_over_rpc() {
         json!(ErrorCode::InvalidParams.code())
     );
 
-    // The brief waits for the user, so the task is still to do.
+    // The brief waits for the user, so the task is still being planned.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let card = loop {
         let board = ok(
@@ -223,7 +223,7 @@ async fn projects_threads_and_board_over_rpc() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    assert_eq!(card["column"], "todo");
+    assert_eq!(card["column"], "backlog");
     assert_eq!(card["threadId"], thread["id"]);
 
     let second = ok(

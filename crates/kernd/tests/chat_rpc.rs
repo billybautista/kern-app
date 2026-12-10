@@ -1293,7 +1293,11 @@ async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
     let cards = board["cards"].as_array().unwrap();
     assert_eq!(cards.len(), 2);
     for card in cards {
-        assert_eq!(card["column"], json!("todo"), "{card}");
+        // Nobody wrote code yet: planned or still being planned.
+        assert!(
+            card["column"] == json!("backlog") || card["column"] == json!("todo"),
+            "{card}"
+        );
         let feature = card["feature"]["id"].clone();
         let brief = ok!("feature.brief", json!({ "featureId": feature }));
         assert!(brief.to_string().contains("approvedAt"), "{brief}");

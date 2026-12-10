@@ -558,6 +558,16 @@ impl EngineHandle {
             return self.get_feature(feature_id).await;
         }
 
+        // A task of a plan runs after the tasks it depends on, whoever starts it.
+        if let Some(reason @ ("dependencies" | "blocked")) =
+            crate::backlog_run::plan_queue(&self.shared, feature_id).await?
+        {
+            return Err(EngineError::FeatureNotReady(if reason == "blocked" {
+                "una task de la que depende está bloqueada".to_owned()
+            } else {
+                "espera a que terminen las tasks de las que depende".to_owned()
+            }));
+        }
         let brief: Brief = serde_json::from_str(&brief_rec.brief_json)?;
         let cover = crate::backlog_run::cover_of(&self.shared, feature_id).await?;
         // Decided here, before any agent can write.
@@ -1262,6 +1272,9 @@ impl EngineHandle {
             size: crate::task_size::size_of(&self.shared, feature_id)
                 .await?
                 .map(|(_, size)| size),
+            plan_queue: crate::backlog_run::plan_queue(&self.shared, feature_id)
+                .await?
+                .map(str::to_owned),
         })
     }
 
@@ -1509,7 +1522,8 @@ impl EngineHandle {
         crate::thread_backlog::versions(&self.shared, thread_id).await
     }
 
-    /// Creates the tasks of the confirmed stage. Nothing starts to run.
+    /// Creates the tasks of the confirmed stage and starts the ones that can run
+    /// now; the scheduler starts the rest as their dependencies finish.
     pub async fn approve_thread_backlog(
         &self,
         thread_id: &str,
@@ -1538,6 +1552,14 @@ impl EngineHandle {
                 self.cancel_feature(&feature_id, Some("dividida en un backlog".to_owned()))
                     .await?;
             }
+        }
+        // Confirming is the go-ahead: the first tasks start now, not on the
+        // scheduler's next tick, so the board never shows them idle.
+        if let Err(err) = self.run_backlog(thread_id).await {
+            tracing::warn!(
+                error = %self.shared.redactor.redact(&err.to_string()),
+                "could not start the tasks of a confirmed plan"
+            );
         }
         Ok(backlog)
     }

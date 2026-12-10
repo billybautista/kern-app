@@ -225,6 +225,26 @@ impl Store {
         Ok(rows.into_iter().map(FeatureEvent::from).collect())
     }
 
+    /// The payload of the last tool an agent of the feature started, if any.
+    pub async fn latest_agent_tool_event(
+        &self,
+        feature_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        let row: Option<(String,)> = sqlx::query_as(
+            "SELECT payload_json
+             FROM feature_events
+             WHERE feature_id = ?
+               AND kind = 'agent_event'
+               AND json_extract(payload_json, '$.type') = 'tool_started'
+             ORDER BY seq DESC
+             LIMIT 1",
+        )
+        .bind(feature_id)
+        .fetch_optional(self.pool())
+        .await?;
+        Ok(row.map(|(payload,)| payload))
+    }
+
     pub async fn list_time_intervals(
         &self,
         feature_id: &str,

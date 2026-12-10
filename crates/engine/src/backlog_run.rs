@@ -870,3 +870,37 @@ pub(crate) async fn scheduled_tasks(
     }
     Ok((tasks, items, decisions))
 }
+
+/// For a task of a confirmed plan that has not started: why Kern has not
+/// started it yet (a `QueueReason`), or `starting` when the scheduler takes it
+/// on its next pass. `None` for a task outside a plan or already started.
+pub(crate) async fn plan_queue(
+    shared: &EngineShared,
+    feature_id: &str,
+) -> Result<Option<&'static str>, EngineError> {
+    let thread = match shared.store.thread_of_feature(feature_id).await {
+        Ok(thread) => thread,
+        Err(store::StoreError::NotFound(_)) => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    let (tasks, items, decisions) = scheduled_tasks(shared, &thread.id).await?;
+    let Some(item) = items
+        .iter()
+        .find(|item| item.feature_id.as_deref() == Some(feature_id))
+    else {
+        return Ok(None);
+    };
+    if tasks
+        .iter()
+        .any(|task| task.entry.key == item.key && task.started)
+    {
+        return Ok(None);
+    }
+    let plan = kern_core::schedule(&tasks, shared.work_queue.limits().agents, decisions);
+    Ok(Some(
+        plan.queued
+            .iter()
+            .find(|(key, _)| *key == item.key)
+            .map_or("starting", |(_, reason)| reason.as_str()),
+    ))
+}

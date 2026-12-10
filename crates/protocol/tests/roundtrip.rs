@@ -1691,6 +1691,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             waiting_for: None,
             limit_wait: None,
             size: None,
+            plan_queue: None,
         },
         json!({
             "id": "f1",
@@ -1893,5 +1894,86 @@ fn f12e_task_models_limit_wait_and_queue_limits_round_trip() {
             "customized": false,
             "max": {"agents": 8, "heavy": 4}
         })
+    );
+}
+
+#[test]
+fn a_board_card_carries_its_column_its_wait_and_the_agents_at_work() {
+    use protocol::{BoardAgentInfo, BoardCard, BoardColumnInfo, BoardWaitInfo};
+    let feature = FeatureSummary {
+        id: "f1".into(),
+        workspace_id: "ws1".into(),
+        readable_id: "FEAT-001".into(),
+        title: "Eventos".into(),
+        status: FeatureStatus::Running,
+        current_step: Some("developer".into()),
+        created_at: "2026-12-09T10:00:00.000Z".into(),
+        updated_at: "2026-12-09T10:00:00.000Z".into(),
+    };
+    let feature_json = serde_json::to_value(&feature).unwrap();
+    roundtrip(
+        &BoardCard {
+            thread_id: "t1".into(),
+            feature: feature.clone(),
+            column: BoardColumnInfo::InProgress,
+            waiting_for: None,
+            step_label: Some("Developer".into()),
+            agents: vec![
+                BoardAgentInfo {
+                    role: "Developer".into(),
+                    provider: "claude".into(),
+                    model: Some("opus".into()),
+                    task: Some("API".into()),
+                },
+                BoardAgentInfo {
+                    role: "Developer".into(),
+                    provider: "codex".into(),
+                    model: None,
+                    task: None,
+                },
+            ],
+            activity: Some("Bash: pnpm test".into()),
+            repo_ids: vec!["r1".into()],
+            subtasks_done: 1,
+            subtasks_total: 2,
+        },
+        json!({
+            "threadId": "t1",
+            "feature": feature_json,
+            "column": "in_progress",
+            "stepLabel": "Developer",
+            "agents": [
+                {"role": "Developer", "provider": "claude", "model": "opus", "task": "API"},
+                {"role": "Developer", "provider": "codex"}
+            ],
+            "activity": "Bash: pnpm test",
+            "repoIds": ["r1"],
+            "subtasksDone": 1,
+            "subtasksTotal": 2
+        }),
+    );
+    // A task that waits for others has no agent and stays in the backlog.
+    roundtrip(
+        &BoardCard {
+            thread_id: "t1".into(),
+            feature,
+            column: BoardColumnInfo::Backlog,
+            waiting_for: Some(BoardWaitInfo::Dependencies),
+            step_label: None,
+            agents: Vec::new(),
+            activity: None,
+            repo_ids: Vec::new(),
+            subtasks_done: 0,
+            subtasks_total: 0,
+        },
+        json!({
+            "threadId": "t1",
+            "feature": feature_json,
+            "column": "backlog",
+            "waitingFor": "dependencies",
+            "repoIds": [],
+            "subtasksDone": 0,
+            "subtasksTotal": 0
+        }),
     );
 }

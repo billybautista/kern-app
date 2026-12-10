@@ -1,6 +1,8 @@
 import { ArrowRight } from "lucide-react";
 import type { Backlog } from "protocol-ts";
 import { useI18n } from "../i18n";
+import { useProviders } from "../kernd-data";
+import { agentRunnerLabel } from "./agent-runner-label";
 
 const MUTED =
   "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
@@ -13,6 +15,7 @@ const BODY = "text-[length:var(--kern-font-size-sm)]";
  */
 export function PlanSummary({ backlog }: { backlog: Backlog }) {
   const { t } = useI18n();
+  const providers = useProviders().data ?? [];
   const phase = backlog.phase ?? "tasks";
   const understanding = backlog.understanding ?? null;
   const advice = backlog.advice ?? [];
@@ -78,6 +81,7 @@ export function PlanSummary({ backlog }: { backlog: Backlog }) {
           data-testid="plan-summary-steps"
           className="flex flex-col gap-[var(--kern-space-1)]"
         >
+          <p className={`${BODY} font-medium`}>{t("plan.workflow.title")}</p>
           <ol
             aria-label={t("plan.steps.title")}
             className="flex flex-wrap items-center gap-[var(--kern-space-1)]"
@@ -100,6 +104,21 @@ export function PlanSummary({ backlog }: { backlog: Backlog }) {
                   className={`rounded-[var(--kern-radius-full)] border border-[var(--kern-color-border)] px-[var(--kern-space-2)] py-[2px] ${BODY}`}
                 >
                   {step.agent}
+                  {agentRunnerLabel(
+                    step.provider ?? "",
+                    step.model,
+                    providers,
+                  ) !== "" ? (
+                    <span className="text-[var(--kern-color-text-muted)]">
+                      {" "}
+                      ·{" "}
+                      {agentRunnerLabel(
+                        step.provider ?? "",
+                        step.model,
+                        providers,
+                      )}
+                    </span>
+                  ) : null}
                 </span>
               </li>
             ))}

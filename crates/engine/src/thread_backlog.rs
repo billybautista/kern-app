@@ -186,8 +186,10 @@ async fn store_version_locked(
     Ok(plan)
 }
 
-/// Adds the steps of the workflow the plan will run, so their rules can be
-/// shown and edited. An unreadable project workflow leaves the list empty.
+/// Adds the steps of the workflow the plan will run, with who runs each one,
+/// so the user sees them before confirming and can edit their rules. The plan's
+/// exceptions replace the project's agent and model. An unreadable project
+/// workflow leaves the list empty.
 async fn fill_steps(shared: &EngineShared, plan: &mut Backlog) {
     if plan.approved_at.is_some() {
         return;
@@ -196,14 +198,26 @@ async fn fill_steps(shared: &EngineShared, plan: &mut Backlog) {
         return;
     };
     let route = plan.route.unwrap_or(protocol::WorkflowRoute::Full);
+    let advice = &plan.advice;
     plan.workflow_steps =
         crate::workflow_proposal::runnable_steps(shared, &thread.project_id, route)
             .await
             .into_iter()
-            .map(|step| protocol::PlanStepInfo {
-                id: step.id,
-                agent: step.agent,
-                rules: step.rules,
+            .map(|step| {
+                let exception = advice
+                    .iter()
+                    .find(|advice| advice.step == step.id && !advice.provider.is_empty());
+                let (provider, model) = match exception {
+                    Some(advice) => (advice.provider.clone(), advice.model.clone()),
+                    None => (step.provider, step.model),
+                };
+                protocol::PlanStepInfo {
+                    id: step.id,
+                    agent: step.agent,
+                    provider,
+                    model,
+                    rules: step.rules,
+                }
             })
             .collect();
 }
@@ -481,13 +495,17 @@ pub(crate) async fn versions(
     let branch = shared.store.thread_integration_branch(thread_id).await?;
     // Read before the versions: a proposal that ends in between is not missed.
     let (running, error) = shared.proposals.state(thread_id);
-    let versions = shared
+    let mut versions: Vec<Backlog> = shared
         .store
         .list_thread_backlogs(thread_id)
         .await?
         .into_iter()
         .map(|record| backlog(record, branch.clone()))
         .collect::<Result<_, _>>()?;
+    // The chat shows the plan from here: the version to confirm needs its steps.
+    if let Some(latest) = versions.last_mut() {
+        fill_steps(shared, latest).await;
+    }
     Ok(ThreadBacklogVersionsResult {
         versions,
         running,

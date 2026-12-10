@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { Maximize2, X } from "lucide-react";
 import type { BoardCard, BoardColumnInfo, BoardWaitInfo } from "protocol-ts";
 import { Badge, type BadgeTone, Button, ResizablePanel } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
@@ -10,16 +10,30 @@ import {
   boardWidthStore,
 } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
+import { BoardCardAgents } from "./BoardCardAgents";
 
-const COLUMNS: ReadonlyArray<{ id: BoardColumnInfo; labelKey: I18nKey }> = [
+export const BOARD_COLUMNS: ReadonlyArray<{
+  id: BoardColumnInfo;
+  labelKey: I18nKey;
+}> = [
+  { id: "backlog", labelKey: "board.column.backlog" },
   { id: "todo", labelKey: "board.column.todo" },
   { id: "in_progress", labelKey: "board.column.inProgress" },
   { id: "review", labelKey: "board.column.review" },
   { id: "done", labelKey: "board.column.done" },
 ];
 
-const WAITS: Record<BoardWaitInfo, { labelKey: I18nKey; tone: BadgeTone }> = {
+export const WAITS: Record<
+  BoardWaitInfo,
+  { labelKey: I18nKey; tone: BadgeTone }
+> = {
   user: { labelKey: "board.wait.user", tone: "warning" },
+  dependencies: { labelKey: "board.wait.dependencies", tone: "info" },
+  dependency_blocked: {
+    labelKey: "board.wait.dependencyBlocked",
+    tone: "danger",
+  },
+  zone: { labelKey: "board.wait.zone", tone: "info" },
   agent_slot: { labelKey: "board.wait.agentSlot", tone: "info" },
   heavy_slot: { labelKey: "board.wait.heavySlot", tone: "info" },
   usage_limit: { labelKey: "board.wait.usageLimit", tone: "info" },
@@ -29,7 +43,7 @@ const WAITS: Record<BoardWaitInfo, { labelKey: I18nKey; tone: BadgeTone }> = {
   failed: { labelKey: "board.wait.failed", tone: "danger" },
 };
 
-function TaskSummary({
+export function TaskSummary({
   card,
   repoNames,
   open,
@@ -84,6 +98,7 @@ function TaskSummary({
           </span>
         ) : null}
       </span>
+      <BoardCardAgents card={card} />
       {wait !== null ? (
         <Badge tone={wait.tone} data-testid="board-card-wait">
           {t(wait.labelKey)}
@@ -102,11 +117,13 @@ export function SessionBoard({
   openTaskId,
   repositories,
   onOpenFeature,
+  onOpenLarge,
 }: {
   threadId: string;
   openTaskId: string | null;
   repositories: ReadonlyArray<{ id: string; name: string }>;
   onOpenFeature: (featureId: string) => void;
+  onOpenLarge: () => void;
 }) {
   const { t } = useI18n();
   const board = useBoard(threadId);
@@ -127,17 +144,30 @@ export function SessionBoard({
         <h2 className="text-[length:var(--kern-font-size-md)] font-medium">
           {t("board.title")}
         </h2>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="w-7 px-0!"
-          data-testid="session-board-close"
-          aria-label={t("board.close")}
-          title={t("board.close")}
-          onClick={() => boardOpenStore.set(false)}
-        >
-          <X aria-hidden size={16} strokeWidth={1.75} />
-        </Button>
+        <div className="flex items-center gap-[var(--kern-space-1)]">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-7 px-0!"
+            data-testid="session-board-open-large"
+            aria-label={t("board.openPage")}
+            title={t("board.openPage")}
+            onClick={onOpenLarge}
+          >
+            <Maximize2 aria-hidden size={15} strokeWidth={1.75} />
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-7 px-0!"
+            data-testid="session-board-close"
+            aria-label={t("board.close")}
+            title={t("board.close")}
+            onClick={() => boardOpenStore.set(false)}
+          >
+            <X aria-hidden size={16} strokeWidth={1.75} />
+          </Button>
+        </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-[var(--kern-space-5)] overflow-y-auto p-[var(--kern-space-4)]">
         {board.error !== null ? (
@@ -148,7 +178,7 @@ export function SessionBoard({
             {t(board.error)}
           </p>
         ) : null}
-        {COLUMNS.map((column) => {
+        {BOARD_COLUMNS.map((column) => {
           const cards = board.cards.filter((card) => card.column === column.id);
           return (
             <section

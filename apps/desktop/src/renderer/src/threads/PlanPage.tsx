@@ -29,6 +29,7 @@ export function SessionSubpage({
   pageTitle,
   onBack,
   onProject,
+  wide = false,
   children,
 }: {
   projectName: string | null;
@@ -36,6 +37,7 @@ export function SessionSubpage({
   pageTitle: string;
   onBack: () => void;
   onProject: () => void;
+  wide?: boolean;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -75,7 +77,9 @@ export function SessionSubpage({
         </nav>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-4xl px-[var(--kern-space-6)] py-[var(--kern-space-6)] [overflow-wrap:anywhere]">
+        <div
+          className={`mx-auto w-full ${wide ? "max-w-7xl" : "max-w-4xl"} px-[var(--kern-space-6)] py-[var(--kern-space-6)] [overflow-wrap:anywhere]`}
+        >
           {children}
         </div>
       </div>
