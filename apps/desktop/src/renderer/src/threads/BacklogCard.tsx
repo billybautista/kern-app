@@ -14,6 +14,7 @@ import { getKerndClient } from "../kernd-connection";
 import { useBacklog, useBoard } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { boardOpenStore } from "../state/layout-store";
+import { usePlanWorkflowActions } from "../workflow/PlanWorkflow";
 import { PlanSummary } from "./PlanSummary";
 import { PlanView } from "./PlanView";
 import { planHistory } from "./plan-history";
@@ -99,6 +100,14 @@ export function BacklogCard({
     setRetrying(false);
   };
   const board = useBoard(threadId);
+  const planWorkflow = usePlanWorkflowActions(threadId, reload);
+  const approvedNow = state?.versions.at(-1)?.approvedAt != null;
+  // Approving by saying so in the chat opens the board too, not only the button.
+  useEffect(() => {
+    if (approvedNow) {
+      boardOpenStore.set(true);
+    }
+  }, [approvedNow]);
 
   if (state === null) {
     return error === null ? null : (
@@ -345,8 +354,22 @@ export function BacklogCard({
             </div>
           </details>
         ) : (
-          <PlanSummary backlog={backlog} />
+          <PlanSummary
+            backlog={backlog}
+            workflow={
+              stale ? undefined : planWorkflow.actionsFor(backlog.version)
+            }
+            workflowDisabled={approving || state.running || planWorkflow.busy}
+          />
         )}
+        {planWorkflow.failed !== null ? (
+          <p
+            role="alert"
+            className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
+          >
+            {t(planWorkflow.failed)}
+          </p>
+        ) : null}
         {notices}
         {approveFailed !== null ? (
           <p

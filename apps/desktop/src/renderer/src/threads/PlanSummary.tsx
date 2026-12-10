@@ -1,6 +1,9 @@
 import type { Backlog } from "protocol-ts";
 import { useI18n } from "../i18n";
-import { WorkflowFlow } from "./WorkflowFlow";
+import {
+  PlanWorkflow,
+  type PlanWorkflowActions,
+} from "../workflow/PlanWorkflow";
 
 const MUTED =
   "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
@@ -12,9 +15,18 @@ const HEADING =
  * One version of the plan as text that reads on its own, in named sections so
  * each proposal shows what it adds: the features understood, the tasks with a
  * line each, the workflow with who runs each step, the route with its reason
- * and, only if there are any, the steps whose agent or model differ.
+ * and, only if there are any, the steps whose agent or model differ. With
+ * `workflow` actions the steps can be changed for this request in place.
  */
-export function PlanSummary({ backlog }: { backlog: Backlog }) {
+export function PlanSummary({
+  backlog,
+  workflow,
+  workflowDisabled,
+}: {
+  backlog: Backlog;
+  workflow?: PlanWorkflowActions | undefined;
+  workflowDisabled?: boolean | undefined;
+}) {
   const { t } = useI18n();
   const phase = backlog.phase ?? "tasks";
   const understanding = backlog.understanding ?? null;
@@ -86,25 +98,11 @@ export function PlanSummary({ backlog }: { backlog: Backlog }) {
           className="flex flex-col gap-[var(--kern-space-1)]"
         >
           <h4 className={HEADING}>{t("plan.workflow.title")}</h4>
-          <WorkflowFlow steps={backlog.workflowSteps ?? []} />
-          {(backlog.workflowSteps ?? []).some(
-            (step) => (step.rules ?? []).length > 0,
-          ) ? (
-            <details>
-              <summary className={`cursor-pointer ${MUTED}`}>
-                {t("plan.steps.rules")}
-              </summary>
-              <ul className={`list-inside list-disc ${BODY}`}>
-                {(backlog.workflowSteps ?? []).flatMap((step) =>
-                  (step.rules ?? []).map((rule) => (
-                    <li key={`${step.id}:${rule}`}>
-                      <span className="font-medium">{step.agent}</span>: {rule}
-                    </li>
-                  )),
-                )}
-              </ul>
-            </details>
-          ) : null}
+          <PlanWorkflow
+            backlog={backlog}
+            actions={workflow}
+            disabled={workflowDisabled}
+          />
         </div>
       ) : null}
       {showRoute || advice.length > 0 ? (

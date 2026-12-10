@@ -3,6 +3,7 @@ import {
   NotConnectedError,
   RpcRequestError,
 } from "client";
+import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import {
   ErrorCode,
   type FeatureDetail,
@@ -17,6 +18,10 @@ import type { I18nKey } from "../i18n";
 import { useI18n } from "../i18n";
 import { getKerndClient, waitForConnected } from "../kernd-connection";
 import { mapKerndErrorToI18nKey } from "../kernd-data";
+import { agentRunnerLabel } from "../threads/agent-runner-label";
+import { StepRulesEditor } from "../workflow/StepRulesEditor";
+import { WorkflowGraph, type WorkflowNode } from "../workflow/WorkflowGraph";
+import { roleOfDeliverable } from "../workflow/workflow-roles";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import {
   APPROVALS,
@@ -143,26 +148,13 @@ function StepRulesPanel({
       data-testid="workflow-step-rules"
       className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
     >
-      <label
-        htmlFor="workflow-step-rules-text"
-        className="text-[length:var(--kern-font-size-sm)] font-medium"
-      >
+      <span className="text-[length:var(--kern-font-size-sm)] font-medium">
         {t("workflow.stepRules.label")}
-      </label>
-      <Textarea
-        id="workflow-step-rules-text"
-        rows={3}
-        value={step.rules.join("\n")}
-        placeholder={t("workflow.stepRules.placeholder")}
-        onChange={(event) =>
-          onChange((current) => ({
-            ...current,
-            rules: event.target.value
-              .split("\n")
-              .map((line) => line.trim())
-              .filter((line) => line !== ""),
-          }))
-        }
+      </span>
+      <StepRulesEditor
+        stepName={step.yamlId}
+        rules={step.rules}
+        onChange={(rules) => onChange((current) => ({ ...current, rules }))}
       />
       <p className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
         {t("workflow.stepRules.hint")}
@@ -228,7 +220,6 @@ export function WorkflowEditor({
   const [saving, setSaving] = useState(false);
   const [parseFailed, setParseFailed] = useState(false);
   const revisionRef = useRef(0);
-  const dragIndex = useRef<number | null>(null);
   const autoLoadedRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -808,102 +799,110 @@ export function WorkflowEditor({
             </p>
           ) : null}
 
-          <ol
-            aria-label={t("workflow.steps")}
-            className="flex flex-col gap-[var(--kern-space-2)]"
-            data-testid="workflow-steps"
-          >
-            {draft.steps.map((step, index) => (
-              <StepRow
-                key={step.clientId}
-                step={step}
-                index={index}
-                selected={step.clientId === selectedStepId}
-                previousIds={draft.steps
-                  .slice(0, index)
-                  .map((item) => item.yamlId)}
-                onSelect={() => setSelectedStepId(step.clientId)}
-                onMove={(to) =>
-                  commitDraft((current) => moveStep(current, index, to))
-                }
-                onRemove={() =>
-                  commitDraft((current) => removeStep(current, index))
-                }
-                onDragStart={() => {
-                  dragIndex.current = index;
-                }}
-                onDrop={() => {
-                  const from = dragIndex.current;
-                  dragIndex.current = null;
-                  if (from !== null) {
-                    commitDraft((current) => moveStep(current, from, index));
-                  }
-                }}
-                onChange={(recipe) =>
-                  commitDraft((current) =>
-                    updateStep(current, step.clientId, recipe),
-                  )
-                }
-              />
-            ))}
-          </ol>
-
-          <Select
-            aria-label={t("workflow.add.label")}
-            value={addValue.length > 0 ? addValue : "__add__"}
-            options={[
-              {
-                value: "__add__",
-                label: t("workflow.add.label"),
-                disabled: true,
-              },
-              ...draft.agents.map((agent) => ({
-                value: `agent:${agent.id}`,
-                label: t("workflow.add.agent", { name: agent.name }),
-              })),
-              ...APPROVALS.filter((approval) => approval !== "brief").map(
-                (approval) => ({
-                  value: `approval:${approval}`,
-                  label: t("workflow.add.approval", { kind: approval }),
-                }),
-              ),
-              ...KERN_KINDS.map((kern) => ({
-                value: `kern:${kern}`,
-                label: t("workflow.add.kern", { kind: kern }),
-              })),
-            ]}
-            onValueChange={(value) => {
-              if (value.startsWith("agent:")) {
-                commitDraft((current) =>
-                  addStep(current, {
-                    kind: "agent",
-                    agentId: value.slice("agent:".length),
-                  }),
-                );
-              } else if (value.startsWith("approval:")) {
-                const approval = value.slice("approval:".length);
-                if (
-                  approval === "plan" ||
-                  approval === "delivery" ||
-                  approval === "custom"
-                ) {
-                  commitDraft((current) =>
-                    addStep(current, { kind: "approval", approval }),
-                  );
-                }
-              } else if (value.startsWith("kern:")) {
-                const kern = value.slice("kern:".length);
-                if ((KERN_KINDS as readonly string[]).includes(kern)) {
-                  commitDraft((current) =>
-                    addStep(current, {
-                      kind: "kern",
-                      kern: kern as KernKindId,
-                    }),
-                  );
-                }
-              }
-              setAddValue("");
+          <WorkflowGraph
+            label={t("workflow.steps")}
+            root={draft.name !== "" ? draft.name : t("workflow.graph.root")}
+            listTestId="workflow-steps"
+            nodeTestId="workflow-step"
+            nodes={draft.steps.map((step) =>
+              draftNode(step, draft.agents, providers, t),
+            )}
+            selectedId={selectedStepId}
+            onSelect={setSelectedStepId}
+            canMove={(index) => {
+              const step = draft.steps[index];
+              return step !== undefined && !isProtectedStep(step, index);
             }}
+            onReorder={(from, to) =>
+              commitDraft((current) => moveStep(current, from, to))
+            }
+            actions={(_node, index) => {
+              const step = draft.steps[index];
+              return step === undefined ? null : (
+                <StepActions
+                  step={step}
+                  index={index}
+                  onMove={(to) =>
+                    commitDraft((current) => moveStep(current, index, to))
+                  }
+                  onRemove={() =>
+                    commitDraft((current) => removeStep(current, index))
+                  }
+                  onChange={(recipe) =>
+                    commitDraft((current) =>
+                      updateStep(current, step.clientId, recipe),
+                    )
+                  }
+                />
+              );
+            }}
+            trailing={
+              <>
+                <span
+                  aria-hidden
+                  className="flex size-8 items-center justify-center rounded-[var(--kern-radius-full)] border border-dashed border-[var(--kern-color-border-strong)] text-[var(--kern-color-text-muted)]"
+                >
+                  +
+                </span>
+                <Select
+                  aria-label={t("workflow.add.label")}
+                  value={addValue.length > 0 ? addValue : "__add__"}
+                  options={[
+                    {
+                      value: "__add__",
+                      label: t("workflow.graph.add"),
+                      disabled: true,
+                    },
+                    ...draft.agents.map((agent) => ({
+                      value: `agent:${agent.id}`,
+                      label: t("workflow.add.agent", { name: agent.name }),
+                    })),
+                    ...APPROVALS.filter((approval) => approval !== "brief").map(
+                      (approval) => ({
+                        value: `approval:${approval}`,
+                        label: t("workflow.add.approval", { kind: approval }),
+                      }),
+                    ),
+                    ...KERN_KINDS.map((kern) => ({
+                      value: `kern:${kern}`,
+                      label: t("workflow.add.kern", { kind: kern }),
+                    })),
+                  ]}
+                  onValueChange={(value) => {
+                    if (value.startsWith("agent:")) {
+                      commitDraft((current) =>
+                        addStep(current, {
+                          kind: "agent",
+                          agentId: value.slice("agent:".length),
+                        }),
+                      );
+                    } else if (value.startsWith("approval:")) {
+                      const approval = value.slice("approval:".length);
+                      if (
+                        approval === "plan" ||
+                        approval === "delivery" ||
+                        approval === "custom"
+                      ) {
+                        commitDraft((current) =>
+                          addStep(current, { kind: "approval", approval }),
+                        );
+                      }
+                    } else if (value.startsWith("kern:")) {
+                      const kern = value.slice("kern:".length);
+                      if ((KERN_KINDS as readonly string[]).includes(kern)) {
+                        commitDraft((current) =>
+                          addStep(current, {
+                            kind: "kern",
+                            kern: kern as KernKindId,
+                          }),
+                        );
+                      }
+                    }
+                    setAddValue("");
+                  }}
+                />
+              </>
+            }
           />
 
           {validation !== null && !validation.valid ? (
@@ -927,6 +926,24 @@ export function WorkflowEditor({
             </p>
           ) : null}
 
+          {selectedStep !== null ? (
+            <StepFailurePanel
+              step={selectedStep}
+              previousIds={draft.steps
+                .slice(
+                  0,
+                  draft.steps.findIndex(
+                    (step) => step.clientId === selectedStep.clientId,
+                  ),
+                )
+                .map((step) => step.yamlId)}
+              onChange={(recipe) =>
+                commitDraft((current) =>
+                  updateStep(current, selectedStep.clientId, recipe),
+                )
+              }
+            />
+          ) : null}
           {selectedAgent !== null ? (
             <AgentPanel
               agent={selectedAgent}
@@ -1097,232 +1114,230 @@ function LockIcon() {
   );
 }
 
-function StepIcon({ kind }: { kind: DraftStep["kind"] }) {
-  const { t } = useI18n();
-  const label =
-    kind === "agent"
-      ? t("workflow.step.agent")
-      : kind === "approval"
-        ? t("workflow.step.approval")
-        : t("workflow.step.kern");
-  return (
-    <span
-      data-step-icon={kind}
-      title={label}
-      className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--kern-radius-sm)] border border-[var(--kern-color-border)] text-[length:var(--kern-font-size-xs)]"
-    >
-      <span className="sr-only">{label}</span>
-      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-        {kind === "agent" ? (
-          <circle cx="8" cy="8" r="4" fill="currentColor" />
-        ) : kind === "approval" ? (
-          <path
-            d="M3 8.5 6.2 12 13 4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-          />
-        ) : (
-          <rect x="3" y="3" width="10" height="10" fill="currentColor" />
-        )}
-      </svg>
-    </span>
-  );
+/** One step of the draft as the graph draws it. */
+function draftNode(
+  step: DraftStep,
+  agents: readonly DraftAgent[],
+  providers: readonly ProviderInfo[],
+  t: ReturnType<typeof useI18n>["t"],
+): WorkflowNode {
+  const base = {
+    id: step.clientId,
+    stepId: step.yamlId,
+    rules: step.rules.length,
+    off: !step.enabled,
+    loop:
+      step.onFailure === null
+        ? null
+        : { to: step.onFailure.goTo, max: step.onFailure.maxCycles },
+  };
+  if (step.kind === "agent") {
+    const agent = agents.find((entry) => entry.id === step.agentId);
+    const runner =
+      agent === undefined
+        ? ""
+        : agentRunnerLabel(
+            agent.provider,
+            agent.model === "" ? null : agent.model,
+            providers,
+          );
+    return {
+      ...base,
+      name: agent?.name ?? step.agentId,
+      role:
+        agent === undefined ? "agent" : roleOfDeliverable(agent.deliverable),
+      tag:
+        agent === undefined
+          ? undefined
+          : t(`workflow.agent.tag.${agent.permissions}`),
+      detail: runner,
+    };
+  }
+  if (step.kind === "approval") {
+    return {
+      ...base,
+      name: t(`workflow.node.approval.${step.approval ?? "custom"}`),
+      role: "approval",
+      detail: t("workflow.node.byYou"),
+      compact: true,
+    };
+  }
+  return {
+    ...base,
+    name:
+      step.kern === null ? step.yamlId : t(`workflow.node.kern.${step.kern}`),
+    role: "kern",
+    detail: t("workflow.node.byKern"),
+    compact: true,
+  };
 }
 
-function StepRow({
+/** Controls under each step of the graph: move, remove, approval on/off. */
+function StepActions({
   step,
   index,
-  selected,
-  previousIds,
-  onSelect,
   onMove,
   onRemove,
-  onDragStart,
-  onDrop,
   onChange,
 }: {
   step: DraftStep;
   index: number;
-  selected: boolean;
-  previousIds: readonly string[];
-  onSelect: () => void;
   onMove: (to: number) => void;
   onRemove: () => void;
-  onDragStart: () => void;
-  onDrop: () => void;
   onChange: (recipe: (step: DraftStep) => DraftStep) => void;
 }) {
   const { t } = useI18n();
   const locked = isProtectedStep(step, index);
-  const label =
-    step.kind === "agent"
-      ? step.agentId
-      : step.kind === "approval"
-        ? (step.approval ?? "")
-        : (step.kern ?? "");
   return (
-    <li
-      data-testid="workflow-step"
-      data-step-id={step.yamlId}
-      draggable={!locked}
-      onClick={onSelect}
-      onKeyDown={(event) => {
-        if (event.key === "ArrowUp") {
-          event.preventDefault();
-          onMove(index - 1);
-        } else if (event.key === "ArrowDown") {
-          event.preventDefault();
-          onMove(index + 1);
-        }
-      }}
-      onDragStart={(event) => {
-        event.dataTransfer?.setData("text/plain", step.clientId);
-        onDragStart();
-      }}
-      onDragOver={(event) => {
-        event.preventDefault();
-      }}
-      onDrop={(event) => {
-        event.preventDefault();
-        onDrop();
-      }}
-      className={`flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border p-[var(--kern-space-2)] ${
-        selected
-          ? "border-[var(--kern-color-accent-text)]"
-          : "border-[var(--kern-color-border)]"
-      } ${step.enabled ? "" : "opacity-60"}`}
+    <>
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={t("workflow.moveUp", { step: step.yamlId })}
+        title={t("workflow.moveUpShort")}
+        disabled={locked || index < 3}
+        onClick={() => onMove(index - 1)}
+      >
+        <ChevronLeft aria-hidden size={14} strokeWidth={1.75} />
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={t("workflow.moveDown", { step: step.yamlId })}
+        title={t("workflow.moveDownShort")}
+        disabled={locked}
+        onClick={() => onMove(index + 1)}
+      >
+        <ChevronRight aria-hidden size={14} strokeWidth={1.75} />
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={t("workflow.remove", { step: step.yamlId })}
+        title={t("workflow.removeShort")}
+        disabled={locked}
+        onClick={onRemove}
+      >
+        <Trash2 aria-hidden size={14} strokeWidth={1.75} />
+      </Button>
+      {step.kind === "approval" ? (
+        <input
+          type="checkbox"
+          className="kern-focus-ring"
+          checked={step.enabled}
+          disabled={step.approval === "brief"}
+          title={
+            step.approval === "brief"
+              ? t("workflow.approval.locked")
+              : t("workflow.approval.enabled")
+          }
+          aria-label={t("workflow.approval.toggle", { step: step.yamlId })}
+          onChange={() =>
+            onChange((current) => ({ ...current, enabled: !current.enabled }))
+          }
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** Where the work goes back to when the chosen step fails, and how often. */
+function StepFailurePanel({
+  step,
+  previousIds,
+  onChange,
+}: {
+  step: DraftStep;
+  previousIds: readonly string[];
+  onChange: (recipe: (step: DraftStep) => DraftStep) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      data-testid="workflow-step-failure"
+      className="flex flex-wrap items-center gap-[var(--kern-space-3)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-3)] text-[length:var(--kern-font-size-sm)]"
     >
-      <div className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
-        <StepIcon kind={step.kind} />
-        <span className="text-[length:var(--kern-font-size-sm)] font-medium">
-          {label}
-          {locked ? ` · ${t("workflow.step.protected")}` : ""}
-        </span>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={t("workflow.moveUp", { step: step.yamlId })}
-          disabled={locked || index < 3}
-          onClick={(event) => {
-            event.stopPropagation();
-            onMove(index - 1);
-          }}
-        >
-          {t("workflow.moveUpShort")}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={t("workflow.moveDown", { step: step.yamlId })}
-          disabled={locked}
-          onClick={(event) => {
-            event.stopPropagation();
-            onMove(index + 1);
-          }}
-        >
-          {t("workflow.moveDownShort")}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={t("workflow.remove", { step: step.yamlId })}
-          disabled={locked}
-          onClick={(event) => {
-            event.stopPropagation();
-            onRemove();
-          }}
-        >
-          {t("workflow.removeShort")}
-        </Button>
-        {step.kind === "approval" ? (
-          <label className="flex items-center gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)]">
-            <input
-              type="checkbox"
-              checked={step.enabled}
-              disabled={step.approval === "brief"}
-              aria-label={t("workflow.approval.toggle", { step: step.yamlId })}
-              onChange={() =>
+      <label className="flex items-center gap-[var(--kern-space-1)]">
+        <input
+          type="checkbox"
+          checked={step.onFailure !== null}
+          aria-label={t("workflow.failure.toggle", { step: step.yamlId })}
+          onChange={() =>
+            onChange((current) => ({
+              ...current,
+              onFailure:
+                current.onFailure === null
+                  ? { goTo: previousIds.at(-1) ?? "", maxCycles: 1 }
+                  : null,
+            }))
+          }
+        />
+        {t("workflow.failure.enable")}
+      </label>
+      {step.onFailure !== null ? (
+        <>
+          <div className="flex items-center gap-[var(--kern-space-1)]">
+            <span>{t("workflow.failure.goTo")}</span>
+            <Select
+              aria-label={t("workflow.failure.goTo")}
+              value={
+                step.onFailure.goTo === "" ? "__none__" : step.onFailure.goTo
+              }
+              options={[
+                ...(step.onFailure.goTo === "" ||
+                !previousIds.includes(step.onFailure.goTo)
+                  ? [
+                      {
+                        value:
+                          step.onFailure.goTo === ""
+                            ? "__none__"
+                            : step.onFailure.goTo,
+                        label:
+                          step.onFailure.goTo === ""
+                            ? "—"
+                            : step.onFailure.goTo,
+                        disabled: true,
+                      },
+                    ]
+                  : []),
+                ...previousIds.map((id) => ({ value: id, label: id })),
+              ]}
+              onValueChange={(value) =>
                 onChange((current) => ({
                   ...current,
-                  enabled: !current.enabled,
+                  onFailure: {
+                    goTo: value,
+                    maxCycles: current.onFailure?.maxCycles ?? 1,
+                  },
                 }))
               }
-              onClick={(event) => event.stopPropagation()}
             />
-            {step.approval === "brief"
-              ? t("workflow.approval.locked")
-              : t("workflow.approval.enabled")}
-          </label>
-        ) : null}
-      </div>
-      <div className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
-        <label className="flex items-center gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)]">
-          <input
-            type="checkbox"
-            checked={step.onFailure !== null}
-            aria-label={t("workflow.failure.toggle", { step: step.yamlId })}
-            onChange={() =>
-              onChange((current) => ({
-                ...current,
-                onFailure:
-                  current.onFailure === null
-                    ? { goTo: previousIds.at(-1) ?? "", maxCycles: 1 }
-                    : null,
-              }))
-            }
-            onClick={(event) => event.stopPropagation()}
-          />
-          {t("workflow.failure.enable")}
-        </label>
-        {step.onFailure !== null ? (
-          <>
-            <div className="flex items-center gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)]">
-              <label htmlFor={`workflow-failure-goto-${step.yamlId}`}>
-                {t("workflow.failure.goTo")}
-              </label>
-              <Input
-                id={`workflow-failure-goto-${step.yamlId}`}
-                aria-label={t("workflow.failure.goTo")}
-                value={step.onFailure.goTo}
-                onClick={(event) => event.stopPropagation()}
-                onChange={(event) =>
-                  onChange((current) => ({
-                    ...current,
-                    onFailure: {
-                      goTo: event.target.value,
-                      maxCycles: current.onFailure?.maxCycles ?? 1,
-                    },
-                  }))
-                }
-              />
-            </div>
-            <div className="flex items-center gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)]">
-              <label htmlFor={`workflow-failure-cycles-${step.yamlId}`}>
-                {t("workflow.failure.cycles")}
-              </label>
-              <Input
-                id={`workflow-failure-cycles-${step.yamlId}`}
-                aria-label={t("workflow.failure.cycles")}
-                inputMode="numeric"
-                value={String(step.onFailure.maxCycles)}
-                onClick={(event) => event.stopPropagation()}
-                onChange={(event) => {
-                  const parsed = Number(event.target.value);
-                  onChange((current) => ({
-                    ...current,
-                    onFailure: {
-                      goTo: current.onFailure?.goTo ?? "",
-                      maxCycles: Number.isFinite(parsed) ? parsed : 0,
-                    },
-                  }));
-                }}
-              />
-            </div>
-          </>
-        ) : null}
-      </div>
-    </li>
+          </div>
+          <div className="flex items-center gap-[var(--kern-space-1)]">
+            <label htmlFor={`workflow-failure-cycles-${step.yamlId}`}>
+              {t("workflow.failure.cycles")}
+            </label>
+            <Input
+              id={`workflow-failure-cycles-${step.yamlId}`}
+              aria-label={t("workflow.failure.cycles")}
+              inputMode="numeric"
+              className="w-16"
+              value={String(step.onFailure.maxCycles)}
+              onChange={(event) => {
+                const parsed = Number(event.target.value);
+                onChange((current) => ({
+                  ...current,
+                  onFailure: {
+                    goTo: current.onFailure?.goTo ?? "",
+                    maxCycles: Number.isFinite(parsed) ? parsed : 0,
+                  },
+                }));
+              }}
+            />
+          </div>
+        </>
+      ) : null}
+    </div>
   );
 }
 

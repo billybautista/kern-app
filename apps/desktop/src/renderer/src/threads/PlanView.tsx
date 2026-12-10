@@ -9,13 +9,11 @@ import type {
 } from "protocol-ts";
 import { useEffect, useState } from "react";
 import { Badge, Button, Select, Textarea } from "ui";
-import { ProviderModelPicker } from "../features/ProviderModelPicker";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
-import { useProviders } from "../kernd-data/use-providers";
 import { boardOpenStore } from "../state/layout-store";
-import { PlanStepRules } from "./PlanStepRules";
+import { PlanWorkflow } from "../workflow/PlanWorkflow";
 
 const MUTED =
   "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
@@ -184,7 +182,6 @@ export function PlanView({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<I18nKey | null>(null);
   const [waves, setWaves] = useState<ThreadWavesResult | null>(null);
-  const providers = useProviders().data ?? [];
 
   const backlog = state.versions.at(-1);
   const previous = state.versions.at(-2);
@@ -476,71 +473,18 @@ export function PlanView({
               {backlog.routeReason}
             </p>
           ) : null}
-          {advice.length > 0 ? (
-            <>
-              <p className={MUTED}>{t("plan.workflow.exceptions")}</p>
-              <ul className="flex flex-col gap-[var(--kern-space-2)]">
-                {advice.map((step) => (
-                  <li
-                    key={step.step}
-                    data-testid="plan-exception"
-                    className="text-[length:var(--kern-font-size-sm)]"
-                  >
-                    <span className="font-medium">{step.agent}</span>{" "}
-                    <span className={MUTED}>
-                      {[step.provider, step.model].filter(Boolean).join(" · ")}
-                    </span>
-                    {step.note !== "" ? (
-                      <p className={MUTED}>{step.note}</p>
-                    ) : null}
-                    {step.rules != null && step.rules.length > 0 ? (
-                      <ul
-                        data-testid="plan-exception-rules"
-                        className="list-disc pl-[var(--kern-space-5)]"
-                      >
-                        {step.rules.map((rule) => (
-                          <li key={rule} className={MUTED}>
-                            {rule}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                    {!approved && step.provider !== "" ? (
-                      <ProviderModelPicker
-                        compact
-                        value={{
-                          provider: step.provider,
-                          model: step.model ?? "",
-                        }}
-                        providers={providers}
-                        disabled={!editable}
-                        providerAriaLabel={t("plan.advice.providerAria", {
-                          step: step.step,
-                        })}
-                        modelAriaLabel={t("plan.advice.modelAria", {
-                          step: step.step,
-                        })}
-                        onChange={(next) => {
-                          if (next !== null) {
-                            void advise(step.step, next.provider, next.model);
-                          }
-                        }}
-                      />
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-              <p className={MUTED}>{t("plan.workflow.hint")}</p>
-            </>
-          ) : null}
         </section>
       ) : null}
       {!approved && phase !== "understanding" ? (
-        <PlanStepRules
+        <PlanWorkflow
           backlog={backlog}
           disabled={!editable}
-          onRules={setRules}
-          onSaveToProject={saveWorkflow}
+          actions={{
+            advise: async (step, provider, model) =>
+              advise(step, provider, model),
+            rules: async (step, rules) => setRules(step, rules),
+            saveToProject: async () => saveWorkflow(),
+          }}
         />
       ) : null}
       {state.running ? (

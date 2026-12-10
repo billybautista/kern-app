@@ -759,7 +759,7 @@ describe("workflow editor", () => {
         .map((step) => step.getAttribute("data-step-id"));
       expect(ids).toEqual(["setter", "brief_approval", "researcher", "checks"]);
     });
-    fireEvent.click(screen.getByRole("button", { name: "Subir checks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mover checks antes" }));
     await waitFor(() => {
       const ids = screen
         .getAllByTestId("workflow-step")
@@ -772,8 +772,9 @@ describe("workflow editor", () => {
     if (checks === undefined) {
       throw new Error("missing checks step");
     }
-    checks.focus();
-    fireEvent.keyDown(checks, { key: "ArrowDown" });
+    const checksNode = within(checks).getByTestId("workflow-step-select");
+    checksNode.focus();
+    fireEvent.keyDown(checksNode, { key: "ArrowRight" });
     await waitFor(() => {
       const ids = screen
         .getAllByTestId("workflow-step")
@@ -788,7 +789,7 @@ describe("workflow editor", () => {
     if (researcher === undefined) {
       throw new Error("missing researcher step");
     }
-    fireEvent.click(researcher);
+    fireEvent.click(within(researcher).getByTestId("workflow-step-select"));
     const panel = await screen.findByTestId("workflow-agent-panel");
     expect(
       within(panel).getByRole("combobox", { name: "IA" }).textContent,
