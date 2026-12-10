@@ -1068,4 +1068,14 @@ async fn a_plan_goes_from_understanding_to_workflow_to_detailed_tasks() {
             "Run stub-test".to_owned()
         ]
     );
+
+    // The confirmed plan still shows the workflow it runs.
+    let versions = world
+        .engine
+        .thread_backlog_versions(&world.thread_id)
+        .await
+        .unwrap();
+    let confirmed = versions.versions.last().unwrap();
+    assert!(confirmed.approved_at.is_some());
+    assert!(!confirmed.workflow_steps.is_empty());
 }

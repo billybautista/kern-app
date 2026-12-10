@@ -186,14 +186,12 @@ async fn store_version_locked(
     Ok(plan)
 }
 
-/// Adds the steps of the workflow the plan will run, with who runs each one,
-/// so the user sees them before confirming and can edit their rules. The plan's
+/// Adds the steps of the workflow the plan runs, with who runs each one, so
+/// the user sees them before confirming and can edit their rules, and still
+/// sees them once it is confirmed (editing is refused then). The plan's
 /// exceptions replace the project's agent and model. An unreadable project
 /// workflow leaves the list empty.
 async fn fill_steps(shared: &EngineShared, plan: &mut Backlog) {
-    if plan.approved_at.is_some() {
-        return;
-    }
     let Ok(thread) = shared.store.get_thread(&plan.thread_id).await else {
         return;
     };
