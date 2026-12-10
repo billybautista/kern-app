@@ -1,4 +1,5 @@
 import type { Backlog } from "protocol-ts";
+import type { I18nKey } from "../i18n";
 
 /**
  * Whether a version is something the user was shown to read: Kern also stores
@@ -47,4 +48,14 @@ export function planHistory(
       .filter((entry) => entry.version.version < current.version)
       .reverse(),
   };
+}
+
+/**
+ * What the plan is called by the step it is in: the Features Plan says what
+ * will be built; the Technical Plan adds the tasks and what each one does.
+ */
+export function planTitleKey(backlog: Backlog | undefined): I18nKey {
+  return (backlog?.phase ?? "tasks") === "tasks"
+    ? "plan.name.technical"
+    : "plan.name.features";
 }

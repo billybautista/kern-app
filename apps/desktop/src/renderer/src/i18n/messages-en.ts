@@ -554,6 +554,7 @@ export const messagesEn: Record<I18nKey, string> = {
     "The plan is approved: this agent works like this.",
   "workflow.agent.open": "Open {name} in the panel",
   "workflow.agent.rulesThis": "Rules for this request",
+  "workflow.agent.does": "What it will do",
   "workflow.role.analyst": "Analysis",
   "workflow.role.architect": "Design",
   "workflow.role.developer": "Development",
@@ -874,6 +875,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "plan.changes.removed": "Removed: {items}",
   "plan.steps.rules": "Step rules",
   "backlog.title": "Plan",
+  "plan.name.features": "Features Plan",
+  "plan.name.technical": "Technical Plan",
   "backlog.confirmed": "Confirmed",
   "backlog.running": "Preparing the tasks…",
   "backlog.failed": "The plan could not be made:",
@@ -1186,6 +1189,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "session.panel.tab.context": "Context",
   "session.panel.tab.memory": "Memory",
   "session.panel.plan.empty": "There is no plan in this session yet.",
+  "session.panel.technical.empty":
+    "The Technical Plan shows up once you confirm the workflow.",
   "session.panel.tasks.empty": "This session has no tasks yet.",
   "session.panel.noProject": "This session does not belong to a project.",
 };

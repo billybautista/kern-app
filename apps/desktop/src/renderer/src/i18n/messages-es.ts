@@ -858,6 +858,8 @@ export const messagesEs = {
   "plan.changes.removed": "Quitadas: {items}",
   "plan.steps.rules": "Reglas de los pasos",
   "backlog.title": "Plan",
+  "plan.name.features": "Features Plan",
+  "plan.name.technical": "Technical Plan",
   "backlog.confirmed": "Confirmadas",
   "backlog.running": "Armando las tasks…",
   "backlog.failed": "No se pudo armar el plan:",
@@ -905,6 +907,7 @@ export const messagesEs = {
     "El plan ya está aprobado: este agente trabaja así.",
   "workflow.agent.open": "Abrir {name} en el panel",
   "workflow.agent.rulesThis": "Reglas para este pedido",
+  "workflow.agent.does": "Qué va a hacer",
   "workflow.role.analyst": "Análisis",
   "workflow.role.architect": "Diseño",
   "workflow.role.developer": "Desarrollo",
@@ -1227,6 +1230,8 @@ export const messagesEs = {
   "session.panel.tab.context": "Contexto",
   "session.panel.tab.memory": "Memoria",
   "session.panel.plan.empty": "Todavía no hay un plan en esta sesión.",
+  "session.panel.technical.empty":
+    "El Technical Plan aparece cuando confirmás el workflow.",
   "session.panel.tasks.empty": "Esta sesión todavía no tiene tareas.",
   "session.panel.noProject": "Esta sesión no pertenece a un proyecto.",
 } as const;

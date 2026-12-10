@@ -2,6 +2,7 @@ import {
   BookOpen,
   Bot,
   Brain,
+  ClipboardList,
   FileDiff,
   ListChecks,
   type LucideIcon,
@@ -13,7 +14,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { Button, Menu, ResizablePanel, Tabs } from "ui";
+import { Badge, Button, Menu, ResizablePanel, Tabs } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { useBacklog, useBoard } from "../kernd-data";
 import {
@@ -44,13 +45,16 @@ import {
   workflowVersion,
 } from "../workflow/WorkflowView";
 import { GitCard } from "./GitCard";
+import { PlanSummary } from "./PlanSummary";
 import { PlanView } from "./PlanView";
+import { type PlanPart, partOf, partVersion } from "./plan-anchors";
 import type { PlanChat } from "./plan-chat";
 import { BOARD_COLUMNS, TaskSummary } from "./SessionBoard";
 
 const TAB_LABEL_KEYS: Record<SessionPanelTab, I18nKey> = {
-  plan: "session.panel.tab.plan",
+  plan: "plan.name.features",
   workflow: "session.panel.tab.workflow",
+  technical: "plan.name.technical",
   tasks: "session.panel.tab.tasks",
   changes: "session.panel.tab.changes",
   context: "session.panel.tab.context",
@@ -61,6 +65,7 @@ const TAB_LABEL_KEYS: Record<SessionPanelTab, I18nKey> = {
 const TAB_ICONS: Record<SessionPanelTab, LucideIcon> = {
   plan: ListChecks,
   workflow: Workflow,
+  technical: ClipboardList,
   tasks: SquareCheck,
   changes: FileDiff,
   context: BookOpen,
@@ -76,20 +81,50 @@ function PlanTab({
   chatRunning,
   chat,
   chatBeside,
+  part,
 }: {
   threadId: string;
   chatRunning: boolean;
   chat: PlanChat | undefined;
   /** The full view: the plan gets a chat of its own at its right. */
   chatBeside: boolean;
+  part: PlanPart;
 }) {
   const { t } = useI18n();
   const { state, reload } = useBacklog(threadId, chatRunning);
-  if (state === null || state.versions.length === 0) {
+  const latest = state?.versions.at(-1);
+  const shown = state === null ? undefined : partVersion(state.versions, part);
+  if (state === null || latest === undefined || shown === undefined) {
+    const building =
+      part === "technical" &&
+      state?.running === true &&
+      latest !== undefined &&
+      partOf(latest) === "technical";
     return (
       <p className={`p-[var(--kern-space-4)] ${MUTED}`}>
-        {t("session.panel.plan.empty")}
+        {t(
+          building
+            ? "backlog.running"
+            : part === "technical"
+              ? "session.panel.technical.empty"
+              : "session.panel.plan.empty",
+        )}
       </p>
+    );
+  }
+  // The Features Plan the user already confirmed reads on its own; the plan
+  // that is moving on is changed and confirmed in the Technical Plan.
+  if (part === "features" && partOf(latest) !== "features") {
+    return (
+      <div
+        data-testid="plan-features-confirmed"
+        className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-4)] overflow-y-auto p-[var(--kern-space-4)]"
+      >
+        <Badge tone="success" className="self-start">
+          {t("plan.approved")}
+        </Badge>
+        <PlanSummary backlog={shown} only="features" />
+      </div>
     );
   }
   return (
@@ -338,10 +373,29 @@ export function SessionPanel({
             chatRunning={chatRunning}
             chat={planChat}
             chatBeside={fullscreen}
+            part="features"
           />
         ) : (
           <p className={`p-[var(--kern-space-4)] ${MUTED}`}>
             {t("session.panel.plan.empty")}
+          </p>
+        )}
+      </Tabs.Content>
+      <Tabs.Content
+        value="technical"
+        className="flex min-h-0 flex-col overflow-hidden"
+      >
+        {threadId !== null ? (
+          <PlanTab
+            threadId={threadId}
+            chatRunning={chatRunning}
+            chat={planChat}
+            chatBeside={fullscreen}
+            part="technical"
+          />
+        ) : (
+          <p className={`p-[var(--kern-space-4)] ${MUTED}`}>
+            {t("session.panel.technical.empty")}
           </p>
         )}
       </Tabs.Content>

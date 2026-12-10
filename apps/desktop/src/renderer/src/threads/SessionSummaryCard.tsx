@@ -1,4 +1,10 @@
-import { GitBranch, ListChecks, SquareCheck, Workflow } from "lucide-react";
+import {
+  ClipboardList,
+  GitBranch,
+  ListChecks,
+  SquareCheck,
+  Workflow,
+} from "lucide-react";
 import type { ChatChangesResult } from "protocol-ts";
 import { useEffect } from "react";
 import { LineCounts } from "../chat/TurnWork";
@@ -10,6 +16,7 @@ import {
   sessionDetailsOpenStore,
 } from "../state/layout-store";
 import { workflowVersion } from "../workflow/WorkflowView";
+import { partOf, partVersion } from "./plan-anchors";
 
 const MAX_TASKS = 3;
 
@@ -50,8 +57,15 @@ export function SessionSummaryCard({
   const { cards } = useBoard(threadId);
   const { state } = useBacklog(threadId, chatRunning);
   const hasChanges = changes !== null && changes.files.length > 0;
-  const hasPlan = state !== null && state.versions.length > 0;
+  const versions = state?.versions ?? [];
+  const hasPlan = versions.length > 0;
+  const hasFeatures = partVersion(versions, "features") !== undefined;
   const hasWorkflow = workflowVersion(state) !== undefined;
+  // The Technical Plan is listed from when Kern starts writing its tasks.
+  const latest = versions.at(-1);
+  const hasTechnical =
+    partVersion(versions, "technical") !== undefined ||
+    (latest !== undefined && partOf(latest) === "technical" && hasFeatures);
   const visible = hasChanges || hasPlan || cards.length > 0;
   useEffect(() => {
     onVisibleChange(visible);
@@ -102,7 +116,7 @@ export function SessionSummaryCard({
         ) : null}
         {hasWork ? (
           <ul className="flex flex-col">
-            {hasPlan ? (
+            {hasFeatures ? (
               <li>
                 <button
                   type="button"
@@ -117,7 +131,7 @@ export function SessionSummaryCard({
                     className="shrink-0"
                   />
                   <span className="min-w-0 flex-1 truncate">
-                    {t("session.panel.tab.plan")}
+                    {t("plan.name.features")}
                   </span>
                 </button>
               </li>
@@ -138,6 +152,26 @@ export function SessionSummaryCard({
                   />
                   <span className="min-w-0 flex-1 truncate">
                     {t("session.summary.workflow")}
+                  </span>
+                </button>
+              </li>
+            ) : null}
+            {hasTechnical ? (
+              <li>
+                <button
+                  type="button"
+                  data-testid="session-summary-technical"
+                  onClick={() => openFromCard("technical")}
+                  className={ROW}
+                >
+                  <ClipboardList
+                    aria-hidden
+                    size={16}
+                    strokeWidth={1.75}
+                    className="shrink-0"
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    {t("plan.name.technical")}
                   </span>
                 </button>
               </li>

@@ -25,6 +25,7 @@ import {
   updatedAfterLastAsk,
 } from "./plan-chat";
 import { isProposal, planHistory } from "./plan-history";
+import { useReportPlanStepButton } from "./plan-step-visibility";
 
 const MUTED =
   "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
@@ -263,12 +264,17 @@ export function PlanView({
   const client = getKerndClient();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<I18nKey | null>(null);
+  const reportStepButton = useReportPlanStepButton();
   const [waves, setWaves] = useState<ThreadWavesResult | null>(null);
   // The earlier version the user chose in the history to compare with: only
   // then is what changed marked, so the plan reads clean by default.
   // What the user chose in the history for the version on screen: another
   // version to compare with, or no comparison. Without a choice, a change
   // the user asked for is compared with the plan as it was when asked.
+  // The version on screen when a change was asked from this view's own box
+  // without a chat: the new one is marked against it, like a change asked in
+  // the chat.
+  const [askedFrom, setAskedFrom] = useState<number | null>(null);
   const [choice, setChoice] = useState<{
     version: number;
     compareWith: number | null;
@@ -316,8 +322,12 @@ export function PlanView({
         );
   const chosen =
     choice !== null && choice.version === backlog?.version ? choice : null;
+  const askedBefore =
+    askedFrom !== null && backlog !== undefined && askedFrom < backlog.version
+      ? askedFrom
+      : null;
   const compareWith =
-    chosen === null ? (beforeAsk?.version ?? null) : chosen.compareWith;
+    chosen === null ? (beforeAsk?.version ?? askedBefore) : chosen.compareWith;
   const marksFrom =
     compareWith === null
       ? undefined
@@ -396,6 +406,7 @@ export function PlanView({
 
   const askChange = async (message: string) => {
     if (chat === undefined) {
+      setAskedFrom(backlog.version);
       await propose(message);
       return;
     }
@@ -413,6 +424,7 @@ export function PlanView({
           variant="primary"
           className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
           data-testid="backlog-confirm"
+          ref={reportStepButton}
           disabled={busy || state.running}
           onClick={() =>
             void act(async () => {
@@ -535,7 +547,9 @@ export function PlanView({
           {backlog.summary}
         </p>
       ) : null}
-      {phase === "understanding" && understanding !== null ? (
+      {/* The Features Plan stays in every step: the workflow is chosen for
+          it, and the Technical Plan is these features with their tasks. */}
+      {understanding !== null ? (
         <UnderstandingBlock
           understanding={understanding}
           previous={marksFrom?.understanding}

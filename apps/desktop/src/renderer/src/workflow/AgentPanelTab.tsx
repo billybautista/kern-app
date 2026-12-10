@@ -90,6 +90,17 @@ function AgentDetails({
         ) : null}
       </header>
 
+      {(step.responsibility ?? "") !== "" ? (
+        <Section title={t("workflow.agent.does")}>
+          <p
+            data-testid="agent-panel-responsibility"
+            className="text-[length:var(--kern-font-size-sm)]"
+          >
+            {step.responsibility}
+          </p>
+        </Section>
+      ) : null}
+
       <Section title={t("workflow.inspector.runner")}>
         <ProviderModelPicker
           value={{ provider: agent.provider, model: agent.model ?? "" }}

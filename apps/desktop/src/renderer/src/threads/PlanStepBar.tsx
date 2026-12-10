@@ -9,6 +9,7 @@ import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { boardOpenStore } from "../state/layout-store";
 import { workflowPreparing } from "../workflow/WorkflowView";
 import { CONFIRM_KEYS } from "./PlanView";
+import { usePlanStepButtonInView } from "./plan-step-visibility";
 
 /** The step of the plan that waits for the user, if one does. */
 function waitingStep(backlog: Backlog | undefined): Backlog | undefined {
@@ -16,8 +17,10 @@ function waitingStep(backlog: Backlog | undefined): Backlog | undefined {
     return undefined;
   }
   switch (backlog.phase ?? "tasks") {
+    // The plan of features is read in its card, with its own button: the
+    // bar would cover it.
     case "understanding":
-      return backlog.understanding != null ? backlog : undefined;
+      return undefined;
     case "workflow":
       return (backlog.workflowSteps ?? []).length > 0 ? backlog : undefined;
     case "tasks":
@@ -43,11 +46,18 @@ export function PlanStepBar({
   const [dismissed, setDismissed] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<I18nKey | null>(null);
+  // The plan's own button is on screen: the bar would only repeat it.
+  const buttonInView = usePlanStepButtonInView();
   const step =
     state === null || state.running || workflowPreparing(state)
       ? undefined
       : waitingStep(state.versions.at(-1));
-  if (step === undefined || chatRunning || dismissed === step.version) {
+  if (
+    step === undefined ||
+    chatRunning ||
+    buttonInView ||
+    dismissed === step.version
+  ) {
     return null;
   }
   const phase = step.phase ?? "tasks";

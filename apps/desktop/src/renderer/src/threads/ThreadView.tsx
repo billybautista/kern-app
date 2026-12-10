@@ -49,7 +49,7 @@ import { HomeWork } from "./HomeWork";
 import { PlanEarlierCard } from "./PlanEarlierCard";
 import { PlanPage, SessionSubpage } from "./PlanPage";
 import { PlanStepBar } from "./PlanStepBar";
-import { planAnchors } from "./plan-anchors";
+import { type PlanPart, planAnchors } from "./plan-anchors";
 import { SessionBoard } from "./SessionBoard";
 import { SessionPanel } from "./SessionPanel";
 import { SessionSummaryCard } from "./SessionSummaryCard";
@@ -456,10 +456,11 @@ export function ThreadView({
     </>
   );
 
-  const backlogCard =
+  const planCard = (part: PlanPart) =>
     threadId !== null && thread?.chatId != null ? (
       <BacklogCard
-        key={threadId}
+        key={`${part}-${threadId}`}
+        part={part}
         threadId={threadId}
         panelOpen={planOpen}
         panelSlot={planSlot}
@@ -477,20 +478,37 @@ export function ThreadView({
         onOpenBoard={() => setBoardPageFor(threadId)}
       />
     ) : null;
+  // The Technical Plan is written for the workflow the user confirmed: it
+  // reads right under it.
+  const technicalPlan =
+    threadId !== null && thread?.chatId != null ? (
+      <>
+        <WorkflowCard
+          key={`workflow-${threadId}`}
+          threadId={threadId}
+          chatRunning={running}
+        />
+        {planCard("technical")}
+      </>
+    ) : null;
   // The plans in their place in the conversation: earlier ones as one line,
-  // the one that holds now in full, each after the message it followed.
+  // the ones that hold now in full, each after the message it followed.
   const planInserts = new Map<string, ReactNode>();
   for (const message of session.messages) {
     const earlier = anchors?.earlier.get(message.id) ?? [];
-    const current = anchors?.current === message.id ? backlogCard : null;
-    if (earlier.length > 0 || current !== null) {
+    const features =
+      anchors?.current.features === message.id ? planCard("features") : null;
+    const technical =
+      anchors?.current.technical === message.id ? technicalPlan : null;
+    if (earlier.length > 0 || features !== null || technical !== null) {
       planInserts.set(
         message.id,
         <div className="mx-auto w-full max-w-3xl px-[var(--kern-space-6)] py-[var(--kern-space-2)]">
           {earlier.map((version) => (
             <PlanEarlierCard key={version.version} backlog={version} />
           ))}
-          {current}
+          {features}
+          {technical}
         </div>,
       );
     }
@@ -636,14 +654,8 @@ export function ThreadView({
           renderHistory(
             <div className="mx-auto w-full max-w-3xl px-[var(--kern-space-6)] pb-[var(--kern-space-4)]">
               {activity}
-              {anchors?.current == null ? backlogCard : null}
-              {threadId !== null && thread?.chatId != null ? (
-                <WorkflowCard
-                  key={`workflow-${threadId}`}
-                  threadId={threadId}
-                  chatRunning={running}
-                />
-              ) : null}
+              {anchors?.current.features == null ? planCard("features") : null}
+              {anchors?.current.technical == null ? technicalPlan : null}
               <div ref={setInlineTask} />
             </div>,
           )
