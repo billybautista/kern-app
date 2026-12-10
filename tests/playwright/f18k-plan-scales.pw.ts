@@ -38,6 +38,8 @@ async function openSession(page: Page, request: string): Promise<void> {
   await folder.getByRole("textbox").fill("/tmp/api");
   await folder.getByRole("button", { name: "Usar carpeta" }).click();
   await dialog.getByTestId("project-save").click();
+  // Creating a project does not open a session: start one in it.
+  await page.getByRole("button", { name: "Nueva sesión en Tienda" }).click();
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill(request);
   await composer.press("Enter");
@@ -68,14 +70,16 @@ test("asks in the chat with options and shows no plan until there are tasks @AC-
 test("a small feature is approved from its card @AC-2", async ({ page }) => {
   await openSession(page, "Quiero varias tasks de reportes");
 
-  const card = page.getByTestId("backlog-card");
+  const card = page.locator(
+    '[data-testid="backlog-card"][data-part="technical"]',
+  );
   await expect(card).toContainText("2 tasks");
-  await expect(card.getByTestId("backlog-card-tasks")).toBeVisible();
+  await expect(card.getByTestId("plan-summary-tasks")).toBeVisible();
   // One button approves tasks and workflow together; the plan is optional.
   await card.getByTestId("backlog-card-approve").click();
-  await expect(page.getByTestId("session-board")).toBeVisible();
-  await expect(page.getByTestId("board-card")).toHaveCount(2);
-  await expect(card).toContainText("Confirmadas");
+  // The approved plan lists its tasks with where each one is.
+  await expect(card.getByTestId("backlog-task")).toHaveCount(2);
+  await expect(card.getByTestId("backlog-approved")).toBeVisible();
 });
 
 test("the plan reads in the chat: tasks, route and only the exceptions @AC-3", async ({

@@ -1743,6 +1743,8 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             suggested_size: None,
             size_reason: None,
             scope_risks: None,
+            features_plan: None,
+            developer_plan: Vec::new(),
         },
         created_at: "2026-12-03T10:00:00.000Z".into(),
         approved_at: None,

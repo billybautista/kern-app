@@ -98,6 +98,10 @@ pub struct PlanStepInfo {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<String>,
+    /// What the agent of the step does, from the project workflow. Empty for
+    /// a Kern step.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub responsibility: String,
 }
 
 /// Where a plan is: first what to do is understood, then the workflow is chosen,

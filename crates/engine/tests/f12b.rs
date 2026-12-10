@@ -883,6 +883,8 @@ async fn feature_with_brief(
         suggested_size: None,
         size_reason: None,
         scope_risks: None,
+        features_plan: None,
+        developer_plan: Vec::new(),
     };
     let record = store
         .create_feature_brief(&id, &serde_json::to_string(&brief).unwrap())

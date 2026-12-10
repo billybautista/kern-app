@@ -163,6 +163,8 @@ mod tests {
             suggested_size: Some(ScopeSizeInfo::Small),
             size_reason: Some("un texto".to_owned()),
             scope_risks: Some(risks),
+            features_plan: None,
+            developer_plan: Vec::new(),
         }
     }
 

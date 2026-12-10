@@ -38,6 +38,8 @@ async function openSession(page: Page, request: string): Promise<void> {
   await folder.getByRole("textbox").fill("/tmp/api");
   await folder.getByRole("button", { name: "Usar carpeta" }).click();
   await dialog.getByTestId("project-save").click();
+  // Creating a project does not open a session: start one in it.
+  await page.getByRole("button", { name: "Nueva sesión en Tienda" }).click();
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill(request);
   await composer.press("Enter");
@@ -46,8 +48,9 @@ async function openSession(page: Page, request: string): Promise<void> {
 /** Opens one agent of the plan in the chat; it shows in the side panel. */
 async function openAgent(page: Page, step?: string) {
   await openSession(page, "Quiero varias tasks de reportes");
+  // The agents are in the workflow's own card, apart from the plans.
   const agents = page
-    .getByTestId("backlog-card")
+    .getByTestId("workflow-card")
     .getByTestId("plan-summary-step");
   const agent =
     step === undefined

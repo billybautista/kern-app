@@ -4,6 +4,8 @@ import { Toggle } from "ui";
 import { useI18n } from "../i18n";
 import { useBacklog } from "../kernd-data";
 import { PlanView } from "./PlanView";
+import { shownVersion } from "./plan-anchors";
+import { planTitleKey } from "./plan-history";
 
 const CRUMB =
   "kern-focus-ring max-w-48 shrink-0 cursor-pointer truncate rounded-[var(--kern-radius-sm)] text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)] transition-colors hover:text-[var(--kern-color-text)]";
@@ -111,7 +113,7 @@ export function PlanPage({
   return (
     <div className="flex flex-col gap-[var(--kern-space-5)]">
       <h1 className="font-[family-name:var(--kern-font-plan)] text-[length:var(--kern-font-size-3xl)] font-semibold leading-9 tracking-normal">
-        {t("backlog.title")}
+        {t(planTitleKey(shownVersion(state.versions)))}
       </h1>
       <PlanView
         threadId={threadId}

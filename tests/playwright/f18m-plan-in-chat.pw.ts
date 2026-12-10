@@ -38,6 +38,8 @@ async function openSession(page: Page, request: string): Promise<void> {
   await folder.getByRole("textbox").fill("/tmp/api");
   await folder.getByRole("button", { name: "Usar carpeta" }).click();
   await dialog.getByTestId("project-save").click();
+  // Creating a project does not open a session: start one in it.
+  await page.getByRole("button", { name: "Nueva sesión en Tienda" }).click();
   const composer = page.getByTestId("composer-chat-textarea");
   await composer.fill(request);
   await composer.press("Enter");
@@ -72,11 +74,12 @@ test("a change asked in the chat brings a new version and the old one collapses 
   ).toHaveCount(3);
   // The chat shows the plan as it is; how it changed is in the full plan.
   await expect(card.getByTestId("plan-history")).toHaveCount(0);
-  const tab = page.getByTestId("session-panel-tab-plan");
-  if (!(await tab.isVisible())) {
-    await page.getByTestId("session-panel-toggle").click();
-  }
-  await tab.click();
+  // The tasks are in the Technical Plan, which opens from its card.
+  await card.getByTestId("backlog-card-open").click();
+  await expect(page.getByTestId("session-panel-tab-technical")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await page
     .getByTestId("session-panel")
     .getByTestId("plan-history-open")
@@ -99,7 +102,7 @@ test("saying so in the chat confirms the plan like the button @AC-4", async ({
   await composer.fill("dale");
   await composer.press("Enter");
 
-  await expect(card).toContainText("Confirmadas");
+  await expect(card.getByTestId("backlog-approved")).toBeVisible();
   await expect(card.getByTestId("backlog-card-approve")).toHaveCount(0);
 });
 

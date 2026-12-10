@@ -406,6 +406,14 @@ pub struct Brief {
     pub size_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_risks: Option<Vec<ScopeRiskInfo>>,
+    /// For a task of a plan: the Features Plan the user confirmed for the
+    /// whole request. The task is one part of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features_plan: Option<crate::Understanding>,
+    /// For a task of a plan: the steps for the developer the user confirmed
+    /// in the Technical Plan, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub developer_plan: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

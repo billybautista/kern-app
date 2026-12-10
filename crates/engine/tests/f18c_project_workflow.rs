@@ -1035,7 +1035,7 @@ async fn a_plan_goes_from_understanding_to_workflow_to_detailed_tasks() {
         .unwrap();
     assert_eq!(tasks.phase, protocol::BacklogPhase::Tasks);
     assert_eq!(tasks.items[0].developer_plan.len(), 2);
-    assert_eq!(tasks.understanding.unwrap().goal, "Report hours");
+    assert_eq!(tasks.understanding.as_ref().unwrap().goal, "Report hours");
     assert!(
         world
             .store
@@ -1044,5 +1044,28 @@ async fn a_plan_goes_from_understanding_to_workflow_to_detailed_tasks() {
             .unwrap()
             .feature_ids
             .is_empty()
+    );
+
+    // The task works on what was confirmed: its brief carries the Features
+    // Plan and the steps for the developer of the Technical Plan.
+    let approved = world
+        .engine
+        .approve_thread_backlog(&world.thread_id, tasks.version)
+        .await
+        .unwrap();
+    let feature_id = approved.items[0].feature_id.clone().unwrap();
+    let brief = world
+        .engine
+        .get_brief(&feature_id, None)
+        .await
+        .unwrap()
+        .brief;
+    assert_eq!(brief.features_plan.unwrap().goal, "Report hours");
+    assert_eq!(
+        brief.developer_plan,
+        vec![
+            "Create src/report.rs".to_owned(),
+            "Run stub-test".to_owned()
+        ]
     );
 }

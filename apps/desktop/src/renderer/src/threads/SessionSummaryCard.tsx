@@ -1,4 +1,10 @@
-import { GitBranch, ListChecks, SquareCheck, Workflow } from "lucide-react";
+import {
+  ClipboardList,
+  GitBranch,
+  ListChecks,
+  SquareKanban,
+  Workflow,
+} from "lucide-react";
 import type { ChatChangesResult } from "protocol-ts";
 import { useEffect } from "react";
 import { LineCounts } from "../chat/TurnWork";
@@ -10,8 +16,7 @@ import {
   sessionDetailsOpenStore,
 } from "../state/layout-store";
 import { workflowVersion } from "../workflow/WorkflowView";
-
-const MAX_TASKS = 3;
+import { partOf, partVersion } from "./plan-anchors";
 
 /** An item opens its tab in the side panel and the card steps aside. */
 function openFromCard(tab: SessionPanelTab): void {
@@ -27,7 +32,7 @@ const ROW =
 /**
  * A small card floating over the right margin of the chat, which the chat
  * leaves free so its scrollbar stays at the window edge: what the session
- * changed, its plan and its tasks. Each row opens the matching view.
+ * changed, its plans and its board. Each row opens the matching view.
  */
 export function SessionSummaryCard({
   threadId,
@@ -50,8 +55,15 @@ export function SessionSummaryCard({
   const { cards } = useBoard(threadId);
   const { state } = useBacklog(threadId, chatRunning);
   const hasChanges = changes !== null && changes.files.length > 0;
-  const hasPlan = state !== null && state.versions.length > 0;
+  const versions = state?.versions ?? [];
+  const hasPlan = versions.length > 0;
+  const hasFeatures = partVersion(versions, "features") !== undefined;
   const hasWorkflow = workflowVersion(state) !== undefined;
+  // The Technical Plan is listed from when Kern starts writing its tasks.
+  const latest = versions.at(-1);
+  const hasTechnical =
+    partVersion(versions, "technical") !== undefined ||
+    (latest !== undefined && partOf(latest) === "technical" && hasFeatures);
   const visible = hasChanges || hasPlan || cards.length > 0;
   useEffect(() => {
     onVisibleChange(visible);
@@ -102,7 +114,7 @@ export function SessionSummaryCard({
         ) : null}
         {hasWork ? (
           <ul className="flex flex-col">
-            {hasPlan ? (
+            {hasFeatures ? (
               <li>
                 <button
                   type="button"
@@ -117,7 +129,7 @@ export function SessionSummaryCard({
                     className="shrink-0"
                   />
                   <span className="min-w-0 flex-1 truncate">
-                    {t("session.panel.tab.plan")}
+                    {t("plan.name.features")}
                   </span>
                 </button>
               </li>
@@ -142,34 +154,47 @@ export function SessionSummaryCard({
                 </button>
               </li>
             ) : null}
-            {cards.slice(0, MAX_TASKS).map((card) => (
-              <li key={card.feature.id}>
+            {hasTechnical ? (
+              <li>
                 <button
                   type="button"
-                  data-testid="session-summary-task"
-                  onClick={() => openFromCard("tasks")}
+                  data-testid="session-summary-technical"
+                  onClick={() => openFromCard("technical")}
                   className={ROW}
                 >
-                  <SquareCheck
+                  <ClipboardList
                     aria-hidden
                     size={16}
                     strokeWidth={1.75}
                     className="shrink-0"
                   />
                   <span className="min-w-0 flex-1 truncate">
-                    {card.feature.title}
+                    {t("plan.name.technical")}
                   </span>
                 </button>
               </li>
-            ))}
-            {cards.length > MAX_TASKS ? (
+            ) : null}
+            {cards.length > 0 ? (
               <li>
                 <button
                   type="button"
+                  data-testid="session-summary-board"
                   onClick={() => openFromCard("tasks")}
-                  className={`${ROW} text-[var(--kern-color-text-muted)]`}
+                  className={ROW}
                 >
-                  {t("session.summary.viewAll")}
+                  <SquareKanban
+                    aria-hidden
+                    size={16}
+                    strokeWidth={1.75}
+                    className="shrink-0"
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    {t("board.page")}
+                  </span>
+                  <span className="shrink-0 text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+                    {cards.filter((card) => card.column === "done").length}/
+                    {cards.length}
+                  </span>
                 </button>
               </li>
             ) : null}

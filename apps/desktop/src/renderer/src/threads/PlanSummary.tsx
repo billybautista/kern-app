@@ -13,10 +13,19 @@ const HEADING =
  * each proposal shows what it adds: the features understood, and the tasks with a
  * line each. The workflow has its own view.
  */
-export function PlanSummary({ backlog }: { backlog: Backlog }) {
+export function PlanSummary({
+  backlog,
+  only,
+}: {
+  backlog: Backlog;
+  /** One plan of the two, when each has its own card. */
+  only?: "features" | "tasks";
+}) {
   const { t } = useI18n();
-  const understanding = backlog.understanding ?? null;
-  const stages = backlog.stages ?? [];
+  const understanding =
+    only === "tasks" ? null : (backlog.understanding ?? null);
+  const stages = only === "features" ? [] : (backlog.stages ?? []);
+  const items = only === "features" ? [] : backlog.items;
   return (
     <div
       data-testid="plan-summary"
@@ -63,7 +72,9 @@ export function PlanSummary({ backlog }: { backlog: Backlog }) {
             </div>
           ) : null}
         </div>
-      ) : backlog.summary != null && backlog.items.length === 0 ? (
+      ) : only !== "tasks" &&
+        backlog.summary != null &&
+        backlog.items.length === 0 ? (
         <p className={BODY}>{backlog.summary}</p>
       ) : null}
       {stages.length > 0 ? (
@@ -75,14 +86,14 @@ export function PlanSummary({ backlog }: { backlog: Backlog }) {
           ))}
         </ol>
       ) : null}
-      {backlog.items.length > 0 ? (
+      {items.length > 0 ? (
         <div className="flex flex-col gap-[var(--kern-space-2)]">
           <h4 className={HEADING}>{t("plan.section.tasks")}</h4>
           <ol
             data-testid="plan-summary-tasks"
             className="flex flex-col gap-[var(--kern-space-2)]"
           >
-            {backlog.items.map((item, index) => (
+            {items.map((item, index) => (
               <li
                 key={item.key}
                 className={`flex items-start gap-[var(--kern-space-3)] ${BODY}`}

@@ -36,7 +36,6 @@ import { getKerndClient } from "../kernd-connection";
 import { useBacklog, useProviders, useWorkspace } from "../kernd-data";
 import { useChatChanges } from "../kernd-data/use-chat-changes";
 import {
-  boardOpenStore,
   sessionDetailsOpenStore,
   sessionPanelFullscreenStore,
   sessionPanelOpenStore,
@@ -49,8 +48,7 @@ import { HomeWork } from "./HomeWork";
 import { PlanEarlierCard } from "./PlanEarlierCard";
 import { PlanPage, SessionSubpage } from "./PlanPage";
 import { PlanStepBar } from "./PlanStepBar";
-import { planAnchors } from "./plan-anchors";
-import { SessionBoard } from "./SessionBoard";
+import { type PlanPart, planAnchors } from "./plan-anchors";
 import { SessionPanel } from "./SessionPanel";
 import { SessionSummaryCard } from "./SessionSummaryCard";
 import { StarterSuggestions } from "./StarterSuggestions";
@@ -292,7 +290,6 @@ export function ThreadView({
   // With a chat the board is there from the first task, also when there is
   // only one. A task without a chat has nothing to show beside it.
   const several = hasChat ? taskCount >= 1 : taskCount > 1;
-  const boardOpen = usePersistedStore(boardOpenStore);
   const sessionPanelOpen = usePersistedStore(sessionPanelOpenStore);
   const detailsOpen = usePersistedStore(sessionDetailsOpenStore);
 
@@ -317,21 +314,6 @@ export function ThreadView({
   const [closedTaskId, setClosedTaskId] = useState<string | null>(null);
   const showTask = taskId !== null && (!hasChat || taskId !== closedTaskId);
 
-  const board =
-    several && boardOpen && threadId !== null ? (
-      <SessionBoard
-        key={threadId}
-        threadId={threadId}
-        openTaskId={taskId}
-        repositories={workspace.data?.repositories ?? []}
-        onOpenFeature={(featureId) => {
-          setClosedTaskId(null);
-          onOpenFeature(featureId);
-        }}
-        onOpenLarge={() => setBoardPageFor(threadId)}
-      />
-    ) : null;
-
   function renderTask(content: ReactNode, compact: boolean) {
     if (!hasChat) {
       return (
@@ -344,12 +326,7 @@ export function ThreadView({
       );
     }
     if (compact && inlineTask !== null) {
-      return (
-        <>
-          {createPortal(content, inlineTask)}
-          {board}
-        </>
-      );
+      return createPortal(content, inlineTask);
     }
     return (
       <aside
@@ -363,13 +340,10 @@ export function ThreadView({
               size="sm"
               variant="ghost"
               data-testid="session-back-to-chat"
-              onClick={() => {
-                boardOpenStore.set(true);
-                onShowChat();
-              }}
+              onClick={onShowChat}
             >
               <ArrowLeft aria-hidden size={14} strokeWidth={1.75} />
-              {t("board.title")}
+              {t("session.task.backToChat")}
             </Button>
           ) : (
             <h2 className="text-[length:var(--kern-font-size-sm)] font-medium">
@@ -456,10 +430,11 @@ export function ThreadView({
     </>
   );
 
-  const backlogCard =
+  const planCard = (part: PlanPart) =>
     threadId !== null && thread?.chatId != null ? (
       <BacklogCard
-        key={threadId}
+        key={`${part}-${threadId}`}
+        part={part}
         threadId={threadId}
         panelOpen={planOpen}
         panelSlot={planSlot}
@@ -477,20 +452,37 @@ export function ThreadView({
         onOpenBoard={() => setBoardPageFor(threadId)}
       />
     ) : null;
+  // The Technical Plan is written for the workflow the user confirmed: it
+  // reads right under it.
+  const technicalPlan =
+    threadId !== null && thread?.chatId != null ? (
+      <>
+        <WorkflowCard
+          key={`workflow-${threadId}`}
+          threadId={threadId}
+          chatRunning={running}
+        />
+        {planCard("technical")}
+      </>
+    ) : null;
   // The plans in their place in the conversation: earlier ones as one line,
-  // the one that holds now in full, each after the message it followed.
+  // the ones that hold now in full, each after the message it followed.
   const planInserts = new Map<string, ReactNode>();
   for (const message of session.messages) {
     const earlier = anchors?.earlier.get(message.id) ?? [];
-    const current = anchors?.current === message.id ? backlogCard : null;
-    if (earlier.length > 0 || current !== null) {
+    const features =
+      anchors?.current.features === message.id ? planCard("features") : null;
+    const technical =
+      anchors?.current.technical === message.id ? technicalPlan : null;
+    if (earlier.length > 0 || features !== null || technical !== null) {
       planInserts.set(
         message.id,
         <div className="mx-auto w-full max-w-3xl px-[var(--kern-space-6)] py-[var(--kern-space-2)]">
           {earlier.map((version) => (
             <PlanEarlierCard key={version.version} backlog={version} />
           ))}
-          {current}
+          {features}
+          {technical}
         </div>,
       );
     }
@@ -636,14 +628,8 @@ export function ThreadView({
           renderHistory(
             <div className="mx-auto w-full max-w-3xl px-[var(--kern-space-6)] pb-[var(--kern-space-4)]">
               {activity}
-              {anchors?.current == null ? backlogCard : null}
-              {threadId !== null && thread?.chatId != null ? (
-                <WorkflowCard
-                  key={`workflow-${threadId}`}
-                  threadId={threadId}
-                  chatRunning={running}
-                />
-              ) : null}
+              {anchors?.current.features == null ? planCard("features") : null}
+              {anchors?.current.technical == null ? technicalPlan : null}
               <div ref={setInlineTask} />
             </div>,
           )
@@ -780,8 +766,6 @@ export function ThreadView({
             className="min-h-0 flex-1 overflow-y-auto p-[var(--kern-space-4)] [overflow-wrap:anywhere]"
           />
         </aside>
-      ) : !showTask || !hasChat ? (
-        board
       ) : null}
     </div>
   );

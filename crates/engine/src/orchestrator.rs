@@ -473,11 +473,14 @@ fn build_prompt(
             serde_json::to_string(understanding)?
         ));
     }
+    // Confirming the workflow moves the plan to the tasks with the workflow
+    // carried over, so the tasks are written knowing what was chosen.
     if phase == BacklogPhase::Tasks
-        && let Some(chosen) = current.filter(|backlog| backlog.phase == BacklogPhase::Workflow)
+        && let Some(chosen) = current
     {
         text.push_str(&format!(
-            "\n\nWorkflow the user chose:\n{}",
+            "\n\nWorkflow the user chose: route {}; exceptions to the project workflow: {}",
+            serde_json::to_string(&chosen.route.unwrap_or(protocol::WorkflowRoute::Full))?,
             serde_json::to_string(&chosen.advice)?
         ));
     }
@@ -806,7 +809,7 @@ mod tests {
 
     fn answer(tasks: Vec<Value>) -> (Option<Value>, String) {
         (
-            Some(json!({ "summary": "s", "questions": [], "stages": [], "tasks": tasks })),
+            Some(json!({ "summary": "s", "stages": [], "tasks": tasks })),
             String::new(),
         )
     }

@@ -5,6 +5,7 @@ import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { backlogChanged } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
+import { useReportPlanStepButton } from "../threads/plan-step-visibility";
 import { PlanWorkflow } from "./PlanWorkflow";
 
 const MUTED =
@@ -65,6 +66,7 @@ export function WorkflowView({
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<I18nKey | null>(null);
+  const reportStepButton = useReportPlanStepButton();
   const backlog = workflowVersion(state);
   if (backlog === undefined) {
     return null;
@@ -127,6 +129,7 @@ export function WorkflowView({
             variant="primary"
             className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
             data-testid="workflow-confirm"
+            ref={reportStepButton}
             disabled={busy || state.running}
             onClick={() => void approve()}
           >
