@@ -2031,6 +2031,13 @@ command.request_id = run_request_id(&command.request_id);
                         let question_scope =
  format!("{}:{cycle}{run_suffix}:{}:{follow_ups}", step.id, repo.id);
                         for question in crate::delegated::parse_questions(&value) {
+                            if !question.waits_for_answer() {
+                                crate::delegated::leave_side_question(
+                                    shared, feature_id, &step.id, &question,
+                                )
+                                .await?;
+                                continue;
+                            }
                             match crate::delegated::ask_question(
                                 shared, feature_id, &step.id, &question_scope, &question, cmd_rx, Some(&agent_slot),
                             )
@@ -3268,6 +3275,10 @@ async fn execute_pr_step(
             .as_ref()
             .and_then(|d| d.pr_body.clone())
             .unwrap_or_else(|| format!("## {}\n\n{}", feature.title, feature.description));
+        let pr_body = crate::delegated::with_side_questions(
+            &pr_body,
+            &shared.store.list_pending_side_tasks(feature_id).await?,
+        );
 
         let wt_path = PathBuf::from(&wt_rec.path);
         match delivery

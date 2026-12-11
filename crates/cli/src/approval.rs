@@ -78,6 +78,7 @@ mod tests {
             response: None,
             created_at: String::new(),
             resolved_at: None,
+            blocking: true,
         }
     }
 

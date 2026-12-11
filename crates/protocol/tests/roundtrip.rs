@@ -515,7 +515,11 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::FilesRead::NAME, "files.read");
     assert_eq!(methods::RepoIcon::NAME, "repo.icon");
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
-    assert_eq!(methods::ALL.len(), 103);
+    assert_eq!(methods::ALL.len(), 104);
+    assert_eq!(
+        methods::FeatureSkipBlockedDependencies::NAME,
+        "feature.skip_blocked_dependencies"
+    );
     assert_eq!(methods::ThreadEnvironment::NAME, "thread.environment");
     assert_eq!(methods::FeatureSetSize::NAME, "feature.set_size");
     assert_eq!(methods::ProjectCreate::NAME, "project.create");
@@ -985,6 +989,7 @@ fn human_task_messages_and_notifications() {
         response: None,
         created_at: "2026-12-02T16:38:00.000Z".into(),
         resolved_at: None,
+        blocking: true,
     };
     let pending_json = json!({
         "id":"t1",
@@ -1000,7 +1005,8 @@ fn human_task_messages_and_notifications() {
         }],
         "expectedResponse":"Choose an option",
         "status":"pending",
-        "createdAt":"2026-12-02T16:38:00.000Z"
+        "createdAt":"2026-12-02T16:38:00.000Z",
+        "blocking":true
     });
     roundtrip(&pending_item, pending_json.clone());
 
@@ -1058,7 +1064,8 @@ fn human_task_messages_and_notifications() {
             "data":{"checked":true}
         },
         "createdAt":"2026-12-02T16:38:00.000Z",
-        "resolvedAt":"2026-12-02T16:39:00.000Z"
+        "resolvedAt":"2026-12-02T16:39:00.000Z",
+        "blocking":true
     });
     roundtrip(&resolved_item, resolved_json.clone());
 
@@ -1655,6 +1662,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             fallback: None,
             size: None,
             plan_queue: None,
+            blocked_dependencies: vec![],
         },
         json!({
             "id": "f1",

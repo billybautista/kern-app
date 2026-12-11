@@ -688,6 +688,11 @@ export type FeatureDetail = {
 	 *  `zone`, `concurrency`, `pending_decisions`) or `starting`.
 	 */
 	planQueue?: string | null,
+	/**
+	 *  For a task of a confirmed plan that has not started: the blocked tasks
+	 *  it waits for. `feature.skip_blocked_dependencies` starts it without them.
+	 */
+	blockedDependencies?: PlanDependencyInfo[],
 };
 
 export type FeatureDurationsInfo = {
@@ -993,6 +998,8 @@ export type HumanTaskItem = {
 	createdAt: string,
 	/**  RFC 3339, UTC. */
 	resolvedAt?: string | null,
+	/**  `false` when the task waits on the side and its feature goes on. */
+	blocking?: boolean,
 };
 
 export type HumanTaskKind = "question" | "approval" | "permission" | "missing_setup" | "manual_verification" | "delivery_approval" | "technical_block";
@@ -1083,6 +1090,13 @@ export type PlanAgentInfo = {
 	agentRules: string[],
 	projectRules: string[],
 	sessionRules: string[],
+};
+
+/**  A task of the same plan that another task waits for. */
+export type PlanDependencyInfo = {
+	featureId: string,
+	readableId: string,
+	title: string,
 };
 
 /**  A change the user made to the plan itself, recorded in the version it creates. */
@@ -2424,6 +2438,7 @@ export const METHODS = {
 	"feature.pause": "feature.pause",
 	"feature.resume": "feature.resume",
 	"feature.cancel": "feature.cancel",
+	"feature.skip_blocked_dependencies": "feature.skip_blocked_dependencies",
 	"feature.get": "feature.get",
 	"feature.list": "feature.list",
 	"feature.brief": "feature.brief",
@@ -2531,6 +2546,7 @@ export type MethodMap = {
 	"feature.pause": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.resume": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.cancel": { params: FeatureCancelParams; result: FeatureDetail };
+	"feature.skip_blocked_dependencies": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.get": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.list": { params: FeatureListParams; result: FeatureListResult };
 	"feature.brief": { params: FeatureBriefParams; result: BriefVersion };

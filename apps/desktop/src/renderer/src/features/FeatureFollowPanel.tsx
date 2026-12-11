@@ -20,6 +20,7 @@ import {
   liveExecutionMs,
   pendingTasks,
   stepProgress,
+  stopsTheTask,
   taskCount,
 } from "./follow-model";
 import { PendingDecisions } from "./PendingDecisions";
@@ -374,6 +375,8 @@ export function FeatureFollowPanel({
   const progress = stepProgress(feature.steps, feature.tasks ?? []);
   const allowed = featureActions(feature.status);
   const waiting = pendingTasks(tasks);
+  const stopping = waiting.filter(stopsTheTask);
+  const aside = waiting.length - stopping.length;
   const limit =
     feature.status === "running" && feature.limitWait != null
       ? feature.limitWait
@@ -418,7 +421,7 @@ export function FeatureFollowPanel({
           then how far it is. */}
       <div className="flex flex-col gap-[var(--kern-space-2)]">
         <div className="flex flex-wrap items-center gap-x-[var(--kern-space-2)] gap-y-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
-          {waiting.length > 0 ? (
+          {stopping.length > 0 ? (
             <Badge tone="warning" data-testid="feature-waits-for-you">
               {t("feature.waitsForYou")}
             </Badge>
@@ -427,6 +430,11 @@ export function FeatureFollowPanel({
               {t(featureStatusKey(feature.status))}
             </Badge>
           )}
+          {aside > 0 ? (
+            <Badge tone="info" data-testid="feature-side-tasks">
+              {t("task.side.badge")}
+            </Badge>
+          ) : null}
           {limit !== null ? (
             <Badge tone="info" data-testid="feature-limit-badge">
               {t("feature.limit.badge")}

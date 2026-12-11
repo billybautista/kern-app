@@ -17,6 +17,7 @@ pub mod f14c;
 pub mod features;
 pub mod human_tasks;
 pub mod models;
+pub mod plan_dependencies;
 pub mod project_knowledge;
 pub mod projects;
 pub mod repositories;

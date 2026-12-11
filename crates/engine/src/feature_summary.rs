@@ -141,6 +141,7 @@ pub(crate) fn task_record_to_protocol(record: store::HumanTaskRecord) -> HumanTa
         }),
         created_at: record.created_at,
         resolved_at: record.resolved_at,
+        blocking: record.blocking,
     }
 }
 

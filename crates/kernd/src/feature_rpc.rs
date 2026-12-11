@@ -219,6 +219,19 @@ pub async fn handle_start(params: Option<Value>, ctx: &RpcContext) -> Result<Val
     to_value(&detail)
 }
 
+pub async fn handle_skip_blocked_dependencies(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: FeatureIdParams = parse_params(params)?;
+    let detail = ctx
+        .engine
+        .skip_blocked_dependencies(&params.feature_id)
+        .await
+        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
+    to_value(&detail)
+}
+
 pub async fn handle_set_size(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
     let params: protocol::FeatureSetSizeParams = parse_params(params)?;
     let detail = ctx

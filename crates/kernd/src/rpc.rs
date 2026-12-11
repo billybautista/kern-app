@@ -317,6 +317,7 @@ pub fn task_item_from_store(record: store::HumanTaskRecord) -> HumanTaskItem {
         }),
         created_at: record.created_at,
         resolved_at: record.resolved_at,
+        blocking: record.blocking,
     }
 }
 
@@ -994,6 +995,9 @@ impl Connection {
                 feature_rpc::handle_apply_workflow(params, ctx).await?
             }
             methods::FEATURE_START => feature_rpc::handle_start(params, ctx).await?,
+            methods::FEATURE_SKIP_BLOCKED_DEPENDENCIES => {
+                feature_rpc::handle_skip_blocked_dependencies(params, ctx).await?
+            }
             methods::FEATURE_SET_SIZE => feature_rpc::handle_set_size(params, ctx).await?,
             methods::FEATURE_PAUSE => feature_rpc::handle_pause(params, ctx).await?,
             methods::FEATURE_RESUME => feature_rpc::handle_resume(params, ctx).await?,

@@ -5,7 +5,7 @@ import { MarkdownMessage } from "../chat/MarkdownMessage";
 import { useI18n } from "../i18n";
 import { CancelFeatureDialog } from "./CancelFeatureDialog";
 import { DeliveryApprovalCard } from "./DeliveryApprovalCard";
-import { taskPresentation } from "./follow-model";
+import { stopsTheTask, taskPresentation } from "./follow-model";
 import { PlanApprovalCard } from "./PlanApprovalCard";
 import { AnswerField, optionNeedsReason, optionNeedsText } from "./task-fields";
 import type { FeatureActions } from "./use-feature-actions";
@@ -184,9 +184,18 @@ export function TaskCard({
           </h3>
         </div>
         <div className="flex items-center gap-[var(--kern-space-2)]">
-          <span className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-            {t(`task.kind.${task.kind}`)}
-          </span>
+          {stopsTheTask(task) ? (
+            <span className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+              {t(`task.kind.${task.kind}`)}
+            </span>
+          ) : (
+            <span
+              data-testid="task-side"
+              className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-info)]"
+            >
+              {t("task.side.badge")}
+            </span>
+          )}
           {onOpenFeature !== undefined ? (
             <Button size="sm" variant="ghost" onClick={onOpenFeature}>
               {t("task.openFeature")}

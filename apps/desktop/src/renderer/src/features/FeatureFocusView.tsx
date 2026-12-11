@@ -49,8 +49,11 @@ export function FeatureFocusView({
   featureId,
   renderLayout = (content) => content,
   onSplit,
+  onOpenFeature,
 }: {
   featureId: string;
+  /** Opens another task, such as the blocked one this task waits for. */
+  onOpenFeature?: ((featureId: string) => void) | undefined;
   /** Asks the session for a backlog that replaces this task. */
   onSplit?: (() => Promise<void>) | undefined;
   renderLayout?: (content: ReactNode, compact: boolean) => ReactNode;
@@ -151,7 +154,16 @@ export function FeatureFocusView({
           live={feature.status === "running"}
         />
       ) : null}
-      {planQueue !== null ? <FeaturePlanQueueNote reason={planQueue} /> : null}
+      {planQueue !== null ? (
+        <FeaturePlanQueueNote
+          reason={planQueue}
+          featureId={feature.id}
+          dependencies={feature.blockedDependencies ?? []}
+          actions={actions}
+          onFeature={session.replaceFeature}
+          onOpenFeature={onOpenFeature}
+        />
+      ) : null}
       {approved && size === null && !started && planQueue === null ? (
         <FeatureStartPanel
           featureId={feature.id}

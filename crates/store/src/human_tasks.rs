@@ -30,6 +30,8 @@ pub struct HumanTaskRecord {
     pub response: Option<HumanTaskResponse>,
     pub created_at: String,
     pub resolved_at: Option<String>,
+    /// `false` for a task that waits on the side: its feature goes on.
+    pub blocking: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +83,7 @@ pub(crate) struct HumanTaskRow {
     response_json: Option<String>,
     created_at: String,
     resolved_at: Option<String>,
+    blocking: bool,
 }
 
 impl TryFrom<HumanTaskRow> for HumanTaskRecord {
@@ -110,6 +113,7 @@ impl TryFrom<HumanTaskRow> for HumanTaskRecord {
             response,
             created_at: row.created_at,
             resolved_at: row.resolved_at,
+            blocking: row.blocking,
         })
     }
 }
@@ -236,9 +240,47 @@ impl Store {
         let now_str =
             format_rfc3339_ms(now_ms).map_err(|err| StoreError::InvalidData(err.to_string()))?;
         let mut tx = self.begin_write().await?;
-        let receipt = create_human_task_tx(&mut tx, input, logical_key, &now_str, redactor).await?;
+        let receipt =
+            create_human_task_tx(&mut tx, input, logical_key, &now_str, redactor, true).await?;
         tx.commit().await?;
         Ok(receipt)
+    }
+
+    /// Creates a pending Human Task that does not stop its feature: the
+    /// feature's status, pending count and clock stay as they are.
+    pub async fn create_side_task_with_key(
+        &self,
+        input: NewHumanTask,
+        logical_key: &str,
+        redactor: Option<&Redactor>,
+    ) -> Result<CreateHumanTaskReceipt, StoreError> {
+        let now_str = format_rfc3339_ms(now_epoch_ms())
+            .map_err(|err| StoreError::InvalidData(err.to_string()))?;
+        let mut tx = self.begin_write().await?;
+        let receipt =
+            create_human_task_tx(&mut tx, input, Some(logical_key), &now_str, redactor, false)
+                .await?;
+        tx.commit().await?;
+        Ok(receipt)
+    }
+
+    /// Pending tasks of `feature_id` that wait on the side.
+    pub async fn list_pending_side_tasks(
+        &self,
+        feature_id: &str,
+    ) -> Result<Vec<HumanTaskRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, HumanTaskRow>(
+            "SELECT id, feature_id, step, logical_key, kind, title, instructions_md,
+                    options_json, expected_response, status, response_json,
+                    created_at, resolved_at, blocking
+             FROM human_tasks
+             WHERE feature_id = ? AND status = 'pending' AND blocking = 0
+             ORDER BY created_at ASC, id ASC",
+        )
+        .bind(feature_id)
+        .fetch_all(self.pool())
+        .await?;
+        rows.into_iter().map(HumanTaskRecord::try_from).collect()
     }
 
     /// Resolves a pending Human Task with `response` and, if it was the last pending
@@ -274,7 +316,7 @@ impl Store {
         let row = sqlx::query_as::<_, HumanTaskRow>(
             "SELECT id, feature_id, step, logical_key, kind, title, instructions_md,
                     options_json, expected_response, status, response_json,
-                    created_at, resolved_at
+                    created_at, resolved_at, blocking
              FROM human_tasks
              WHERE id = ?",
         )
@@ -325,7 +367,7 @@ impl Store {
                 sqlx::query_as::<_, HumanTaskRow>(
                     "SELECT id, feature_id, step, logical_key, kind, title, instructions_md,
                             options_json, expected_response, status, response_json,
-                            created_at, resolved_at
+                            created_at, resolved_at, blocking
                      FROM human_tasks
                      WHERE status = 'pending' AND feature_id = ?
                      ORDER BY created_at ASC, id ASC",
@@ -338,7 +380,7 @@ impl Store {
                 sqlx::query_as::<_, HumanTaskRow>(
                     "SELECT id, feature_id, step, logical_key, kind, title, instructions_md,
                             options_json, expected_response, status, response_json,
-                            created_at, resolved_at
+                            created_at, resolved_at, blocking
                      FROM human_tasks
                      WHERE status = 'pending'
                      ORDER BY created_at ASC, id ASC",
@@ -390,9 +432,9 @@ impl Store {
         let row = sqlx::query_as::<_, HumanTaskRow>(
             "SELECT id, feature_id, step, logical_key, kind, title, instructions_md,
                     options_json, expected_response, status, response_json,
-                    created_at, resolved_at
+                    created_at, resolved_at, blocking
              FROM human_tasks
-             WHERE feature_id = ? AND step = ? AND status = 'pending'
+             WHERE feature_id = ? AND step = ? AND status = 'pending' AND blocking = 1
              ORDER BY created_at ASC, id ASC
              LIMIT 1",
         )
@@ -415,7 +457,7 @@ impl Store {
         let row = sqlx::query_as::<_, HumanTaskRow>(
             "SELECT id, feature_id, step, logical_key, kind, title, instructions_md,
                     options_json, expected_response, status, response_json,
-                    created_at, resolved_at
+                    created_at, resolved_at, blocking
              FROM human_tasks
              WHERE feature_id = ? AND logical_key = ? AND status IN ('pending', 'resolved')
              ORDER BY created_at DESC, id DESC
@@ -438,7 +480,7 @@ impl Store {
         let rows = sqlx::query_as::<_, HumanTaskRow>(
             "SELECT id, feature_id, step, logical_key, kind, title, instructions_md,
                     options_json, expected_response, status, response_json,
-                    created_at, resolved_at
+                    created_at, resolved_at, blocking
              FROM human_tasks
              WHERE feature_id = ? AND kind = ? AND status = 'pending'
              ORDER BY created_at ASC, id ASC",
@@ -487,6 +529,7 @@ pub(crate) async fn create_human_task_tx(
     logical_key: Option<&str>,
     now_str: &str,
     redactor: Option<&Redactor>,
+    blocking: bool,
 ) -> Result<CreateHumanTaskReceipt, StoreError> {
     validate_new_human_task(&input.step, &input.title, &input.options)
         .map_err(map_human_task_error)?;
@@ -496,7 +539,7 @@ pub(crate) async fn create_human_task_tx(
         && let Some(existing_row) = sqlx::query_as::<_, HumanTaskRow>(
             "SELECT id, feature_id, step, logical_key, kind, title, instructions_md,
                     options_json, expected_response, status, response_json,
-                    created_at, resolved_at
+                    created_at, resolved_at, blocking
              FROM human_tasks
              WHERE feature_id = ? AND logical_key = ? AND status = 'pending'
              LIMIT 1",
@@ -528,21 +571,34 @@ pub(crate) async fn create_human_task_tx(
         current_step: feature.current_step.clone(),
         pending_human_tasks: pending_before,
     };
-    let outcome = core_transition(
-        &state,
-        FeatureCommand::OpenHumanTask {
-            task_id: task_id.clone(),
-        },
-    )
-    .map_err(map_transition_error)?;
+    // A side task is only for a feature that is going on.
+    if !blocking && current_status != FeatureStatus::Running {
+        return Err(StoreError::InvalidState(format!(
+            "a side task needs a running feature, not '{}'",
+            feature.status
+        )));
+    }
+    let outcome = if blocking {
+        Some(
+            core_transition(
+                &state,
+                FeatureCommand::OpenHumanTask {
+                    task_id: task_id.clone(),
+                },
+            )
+            .map_err(map_transition_error)?,
+        )
+    } else {
+        None
+    };
 
     let options_json = serde_json::to_string(&input.options)?;
     sqlx::query(
         "INSERT INTO human_tasks (
             id, feature_id, step, logical_key, kind, title, instructions_md,
             options_json, expected_response, status, response_json,
-            created_at, resolved_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)",
+            created_at, resolved_at, blocking
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL, ?)",
     )
     .bind(&task_id)
     .bind(&input.feature_id)
@@ -554,19 +610,30 @@ pub(crate) async fn create_human_task_tx(
     .bind(&options_json)
     .bind(&input.expected_response)
     .bind(now_str)
+    .bind(blocking)
     .execute(&mut **tx)
     .await?;
 
-    let domain_receipt = apply_domain_outcome_tx(
-        tx,
-        &input.feature_id,
-        &outcome,
-        now_str,
-        redactor,
-        #[cfg(test)]
-        None,
-    )
-    .await?;
+    let (feature, opened_interval, pending_count) = match &outcome {
+        Some(outcome) => {
+            let domain_receipt = apply_domain_outcome_tx(
+                tx,
+                &input.feature_id,
+                outcome,
+                now_str,
+                redactor,
+                #[cfg(test)]
+                None,
+            )
+            .await?;
+            (
+                domain_receipt.feature,
+                domain_receipt.opened_interval,
+                outcome.next_state.pending_human_tasks,
+            )
+        }
+        None => (feature, None, pending_before),
+    };
 
     let task = HumanTaskRecord {
         id: task_id,
@@ -582,13 +649,14 @@ pub(crate) async fn create_human_task_tx(
         response: None,
         created_at: now_str.to_owned(),
         resolved_at: None,
+        blocking,
     };
 
     Ok(CreateHumanTaskReceipt {
         task,
-        feature: domain_receipt.feature,
-        opened_interval: domain_receipt.opened_interval,
-        pending_count: outcome.next_state.pending_human_tasks,
+        feature,
+        opened_interval,
+        pending_count,
     })
 }
 
@@ -604,7 +672,7 @@ pub(crate) async fn respond_human_task_tx(
     let row = sqlx::query_as::<_, HumanTaskRow>(
         "SELECT id, feature_id, step, logical_key, kind, title, instructions_md,
                 options_json, expected_response, status, response_json,
-                created_at, resolved_at
+                created_at, resolved_at, blocking
          FROM human_tasks
          WHERE id = ?",
     )
@@ -621,6 +689,36 @@ pub(crate) async fn respond_human_task_tx(
     let current_status = FeatureStatus::from_str(&feature.status)
         .map_err(|err| StoreError::InvalidData(err.to_string()))?;
     let pending_before = count_pending_human_tasks_tx(tx, &record.feature_id).await?;
+
+    if !record.blocking {
+        // The feature never waited for it: only the task changes.
+        if record.status != HumanTaskStatus::Pending {
+            return Err(StoreError::InvalidState(format!(
+                "human task '{task_id}' is not pending"
+            )));
+        }
+        let response_json = serde_json::to_string(&response)?;
+        sqlx::query(
+            "UPDATE human_tasks
+             SET status = 'resolved', response_json = ?, resolved_at = ?
+             WHERE id = ?",
+        )
+        .bind(&response_json)
+        .bind(now_str)
+        .bind(task_id)
+        .execute(&mut **tx)
+        .await?;
+        record.status = HumanTaskStatus::Resolved;
+        record.response = Some(response);
+        record.resolved_at = Some(now_str.to_owned());
+        return Ok(RespondHumanTaskReceipt {
+            task: record,
+            feature,
+            feature_status: current_status,
+            remaining_pending_tasks: pending_before,
+            opened_interval: None,
+        });
+    }
 
     let state = FeatureState {
         status: current_status,
@@ -680,7 +778,7 @@ pub(crate) async fn cancel_human_task_tx(
     let row = sqlx::query_as::<_, HumanTaskRow>(
         "SELECT id, feature_id, step, logical_key, kind, title, instructions_md,
                 options_json, expected_response, status, response_json,
-                created_at, resolved_at
+                created_at, resolved_at, blocking
          FROM human_tasks
          WHERE id = ?",
     )
@@ -720,7 +818,7 @@ pub(crate) async fn cancel_human_task_tx(
     .await?;
 
     let (updated_feature, feature_status, remaining_pending, opened_interval) =
-        if current_status == FeatureStatus::WaitingForUser {
+        if current_status == FeatureStatus::WaitingForUser && record.blocking {
             let state = FeatureState {
                 status: current_status,
                 current_step: feature.current_step.clone(),
@@ -752,7 +850,11 @@ pub(crate) async fn cancel_human_task_tx(
                 domain_receipt.opened_interval,
             )
         } else {
-            let remaining = pending_before.saturating_sub(1);
+            let remaining = if record.blocking {
+                pending_before.saturating_sub(1)
+            } else {
+                pending_before
+            };
             (feature, current_status, remaining, None)
         };
 
@@ -783,7 +885,7 @@ pub(crate) async fn insert_technical_block_task_tx(
         && let Some(existing_row) = sqlx::query_as::<_, HumanTaskRow>(
             "SELECT id, feature_id, step, logical_key, kind, title, instructions_md,
                     options_json, expected_response, status, response_json,
-                    created_at, resolved_at
+                    created_at, resolved_at, blocking
              FROM human_tasks
              WHERE feature_id = ? AND logical_key = ? AND status = 'pending'
              LIMIT 1",
@@ -846,6 +948,7 @@ pub(crate) async fn insert_technical_block_task_tx(
         response: None,
         created_at: now_str.to_owned(),
         resolved_at: None,
+        blocking: true,
     })
 }
 

@@ -431,6 +431,12 @@ export const messagesEs = {
     "Kern la empieza sola cuando terminen las tasks de las que depende.",
   "feature.planQueue.blocked":
     "Una task de la que depende está bloqueada: cuando la resuelvas, Kern sigue con esta.",
+  "feature.planQueue.blockedBy.before": "Espera a",
+  "feature.planQueue.blockedBy.one":
+    "que está bloqueada. Podés seguir sin esperarla o cancelar esta task.",
+  "feature.planQueue.blockedBy.many":
+    "que están bloqueadas. Podés seguir sin esperarlas o cancelar esta task.",
+  "feature.planQueue.skip": "Seguir sin esperar",
   "feature.planQueue.zone":
     "Kern la empieza sola cuando termine otra task que toca los mismos archivos.",
   "feature.planQueue.concurrency":
@@ -485,6 +491,7 @@ export const messagesEs = {
   "feature.waiting.heading": "Te espera",
   "feature.deliveries.heading": "Pull requests",
   "task.kind.question": "Pregunta",
+  "task.side.badge": "Pendiente tuyo · no frena",
   "task.kind.approval": "Aprobación",
   "task.kind.permission": "Permiso",
   "task.kind.missing_setup": "Falta configuración",
