@@ -38,11 +38,12 @@
 
 1. **Vos decidís en los puntos importantes.** Confirmás el plan y mergeás los PRs. Entre medio Kern solo pregunta ante dudas o bloqueos.
 2. **Kern no corre checks ni tests: confía en el equipo y en tu merge.** El dev corre los tests de lo que toca en su worktree, otro dev revisa el PR leyendo el `git diff`, el CI del repo corre la suite y tu merge es el último control. El tablero avanza con lo que pasó de verdad (PR abierto, review, merge), no porque un agente diga que terminó.
-3. **Los agentes nunca ven secretos.** Si necesitan el `.env`, Kern pide permiso, corre el comando y devuelve la salida con los valores tapados.
+3. **Los agentes nunca ven los secretos del proyecto.** Si necesitan el `.env`, Kern pide permiso, corre el comando y devuelve la salida con los valores tapados. Para git sí usan tu login (`gh`, el llavero, `~/.ssh`), como lo usaría un developer.
 4. **Tu checkout no se toca.** Cada repo trabaja en su propio worktree. La única excepción es una task sola pedida en el chat (ver [Un solo lugar para pedir](#un-solo-lugar-para-pedir)).
 5. **Rápido.** Toda la lógica vive en un núcleo Rust; la UI solo dibuja. La performance se mide desde el día 1.
 6. **Usa tus suscripciones.** Maneja las CLIs de los agentes que ya tenés instaladas (Claude Code, Codex, Cursor) con tu login. No revende tokens.
 7. **Gobierna con reglas.** Qué modelo usa cada agente, cuáles son sus respaldos y qué reglas sigue en cada proyecto y sesión. Cada cambio de modelo queda registrado con su motivo.
+8. **Lo más autónomo posible.** Los agentes usan git como un developer: crean branches, commitean, traen y mergean la base, resuelven conflictos, suben la rama y abren o actualizan PRs. Los de solo lectura leen git y GitHub sin preguntar. El sandbox les cierra la branch, el índice y las operaciones en curso de tu checkout.
 
 ### El equipo
 
@@ -340,7 +341,7 @@ kern agents set reviewer cursor <otro-modelo>
   2. Un test cuyo título lleva `@AC-n` y que pasa dentro de la corrida de `test` de Kern. Es el camino normal: el Developer escribe tests en `tests/` (Vitest) que corren los comandos del criterio (por ejemplo `cargo test -p store`) o chequean archivos. Los tests de Rust no sirven para esto, porque `cargo test` no imprime `@AC-n` en sus nombres.
 
   Por eso el comando `test` **del workspace de Kern** (no el script de `package.json`) termina con `pnpm exec vitest run --dir tests --reporter=verbose --passWithNoTests`: corre la suite de aceptación de `tests/` e imprime cada test con su `@AC-n`. El script `test` del repo queda como `pnpm -r --if-present test`. Los tests de aceptación **no** van dentro de crates de Rust (`crates/core` es puro). Los `verify:` de los criterios del plan sirven como guía para el Developer sobre qué comando correr.
-- **Dependencias declaradas de antemano.** Los agentes de Cursor escriben sin red. Kern reinstala cuando cambia un manifiesto (`package.json`, `Cargo.toml`), pero el agente no puede compilar con una dependencia nueva hasta ese momento. Por eso F-01 declara casi todas las dependencias del proyecto.
+- **Dependencias declaradas de antemano.** F-01 declara casi todas las dependencias del proyecto y Kern reinstala cuando cambia un manifiesto (`package.json`, `Cargo.toml`). Los agentes que escriben tienen red (la usan para git), así que también pueden instalar una dependencia nueva.
 - **Si una feature se complica, partirla.** Con `/reject` se puede pedir un alcance más chico, y la parte restante se carga como feature aparte.
 - **Medir:** `kern feature report F-xx` al terminar cada una; anotar el Execution Time en [Seguimiento](#seguimiento).
 
@@ -545,7 +546,7 @@ Objetivo: `kernd` puede abrir sesiones con Cursor, Claude Code y Codex, ver lo q
 >
 > **Transportes.** `StdioJsonl` (JSON por línea, con límite de tamaño por línea) y `StdioJsonRpc` (JSON-RPC 2.0 por stdio: pedidos con id, notificaciones, pedidos entrantes del hijo con su respuesta, timeouts por pedido y cierre limpio cuando el proceso muere: ningún pedido queda colgado).
 >
-> **Adapter de Cursor.** `cursor-agent` en modo `-p --output-format stream-json`: un proceso por turno y continuidad con `--resume <session_id>`. Salida estructurada: el schema va en el prompt y se valida la respuesta final; si no valida, se pide una corrección una vez. Aislamiento: carpeta de config propia por turno (`CURSOR_CONFIG_DIR`); roles de solo lectura en modo `ask`; roles de escritura con sandbox y reglas que niegan red, MCP y escritura en `.git` y archivos de secretos. Capabilities honestas: sin steer ni permisos interactivos. Fixtures grabadas. Subcomando de depuración `kernd debug-agent <provider> "<texto>"` que muestra el stream de un turno real.
+> **Adapter de Cursor.** `cursor-agent` en modo `-p --output-format stream-json`: un proceso por turno y continuidad con `--resume <session_id>`. Salida estructurada: el schema va en el prompt y se valida la respuesta final; si no valida, se pide una corrección una vez. Aislamiento: carpeta de config propia por turno (`CURSOR_CONFIG_DIR`); roles de solo lectura en modo `ask`; roles de escritura con sandbox y reglas que niegan MCP, la edición directa de `.git` y los archivos de secretos; git y la red quedan abiertos para fetch, push y PRs. Capabilities honestas: sin steer ni permisos interactivos. Fixtures grabadas. Subcomando de depuración `kernd debug-agent <provider> "<texto>"` que muestra el stream de un turno real.
 
 **Criterios de aceptación:**
 - AC-1 Supervisor: cancela el árbol completo de procesos, respeta timeouts y no hereda el entorno (test).
@@ -1759,7 +1760,6 @@ Además de la [Fase 5](#fase-5-gobierno-de-modelos), por orden de valor estimado
 
 | Riesgo | Impacto | Mitigación |
 |---|---|---|
-| Los agentes de Cursor no tienen red en su sandbox | No pueden compilar con dependencias nuevas | F-01 declara casi todas las dependencias; Kern reinstala al cambiar manifiestos. |
 | Features en paralelo que chocan | Conflictos al mergear | Cada feature tiene su zona (**Toca**), el protocolo se suma en módulos propios y las migraciones se renumeran al mergear. |
 | Features demasiado grandes para un solo ciclo | Muchos ciclos de fallo o resultados flojos | Desde la Fase 4 las features son chicas (2 a 6 criterios) y `max_fix_cycles` es 5. Si una se bloquea, partirla con `/reject` y cargar el resto como feature nueva. |
 | Un ciclo de arreglo destapa otro fallo y se agota el tope | La feature se bloquea por errores chicos que el Developer podía resolver | El tope solo frena fallos repetidos; con fallos nuevos se extiende, y retomar da ciclos nuevos (F-12b). |

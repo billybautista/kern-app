@@ -49,9 +49,11 @@ fn is_kern_handle(id: &str) -> bool {
         .is_some_and(|rest| rest.len() == 26 && rest.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
-const CLAUDE_READ_ONLY_TOOLS: &str = "Read,Glob,Grep";
+/// `Bash` only runs the git and `gh` commands that read: see
+/// [`crate::git_access::READ_COMMANDS`].
+const CLAUDE_READ_ONLY_TOOLS: &str = "Read,Glob,Grep,Bash";
 const CLAUDE_READ_ONLY_DISALLOWED_TOOLS: &str =
-    "Write,Edit,MultiEdit,NotebookEdit,Bash,WebFetch,WebSearch";
+    "Write,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch";
 const CLAUDE_WRITE_DISALLOWED_TOOLS: &str = "WebFetch,WebSearch";
 
 /// Concrete CLI arguments and temporary config files generated for a Claude Code session.
@@ -170,6 +172,10 @@ pub fn build_claude_launch_plan(
             }
             args.push("--disallowedTools".to_owned());
             args.push(CLAUDE_READ_ONLY_DISALLOWED_TOOLS.to_owned());
+            // Whatever the allow rules do not cover is refused without asking:
+            // a read-only role works on its own and never waits on the user.
+            args.push("--permission-mode".to_owned());
+            args.push("dontAsk".to_owned());
         }
         PermissionMode::WorkspaceWrite => {
             args.push("--disallowedTools".to_owned());
@@ -232,10 +238,6 @@ fn build_claude_settings(request: &SessionRequest) -> Value {
         "Bash(ssh *)".to_owned(),
         "Bash(scp *)".to_owned(),
         "Bash(nc *)".to_owned(),
-        "Bash(git push *)".to_owned(),
-        "Bash(git fetch *)".to_owned(),
-        "Bash(git pull *)".to_owned(),
-        "Bash(git clone *)".to_owned(),
         // MCP tool execution.
         "mcp__*".to_owned(),
         "Mcp(*)".to_owned(),
@@ -275,17 +277,23 @@ fn build_claude_settings(request: &SessionRequest) -> Value {
             "Edit".to_owned(),
             "MultiEdit".to_owned(),
             "NotebookEdit".to_owned(),
-            "Bash".to_owned(),
         ]);
     }
 
     let mut permissions = json!({ "deny": deny_rules });
-    let mut allow = Vec::new();
+    let mut allow: Vec<String> = Vec::new();
     if lets_writer_work_unasked(request) {
-        allow.push("Bash");
+        allow.push("Bash".to_owned());
     }
     if !request.skills.is_empty() {
-        allow.push("Skill");
+        allow.push("Skill".to_owned());
+    }
+    if request.permission_mode == PermissionMode::ReadOnly {
+        allow.extend(
+            crate::git_access::READ_COMMANDS
+                .iter()
+                .map(|command| format!("Bash({command}:*)")),
+        );
     }
     if !allow.is_empty() {
         permissions["allow"] = json!(allow);
@@ -1882,9 +1890,10 @@ mod chat_permission_tests {
             Some("acceptEdits")
         );
         assert_eq!(plan.settings["permissions"]["allow"][0], "Bash");
-        // What the sandbox rules forbid stays forbidden.
+        // What the sandbox rules forbid stays forbidden; git is open.
         let deny = plan.settings["permissions"]["deny"].to_string();
-        assert!(deny.contains("Bash(git push *)") && deny.contains("Bash(curl *)"));
+        assert!(deny.contains("Bash(curl *)"));
+        assert!(!deny.contains("git push") && !deny.contains("git fetch"));
     }
 
     #[test]
@@ -1900,20 +1909,40 @@ mod chat_permission_tests {
             let plan = plan_for(role, PermissionMode::WorkspaceWrite);
             assert!(plan.args.iter().any(|arg| arg == "acceptEdits"), "{role}");
             let deny = plan.settings["permissions"]["deny"].to_string();
-            assert!(deny.contains("Bash(git push *)"), "{role}");
+            assert!(!deny.contains("git push"), "{role}");
         }
     }
 
     #[test]
-    fn read_only_roles_and_the_debug_agent_keep_asking() {
-        for (role, mode) in [
-            ("debug-agent", PermissionMode::WorkspaceWrite),
-            ("developer", PermissionMode::ReadOnly),
-            ("chat", PermissionMode::ReadOnly),
-        ] {
-            let plan = plan_for(role, mode);
-            assert!(!plan.args.iter().any(|arg| arg == "--permission-mode"));
-            assert!(plan.settings["permissions"].get("allow").is_none());
+    fn the_debug_agent_keeps_asking() {
+        let plan = plan_for("debug-agent", PermissionMode::WorkspaceWrite);
+        assert!(!plan.args.iter().any(|arg| arg == "--permission-mode"));
+        assert!(plan.settings["permissions"].get("allow").is_none());
+    }
+
+    #[test]
+    fn read_only_roles_read_git_and_refuse_the_rest_unasked() {
+        for role in ["architect", "chat"] {
+            let plan = plan_for(role, PermissionMode::ReadOnly);
+            let flag = plan.args.iter().position(|arg| arg == "--permission-mode");
+            assert_eq!(
+                flag.and_then(|index| plan.args.get(index + 1))
+                    .map(String::as_str),
+                Some("dontAsk"),
+                "{role}"
+            );
+            let tools = plan.args.iter().position(|arg| arg == "--tools");
+            assert_eq!(
+                tools
+                    .and_then(|index| plan.args.get(index + 1))
+                    .map(String::as_str),
+                Some("Read,Glob,Grep,Bash")
+            );
+            let allow = plan.settings["permissions"]["allow"].to_string();
+            assert!(allow.contains("Bash(git log:*)") && allow.contains("Bash(gh pr view:*)"));
+            assert!(!allow.contains("\"Bash\""));
+            let deny = plan.settings["permissions"]["deny"].to_string();
+            assert!(deny.contains("\"Write\"") && !deny.contains("\"Bash\""));
         }
     }
 }

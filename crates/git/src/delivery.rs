@@ -134,7 +134,11 @@ impl Delivery {
             .run_raw(&worktree.path, ["diff", "--cached", "--quiet"])
             .await?;
         if cached_check.success {
-            return Ok(CommitOutcome::NothingToCommit);
+            // The agent may have committed its work itself: that is what ships.
+            return Ok(match commits_since_base(&self.cli, worktree).await? {
+                Some(head) => CommitOutcome::Existing(head),
+                None => CommitOutcome::NothingToCommit,
+            });
         }
 
         let full_message = format_commit_message_with_trailers(message, feature_id, step_key);
@@ -433,6 +437,25 @@ fn scan_diff_for_secrets(
             }
         }
     }
+}
+
+/// The worktree's `HEAD` when it has commits the base does not.
+async fn commits_since_base(
+    cli: &GitCli,
+    worktree: &WorktreeInfo,
+) -> Result<Option<String>, DeliveryError> {
+    let range = format!("{}..HEAD", worktree.base_sha);
+    let count = cli
+        .run_raw(&worktree.path, ["rev-list", "--count", &range])
+        .await?;
+    if !count.success || count.stdout_lossy().trim() == "0" {
+        return Ok(None);
+    }
+    let head = cli.run_raw(&worktree.path, ["rev-parse", "HEAD"]).await?;
+    if !head.success {
+        return Ok(None);
+    }
+    Ok(Some(head.stdout_lossy().trim().to_owned()))
 }
 
 async fn find_existing_commit_by_trailers(

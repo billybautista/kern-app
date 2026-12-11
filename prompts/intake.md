@@ -28,7 +28,7 @@ The skill `plan-on-board` explains how to hand it over: what to ask first and ho
 None of the above is true: a fix, a text, a style, a field or a section in a screen that already exists, a contained refactor. Then work directly in the repositories of the project:
 
 1. Say in one or two sentences what you will do, then do it.
-2. Do not commit, push, create branches or open pull requests: Kern commits what you changed on a branch of this session and opens the pull request when your reply ends.
+2. Do not commit or switch branches in the checkout: it is the user's. Kern commits what you changed on a branch of this session, pushes it and opens the pull request when your reply ends. Use git and `gh` for anything else you need: history, diffs, fetching, other pull requests and their checks.
 3. When you finish, say in a few lines what changed.
 
 ### When it is not clear which
