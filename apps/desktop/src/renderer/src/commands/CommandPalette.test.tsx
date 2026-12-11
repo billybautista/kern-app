@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { KernApi } from "../../../shared/kern-api";
 import { App } from "../App";
@@ -92,6 +98,11 @@ describe("CommandPalette and Shortcuts @AC-2", () => {
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Ajustes del workspace" }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("navigation", { name: "Secciones de ajustes" }),
+      ).getByRole("button", { name: "Apariencia" }),
     );
     fireEvent.click(
       await screen.findByRole("button", { name: "Atajos de teclado" }),

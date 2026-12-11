@@ -1040,7 +1040,7 @@ async fn a_session_knows_its_project_and_reads_its_repositories() {
     let quick = || ScriptedTurn::QuickReply {
         reply_text: "ok".to_owned(),
     };
-    let provider = ControlledProvider::new("fake", true, vec![quick(), quick()]);
+    let provider = ControlledProvider::new("fake", true, vec![quick(), quick(), quick()]);
     let ctx = RpcContext::new(
         ServerInfo {
             data_dir: data_dir.clone(),
@@ -1064,7 +1064,13 @@ async fn a_session_knows_its_project_and_reads_its_repositories() {
     .await["result"]["id"]
         .clone();
 
-    for (repo_id, permission) in [(None, "read_only"), (Some(&api.id), "write_checkout")] {
+    // Being in a project is the permission, so the first two write in every
+    // repository; only a worktree session keeps the other repositories read-only.
+    for (repo_id, permission) in [
+        (None, "read_only"),
+        (Some(&api.id), "write_checkout"),
+        (Some(&api.id), "write_worktree"),
+    ] {
         let thread = send_rpc(
             &mut conn,
             &ctx,
@@ -1086,24 +1092,29 @@ async fn a_session_knows_its_project_and_reads_its_repositories() {
     }
 
     let opened = provider.inner.opened.lock().unwrap().clone();
-    let [talk, work] = &opened[..] else {
-        panic!("expected two sessions, got {}", opened.len());
+    let [talk, work, isolated] = &opened[..] else {
+        panic!("expected three sessions, got {}", opened.len());
     };
-    for request in [talk, work] {
-        for text in ["Tienda", "Vender por internet", &api.path, &web.path] {
+    for request in [talk, work, isolated] {
+        for text in ["Tienda", "Vender por internet", &web.path] {
             assert!(request.instructions.contains(text), "missing {text}");
         }
         assert!(!request.instructions.contains(&docs.path));
         let profile = request.sandbox_profile.as_deref().unwrap();
         assert!(profile.contains(&format!("{}/private.txt", web.path)));
     }
-    assert_eq!(
-        talk.readable_roots,
-        [PathBuf::from(&api.path), PathBuf::from(&web.path)]
-    );
-    assert_eq!(talk.writable_roots, Vec::<PathBuf>::new());
-    assert_eq!(work.readable_roots, [PathBuf::from(&web.path)]);
-    assert_eq!(work.writable_roots, [PathBuf::from(&api.path)]);
+    // The session in a worktree names its own copy of api instead.
+    for request in [talk, work] {
+        assert!(request.instructions.contains(&api.path));
+    }
+    let both = [PathBuf::from(&api.path), PathBuf::from(&web.path)];
+    for request in [talk, work] {
+        assert_eq!(request.readable_roots, Vec::<PathBuf>::new());
+        assert_eq!(request.writable_roots, both);
+    }
+    assert_eq!(isolated.readable_roots, [PathBuf::from(&web.path)]);
+    assert_eq!(isolated.writable_roots.len(), 1);
+    assert_ne!(isolated.writable_roots[0], PathBuf::from(&api.path));
 }
 
 #[tokio::test]

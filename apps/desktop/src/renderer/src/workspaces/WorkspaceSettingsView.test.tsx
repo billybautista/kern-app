@@ -81,7 +81,10 @@ describe("WorkspaceSettingsView and workspace switching @AC-3", () => {
     const input = (await screen.findByLabelText(
       "Tiempo máximo sin actividad del agente (segundos)",
     )) as HTMLInputElement;
-    expect(input.value).toBe("600");
+    // The form fills from the loaded workspace right after it first renders.
+    await waitFor(() => {
+      expect(input.value).toBe("600");
+    });
     const updates = () =>
       fake.requests.filter((req) => req.method === "workspace.update");
 
@@ -181,22 +184,22 @@ describe("WorkspaceSettingsView and workspace switching @AC-3", () => {
     fireEvent.keyDown(switcher, { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Beta" }));
 
-    const nav = screen.getByRole("navigation", { name: "Ruta de navegación" });
     await waitFor(() => {
-      expect(nav.textContent).toContain("Beta");
-      expect(screen.getByTestId("workspace-home-heading").textContent).toBe(
-        "Beta",
-      );
+      expect(
+        within(sidebar).getByRole("button", {
+          name: "Cambiar de workspace: Beta",
+        }),
+      ).toBeTruthy();
     });
 
     // Remount with both workspaces -> Beta remains active
     view.unmount();
     const secondMount = renderWithProviders(<App />);
-    await waitFor(() => {
-      expect(screen.getByTestId("workspace-home-heading").textContent).toBe(
-        "Beta",
-      );
-    });
+    expect(
+      await screen.findByRole("button", {
+        name: "Cambiar de workspace: Beta",
+      }),
+    ).toBeTruthy();
     secondMount.unmount();
 
     // Remount when Beta no longer exists -> falls back to Alpha
@@ -206,10 +209,10 @@ describe("WorkspaceSettingsView and workspace switching @AC-3", () => {
     setKerndClientForTests(withoutBeta);
     renderWithProviders(<App />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId("workspace-home-heading").textContent).toBe(
-        "Alpha",
-      );
-    });
+    expect(
+      await screen.findByRole("button", {
+        name: "Cambiar de workspace: Alpha",
+      }),
+    ).toBeTruthy();
   });
 });
