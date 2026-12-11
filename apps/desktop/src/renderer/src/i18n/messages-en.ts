@@ -444,6 +444,8 @@ export const messagesEn: Record<I18nKey, string> = {
   "feature.controls.pause": "Pause",
   "feature.controls.resume": "Resume",
   "feature.controls.cancel": "Cancel task",
+  "feature.technical.hint":
+    "If it fails again, change the model of its subtasks in the work plan, or cancel the task.",
   "feature.cancel.title": "Cancel the task?",
   "feature.cancel.description":
     "Kern stops the work and the task cannot be resumed.",

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Badge, Button } from "ui";
 import { MarkdownMessage } from "../chat/MarkdownMessage";
 import { useI18n } from "../i18n";
+import { CancelFeatureDialog } from "./CancelFeatureDialog";
 import { DeliveryApprovalCard } from "./DeliveryApprovalCard";
 import { taskPresentation } from "./follow-model";
 import { PlanApprovalCard } from "./PlanApprovalCard";
@@ -117,10 +118,14 @@ function TechnicalBlockBody({
   actions,
 }: Pick<TaskCardProps, "task" | "actions">) {
   const { t } = useI18n();
+  const [cancelling, setCancelling] = useState(false);
   return (
     <>
       <MarkdownMessage text={task.instructionsMd} />
-      <div>
+      <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+        {t("feature.technical.hint")}
+      </p>
+      <div className="flex flex-wrap gap-[var(--kern-space-2)]">
         <Button
           size="sm"
           variant="primary"
@@ -130,7 +135,22 @@ function TechnicalBlockBody({
         >
           {t("feature.controls.resume")}
         </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          data-testid="technical-cancel"
+          className="text-[var(--kern-color-danger)]"
+          disabled={actions.busy !== null}
+          onClick={() => setCancelling(true)}
+        >
+          {t("feature.controls.cancel")}
+        </Button>
       </div>
+      <CancelFeatureDialog
+        open={cancelling}
+        onOpenChange={setCancelling}
+        actions={actions}
+      />
     </>
   );
 }

@@ -271,6 +271,15 @@ pub(crate) async fn judge_failure(
     Ok(verdict)
 }
 
+/// Why a step stopped because its agent's CLI could not start, and how to go
+/// on: another model for the agent, or a fallback in its chain.
+pub(crate) fn start_failure_reason(agent: &str, provider: &str, error: &str) -> String {
+    format!(
+        "{agent} no pudo arrancar con {provider}: {}\n\nCambiá el modelo de sus subtasks con «Cambiar modelo», o agregale un modelo de respaldo en Equipo, y tocá Reanudar.",
+        error.trim()
+    )
+}
+
 /// Added to the prompt of a task that runs again after a failed attempt.
 pub(crate) fn failed_attempt_notice(message: &str) -> String {
     format!(

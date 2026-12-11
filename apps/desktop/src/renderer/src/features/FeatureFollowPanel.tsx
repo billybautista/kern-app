@@ -6,11 +6,12 @@ import type {
   TaskStatusInfo,
 } from "protocol-ts";
 import { useEffect, useState } from "react";
-import { Badge, type BadgeTone, Button, Dialog, Menu, Textarea } from "ui";
+import { Badge, type BadgeTone, Button, Menu } from "ui";
 import { ChatActivity } from "../chat/ChatActivity";
 import type { LiveTurn } from "../chat/live-turn";
 import type { I18nKey } from "../i18n";
 import { useI18n } from "../i18n";
+import { CancelFeatureDialog } from "./CancelFeatureDialog";
 import { featureStatusKey, featureStatusTone } from "./feature-status";
 import {
   featureActions,
@@ -268,7 +269,6 @@ function ExecutionClock({
 function MoreActionsMenu({ actions }: { actions: FeatureActions }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
   return (
     <>
       <Menu.Root>
@@ -294,49 +294,11 @@ function MoreActionsMenu({ actions }: { actions: FeatureActions }) {
           </Menu.Item>
         </Menu.Content>
       </Menu.Root>
-      <Dialog.Root open={open} onOpenChange={setOpen}>
-        <Dialog.Content data-testid="feature-cancel-dialog">
-          <Dialog.Title>{t("feature.cancel.title")}</Dialog.Title>
-          <Dialog.Description>
-            {t("feature.cancel.description")}
-          </Dialog.Description>
-          <div className="mt-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-3)]">
-            <div className="flex flex-col gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
-              <label htmlFor="feature-cancel-reason">
-                {t("feature.cancel.reason")}
-              </label>
-              <Textarea
-                id="feature-cancel-reason"
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-              />
-            </div>
-            <div className="flex justify-end gap-[var(--kern-space-2)]">
-              <Dialog.Close asChild>
-                <Button size="sm" variant="ghost">
-                  {t("feature.cancel.keep")}
-                </Button>
-              </Dialog.Close>
-              <Button
-                size="sm"
-                variant="danger"
-                data-testid="feature-cancel-confirm"
-                disabled={actions.busy !== null}
-                onClick={() => {
-                  void actions.cancel(reason).then((ok) => {
-                    if (ok) {
-                      setOpen(false);
-                      setReason("");
-                    }
-                  });
-                }}
-              >
-                {t("feature.cancel.confirm")}
-              </Button>
-            </div>
-          </div>
-        </Dialog.Content>
-      </Dialog.Root>
+      <CancelFeatureDialog
+        open={open}
+        onOpenChange={setOpen}
+        actions={actions}
+      />
     </>
   );
 }
