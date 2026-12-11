@@ -82,7 +82,7 @@ describe("team settings", () => {
     expect(within(agent).getByText(/sigue con el siguiente/)).toBeTruthy();
     fireEvent.click(
       within(agent).getByRole("combobox", {
-        name: "PM Respaldo 1 Proveedor",
+        name: "Coordinador Respaldo 1 Proveedor",
       }),
     );
     fireEvent.click(await screen.findByRole("option", { name: "Codex" }));

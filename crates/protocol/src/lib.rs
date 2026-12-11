@@ -12,6 +12,7 @@ pub mod chat;
 pub mod diagnostics;
 pub mod endpoint;
 pub mod envelope;
+pub mod environment;
 pub mod error;
 pub mod features;
 pub mod incoming;
@@ -36,13 +37,13 @@ pub mod worktrees;
 
 pub use backlog::{
     AgentAdvice, Backlog, BacklogItem, BacklogKind, BacklogPhase, BacklogStage, BacklogZone,
-    DeliveryMode, PlanAgentInfo, PlanEdit, PlanStepInfo, QueuedTask, StageDelivery, StageHead,
-    StageModelCost, StagePr, StageTask, StepAdvice, ThreadBacklogApproveParams,
+    DeliveryMode, PlanAgentInfo, PlanEdit, PlanLevel, PlanStepInfo, QueuedTask, StageDelivery,
+    StageHead, StageModelCost, StagePr, StageTask, StepAdvice, ThreadBacklogApproveParams,
     ThreadBacklogMessageParams, ThreadBacklogMessageResult, ThreadBacklogResult,
     ThreadBacklogSaveParams, ThreadBacklogVersionsResult, ThreadDeliveryApproveParams,
     ThreadDeliveryRejectParams, ThreadPlanAdviseParams, ThreadPlanAgentParams,
     ThreadPlanAssignParams, ThreadPlanClassifyParams, ThreadPlanDeliveryParams,
-    ThreadPlanRulesParams, ThreadWavesResult, Understanding, WorkflowRoute,
+    ThreadPlanLevelParams, ThreadPlanRulesParams, ThreadWavesResult, Understanding, WorkflowRoute,
 };
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
@@ -60,6 +61,9 @@ pub use diagnostics::{
 pub use endpoint::{AlreadyRunning, ENDPOINT_FILE_NAME, EXIT_ALREADY_RUNNING, EndpointFile};
 pub use envelope::{
     ErrorResponse, JsonRpcVersion, Notification, Request, RequestId, SuccessResponse,
+};
+pub use environment::{
+    EnvironmentIssue, EnvironmentIssueKind, ThreadEnvironmentParams, ThreadEnvironmentResult,
 };
 pub use error::{ErrorCode, RpcError};
 pub use features::{

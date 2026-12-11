@@ -16,6 +16,7 @@ import { getKerndClient } from "../kernd-connection";
 import { backlogChanged } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { useLocalWork } from "../kernd-data/use-local-work";
+import { EnvironmentNotice } from "./EnvironmentNotice";
 import { LocalWorkNotice } from "./LocalWorkNotice";
 import { PlanChangeComposer } from "./PlanChangeComposer";
 import { PlanSideChat, type PlanSideChatStatus } from "./PlanSideChat";
@@ -63,6 +64,11 @@ function describeEdit(
   edit: PlanEdit,
   t: ReturnType<typeof useI18n>["t"],
 ): string | null {
+  if (edit.type === "level") {
+    return t(
+      edit.level === "large" ? "plan.edit.levelLarge" : "plan.edit.levelMedium",
+    );
+  }
   if (edit.type === "delivery") {
     return t("plan.edit.delivery", { to: t(DELIVERY_KEYS[edit.delivery]) });
   }
@@ -477,6 +483,10 @@ export function PlanView({
   const actions =
     phase !== "workflow" && (phase !== "tasks" || pending > 0) ? (
       <div className="flex flex-col gap-[var(--kern-space-2)]">
+        <EnvironmentNotice
+          threadId={threadId}
+          enabled={phase === "tasks" && !approved && pending > 0}
+        />
         {phase === "tasks" ? (
           <LocalWorkNotice
             work={localWork}

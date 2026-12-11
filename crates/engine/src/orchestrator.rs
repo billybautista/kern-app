@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use agents::{AgentEvent, AgentProvider, PermissionMode, SessionRequest, TurnInput};
 use git::{CheckoutSnapshot, GitCli};
 use kern_core::{EnvPolicy, WorkState, validate_backlog};
-use protocol::{Backlog, BacklogItem, BacklogPhase, BacklogStage, Understanding, WorkflowRoute};
+use protocol::{
+    Backlog, BacklogItem, BacklogPhase, BacklogStage, PlanLevel, Understanding, WorkflowRoute,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use store::Repository;
@@ -84,20 +86,97 @@ struct Job {
     workspace_id: String,
     project_id: String,
     repos: Vec<Repository>,
-    /// The planner's models: the primary first, then its fallbacks.
-    models: Vec<(Arc<dyn AgentProvider>, Option<String>)>,
+    /// Who plans, in order: each turn reads what the one before wrote.
+    turns: Vec<Planner>,
     message: Option<String>,
     team: crate::team_workflow::Team,
-    /// Who of the team plans this step, as the agent is told.
-    planner: String,
+    /// The level a new plan is made for. `None` for a change of a plan, or a
+    /// plan made before levels.
+    level: Option<PlanLevel>,
+    /// The user asked to make the plan again for another level.
+    replan: bool,
 }
 
+/// One planner of the team and what it is asked for.
+struct Planner {
+    /// Its models: the primary first, then its fallbacks.
+    models: Vec<(Arc<dyn AgentProvider>, Option<String>)>,
+    /// Who of the team it is, as the agent is told.
+    instructions: String,
+    ask: Ask,
+}
+
+/// What a planning turn is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    /// A plan made before levels, still in its first step.
+    Understanding,
+    /// A plan made before levels, choosing its workflow.
+    Workflow,
+    /// The tasks: after the Coordinator, or a change of a plan.
+    Tasks,
+    /// The Coordinator of a large request: what is wanted and why this team.
+    Coordinator,
+    /// The Tech Lead alone, for a medium request: what is wanted and the tasks.
+    Plan,
+}
+
+impl Ask {
+    fn wants_understanding(self) -> bool {
+        matches!(self, Ask::Understanding | Ask::Coordinator | Ask::Plan)
+    }
+
+    fn wants_tasks(self) -> bool {
+        matches!(self, Ask::Tasks | Ask::Plan)
+    }
+
+    /// Plans made before levels still choose their route and its exceptions.
+    fn chooses_workflow(self) -> bool {
+        matches!(self, Ask::Understanding | Ask::Workflow)
+    }
+}
+
+/// A change of the plan, or a plan from a request whose level the chat did
+/// not say.
 pub(crate) async fn start(
     shared: &EngineShared,
     thread_id: &str,
     message: Option<String>,
 ) -> Result<(), EngineError> {
-    let job = prepare(shared, thread_id, message).await?;
+    let job = prepare(shared, thread_id, message, None, false).await?;
+    spawn_job(shared.clone(), job);
+    Ok(())
+}
+
+/// A new plan for the level the chat chose. A plan waiting for the user is
+/// changed from the conversation, or made again when the chat chose another
+/// level for it.
+pub(crate) async fn start_at(
+    shared: &EngineShared,
+    thread_id: &str,
+    level: Option<PlanLevel>,
+) -> Result<(), EngineError> {
+    let current = thread_backlog::get(shared, thread_id).await?.backlog;
+    let replan = match (&current, level) {
+        (Some(plan), Some(level)) => {
+            plan.approved_at.is_none()
+                && plan.level.is_some_and(|own| own != level)
+                && plan.items.iter().all(|item| item.feature_id.is_none())
+        }
+        _ => false,
+    };
+    let job = prepare(shared, thread_id, None, level, replan).await?;
+    spawn_job(shared.clone(), job);
+    Ok(())
+}
+
+/// The plan made again, from the conversation, for another level.
+pub(crate) async fn replan(
+    shared: &EngineShared,
+    thread_id: &str,
+    level: PlanLevel,
+) -> Result<(), EngineError> {
+    let job = prepare(shared, thread_id, None, Some(level), true).await?;
     spawn_job(shared.clone(), job);
     Ok(())
 }
@@ -106,6 +185,8 @@ async fn prepare(
     shared: &EngineShared,
     thread_id: &str,
     message: Option<String>,
+    level: Option<PlanLevel>,
+    replan: bool,
 ) -> Result<Job, EngineError> {
     let thread = shared.store.get_thread(thread_id).await?;
     let project = shared.store.get_project(&thread.project_id).await?;
@@ -121,40 +202,78 @@ async fn prepare(
             "agregá un repositorio al proyecto para armar las tasks".to_owned(),
         ));
     }
-    // The PM understands the request; the Tech Lead writes the tasks. Each
-    // plans with its own model and rules.
+    // The Coordinator understands the request; the Tech Lead writes the
+    // tasks. Each plans with its own model and rules.
     let team = crate::team_workflow::load(shared, &project.workspace_id, Some(&project.id)).await?;
     let current = thread_backlog::get(shared, thread_id).await?.backlog;
     let session = current
         .as_ref()
         .map(|plan| plan.team_advice.clone())
         .unwrap_or_default();
-    let member = match phase_of(current.as_ref()) {
-        BacklogPhase::Tasks => team.tech_lead(),
-        _ => team.pm(),
+    // A plan made before levels goes on in its own step; a new one, or one
+    // made again, is planned whole for its level.
+    let phase = phase_of(current.as_ref());
+    let fresh = current.is_none() || replan;
+    let level = if fresh {
+        Some(
+            level
+                .or(current.as_ref().and_then(|plan| plan.level))
+                .unwrap_or(PlanLevel::Medium),
+        )
+    } else {
+        None
     };
-    let planned = member.and_then(|member| {
-        let models: Vec<_> = team
-            .chain(member, &session)
-            .into_iter()
-            .filter_map(|model| Some((shared.providers.get(&model.provider_id)?, model.model_id)))
-            .collect();
-        (!models.is_empty()).then(|| (models, team.planner_instructions(member, &session)))
-    });
-    // A team whose model is not installed plans with the agent of the session.
-    let (models, planner) = match planned {
-        Some(found) => found,
-        None => {
-            let chat = match &thread.chat_id {
-                Some(id) => Some(shared.store.get_chat(id).await?),
-                None => None,
-            };
-            match chat.and_then(|chat| Some((shared.providers.get(&chat.provider)?, chat.model))) {
-                Some((provider, model)) => (vec![(provider, model)], String::new()),
-                None => (vec![(shared.default_provider()?, None)], String::new()),
-            }
+    let steps: Vec<(Option<&store::TeamAgentRecord>, Ask)> = match (level, phase) {
+        (Some(PlanLevel::Large), _) => vec![
+            (team.pm(), Ask::Coordinator),
+            (team.tech_lead(), Ask::Tasks),
+        ],
+        (Some(PlanLevel::Medium), _) => vec![(team.tech_lead(), Ask::Plan)],
+        (None, BacklogPhase::Tasks) => vec![(team.tech_lead(), Ask::Tasks)],
+        (None, BacklogPhase::Workflow) => vec![(team.pm(), Ask::Workflow)],
+        (None, BacklogPhase::Understanding) => vec![(team.pm(), Ask::Understanding)],
+    };
+    let chat_model = match &thread.chat_id {
+        Some(id) => {
+            let chat = shared.store.get_chat(id).await?;
+            shared
+                .providers
+                .get(&chat.provider)
+                .map(|provider| (provider, chat.model))
         }
+        None => None,
     };
+    let mut turns = Vec::new();
+    for (member, ask) in steps {
+        let planned = member.and_then(|member| {
+            let models: Vec<_> = team
+                .chain(member, &session)
+                .into_iter()
+                .filter_map(|model| {
+                    Some((shared.providers.get(&model.provider_id)?, model.model_id))
+                })
+                .collect();
+            (!models.is_empty()).then(|| (models, team.planner_instructions(member, &session)))
+        });
+        // A planner without a model of its own, or whose model is not
+        // installed, plans with the model of the chat: the Coordinator is
+        // the agent the user talks to.
+        let (models, instructions) = match (planned, &chat_model) {
+            (Some(found), _) => found,
+            (None, Some(chat)) => (
+                vec![chat.clone()],
+                member
+                    .map(|member| team.planner_instructions(member, &session))
+                    .unwrap_or_default(),
+            ),
+            (None, None) => (vec![(shared.default_provider()?, None)], String::new()),
+        };
+        turns.push(Planner {
+            models,
+            instructions,
+            ask,
+        });
+    }
     if !shared.proposals.begin(thread_id) {
         return Err(EngineError::InvalidState(
             "ya se están armando las tasks de esta sesión".to_owned(),
@@ -165,10 +284,11 @@ async fn prepare(
         workspace_id: project.workspace_id,
         project_id: project.id,
         repos,
-        models,
+        turns,
         message: message.map(|text| shared.redactor.redact(&text)),
         team,
-        planner,
+        level,
+        replan,
     })
 }
 
@@ -207,31 +327,6 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
     let repo_names: Vec<String> = job.repos.iter().map(|repo| repo.name.clone()).collect();
     let (project_custom, full_steps, short_steps) = project_routes(shared, &job.project_id).await;
     let usable = usable_providers(shared).await;
-    let phase = phase_of(current.as_ref());
-    let prompt = build_prompt(
-        &job.repos,
-        max_criteria,
-        conversation.as_deref(),
-        current.as_ref(),
-        job.message.as_deref(),
-        &Routes {
-            full: &full_steps,
-            short: (!project_custom).then_some(short_steps.as_slice()),
-            usable: &usable,
-        },
-        phase,
-    )?;
-    // Tasks can come from the understanding of a small request too.
-    let prompt = if phase == BacklogPhase::Workflow {
-        prompt
-    } else {
-        format!("{prompt}{}", job.team.devs_text())
-    };
-    // The plan of a step the user confirmed: the developer needs it spelled out.
-    let wants_plan = phase == BacklogPhase::Tasks
-        && current.as_ref().is_some_and(|backlog| {
-            backlog.approved_at.is_none() && backlog.understanding.is_some()
-        });
 
     let git_cli = GitCli::new(shared.git_config.clone());
     let mut before = Vec::new();
@@ -241,85 +336,79 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
             before.push((repo.name.clone(), path, snapshot));
         }
     }
-
     let briefs: Vec<agents::RepoBrief> = job
         .repos
         .iter()
         .map(|repo| crate::repo_brief(repo, PathBuf::from(&repo.path), Some("read only")))
         .collect();
-    let repo_section = agents::repo_context(&briefs).await;
-    let working_dir = PathBuf::from(&job.repos[0].path);
-    let base_request = SessionRequest {
-        role: "orchestrator".to_owned(),
-        sandbox_profile: Some(shared.agent_filesystem_profile(&job.repos, &working_dir, &[])?),
-        working_dir,
-        writable_roots: Vec::new(),
-        readable_roots: job.repos.iter().map(|r| PathBuf::from(&r.path)).collect(),
-        permission_mode: PermissionMode::ReadOnly,
-        env_policy: EnvPolicy::minimal(),
-        env_overrides: Default::default(),
-        instructions: format!(
-            "{PROMPT_ORCHESTRATOR_MD}{}{}",
-            job.planner,
-            shared.redactor.redact(&repo_section)
-        ),
-        output_schema: Some(proposal_schema(phase)),
-        model: None,
-        effort: None,
-        timeout: agents::DEFAULT_TURN_TIMEOUT,
-        redactor: shared.redactor.clone(),
-        skills: Vec::new(),
-    };
+    let repo_section = shared.redactor.redact(&agents::repo_context(&briefs).await);
     let policy = shared.idle_policy_of_workspace(&job.workspace_id).await;
-    // The planner goes on with its next model when one cannot run; a model
-    // already known to be blocked is skipped while another one is left.
-    let now = shared.clock.now_ms();
-    let mut order: Vec<_> = job
-        .models
-        .iter()
-        .filter(|(provider, _)| {
-            shared
-                .usage_limits
-                .blocked_until(provider.id(), now)
-                .is_none()
-        })
-        .cloned()
-        .collect();
-    if order.is_empty() {
-        order = job.models.iter().take(1).cloned().collect();
-    }
-    let mut answered = Err(EngineError::InvalidState(
-        "el orquestador no tiene un modelo para correr".to_owned(),
-    ));
-    for (index, (provider, model)) in order.iter().enumerate() {
-        let request = SessionRequest {
-            model: model.clone(),
-            ..base_request.clone()
+    // A new plan, or one made again, starts from the conversation alone.
+    let base = if job.replan { None } else { current.as_ref() };
+
+    // Each turn reads what the one before understood: the Tech Lead writes
+    // the tasks for what the Coordinator understood.
+    let mut written: Option<Understanding> = None;
+    let mut team_reason: Option<String> = None;
+    let mut last: Option<(Ask, Proposal)> = None;
+    for planner in &job.turns {
+        let ask = planner.ask;
+        let prompt = build_prompt(
+            &job.repos,
+            max_criteria,
+            conversation.as_deref(),
+            base,
+            written.as_ref(),
+            job.message.as_deref(),
+            &Routes {
+                full: &full_steps,
+                short: (!project_custom).then_some(short_steps.as_slice()),
+                usable: &usable,
+            },
+            ask,
+        )?;
+        // Tasks can come from the understanding of a small request too.
+        let prompt = if matches!(ask, Ask::Workflow | Ask::Coordinator) {
+            prompt
+        } else {
+            format!("{prompt}{}", job.team.devs_text())
         };
-        let has_next = index + 1 < order.len();
-        answered = plan_with(
+        // The developer needs the plan of each task spelled out, except in a
+        // plan made before levels that is still understanding the request.
+        let wants_plan = ask == Ask::Plan
+            || (ask == Ask::Tasks
+                && (job.level.is_some()
+                    || base.is_some_and(|backlog| {
+                        backlog.approved_at.is_none() && backlog.understanding.is_some()
+                    })));
+        let proposal = plan_turn(
             shared,
-            provider,
-            request,
+            &job,
+            planner,
+            &repo_section,
             policy,
             PlanTurn {
-                prompt: prompt.clone(),
-                phase,
+                prompt,
+                ask,
                 repo_names: &repo_names,
                 max_criteria,
                 wants_plan,
-                switch_on_block: has_next,
+                switch_on_block: false,
             },
         )
-        .await;
-        let blocked = answered.is_err()
-            && shared
-                .usage_limits
-                .blocked_until(provider.id(), shared.clock.now_ms())
-                .is_some();
-        if !(blocked && has_next) {
-            break;
+        .await?;
+        if let Some(reason) = proposal
+            .team_reason
+            .as_ref()
+            .filter(|reason| !reason.trim().is_empty())
+        {
+            // The Coordinator explains the team; the Tech Lead only when alone.
+            team_reason.get_or_insert_with(|| reason.clone());
         }
+        if ask == Ask::Coordinator {
+            written.clone_from(&proposal.understanding);
+        }
+        last = Some((ask, proposal));
     }
 
     for (name, path, snapshot) in &before {
@@ -332,12 +421,16 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         }
     }
 
-    let mut proposal = answered?;
+    let Some((ask, mut proposal)) = last else {
+        return Err(EngineError::InvalidState(
+            "el orquestador no tiene a quién pedirle el plan".to_owned(),
+        ));
+    };
     // Understanding answers with tasks only for a request that is one small task:
     // that one skips the steps.
-    let reached = match phase {
-        BacklogPhase::Understanding if proposal.tasks.is_empty() => BacklogPhase::Understanding,
-        BacklogPhase::Workflow => BacklogPhase::Workflow,
+    let reached = match ask {
+        Ask::Understanding if proposal.tasks.is_empty() => BacklogPhase::Understanding,
+        Ask::Workflow => BacklogPhase::Workflow,
         _ => BacklogPhase::Tasks,
     };
     if reached != BacklogPhase::Tasks {
@@ -353,20 +446,36 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         (true, 1) => protocol::BacklogKind::Task,
         _ => protocol::BacklogKind::Set,
     };
-    // The workflow is proposed while the plan understands the request or
-    // chooses the workflow. Later versions keep what the user confirmed.
-    let checked = match (&current, reached, phase) {
-        (_, BacklogPhase::Workflow, _) | (_, BacklogPhase::Tasks, BacklogPhase::Understanding) => {
-            check_workflow(
-                proposal.workflow,
-                kind,
-                !project_custom,
-                &full_steps,
-                &short_steps,
-                &usable,
-            )
-        }
-        (Some(before), _, _) => CheckedWorkflow {
+    let checked = match (job.level, &current, reached, ask) {
+        // The level decides the route: the Tech Lead's own plan of each task
+        // is enough for a medium request.
+        (Some(level), _, _, _) => CheckedWorkflow {
+            route: Some(
+                match (level, kind, project_custom || short_steps.is_empty()) {
+                    (
+                        PlanLevel::Medium,
+                        protocol::BacklogKind::Task | protocol::BacklogKind::Set,
+                        false,
+                    ) => WorkflowRoute::Short,
+                    _ => WorkflowRoute::Full,
+                },
+            ),
+            reason: None,
+            advice: Vec::new(),
+        },
+        // A plan made before levels proposes its workflow while it understands
+        // the request or chooses the workflow. Later versions keep what the
+        // user confirmed.
+        (None, _, BacklogPhase::Workflow, _)
+        | (None, _, BacklogPhase::Tasks, Ask::Understanding) => check_workflow(
+            proposal.workflow,
+            kind,
+            !project_custom,
+            &full_steps,
+            &short_steps,
+            &usable,
+        ),
+        (None, Some(before), _, _) => CheckedWorkflow {
             // A big request never keeps the short route.
             route: before.route.map(|route| match (route, kind) {
                 (WorkflowRoute::Short, protocol::BacklogKind::Stages) => WorkflowRoute::Full,
@@ -375,19 +484,17 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
             reason: before.route_reason.clone(),
             advice: before.advice.clone(),
         },
-        (None, _, _) => CheckedWorkflow::default(),
+        (None, None, _, _) => CheckedWorkflow::default(),
     };
-    let confirmed_understanding = current
-        .as_ref()
-        .and_then(|backlog| backlog.understanding.clone());
-    let confirmed_summary = current.as_ref().and_then(|backlog| backlog.summary.clone());
+    let kept_understanding = base.and_then(|backlog| backlog.understanding.clone());
+    let kept_summary = base.and_then(|backlog| backlog.summary.clone());
     // Proposing the workflow leaves the confirmed plan as it is. The tasks
     // may adjust it: they are the technical plan, confirmed as a whole.
     let (understanding, summary) = if reached == BacklogPhase::Workflow {
-        (confirmed_understanding, confirmed_summary)
+        (kept_understanding, kept_summary)
     } else {
         (
-            proposal.understanding.or(confirmed_understanding),
+            written.or(proposal.understanding).or(kept_understanding),
             Some(proposal.summary).filter(|text| !text.trim().is_empty()),
         )
     };
@@ -401,7 +508,10 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         phase: reached,
         understanding,
         kind: None,
-        edit: None,
+        edit: job
+            .level
+            .filter(|_| job.replan)
+            .map(|level| protocol::PlanEdit::Level { level }),
         // What the user changed of the team stays across versions.
         team_advice: current
             .as_ref()
@@ -411,26 +521,30 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         // each task its pull request.
         delivery: match (reached, proposal.delivery) {
             (BacklogPhase::Tasks, Some(delivery)) => Some(delivery),
-            _ => Some(
-                current
-                    .as_ref()
-                    .map_or(protocol::DeliveryMode::PerTask, |backlog| backlog.delivery),
-            ),
+            _ => Some(base.map_or(protocol::DeliveryMode::PerTask, |backlog| backlog.delivery)),
         },
         delivery_reason: match reached {
             BacklogPhase::Tasks if proposal.delivery.is_some() => proposal
                 .delivery_reason
                 .filter(|reason| !reason.trim().is_empty()),
-            _ => current
-                .as_ref()
-                .and_then(|backlog| backlog.delivery_reason.clone()),
+            _ => base.and_then(|backlog| backlog.delivery_reason.clone()),
         },
+        level: job
+            .level
+            .or_else(|| current.as_ref().and_then(|backlog| backlog.level)),
+        team_reason: team_reason.or_else(|| {
+            current
+                .as_ref()
+                .and_then(|backlog| backlog.team_reason.clone())
+        }),
     };
     // One task is not worth a plan: the agent of the chat does it right there,
     // in the checkout, with no workflow and no board. A change asked for
-    // afterwards still waits for the user.
-    let single =
-        current.is_none() && reached == BacklogPhase::Tasks && kind == protocol::BacklogKind::Task;
+    // afterwards, or a task split in its own words, still waits for the user.
+    let single = current.is_none()
+        && job.message.is_none()
+        && reached == BacklogPhase::Tasks
+        && kind == protocol::BacklogKind::Task;
     if single
         && let Some(chat_id) = shared.store.get_thread(&job.thread_id).await?.chat_id
         && let [item] = items.as_slice()
@@ -453,6 +567,87 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         );
     }
     Ok(Some(stored))
+}
+
+/// One planner's turn: its models in order, the next taking over when one
+/// cannot run.
+async fn plan_turn(
+    shared: &EngineShared,
+    job: &Job,
+    planner: &Planner,
+    repo_section: &str,
+    policy: agents::IdlePolicy,
+    turn: PlanTurn<'_>,
+) -> Result<Proposal, EngineError> {
+    let working_dir = PathBuf::from(&job.repos[0].path);
+    let base_request = SessionRequest {
+        role: "orchestrator".to_owned(),
+        sandbox_profile: Some(shared.agent_filesystem_profile(&job.repos, &working_dir, &[])?),
+        working_dir,
+        writable_roots: Vec::new(),
+        readable_roots: job.repos.iter().map(|r| PathBuf::from(&r.path)).collect(),
+        permission_mode: PermissionMode::ReadOnly,
+        env_policy: EnvPolicy::minimal(),
+        env_overrides: Default::default(),
+        instructions: format!(
+            "{PROMPT_ORCHESTRATOR_MD}{}{repo_section}",
+            planner.instructions
+        ),
+        output_schema: Some(proposal_schema(turn.ask)),
+        model: None,
+        effort: None,
+        timeout: agents::DEFAULT_TURN_TIMEOUT,
+        redactor: shared.redactor.clone(),
+        skills: Vec::new(),
+    };
+    // The planner goes on with its next model when one cannot run; a model
+    // already known to be blocked is skipped while another one is left.
+    let now = shared.clock.now_ms();
+    let mut order: Vec<_> = planner
+        .models
+        .iter()
+        .filter(|(provider, _)| {
+            shared
+                .usage_limits
+                .blocked_until(provider.id(), now)
+                .is_none()
+        })
+        .cloned()
+        .collect();
+    if order.is_empty() {
+        order = planner.models.iter().take(1).cloned().collect();
+    }
+    let mut answered = Err(EngineError::InvalidState(
+        "el orquestador no tiene un modelo para correr".to_owned(),
+    ));
+    for (index, (provider, model)) in order.iter().enumerate() {
+        let request = SessionRequest {
+            model: model.clone(),
+            ..base_request.clone()
+        };
+        let has_next = index + 1 < order.len();
+        answered = plan_with(
+            shared,
+            provider,
+            request,
+            policy,
+            PlanTurn {
+                prompt: turn.prompt.clone(),
+                switch_on_block: has_next,
+                ..turn
+            },
+        )
+        .await;
+        let blocked = answered.is_err()
+            && shared
+                .usage_limits
+                .blocked_until(provider.id(), shared.clock.now_ms())
+                .is_some();
+        if !(blocked && has_next) {
+            break;
+        }
+    }
+    answered
 }
 
 /// The one task of a request, as the chat agent reads it before doing it.
@@ -480,7 +675,7 @@ fn solo_task_text(item: &BacklogItem) -> String {
 /// One plan attempt on one model.
 struct PlanTurn<'a> {
     prompt: String,
-    phase: BacklogPhase,
+    ask: Ask,
     repo_names: &'a [String],
     max_criteria: usize,
     wants_plan: bool,
@@ -499,7 +694,7 @@ async fn plan_with(
 ) -> Result<Proposal, EngineError> {
     let PlanTurn {
         prompt,
-        phase,
+        ask,
         repo_names,
         max_criteria,
         wants_plan,
@@ -511,16 +706,8 @@ async fn plan_with(
         switch: switch_on_block,
     };
     let answered = async {
-        let first = turn(
-            Arc::clone(provider),
-            policy,
-            &session,
-            prompt,
-            phase,
-            &blocks,
-        )
-        .await?;
-        match parse(&first, repo_names, phase) {
+        let first = turn(Arc::clone(provider), policy, &session, prompt, ask, &blocks).await?;
+        match parse(&first, repo_names, ask) {
             Ok(proposal)
                 if proposal.fits(max_criteria) && !(wants_plan && proposal.lacks_plan()) =>
             {
@@ -538,17 +725,10 @@ async fn plan_with(
                     "Fix your answer and return the whole JSON again:\n- {}",
                     problems.join("\n- ")
                 );
-                let second = turn(
-                    Arc::clone(provider),
-                    policy,
-                    &session,
-                    repair,
-                    phase,
-                    &blocks,
-                )
-                .await?;
+                let second =
+                    turn(Arc::clone(provider), policy, &session, repair, ask, &blocks).await?;
                 // A task that is still too big is split below.
-                parse(&second, repo_names, phase)
+                parse(&second, repo_names, ask)
                     .or(outcome)
                     .map_err(|errors| {
                         EngineError::InvalidState(format!(
@@ -575,11 +755,11 @@ async fn turn(
     policy: agents::IdlePolicy,
     session: &agents::SessionHandle,
     prompt: String,
-    phase: BacklogPhase,
+    ask: Ask,
     blocks: &BlockOn<'_>,
 ) -> Result<(Option<Value>, String), EngineError> {
     let mut input = TurnInput::new(prompt);
-    input.output_schema = Some(proposal_schema(phase));
+    input.output_schema = Some(proposal_schema(ask));
     let supervision = agents::Supervision::new(ulid::Ulid::generate().to_string(), policy);
     let provider_id = provider.id().to_owned();
     let mut stream = agents::SupervisedTurn::start(provider, session, input, supervision).await?;
@@ -633,14 +813,16 @@ async fn turn(
     Ok((structured, text))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_prompt(
     repos: &[Repository],
     max_criteria: usize,
     conversation: Option<&str>,
     current: Option<&Backlog>,
+    written: Option<&Understanding>,
     message: Option<&str>,
     routes: &Routes<'_>,
-    phase: BacklogPhase,
+    ask: Ask,
 ) -> Result<String, EngineError> {
     let mut text = String::from("Repositories of the project:");
     for repo in repos {
@@ -652,23 +834,31 @@ fn build_prompt(
     text.push_str(&format!(
         "\n\nAt most {max_criteria} acceptance criteria per task."
     ));
-    routes.write(&mut text);
+    if ask.chooses_workflow() {
+        routes.write(&mut text);
+    }
     if let Some(conversation) = conversation {
         text.push_str(&format!("\n\nConversation of the session:\n{conversation}"));
     }
-    text.push_str(phase_instructions(phase));
-    if let Some(understanding) = current.and_then(|backlog| backlog.understanding.as_ref())
-        && phase != BacklogPhase::Understanding
-    {
+    text.push_str(ask_instructions(ask));
+    if ask.wants_tasks() {
+        text.push_str(TASKS_DUTY);
+    }
+    let understanding = written.or_else(|| {
+        current
+            .and_then(|backlog| backlog.understanding.as_ref())
+            .filter(|_| !ask.wants_understanding())
+    });
+    if let Some(understanding) = understanding {
         text.push_str(&format!(
-            "\n\nUnderstanding the user confirmed:\n{}",
+            "\n\nUnderstanding of the request:\n{}",
             serde_json::to_string(understanding)?
         ));
     }
-    // Confirming the workflow moves the plan to the tasks with the workflow
-    // carried over, so the tasks are written knowing what was chosen.
-    if phase == BacklogPhase::Tasks
-        && let Some(chosen) = current
+    // A plan made before levels moves to the tasks with the workflow the user
+    // confirmed, so the tasks are written knowing what was chosen.
+    if ask == Ask::Tasks
+        && let Some(chosen) = current.filter(|backlog| backlog.level.is_none())
     {
         text.push_str(&format!(
             "\n\nWorkflow the user chose: route {}; exceptions to the project workflow: {}",
@@ -706,21 +896,28 @@ fn phase_of(current: Option<&Backlog>) -> BacklogPhase {
     }
 }
 
-fn phase_instructions(phase: BacklogPhase) -> &'static str {
-    match phase {
-        BacklogPhase::Understanding => {
+const TASKS_DUTY: &str = "Each task has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks, and an `assignee`: who of the team builds it. Choose the `delivery`: `per_task` gives each task its own pull request, reviewed by another dev and done when the user merges it; `combined` joins the tasks and opens one pull request per repository at the end, for tasks that only make sense together. Prefer `per_task` unless a rule of yours or of the project says otherwise, and say why in `deliveryReason`.";
+
+fn ask_instructions(ask: Ask) -> &'static str {
+    match ask {
+        Ask::Understanding => {
             "\n\nPhase: understanding. Say what you understood of the request in `understanding`; state what you took for granted in `assumptions`, never ask questions. Return no tasks. Only when the whole request is small (one to four tasks) and clear, return those tasks, each with its developerPlan, plus `workflow`, and skip the other phases."
         }
-        BacklogPhase::Workflow => {
+        Ask::Workflow => {
             "\n\nPhase: workflow. The understanding is confirmed. Return no tasks: only `workflow`: the route, the steps that should differ from the project and the rules the request implies for a step. The user confirms this workflow first; the tasks are written under it afterwards."
         }
-        BacklogPhase::Tasks => {
-            "\n\nPhase: tasks. The understanding and the workflow are confirmed. Propose the tasks. Each one has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks, and an `assignee`: the dev of the team who builds it. Choose the `delivery`: `per_task` gives each task its own pull request, reviewed by another dev and done when the user merges it; `combined` joins the tasks and opens one pull request per repository at the end, for tasks that only make sense together. Prefer `per_task` unless a rule of yours or of the project says otherwise, and say why in `deliveryReason`."
+        Ask::Coordinator => {
+            "\n\nPhase: understanding, as the Coordinator of a large request. Say what you understood in `understanding`: the goal, what will be done, what will not, and what you took for granted; never ask questions. In `teamReason`, tell the user in two or three plain sentences why this request needs the team: the parts it touches and what can be built at the same time. Return no tasks: the Tech Lead writes them next from your understanding, and the user approves both together."
         }
+        Ask::Plan => {
+            "\n\nPhase: plan, as the Tech Lead of a medium request, alone. In one answer say what you understood in `understanding` (short; never ask questions), propose the tasks and say in `teamReason`, in one plain sentence, who builds them and why that is enough. "
+        }
+        Ask::Tasks => "\n\nPhase: tasks. Propose the tasks that build the understanding below. ",
     }
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Proposal {
     #[serde(default)]
     understanding: Option<Understanding>,
@@ -733,6 +930,8 @@ struct Proposal {
     delivery: Option<protocol::DeliveryMode>,
     #[serde(default)]
     delivery_reason: Option<String>,
+    #[serde(default)]
+    team_reason: Option<String>,
 }
 
 /// The workflows a request can run, as the agent is told about them.
@@ -800,7 +999,7 @@ impl Proposal {
     }
 }
 
-fn proposal_schema(phase: BacklogPhase) -> Value {
+fn proposal_schema(ask: Ask) -> Value {
     let text = json!({ "type": "string", "minLength": 1 });
     let object = |required: &[&str], properties: Value| {
         json!({ "type": "object", "additionalProperties": false,
@@ -855,7 +1054,7 @@ fn proposal_schema(phase: BacklogPhase) -> Value {
         }),
     );
     let mut required = vec!["summary", "stages", "tasks"];
-    if phase == BacklogPhase::Understanding {
+    if ask.wants_understanding() {
         required.push("understanding");
     }
     object(
@@ -869,6 +1068,7 @@ fn proposal_schema(phase: BacklogPhase) -> Value {
             "tasks": { "type": "array", "items": task },
             "delivery": { "type": "string", "enum": ["per_task", "combined"] },
             "deliveryReason": { "type": "string" },
+            "teamReason": { "type": "string" },
         }),
     )
 }
@@ -876,13 +1076,15 @@ fn proposal_schema(phase: BacklogPhase) -> Value {
 fn parse(
     (structured, text): &(Option<Value>, String),
     repo_names: &[String],
-    phase: BacklogPhase,
+    ask: Ask,
 ) -> Result<Proposal, Vec<String>> {
     // A workflow proposal is welcome but a proposal without it is still one: the
     // project workflow runs. So is one that does not tell what it understood: it
-    // can be a small feature that skips the steps.
-    let mut schema = proposal_schema(phase);
-    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+    // can be a small feature that skips the steps, or the tasks of a medium one.
+    let mut schema = proposal_schema(ask);
+    if ask != Ask::Coordinator
+        && let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut)
+    {
         required.retain(|name| name != "understanding");
     }
     let value = match structured {
@@ -898,14 +1100,23 @@ fn parse(
         task.stage = task.stage.take().filter(|stage| !stage.trim().is_empty());
         task.feature_id = None;
     }
-    let says_something = phase == BacklogPhase::Understanding && proposal.understanding.is_some();
-    if proposal.tasks.is_empty() && !says_something && phase != BacklogPhase::Workflow {
-        return Err(vec![match phase {
-            BacklogPhase::Understanding => {
+    let needs_tasks = match ask {
+        Ask::Workflow | Ask::Coordinator => false,
+        Ask::Understanding => proposal.understanding.is_none(),
+        Ask::Tasks | Ask::Plan => true,
+    };
+    if proposal.tasks.is_empty() && needs_tasks {
+        return Err(vec![match ask {
+            Ask::Understanding => {
                 "say what you understood in `understanding`, or return the tasks".to_owned()
             }
             _ => "return at least one task".to_owned(),
         }]);
+    }
+    if ask == Ask::Coordinator {
+        // The Tech Lead writes the tasks.
+        proposal.tasks.clear();
+        proposal.stages.clear();
     }
     let unknown: BTreeSet<&str> = proposal
         .tasks
@@ -1019,7 +1230,7 @@ mod tests {
         let mut proposal = parse(
             &answer(vec![task("big", 5, &[]), task("after", 1, &["big"])]),
             &repos,
-            BacklogPhase::Tasks,
+            Ask::Tasks,
         )
         .unwrap();
         split_large(&mut proposal.tasks, 2);
@@ -1045,15 +1256,15 @@ mod tests {
         let repos = ["app".to_owned()];
         let mut nowhere = task("a", 1, &[]);
         nowhere["zones"] = json!([]);
-        assert!(parse(&answer(vec![nowhere]), &repos, BacklogPhase::Tasks).is_err());
+        assert!(parse(&answer(vec![nowhere]), &repos, Ask::Tasks).is_err());
         assert!(
             parse(
                 &answer(vec![task("a", 1, &[])]),
                 &["otro".to_owned()],
-                BacklogPhase::Tasks
+                Ask::Tasks
             )
             .is_err()
         );
-        assert!(parse(&answer(vec![]), &repos, BacklogPhase::Tasks).is_err());
+        assert!(parse(&answer(vec![]), &repos, Ask::Tasks).is_err());
     }
 }

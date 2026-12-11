@@ -1661,11 +1661,11 @@ async fn propose_if_asked(shared: &ChatShared, chat_id: &str) {
         .and_then(|reply| intake_decision(&reply.text));
     match decision {
         None => {}
-        Some(IntakeDecision::Tasks) => propose_backlog(shared, chat_id).await,
+        Some(IntakeDecision::Tasks(level)) => propose_backlog(shared, chat_id, level).await,
         Some(IntakeDecision::Task) => {
             let started_solo = start_solo_task(shared, chat_id, None).await;
             if !started_solo {
-                propose_backlog(shared, chat_id).await;
+                propose_backlog(shared, chat_id, None).await;
             }
         }
     }
@@ -1748,14 +1748,14 @@ async fn approve_waiting_plan(shared: &ChatShared, chat_id: &str, text: &str) ->
     }
 }
 
-async fn propose_backlog(shared: &ChatShared, chat_id: &str) {
+async fn propose_backlog(shared: &ChatShared, chat_id: &str, level: Option<protocol::PlanLevel>) {
     let Some(engine) = &shared.engine else {
         return;
     };
     let Ok(thread) = shared.store.thread_of_chat(chat_id).await else {
         return;
     };
-    if let Err(err) = engine.propose_backlog(&thread.id, None).await {
+    if let Err(err) = engine.propose_plan(&thread.id, level).await {
         tracing::warn!(
             error = %shared.secrets.redact(&err.to_string()),
             "could not start the orchestrator"

@@ -1,6 +1,6 @@
 //! Whether the worktrees of a plan's tasks would get everything the user has.
 //!
-//! The PM and the Tech Lead read the user's checkout, but every task starts
+//! The Coordinator and the Tech Lead read the user's checkout, but every task starts
 //! from the base branch on `origin`. Code that is only staged, not committed or
 //! not pushed is in the plan and missing from the worktrees, so the plan waits
 //! until it is pushed or the user confirms anyway. And a task that was blocked
@@ -21,28 +21,7 @@ pub(crate) async fn local_work(
     shared: &EngineShared,
     thread_id: &str,
 ) -> Result<Vec<protocol::RepoLocalWork>, EngineError> {
-    let thread = shared.store.get_thread(thread_id).await?;
-    let project = shared.store.get_project(&thread.project_id).await?;
-    let mut repos = shared
-        .store
-        .list_repositories(&project.workspace_id)
-        .await?;
-    repos.retain(|repo| project.repo_ids.contains(&repo.id));
-    let named: BTreeSet<String> = crate::thread_backlog::get(shared, thread_id)
-        .await?
-        .backlog
-        .map(|backlog| {
-            backlog
-                .items
-                .iter()
-                .filter(|item| item.feature_id.is_none())
-                .flat_map(|item| item.zones.iter().map(|zone| zone.repo.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
-    if repos.iter().any(|repo| named.contains(&repo.name)) {
-        repos.retain(|repo| named.contains(&repo.name));
-    }
+    let repos = plan_repositories(shared, thread_id).await?;
     let cli = GitCli::new(shared.git_config.clone());
     let mut found = Vec::new();
     for repo in repos {
@@ -66,6 +45,37 @@ pub(crate) async fn local_work(
         }
     }
     Ok(found)
+}
+
+/// The repositories the tasks of the thread's plan work in: the ones its
+/// tasks name, or every repository of the project when none is named.
+pub(crate) async fn plan_repositories(
+    shared: &EngineShared,
+    thread_id: &str,
+) -> Result<Vec<store::Repository>, EngineError> {
+    let thread = shared.store.get_thread(thread_id).await?;
+    let project = shared.store.get_project(&thread.project_id).await?;
+    let mut repos = shared
+        .store
+        .list_repositories(&project.workspace_id)
+        .await?;
+    repos.retain(|repo| project.repo_ids.contains(&repo.id));
+    let named: BTreeSet<String> = crate::thread_backlog::get(shared, thread_id)
+        .await?
+        .backlog
+        .map(|backlog| {
+            backlog
+                .items
+                .iter()
+                .filter(|item| item.feature_id.is_none())
+                .flat_map(|item| item.zones.iter().map(|zone| zone.repo.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if repos.iter().any(|repo| named.contains(&repo.name)) {
+        repos.retain(|repo| named.contains(&repo.name));
+    }
+    Ok(repos)
 }
 
 /// Why the tasks cannot start yet, in Spanish, as the error of confirming.

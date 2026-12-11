@@ -17,6 +17,49 @@ pub const RELATED_PRS_END: &str = "<!-- /kern:related-prs -->";
 pub const DO_NOT_MERGE_START: &str = "<!-- kern:do-not-merge -->";
 pub const DO_NOT_MERGE_END: &str = "<!-- /kern:do-not-merge -->";
 
+/// How long `gh auth status` may take: it asks GitHub whether the token works.
+pub const GH_AUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether `gh` can open pull requests for the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhAuth {
+    LoggedIn,
+    /// Not logged in, or the saved token no longer works.
+    LoggedOut,
+    /// `gh` is not installed or not on `PATH`.
+    Missing,
+    /// It could not tell, for instance without network.
+    Unknown,
+}
+
+/// Reads the answer of `gh auth status` without keeping any of its text.
+pub fn classify_gh_auth(success: bool, output: &str) -> GhAuth {
+    if success {
+        return GhAuth::LoggedIn;
+    }
+    let text = output.to_ascii_lowercase();
+    let offline = [
+        "error connecting",
+        "could not resolve",
+        "timeout",
+        "timed out",
+        "network",
+    ];
+    if offline.iter().any(|needle| text.contains(needle)) {
+        return GhAuth::Unknown;
+    }
+    let logged_out = [
+        "not logged in",
+        "gh auth login",
+        "token",
+        "failed to log in",
+    ];
+    if logged_out.iter().any(|needle| text.contains(needle)) {
+        return GhAuth::LoggedOut;
+    }
+    GhAuth::Unknown
+}
+
 /// Reference to a GitHub pull request created or reused by Kern.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +90,30 @@ impl GhCli {
 
     pub fn config(&self) -> &GitConfig {
         self.cli.config()
+    }
+
+    /// Whether `gh` is logged in to GitHub. Its output names the account, so
+    /// it is only classified here and then dropped.
+    pub async fn auth_status(&self) -> GhAuth {
+        let config = self.cli.config();
+        let mut spec = SpawnSpec::new(config.gh_bin.to_string_lossy().into_owned(), Path::new("/"));
+        spec.args = vec!["auth".to_owned(), "status".to_owned()];
+        spec.env_policy = config.env_policy.clone();
+        spec.env_overrides = config.extra_env.clone();
+        match self
+            .cli
+            .supervisor()
+            .run_to_output(spec, GH_AUTH_TIMEOUT)
+            .await
+        {
+            Ok(output) => {
+                let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+                text.push_str(&String::from_utf8_lossy(&output.stderr));
+                classify_gh_auth(output.status.success(), &text)
+            }
+            Err(agents::AgentError::ProcessSpawn { .. }) => GhAuth::Missing,
+            Err(_) => GhAuth::Unknown,
+        }
     }
 
     async fn run_gh<I, S>(&self, cwd: &Path, args: I) -> Result<String, GitError>
@@ -513,6 +580,52 @@ pub fn upsert_related_prs_block(body: &str, block: &str) -> String {
         block.to_owned()
     } else {
         format!("{trimmed}\n\n{block}")
+    }
+}
+
+#[cfg(test)]
+mod gh_auth_tests {
+    use super::*;
+
+    #[test]
+    fn a_successful_status_is_logged_in() {
+        assert_eq!(
+            classify_gh_auth(
+                true,
+                "github.com\n  Logged in to github.com account someone"
+            ),
+            GhAuth::LoggedIn
+        );
+    }
+
+    #[test]
+    fn no_account_or_a_bad_token_is_logged_out() {
+        assert_eq!(
+            classify_gh_auth(
+                false,
+                "You are not logged into any GitHub hosts. To log in, run: gh auth login"
+            ),
+            GhAuth::LoggedOut
+        );
+        assert_eq!(
+            classify_gh_auth(
+                false,
+                "X Failed to log in to github.com account someone\n- The token in keyring is invalid."
+            ),
+            GhAuth::LoggedOut
+        );
+    }
+
+    #[test]
+    fn a_network_failure_is_unknown() {
+        assert_eq!(
+            classify_gh_auth(
+                false,
+                "X Failed to log in: error connecting to api.github.com"
+            ),
+            GhAuth::Unknown
+        );
+        assert_eq!(classify_gh_auth(false, "something else"), GhAuth::Unknown);
     }
 }
 

@@ -1247,6 +1247,24 @@ impl EngineHandle {
         crate::thread_backlog::set_delivery(&self.shared, params).await
     }
 
+    /// Makes the plan again for another level, in the background.
+    pub async fn set_thread_plan_level(
+        &self,
+        params: protocol::ThreadPlanLevelParams,
+    ) -> Result<(), EngineError> {
+        crate::thread_backlog::set_level(&self.shared, params).await
+    }
+
+    /// A new plan for the level the chat chose, in the background. A plan that
+    /// already exists is changed from the conversation instead.
+    pub async fn propose_plan(
+        &self,
+        thread_id: &str,
+        level: Option<protocol::PlanLevel>,
+    ) -> Result<(), EngineError> {
+        crate::orchestrator::start_at(&self.shared, thread_id, level).await
+    }
+
     /// Asks the orchestrator for a new version of the backlog, in the background.
     pub async fn propose_backlog(
         &self,
@@ -1381,6 +1399,16 @@ impl EngineHandle {
         thread_id: &str,
     ) -> Result<Vec<protocol::RepoLocalWork>, EngineError> {
         crate::repo_readiness::local_work(&self.shared, thread_id).await
+    }
+
+    /// What the machine lacks for the tasks of the thread's plan to run.
+    /// `refresh` probes the providers and `gh` again.
+    pub async fn thread_environment(
+        &self,
+        thread_id: &str,
+        refresh: bool,
+    ) -> Result<Vec<protocol::EnvironmentIssue>, EngineError> {
+        crate::env_preflight::check(&self.shared, thread_id, refresh).await
     }
 
     /// Whether confirming `version` creates tasks, rather than moving the plan

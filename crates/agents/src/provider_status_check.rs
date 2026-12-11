@@ -20,11 +20,16 @@ pub const DEFAULT_STATUS_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Resolves a binary name on `PATH` or verifies an explicit path exists as a file.
 pub fn resolve_binary_path(binary: &Path) -> Option<PathBuf> {
+    resolve_binary_path_in(binary, &std::env::var_os("PATH")?)
+}
+
+/// Like [`resolve_binary_path`], searching the folders of `path_var` instead
+/// of this process's `PATH`.
+pub fn resolve_binary_path_in(binary: &Path, path_var: &std::ffi::OsStr) -> Option<PathBuf> {
     if binary.components().count() > 1 || binary.is_absolute() {
         return binary.is_file().then(|| binary.to_path_buf());
     }
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
+    for dir in std::env::split_paths(path_var) {
         let candidate = dir.join(binary);
         if candidate.is_file() {
             return Some(candidate);

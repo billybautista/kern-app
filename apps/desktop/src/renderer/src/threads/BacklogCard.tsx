@@ -17,7 +17,9 @@ import {
   openSessionPanel,
   sessionPanelFullscreenStore,
 } from "../state/layout-store";
+import { EnvironmentNotice } from "./EnvironmentNotice";
 import { LocalWorkNotice } from "./LocalWorkNotice";
+import { PlanLevelSection } from "./PlanLevel";
 import { PlanSummary } from "./PlanSummary";
 import { type PlanPart, partOf, partVersion } from "./plan-anchors";
 import { planCardFrame } from "./plan-card-frame";
@@ -33,7 +35,6 @@ function openFullView(tab: "tasks" | "technical"): void {
 
 const CONFIRM_KEYS = {
   understanding: "plan.confirm.understanding",
-  workflow: "plan.confirm.workflow",
   tasks: "backlog.confirm",
 } as const;
 
@@ -184,10 +185,14 @@ export function BacklogCard({
   );
 
   const Icon = part === "features" ? ListChecks : ClipboardList;
+  // A plan with a level is one plan: what is wanted, the team and the tasks.
+  const level =
+    part === "technical" ? (backlog?.level ?? latest?.level ?? null) : null;
+  const title: I18nKey = level !== null ? "plan.name.work" : TITLE_KEYS[part];
   const heading = (
     <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold text-[var(--kern-color-text)] [&>svg]:text-[var(--kern-color-text-muted)]">
       <Icon aria-hidden size={16} strokeWidth={2} />
-      {t(TITLE_KEYS[part])}
+      {t(title)}
     </h3>
   );
   if (backlog === undefined) {
@@ -203,7 +208,7 @@ export function BacklogCard({
       <section
         data-testid="backlog-card"
         data-part={part}
-        aria-label={t(TITLE_KEYS[part])}
+        aria-label={t(title)}
         className={planCardFrame(grouped)}
       >
         {heading}
@@ -255,7 +260,7 @@ export function BacklogCard({
       data-part={part}
       data-version={backlog.version}
       data-kind={backlog.kind}
-      aria-label={t(TITLE_KEYS[part])}
+      aria-label={t(title)}
       className={planCardFrame(grouped)}
     >
       <div className="flex items-baseline justify-between gap-[var(--kern-space-2)]">
@@ -276,10 +281,21 @@ export function BacklogCard({
           </Badge>
         ) : null}
       </div>
+      {level !== null && !approved ? (
+        <PlanLevelSection
+          backlog={backlog}
+          level={level}
+          threadId={threadId}
+          editable={confirmable && !state.running}
+          onChanged={reload}
+        />
+      ) : null}
       {approved && part === "technical" ? null : (
         <PlanSummary
           backlog={backlog}
-          only={part === "features" ? "features" : "tasks"}
+          {...(level !== null
+            ? {}
+            : { only: part === "features" ? "features" : "tasks" })}
         />
       )}
       {approved && part === "technical" && board.cards.length > 0 ? (
@@ -362,6 +378,10 @@ export function BacklogCard({
       {approved && part === "technical" ? (
         <StageDeliveryPanel threadId={threadId} />
       ) : null}
+      <EnvironmentNotice
+        threadId={threadId}
+        enabled={confirmable && part === "technical"}
+      />
       {confirmable && part === "technical" ? (
         <LocalWorkNotice
           work={localWork}

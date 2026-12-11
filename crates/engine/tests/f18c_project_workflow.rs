@@ -91,19 +91,11 @@ impl Roles {
             fake
         };
         let plan = json!({ "repos": [{ "repo": "app", "steps": ["write the file"] }] });
-        // The orchestrator plans in three answers: understanding, workflow, tasks.
-        let understanding = json!({
-            "summary": "Split", "stages": [], "tasks": [],
-            "understanding": { "goal": "Split", "scope": ["a file"],
-                               "outOfScope": [], "assumptions": [] }
-        });
-        let workflow = json!({
-            "summary": "", "stages": [], "tasks": [],
-            "workflow": { "route": "full", "reason": "The project workflow fits",
-                          "steps": [] }
-        });
+        // A medium plan comes in one answer: what was understood and the tasks.
         let backlog = json!({
             "summary": "Split", "stages": [],
+            "understanding": { "goal": "Split", "scope": ["a file"],
+                               "outOfScope": [], "assumptions": [] },
             "tasks": [{
                 "key": "one", "title": "First half", "summary": "Add a file",
                 "criteria": ["The file passes `stub-test`"],
@@ -121,7 +113,7 @@ impl Roles {
             ),
             (
                 "orchestrator",
-                role(orchestrator.unwrap_or_else(|| vec![understanding, workflow, backlog])),
+                role(orchestrator.unwrap_or_else(|| vec![backlog])),
             ),
         ]);
         Self {
@@ -683,20 +675,13 @@ async fn ac_8_confirming_the_split_replaces_the_task_without_starting_it() {
 
     let before = detail.status;
 
-    // The plan has three steps; the first two only move it on.
-    for version in [1_u32, 3] {
-        world
-            .engine
-            .approve_thread_backlog(&world.thread_id, version, false)
-            .await
-            .unwrap();
-        wait_for_version(&world, i64::from(version) + 2).await;
-    }
-    // Nothing replaced the task until the tasks themselves are confirmed.
+    // The plan comes whole and waits for the user, even with one task: nothing
+    // replaced the task until it is approved.
+    wait_for_version(&world, 1).await;
     assert_eq!(world.engine.get_feature(&id).await.unwrap().status, before);
     let backlog = world
         .engine
-        .approve_thread_backlog(&world.thread_id, 5, false)
+        .approve_thread_backlog(&world.thread_id, 1, false)
         .await
         .unwrap();
     let original = world.engine.get_feature(&id).await.unwrap();
@@ -784,121 +769,226 @@ async fn wait_for_version(world: &World, version: i64) -> store::BacklogRecord {
     }
 }
 
-#[tokio::test]
-async fn a_plan_goes_from_understanding_to_workflow_to_detailed_tasks() {
-    let understanding = json!({
-        "summary": "Hours report", "stages": [], "tasks": [],
-        "understanding": { "goal": "Report hours", "scope": ["a screen"],
-                           "outOfScope": ["export"], "assumptions": [] }
-    });
-    let workflow = json!({
-        "summary": "", "stages": [], "tasks": [],
-        "workflow": { "route": "full", "reason": "The project workflow fits",
-                      "steps": [] }
-    });
-    let tasks = json!({
-        "summary": "One task", "stages": [],
+fn two_tasks(understanding: Option<Value>) -> Value {
+    let mut answer = json!({
+        "summary": "Hours report", "stages": [],
+        "teamReason": "The Tech Lead's own words",
         "tasks": [{
             "key": "one", "title": "Report screen", "summary": "Add a file",
             "criteria": ["The file passes `stub-test`"],
             "zones": [{ "repo": "app", "paths": ["src"] }],
             "dependsOn": [], "size": "small", "stage": "",
             "developerPlan": ["Create src/report.rs", "Run stub-test"]
+        }, {
+            "key": "two", "title": "Report link", "summary": "Link it",
+            "criteria": ["The link passes `stub-test`"],
+            "zones": [{ "repo": "app", "paths": ["web"] }],
+            "dependsOn": [], "size": "small", "stage": "",
+            "developerPlan": ["Add the link"]
         }]
     });
+    if let Some(understanding) = understanding {
+        answer["understanding"] = understanding;
+    }
+    answer
+}
+
+fn coordinator_answer() -> Value {
+    json!({
+        "summary": "Hours report", "stages": [], "tasks": [],
+        "teamReason": "Web and backend can be built at the same time.",
+        "understanding": { "goal": "Report hours", "scope": ["a screen"],
+                           "outOfScope": ["export"], "assumptions": [] }
+    })
+}
+
+async fn latest_plan(world: &World) -> protocol::Backlog {
+    world
+        .engine
+        .thread_backlog(&world.thread_id)
+        .await
+        .unwrap()
+        .backlog
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_medium_request_is_planned_by_the_tech_lead_alone_in_one_version() {
+    let understanding = json!({ "goal": "Report hours", "scope": ["a screen"],
+                                "outOfScope": [], "assumptions": [] });
     let world = world(
-        Roles::with_orchestrator(vec![], Some(vec![understanding, workflow, tasks])),
+        Roles::with_orchestrator(vec![], Some(vec![two_tasks(Some(understanding))])),
         None,
     )
     .await;
 
     world
         .engine
-        .propose_backlog(&world.thread_id, None)
+        .propose_plan(&world.thread_id, Some(protocol::PlanLevel::Medium))
         .await
         .unwrap();
     wait_for_version(&world, 1).await;
-    let first = world
-        .engine
-        .thread_backlog(&world.thread_id)
-        .await
-        .unwrap()
-        .backlog
-        .unwrap();
-    assert_eq!(first.phase, protocol::BacklogPhase::Understanding);
-    assert!(first.items.is_empty());
-    assert_eq!(first.understanding.unwrap().goal, "Report hours");
+    let plan = latest_plan(&world).await;
+    assert_eq!(plan.version, 1, "one version, one approval");
+    assert_eq!(plan.level, Some(protocol::PlanLevel::Medium));
+    assert_eq!(plan.phase, protocol::BacklogPhase::Tasks);
+    assert_eq!(plan.items.len(), 2);
+    assert_eq!(plan.understanding.as_ref().unwrap().goal, "Report hours");
+    assert_eq!(
+        plan.team_reason.as_deref(),
+        Some("The Tech Lead's own words")
+    );
+    assert_eq!(plan.route, Some(protocol::WorkflowRoute::Short));
+    let asked = world.roles.turns_of("orchestrator");
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].contains("as the Tech Lead of a medium request"));
 
-    // Confirming what was understood does not create tasks: the workflow is next.
-    let second = world
+    let approved = world
         .engine
         .approve_thread_backlog(&world.thread_id, 1, false)
         .await
         .unwrap();
-    assert_eq!(second.phase, protocol::BacklogPhase::Workflow);
-    assert!(second.approved_at.is_none());
-    // The orchestrator answers in a version after the one that moved on.
-    wait_for_version(&world, 3).await;
+    assert!(approved.approved_at.is_some());
+    assert!(approved.items.iter().all(|item| item.feature_id.is_some()));
+}
 
-    let third = world
+#[tokio::test]
+async fn a_large_request_has_the_coordinator_then_the_tech_lead_and_one_approval() {
+    let world = world(
+        Roles::with_orchestrator(vec![], Some(vec![coordinator_answer(), two_tasks(None)])),
+        None,
+    )
+    .await;
+
+    world
         .engine
-        .approve_thread_backlog(&world.thread_id, 3, false)
+        .propose_plan(&world.thread_id, Some(protocol::PlanLevel::Large))
         .await
         .unwrap();
-    assert_eq!(third.phase, protocol::BacklogPhase::Tasks);
-    wait_for_version(&world, 5).await;
-    let tasks = world
+    wait_for_version(&world, 1).await;
+    let plan = latest_plan(&world).await;
+    assert_eq!(plan.version, 1, "both turns end in one version");
+    assert_eq!(plan.level, Some(protocol::PlanLevel::Large));
+    assert_eq!(plan.phase, protocol::BacklogPhase::Tasks);
+    assert_eq!(plan.items.len(), 2);
+    assert_eq!(plan.route, Some(protocol::WorkflowRoute::Full));
+    // The Coordinator explains the team and its understanding is the plan's.
+    assert_eq!(
+        plan.team_reason.as_deref(),
+        Some("Web and backend can be built at the same time.")
+    );
+    assert_eq!(plan.understanding.as_ref().unwrap().goal, "Report hours");
+    let asked = world.roles.turns_of("orchestrator");
+    assert_eq!(asked.len(), 2);
+    assert!(asked[0].contains("as the Coordinator of a large request"));
+    assert!(!asked[0].contains("Devs of the team"));
+    // The Tech Lead writes the tasks for what the Coordinator understood.
+    assert!(asked[1].contains("Phase: tasks"));
+    assert!(asked[1].contains("Report hours"));
+    assert!(asked[1].contains("Devs of the team"));
+}
+
+#[tokio::test]
+async fn choosing_another_level_makes_the_plan_again() {
+    let understanding = json!({ "goal": "Report hours", "scope": ["a screen"],
+                                "outOfScope": [], "assumptions": [] });
+    let world = world(
+        Roles::with_orchestrator(
+            vec![],
+            Some(vec![
+                two_tasks(Some(understanding)),
+                coordinator_answer(),
+                two_tasks(None),
+            ]),
+        ),
+        None,
+    )
+    .await;
+    world
         .engine
-        .thread_backlog(&world.thread_id)
+        .propose_plan(&world.thread_id, Some(protocol::PlanLevel::Medium))
         .await
-        .unwrap()
-        .backlog
         .unwrap();
-    assert_eq!(tasks.phase, protocol::BacklogPhase::Tasks);
-    assert_eq!(tasks.items[0].developer_plan.len(), 2);
-    assert_eq!(tasks.understanding.as_ref().unwrap().goal, "Report hours");
+    wait_for_version(&world, 1).await;
+
+    world
+        .engine
+        .set_thread_plan_level(protocol::ThreadPlanLevelParams {
+            thread_id: world.thread_id.clone(),
+            version: 1,
+            level: protocol::PlanLevel::Large,
+        })
+        .await
+        .unwrap();
+    wait_for_version(&world, 2).await;
+    let plan = latest_plan(&world).await;
+    assert_eq!(plan.level, Some(protocol::PlanLevel::Large));
+    assert_eq!(
+        plan.edit,
+        Some(protocol::PlanEdit::Level {
+            level: protocol::PlanLevel::Large
+        })
+    );
+    assert_eq!(world.roles.turns_of("orchestrator").len(), 3);
+    // The plan made again starts from the conversation, not from the old tasks.
+    assert!(!world.roles.turns_of("orchestrator")[1].contains("Current backlog"));
+
+    // An old version cannot change level any more.
     assert!(
         world
-            .store
-            .get_thread(&world.thread_id)
+            .engine
+            .set_thread_plan_level(protocol::ThreadPlanLevelParams {
+                thread_id: world.thread_id.clone(),
+                version: 1,
+                level: protocol::PlanLevel::Medium,
+            })
             .await
-            .unwrap()
-            .feature_ids
-            .is_empty()
+            .is_err()
     );
+}
 
-    // The task works on what was confirmed: its brief carries the Features
-    // Plan and the steps for the developer of the Technical Plan.
+#[tokio::test]
+async fn a_plan_made_before_levels_still_confirms_its_workflow_and_tasks() {
+    let world = world(
+        Roles::with_orchestrator(vec![], Some(vec![two_tasks(None)])),
+        None,
+    )
+    .await;
+    // A plan saved before levels, waiting on its workflow.
+    let notes = json!({
+        "summary": "Hours report", "phase": "workflow", "route": "full",
+        "understanding": { "goal": "Report hours", "scope": ["a screen"],
+                           "outOfScope": [], "assumptions": [] }
+    });
+    world
+        .store
+        .save_thread_backlog(&world.thread_id, "[]", &notes.to_string())
+        .await
+        .unwrap();
+
+    let moved = world
+        .engine
+        .approve_thread_backlog(&world.thread_id, 1, false)
+        .await
+        .unwrap();
+    assert_eq!(moved.phase, protocol::BacklogPhase::Tasks);
+    assert!(moved.level.is_none());
+    wait_for_version(&world, 3).await;
+    let plan = latest_plan(&world).await;
+    assert_eq!(plan.phase, protocol::BacklogPhase::Tasks);
+    assert!(plan.level.is_none(), "an old plan keeps its own flow");
+    assert_eq!(plan.items.len(), 2);
+    assert_eq!(plan.understanding.as_ref().unwrap().goal, "Report hours");
+    let asked = world.roles.turns_of("orchestrator");
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].contains("Workflow the user chose"));
+
     let approved = world
         .engine
-        .approve_thread_backlog(&world.thread_id, tasks.version, false)
+        .approve_thread_backlog(&world.thread_id, plan.version, false)
         .await
         .unwrap();
-    let feature_id = approved.items[0].feature_id.clone().unwrap();
-    let brief = world
-        .engine
-        .get_brief(&feature_id, None)
-        .await
-        .unwrap()
-        .brief;
-    assert_eq!(brief.features_plan.unwrap().goal, "Report hours");
-    assert_eq!(
-        brief.developer_plan,
-        vec![
-            "Create src/report.rs".to_owned(),
-            "Run stub-test".to_owned()
-        ]
-    );
-
-    // The confirmed plan still shows the workflow it runs.
-    let versions = world
-        .engine
-        .thread_backlog_versions(&world.thread_id)
-        .await
-        .unwrap();
-    let confirmed = versions.versions.last().unwrap();
-    assert!(confirmed.approved_at.is_some());
-    assert!(!confirmed.workflow_steps.is_empty());
+    assert!(approved.approved_at.is_some());
 }
 
 #[tokio::test]

@@ -101,6 +101,13 @@ export type Backlog = {
 	teamAdvice?: AgentAdvice[],
 	/**  The team as this plan runs it. Filled when the plan is read, not stored. */
 	team?: PlanAgentInfo[],
+	/**
+	 *  How much of the team the request needs. Absent in plans made before
+	 *  levels, which confirm each step apart.
+	 */
+	level?: PlanLevel | null,
+	/**  Why this team, in words for the user. */
+	teamReason?: string | null,
 };
 
 export type BacklogItem = {
@@ -541,6 +548,31 @@ export type DiffSource =
  *  treats absent params as `null`) and rejects anything else.
  */
 export type EmptyParams = Record<string, never>;
+
+export type EnvironmentIssue = {
+	kind: EnvironmentIssueKind,
+	/**  The provider id or the tool's command. Absent for `git` and `gh`. */
+	subject?: string | null,
+	/**  The agents of the plan that run on that provider. */
+	agents?: string[],
+	/**  The repositories that need that tool. */
+	repos?: string[],
+	/**
+	 *  Every agent on that provider has another ready one to go on with, so
+	 *  nothing stops: it is only worth knowing.
+	 */
+	covered?: boolean,
+};
+
+export type EnvironmentIssueKind = 
+/**  A provider some agent of the plan runs on is not installed. */
+"provider_missing" | 
+/**  A provider some agent of the plan runs on is not logged in. */
+"provider_logged_out" | "git_missing" | "gh_missing" | 
+/**  `gh` cannot open pull requests: not logged in or its token expired. */
+"gh_logged_out" | 
+/**  A tool a repository of the plan installs its dependencies with. */
+"tool_missing";
 
 /**
  *  Error response. Never carries `result`. `id` is `null` when the request id
@@ -1035,12 +1067,27 @@ export type PlanEdit =
 /**  A task was given to another dev. */
 { type: "assigned"; key: string; assignee: string } | 
 /**  The tasks reach the user another way. */
-{ type: "delivery"; delivery: DeliveryMode };
+{ type: "delivery"; delivery: DeliveryMode } | 
+/**  The plan was made again for another level. */
+{ type: "level"; level: PlanLevel };
 
 export type PlanEntryInfo = {
 	text: string,
 	status: PlanStatusInfo,
 };
+
+/**
+ *  How much of the team a request needs. A single task has no plan: the chat
+ *  does it.
+ */
+export type PlanLevel = 
+/**  The Tech Lead plans it alone and devs build it. */
+"medium" | 
+/**
+ *  The Coordinator understands it and proposes the team; the Tech Lead
+ *  writes the tasks.
+ */
+"large";
 
 export type PlanStatusInfo = "pending" | "in_progress" | "completed";
 
@@ -1717,7 +1764,7 @@ export type TeamListParams = {
 };
 
 /**
- *  Result of every `team.*` method: the whole team, PM first, then Tech
+ *  Result of every `team.*` method: the whole team, Coordinator first, then Tech
  *  Leads, then devs.
  */
 export type TeamResult = {
@@ -1917,6 +1964,17 @@ export type ThreadDeliveryRejectParams = {
 	note: string,
 };
 
+export type ThreadEnvironmentParams = {
+	threadId: string,
+	/**  Probe the providers and `gh` again instead of using recent answers. */
+	refresh?: boolean,
+};
+
+export type ThreadEnvironmentResult = {
+	/**  Empty when nothing is missing. */
+	issues: EnvironmentIssue[],
+};
+
 export type ThreadIdParams = {
 	threadId: string,
 };
@@ -2010,6 +2068,13 @@ export type ThreadPlanDeliveryParams = {
 	threadId: string,
 	version: number,
 	delivery: DeliveryMode,
+};
+
+export type ThreadPlanLevelParams = {
+	threadId: string,
+	/**  The version the user was looking at; it must still be the latest. */
+	version: number,
+	level: PlanLevel,
 };
 
 export type ThreadPlanRulesParams = {
@@ -2342,7 +2407,9 @@ export const METHODS = {
 	"thread.plan_agent": "thread.plan_agent",
 	"thread.plan_assign": "thread.plan_assign",
 	"thread.plan_delivery": "thread.plan_delivery",
+	"thread.plan_level": "thread.plan_level",
 	"thread.local_work": "thread.local_work",
+	"thread.environment": "thread.environment",
 	"thread.move": "thread.move",
 	"worktrees.list": "worktrees.list",
 	"worktrees.cleanup": "worktrees.cleanup",
@@ -2446,7 +2513,9 @@ export type MethodMap = {
 	"thread.plan_agent": { params: ThreadPlanAgentParams; result: Backlog };
 	"thread.plan_assign": { params: ThreadPlanAssignParams; result: Backlog };
 	"thread.plan_delivery": { params: ThreadPlanDeliveryParams; result: Backlog };
+	"thread.plan_level": { params: ThreadPlanLevelParams; result: ThreadBacklogMessageResult };
 	"thread.local_work": { params: ThreadLocalWorkParams; result: ThreadLocalWorkResult };
+	"thread.environment": { params: ThreadEnvironmentParams; result: ThreadEnvironmentResult };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
 	"worktrees.list": { params: WorktreesParams; result: WorktreesResult };
 	"worktrees.cleanup": { params: WorktreesParams; result: WorktreesResult };

@@ -7,11 +7,19 @@ use kernd::events::EventBus;
 use kernd::instance::{InstanceError, InstanceLock};
 use kernd::secrets::SecretRegistry;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<ExitCode> {
+fn main() -> anyhow::Result<ExitCode> {
     // clap handles `--version` and exits before any token is required.
     let cli = Cli::parse();
+    // Before any thread starts: may re-execute the daemon with the user's
+    // login-shell PATH, so the CLIs installed outside launchd's PATH are found.
+    kernd::login_path::adopt_login_path();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run(cli))
+}
 
+async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     if let Some(Command::DebugAgent(args)) = cli.command {
         let code = kernd::debug_agent::run_debug_agent(args).await?;
         return Ok(code);
@@ -39,6 +47,12 @@ async fn main() -> anyhow::Result<ExitCode> {
     let events = EventBus::new();
     let _guard =
         kernd::logging::init_with_sinks(&config.logs_dir(), secrets.clone(), events.clone())?;
+    tracing::info!(
+        source = kernd::login_path::adopted_source()
+            .as_deref()
+            .unwrap_or("none"),
+        "login shell PATH"
+    );
     kernd::run_with_runtime(config, secrets, events).await?;
     Ok(ExitCode::SUCCESS)
 }

@@ -50,9 +50,9 @@ pub(crate) struct PrTextInput<'a> {
     pub rules: &'a [String],
 }
 
-/// The PM of the team writes the text, with the first of its models whose
-/// provider is installed, logged in and not held by a limit; without one,
-/// another provider that is, and last the engine's default provider.
+/// The Coordinator of the team writes the text, with the first of its models
+/// whose provider is installed, logged in and not held by a limit; without
+/// one, another provider that is, and last the engine's default provider.
 pub(crate) async fn writer(
     shared: &EngineShared,
     feature_id: &str,

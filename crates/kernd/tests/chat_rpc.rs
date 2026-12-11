@@ -1143,7 +1143,8 @@ async fn asking_for_work_proposes_tasks_that_wait_until_confirmed() {
     let task = |key: &str, depends_on: &[&str], stage: &str| {
         json!({ "key": key, "title": format!("Task {key}"), "summary": "Hace algo",
                 "criteria": ["Funciona"], "zones": [{ "repo": "app", "paths": [key] }],
-                "dependsOn": depends_on, "size": "normal", "stage": stage })
+                "dependsOn": depends_on, "size": "normal", "stage": stage,
+                "developerPlan": [format!("Build {key}")] })
     };
     let proposal = |tasks: Vec<Value>| ScriptedTurn::QuickReply {
         reply_text: json!({
