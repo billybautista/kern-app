@@ -28,6 +28,16 @@ const HOME_CREDENTIALS: &[&str] = &[
     ".git-credentials",
 ];
 
+/// Logins git and the GitHub CLI need to fetch, push and open pull requests.
+/// Agents use git like a developer does, so these stay readable to them. The
+/// login keychain holds the tokens of `gh` and of git's `osxkeychain` helper.
+const GIT_LOGINS: &[&str] = &[".ssh", ".config/gh"];
+
+/// The files of a checkout's own `.git` that belong to the user's checkout and
+/// not to the repository: its branch, its index and an operation in progress.
+/// Worktrees keep theirs under `.git/worktrees/`, so agents never need these.
+const CHECKOUT_GIT_STATE: &str = r"/\.git/([A-Z_]*HEAD|index|MERGE_MSG|MERGE_MODE|AUTO_MERGE|SQUASH_MSG|COMMIT_EDITMSG|logs/HEAD|(rebase-merge|rebase-apply|sequencer)(/.*)?)(\.lock)?$";
+
 /// Secret files that are not called `.env`. Only the user's checkouts can hold
 /// untracked ones: a worktree has only what git tracks, test fixtures included.
 const CHECKOUT_SECRET_FILES: &str =
@@ -41,6 +51,70 @@ fn deny_home_credentials(policy: &mut String, action: &str) -> io::Result<()> {
         path_rule(policy, action, "subpath", &home.join(private))?;
     }
     Ok(())
+}
+
+/// Lets the agent read the logins git and `gh` use.
+fn allow_git_logins(policy: &mut String) -> io::Result<()> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Ok(());
+    };
+    for login in GIT_LOGINS {
+        path_rule(policy, "allow file-read*", "subpath", &home.join(login))?;
+    }
+    let home = home.canonicalize().unwrap_or(home);
+    let keychains = home.join("Library/Keychains");
+    path_rule(policy, "allow file-read*", "literal", &keychains)?;
+    let keychains = path_filter("subpath", &keychains)?;
+    let _ = writeln!(
+        policy,
+        "(allow file-read* (require-all {keychains} (regex #\"/login\\.keychain-db$\")))"
+    );
+    Ok(())
+}
+
+/// Lets a session that writes use git in its repositories: commits, branches,
+/// fetches and merges write the shared `.git` of each checkout. The checkout's
+/// own branch, index and operations in progress stay closed, so the user's
+/// checkout never moves.
+fn allow_repository_git(policy: &mut String, checkout_roots: &[PathBuf]) -> io::Result<()> {
+    for root in checkout_roots {
+        let git = root.join(".git");
+        if !git.is_dir() {
+            continue;
+        }
+        path_rule(policy, "allow file-write*", "subpath", &git)?;
+        let mut roots = vec![root.clone()];
+        if let Ok(canonical) = root.canonicalize()
+            && &canonical != root
+        {
+            roots.push(canonical);
+        }
+        for root in roots {
+            let filter = path_filter("subpath", &root)?;
+            let _ = writeln!(
+                policy,
+                "(deny file-write* (require-all {filter} (regex #\"^{}{CHECKOUT_GIT_STATE}\")))",
+                regex_literal(&root)?
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Escapes a path for a sandbox regular expression.
+fn regex_literal(path: &Path) -> io::Result<String> {
+    let text = path
+        .to_str()
+        .filter(|text| !text.chars().any(|c| c.is_control() || c == '"'))
+        .ok_or_else(|| io::Error::other("invalid sandbox path"))?;
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if "\\.^$*+?()[]{}|".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    Ok(out)
 }
 
 fn deny_checkout_secrets(policy: &mut String, checkout_roots: &[PathBuf]) -> io::Result<()> {
@@ -186,6 +260,7 @@ pub fn provider_profile(
         }
     }
     deny_home_credentials(&mut policy, "deny file-read* file-write*")?;
+    allow_git_logins(&mut policy)?;
     policy.push_str(
         r#"(deny network-inbound)
         (deny network-outbound (remote ip "localhost:*"))"#,
@@ -219,6 +294,10 @@ pub fn provider_profile(
     deny_checkout_secrets(&mut policy, checkout_roots)?;
     policy.push_str(SECRET_PATHS);
     policy.push_str(GIT_WRITES);
+    policy.push('\n');
+    if !writable_roots.is_empty() {
+        allow_repository_git(&mut policy, checkout_roots)?;
+    }
     Ok(policy)
 }
 

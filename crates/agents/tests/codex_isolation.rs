@@ -99,7 +99,7 @@ async fn codex_isolation_enforces_sandbox_env_policy_and_honest_capabilities() {
 
     provider.close(ro_handle).await.unwrap();
 
-    // 2. WorkspaceWrite role rooted at worktree with networkAccess: false.
+    // 2. WorkspaceWrite role rooted at worktree, with the network git needs.
     let mut rw_req = SessionRequest::new("developer", &worktree);
     rw_req.permission_mode = PermissionMode::WorkspaceWrite;
     rw_req.writable_roots = vec![worktree.clone()];
@@ -120,7 +120,7 @@ async fn codex_isolation_enforces_sandbox_env_policy_and_honest_capabilities() {
     assert_eq!(rw_plan.sandbox, "workspace-write");
     assert_eq!(rw_plan.writable_roots, vec![worktree.clone()]);
     assert_eq!(rw_plan.sandbox_policy["type"], "workspaceWrite");
-    assert_eq!(rw_plan.sandbox_policy["networkAccess"], false);
+    assert_eq!(rw_plan.sandbox_policy["networkAccess"], true);
 
     let rw_handle = provider.open_session(rw_req).await.unwrap();
     let rw_rpc_log = std::fs::read_to_string(log_dir.join("call_2.rpc")).unwrap();
@@ -129,7 +129,7 @@ async fn codex_isolation_enforces_sandbox_env_policy_and_honest_capabilities() {
     assert_eq!(rw_params["sandbox"], "workspace-write");
     assert_eq!(
         rw_params["config"]["sandbox_workspace_write"]["network_access"],
-        false
+        true
     );
     let roots: Vec<&str> = rw_params["config"]["sandbox_workspace_write"]["writable_roots"]
         .as_array()

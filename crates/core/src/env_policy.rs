@@ -8,9 +8,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 /// Minimal safe environment variables permitted by default for child processes.
-pub const DEFAULT_MINIMAL_VARS: [&str; 11] = [
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR",
+/// `SSH_AUTH_SOCK` is the path of the user's SSH agent, not a key: git needs it
+/// to fetch and push over SSH.
+pub const DEFAULT_MINIMAL_VARS: [&str; 12] = [
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TERM",
+    "TMPDIR",
     "TZ",
+    "SSH_AUTH_SOCK",
 ];
 
 /// Allow-list policy controlling which environment variables a child process may receive.

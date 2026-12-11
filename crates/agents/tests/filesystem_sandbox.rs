@@ -293,3 +293,129 @@ fn checks_write_their_worktree_but_cannot_read_secrets_or_kern_data() {
         Some(false)
     );
 }
+
+fn git(cwd: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Kern",
+            "-c",
+            "user.email=kern@example.invalid",
+        ])
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn git_path() -> String {
+    let output = Command::new("/bin/sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+#[test]
+fn a_writing_agent_uses_git_in_its_worktree_but_never_moves_the_checkout() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    let repo = root_path.join("repo");
+    let worktrees = root_path.join("worktrees");
+    let worktree = worktrees.join("task");
+    let data = root_path.join("data");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&worktrees).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("a.txt"), "a").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "task",
+            worktree.to_str().unwrap(),
+        ],
+    );
+
+    let writer = provider_profile(
+        &data,
+        std::slice::from_ref(&repo),
+        std::slice::from_ref(&worktrees),
+        &[],
+        &[],
+        std::slice::from_ref(&worktree),
+    )
+    .unwrap();
+    let git_bin = git_path();
+    let ident = [
+        "-c",
+        "user.name=Kern",
+        "-c",
+        "user.email=kern@example.invalid",
+    ];
+    let run = |profile: &str, cwd: &Path, args: &[&str]| {
+        let mut full = vec![git_bin.as_str()];
+        full.extend(ident);
+        full.extend(args);
+        confined(profile, cwd, &full)
+    };
+
+    fs::write(worktree.join("b.txt"), "b").unwrap();
+    let Some(add) = run(&writer, &worktree, &["add", "b.txt"]) else {
+        return;
+    };
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let commit = run(&writer, &worktree, &["commit", "-q", "-m", "agent"]).unwrap();
+    assert!(
+        commit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&commit.stderr)
+    );
+    let branch = run(&writer, &worktree, &["branch", "agent-branch"]).unwrap();
+    assert!(
+        branch.status.success(),
+        "{}",
+        String::from_utf8_lossy(&branch.stderr)
+    );
+
+    // The user's checkout keeps its branch and index.
+    let moved = run(&writer, &repo, &["symbolic-ref", "HEAD", "refs/heads/task"]).unwrap();
+    assert!(!moved.status.success());
+    let head = fs::read_to_string(repo.join(".git/HEAD")).unwrap();
+    assert_eq!(head.trim(), "ref: refs/heads/main");
+
+    // A read-only role writes nothing, not even in git.
+    let reader = provider_profile(
+        &data,
+        std::slice::from_ref(&repo),
+        std::slice::from_ref(&worktrees),
+        &[],
+        &[],
+        &[],
+    )
+    .unwrap();
+    let denied = run(&reader, &worktree, &["branch", "reader-branch"]).unwrap();
+    assert!(!denied.status.success());
+    let log = run(&reader, &worktree, &["log", "--oneline"]).unwrap();
+    assert!(
+        log.status.success(),
+        "{}",
+        String::from_utf8_lossy(&log.stderr)
+    );
+    assert!(String::from_utf8_lossy(&log.stdout).contains("agent"));
+}

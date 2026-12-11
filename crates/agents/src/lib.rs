@@ -10,6 +10,7 @@ pub mod error;
 pub mod events;
 pub mod fake;
 pub mod filesystem_sandbox;
+pub mod git_access;
 mod model_discovery;
 pub mod process_ledger;
 pub mod provider_status_check;
