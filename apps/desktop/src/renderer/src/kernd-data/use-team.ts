@@ -13,7 +13,7 @@ export interface UseTeamResult {
   ) => Promise<boolean>;
 }
 
-/** The agents of a workspace: PM, Tech Leads and devs. */
+/** The agents of a workspace: Coordinator, Tech Leads and devs. */
 export function useTeam(workspaceId: string): UseTeamResult {
   const [agents, setAgents] = useState<TeamAgent[] | null>(null);
   const [error, setError] = useState<I18nKey | null>(null);

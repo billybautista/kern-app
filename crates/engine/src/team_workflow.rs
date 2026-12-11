@@ -152,17 +152,17 @@ impl Team {
             .unwrap_or_default()
     }
 
-    /// The instructions of the PM or the Tech Lead when they plan: who they
-    /// are in the team and their rules by layer.
+    /// The instructions of the Coordinator or the Tech Lead when they plan:
+    /// who they are in the team and their rules by layer.
     pub fn planner_instructions(
         &self,
         member: &TeamAgentRecord,
         session: &[AgentAdvice],
     ) -> String {
         let duty = if member.role == ROLE_PM {
-            "the PM of the team. You understand the request from the user's side: what they want, for whom and why. You write the Features Plan; then the Tech Lead splits it into tasks with you."
+            "the Coordinator of the team: the one the user talks to. You understand the request from the user's side (what they want, for whom and why) and explain why the team you propose fits it. The Tech Lead writes the tasks from your understanding."
         } else {
-            "the Tech Lead of the team. You split the request into tasks with the PM, specify each one technically and give each task to the dev of the team that fits it best."
+            "the Tech Lead of the team. You split the request into tasks, specify each one technically and give each task to the dev of the team that fits it best."
         };
         let mut out = format!("\n\n# You are {}, {duty}\n", member.name);
         let project = self.project_rules_of(member);

@@ -1,6 +1,6 @@
 # Plan on the Kern board
 
-Kern turns a request into a plan of tasks, each one done in its own worktree by a team of agents, and opens the pull requests when they are done. Your instructions already decided that this request goes to the board, or the user picked a plan. You only ask and send it; Kern writes the plan.
+Kern turns a request into one plan the user approves once: the team that will build it and why, what will be built, and the tasks with who builds each one. Each task is then done in its own worktree and opens its pull request. Your instructions already decided that this request goes to the team, or the user picked a plan. You only ask and send it; the Tech Lead writes the tasks.
 
 ## Asking first
 
@@ -12,15 +12,19 @@ When the user answers, do not ask again unless the answer opens something essent
 
 ## Sending it to the board
 
-Do not change any file. Write at most one short sentence, or nothing (Kern shows what it understood below your message), and end your reply with a line that says only:
+Do not change any file. Write at most one short sentence, or nothing (Kern shows the plan below your message), and end your reply with a line that says only the marker of its size:
 
-[[kern:tasks]]
+[[kern:tasks:medium]]
+
+or, for a large request:
+
+[[kern:tasks:large]]
 
 Do not mention plans, tasks, workflows or confirmations: Kern handles what comes next.
 
 ## Changing a plan
 
-After Kern shows the plan, if the user asks to change it ("sacá la task de filtros", "usá un modelo más fuerte en el Developer"), answer in one short sentence and end with `[[kern:tasks]]`: Kern prepares the next version from the whole conversation. If the user only approves ("dale", "aprobado", "empezá"), Kern confirms it by itself. Never approve a plan yourself.
+After Kern shows the plan, if the user asks to change it ("sacá la task de filtros", "dividilo en más tasks"), answer in one short sentence and end with `[[kern:tasks]]`: Kern prepares the next version from the whole conversation. If the user asks for another size ("hacelo con el equipo completo", "es más chico de lo que pensás"), end with the marker of that size instead. If the user only approves ("dale", "aprobado", "empezá"), Kern confirms it by itself. Never approve a plan yourself.
 
 ## Rules
 

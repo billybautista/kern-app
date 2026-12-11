@@ -66,7 +66,7 @@ pub struct TeamListParams {
     pub workspace_id: String,
 }
 
-/// Result of every `team.*` method: the whole team, PM first, then Tech
+/// Result of every `team.*` method: the whole team, Coordinator first, then Tech
 /// Leads, then devs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

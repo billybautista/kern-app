@@ -201,7 +201,7 @@ export function createFakeKerndClient(
     }
     const seeded: TeamAgent[] = (
       [
-        ["PM", "pm"],
+        ["Coordinador", "pm"],
         ["Tech Lead", "tech_lead"],
         ["Dev", "dev"],
       ] as const
@@ -1474,6 +1474,9 @@ export function createFakeKerndClient(
           };
           return finish(clone(found.detail)) as MethodMap[M]["result"];
         }
+
+        case "thread.plan_level":
+          return { started: true } as MethodMap[M]["result"];
 
         default:
           throw new RpcRequestError(

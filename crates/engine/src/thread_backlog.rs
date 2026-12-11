@@ -53,6 +53,11 @@ pub(crate) struct Notes {
     pub delivery: Option<protocol::DeliveryMode>,
     #[serde(default)]
     pub delivery_reason: Option<String>,
+    /// Missing in plans made before levels: those confirm each step apart.
+    #[serde(default)]
+    pub level: Option<protocol::PlanLevel>,
+    #[serde(default)]
+    pub team_reason: Option<String>,
 }
 
 /// One item is a task, stages are stages, anything else is a set of tasks.
@@ -545,6 +550,28 @@ pub(crate) async fn set_delivery(
     store_version_locked(shared, thread_id, &items, &notes).await
 }
 
+/// Makes the plan again for another level: a medium request is planned by the
+/// Tech Lead alone, a large one by the Coordinator and the Tech Lead.
+pub(crate) async fn set_level(
+    shared: &EngineShared,
+    params: protocol::ThreadPlanLevelParams,
+) -> Result<(), EngineError> {
+    let thread_id = params.thread_id.as_str();
+    let (items, notes) = {
+        let _gate = shared.lifecycle_gate(thread_id).await;
+        editable_plan(shared, thread_id, params.version).await?
+    };
+    if items.iter().any(|item| item.feature_id.is_some()) {
+        return Err(EngineError::InvalidInput(
+            "ya empezaron tasks de este plan: el nivel no cambia".to_owned(),
+        ));
+    }
+    if notes.level == Some(params.level) {
+        return Ok(());
+    }
+    crate::orchestrator::replan(shared, thread_id, params.level).await
+}
+
 /// The tasks of a set as one: what each one asks for, added together.
 fn merge_items(items: &[BacklogItem]) -> BacklogItem {
     let mut merged = items[0].clone();
@@ -735,6 +762,8 @@ async fn advance(
         team_advice: current.team_advice,
         delivery: Some(current.delivery),
         delivery_reason: current.delivery_reason,
+        level: current.level,
+        team_reason: current.team_reason,
     };
     store_version_locked(shared, thread_id, &[], &notes).await
 }
@@ -962,6 +991,8 @@ fn backlog(record: BacklogRecord, branch: Option<String>) -> Result<Backlog, Eng
         team: Vec::new(),
         delivery: notes.delivery.unwrap_or_default(),
         delivery_reason: notes.delivery_reason,
+        level: notes.level,
+        team_reason: notes.team_reason,
         summary: notes.summary,
         questions: notes.questions,
         stages: notes.stages,

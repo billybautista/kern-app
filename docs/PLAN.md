@@ -51,8 +51,8 @@ El equipo vive en el workspace y lo arma el usuario. Los roles son fijos; los ag
 
 | Rol | Qué hace |
 |---|---|
-| **PM** | Entiende el pedido desde el lado del usuario y escribe el **Features Plan**: objetivo, alcance, lo que queda afuera, supuestos y preguntas |
-| **Tech Lead** | Con el PM divide el pedido en tasks, especifica cada una, se la asigna a un dev y elige cómo se entrega. En cada task escribe el plan técnico antes de que empiece el dev |
+| **Coordinador** | Es con quien habla el usuario en el chat. Entiende el pedido desde su lado (objetivo, alcance, lo que queda afuera, supuestos) y propone el equipo con su porqué. Sin modelo propio usa el del chat |
+| **Tech Lead** | Divide el pedido en tasks, especifica cada una, se la asigna a un dev y elige cómo se entrega. En cada task escribe el plan técnico antes de que empiece el dev |
 | **Dev** | Hace las tasks que le asignan. Cada dev puede tener una especialidad. Otro dev revisa su PR; con un solo dev, lo revisa una sesión nueva del mismo agente |
 
 Cada agente tiene:
@@ -88,15 +88,17 @@ El usuario escribe en una sesión. El agente del chat decide si es una pregunta 
 |---|---|
 | **Una pregunta** | El agente responde. No se crea nada |
 | **Una task** | La hace directo el agente del chat, en el checkout de los repos del proyecto (estar en la sesión es el permiso de escritura sobre todos): sin workflow, sin worktree y sin equipo. Al terminar cada respuesta, Kern commitea solo lo que tocó el agente en una branch de la sesión, la sube y abre el PR, sin mover la branch ni los archivos del usuario |
-| **Un conjunto de tasks** | El PM y el Tech Lead arman el plan. En el chat queda una tarjeta compacta; al hacer clic se abre el plan completo, y desde ahí se confirma o se piden cambios. Nada corre hasta confirmar |
+| **Mediano** (un frente del producto) | El Tech Lead solo arma el plan. En el chat queda una tarjeta con el nivel, el equipo, lo que se entendió y las tasks; desde ahí se aprueba o se piden cambios. Nada corre hasta aprobar |
+| **Grande** (varios frentes en paralelo) | El Coordinador entiende el pedido y propone el equipo con su porqué; enseguida el Tech Lead escribe las tasks. Es la misma tarjeta y una sola aprobación. El usuario puede pasar el plan de mediano a grande o al revés |
 | **Un conjunto de conjuntos** | Lo mismo, dividido en etapas. Se detalla solo la primera |
 
 ### El plan
 
-El plan se arma en dos pasos y el usuario confirma cada uno antes del siguiente:
+El plan llega entero y el usuario lo aprueba una sola vez. El agente del chat pregunta antes lo que no puede deducir; los planificadores no preguntan.
 
-1. **Features Plan (PM):** qué hay que hacer desde el lado del usuario. Lo que el PM no puede deducir lo pregunta acá.
-2. **Plan técnico (PM y Tech Lead):** las tasks, cada una con su zona, dependencias, criterios, el detalle para el dev y el **dev asignado**. El Tech Lead elige además **cómo se entrega**, con su motivo:
+1. **Nivel y equipo:** mediano o grande, con su porqué y los agentes que van a trabajar.
+2. **Features Plan:** qué hay que hacer desde el lado del usuario. Lo escribe el Coordinador en un pedido grande y el Tech Lead, corto, en uno mediano.
+3. **Plan técnico (Tech Lead):** las tasks, cada una con su zona, dependencias, criterios, el detalle para el dev y el **dev asignado**. El Tech Lead elige además **cómo se entrega**, con su motivo:
    - **Un PR por task** (lo normal): cada task abre su PR. Si depende de otra, sale de la branch de esa task y su PR apunta ahí; cuando la dependencia se mergea, Kern mueve el PR a la base.
    - **Un PR al final:** las tasks se integran de a una en la rama de la sesión y Kern abre los PRs cuando quedan todas integradas.
 
@@ -154,13 +156,13 @@ El workflow de una task lo arma Kern con el equipo: el Tech Lead, el dev asignad
 | Término | Significado |
 |---|---|
 | Workspace | Grupo de proyectos (por ejemplo, trabajo o personales), con su equipo. |
-| Equipo | Los agentes del workspace: PM, Tech Lead y Devs. |
+| Equipo | Los agentes del workspace: Coordinador, Tech Lead y Devs. |
 | Cadena de modelos | El modelo principal de un agente y sus respaldos en orden. |
 | Sesión | Chat dentro de un proyecto, con ninguna, una o muchas tasks. En el código se llama `thread`. |
 | Task | Unidad de trabajo: del plan a su PR. En el código se llama `feature`. |
 | Subtask | Parte chica del plan técnico de una task. En el código es una fila de `feature_tasks`. |
-| Features Plan | Lo que escribe el PM: el pedido entendido desde el lado del usuario. |
-| Plan técnico | Las tasks que arman el PM y el Tech Lead, con dev asignado y entrega. |
+| Features Plan | El pedido entendido desde el lado del usuario. |
+| Plan técnico | Las tasks que arma el Tech Lead, con dev asignado y entrega. |
 | Brief | La entrada de una task, escrita a partir del plan confirmado. |
 | Workflow | Secuencia de pasos que se aplica a una task. |
 | Agente | Un miembro del equipo: rol, especialidad, cadena de modelos y reglas. |
