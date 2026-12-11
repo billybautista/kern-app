@@ -52,7 +52,7 @@ pub(crate) struct PrTextInput<'a> {
 
 /// The PM of the team writes the text, with the first of its models whose
 /// provider is installed; without one, the engine's default provider.
-async fn writer(
+pub(crate) async fn writer(
     shared: &EngineShared,
     feature_id: &str,
     workspace_id: &str,
@@ -144,7 +144,7 @@ pub(crate) async fn draft(
     );
     let session = provider.open_session(request).await.ok()?;
     let policy = shared.idle_policy_of_workspace(input.workspace_id).await;
-    let answer = one_turn(Arc::clone(&provider), policy, &session, prompt).await;
+    let answer = one_turn(Arc::clone(&provider), policy, &session, prompt, schema()).await;
     let _ = provider.close(session).await;
     let value = answer?;
     let title = value
@@ -173,14 +173,16 @@ pub(crate) async fn draft(
     Some((title, body))
 }
 
-async fn one_turn(
+/// One turn of `session` that must answer with JSON under `schema`.
+pub(crate) async fn one_turn(
     provider: Arc<dyn AgentProvider>,
     policy: agents::IdlePolicy,
     session: &agents::SessionHandle,
     prompt: String,
+    schema: Value,
 ) -> Option<Value> {
     let mut turn_input = TurnInput::new(prompt);
-    turn_input.output_schema = Some(schema());
+    turn_input.output_schema = Some(schema);
     let supervision = Supervision::new(ulid::Ulid::generate().to_string(), policy);
     let mut stream = SupervisedTurn::start(provider, session, turn_input, supervision)
         .await

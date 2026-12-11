@@ -23,6 +23,7 @@ mod review_fix;
 pub mod review_flow;
 pub mod review_model;
 pub mod setup_flow;
+mod setup_rescue;
 mod stage_delivery;
 pub mod step_planner;
 pub(crate) mod task_attempts;
