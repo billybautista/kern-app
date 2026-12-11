@@ -28,7 +28,12 @@ function statusDotClass(status: Status): string {
   }
 }
 
-export function ConnectionStatus() {
+/**
+ * The link to kernd. Connected is the normal state, so it stays out of sight
+ * (still read by screen readers); anything else shows with its dot. The
+ * versions are also in Settings → Diagnostics.
+ */
+export function ConnectionStatus({ detail }: { detail?: string }) {
   const { t } = useI18n();
   const client = getKerndClient();
   const status = useSyncExternalStore(
@@ -77,10 +82,13 @@ export function ConnectionStatus() {
     };
   }, [client, status]);
 
+  const quiet = status === "connected" && incompatible === null;
+
   return (
     <div
       data-testid="connection-status"
-      className="app-no-drag flex flex-wrap items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+      data-status={status}
+      className={`app-no-drag flex flex-wrap items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]${quiet ? " sr-only" : ""}`}
     >
       <span
         className={`inline-block h-1.5 w-1.5 shrink-0 rounded-[var(--kern-radius-full)] ${statusDotClass(status)}`}
@@ -95,6 +103,7 @@ export function ConnectionStatus() {
       {status === "connected" && version !== null ? (
         <span>{t("connection.kerndVersion", { version })}</span>
       ) : null}
+      {detail !== undefined ? <span>{detail}</span> : null}
     </div>
   );
 }

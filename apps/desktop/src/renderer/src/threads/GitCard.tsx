@@ -47,7 +47,7 @@ export function GitCard({
       aria-label={t("git.card.title")}
       className="mb-[var(--kern-space-3)] overflow-hidden rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] bg-[var(--kern-color-bg)]"
     >
-      <h3 className=" px-[var(--kern-space-3)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] font-medium uppercase tracking-wide text-[var(--kern-color-text-muted)]">
+      <h3 className=" px-[var(--kern-space-3)] py-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
         {t("git.card.title")}
       </h3>
       <ul className="flex flex-col py-[var(--kern-space-1)]">

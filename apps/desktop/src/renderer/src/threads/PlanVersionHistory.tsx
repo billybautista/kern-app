@@ -85,7 +85,7 @@ export function PlanVersionHistory({
         data-testid="plan-history"
         className="flex max-h-[60vh] w-[28rem] max-w-[calc(100vw-1rem)] flex-col gap-[var(--kern-space-2)] overflow-y-auto p-[var(--kern-space-4)]"
       >
-        <h3 className="text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wider text-[var(--kern-color-text-muted)]">
+        <h3 className="text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
           {t("plan.history.title")}
         </h3>
         <ol className="flex flex-col gap-[var(--kern-space-2)]">

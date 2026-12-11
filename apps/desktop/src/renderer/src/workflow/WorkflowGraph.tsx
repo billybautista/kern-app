@@ -72,7 +72,7 @@ const COMPACT_REM = 7;
 const TRAILING_REM = 9;
 const LINE = "bg-[var(--kern-color-border-strong)]";
 const CAPTION =
-  "font-[family-name:var(--kern-font-mono)] text-[length:var(--kern-font-size-xs)] uppercase tracking-[0.14em] text-[var(--kern-color-text-muted)]";
+  "text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]";
 const MUTED =
   "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
 

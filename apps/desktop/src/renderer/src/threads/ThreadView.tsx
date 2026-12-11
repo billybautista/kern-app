@@ -50,6 +50,7 @@ import { BacklogCard } from "./BacklogCard";
 import { HomeWork } from "./HomeWork";
 import { PlanEarlierCard } from "./PlanEarlierCard";
 import { type PlanPart, planAnchors } from "./plan-anchors";
+import { PLAN_GROUP_FRAME } from "./plan-card-frame";
 import { SessionPanel } from "./SessionPanel";
 import { SessionSummaryCard } from "./SessionSummaryCard";
 import { StarterSuggestions } from "./StarterSuggestions";
@@ -234,6 +235,8 @@ export function ThreadView({
         : planAnchors(planVersions, session.messages),
     [planVersions, session.messages],
   );
+  const latestPlan = planVersions?.at(-1);
+  const planWaiting = latestPlan !== undefined && latestPlan.approvedAt == null;
   // A task that was just created has no known session for a moment.
   const sidebarHidden = useSidebarCollapsed();
   const fullscreen = useWindowFullscreen();
@@ -250,11 +253,12 @@ export function ThreadView({
   const sessionPanelOpen = usePersistedStore(sessionPanelOpenStore);
   const detailsOpen = usePersistedStore(sessionDetailsOpenStore);
 
-  // Every session opens with its details showing and the side panel closed;
-  // what the user does with them lasts until they switch to another session.
+  // Every session opens with the chat alone: its details (the header button
+  // shows them) and the side panel closed. What the user does with them lasts
+  // until they switch to another session.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the effect resets on a session change, so it depends on the id without reading it
   useEffect(() => {
-    sessionDetailsOpenStore.set(true);
+    sessionDetailsOpenStore.set(false);
     sessionPanelOpenStore.set(false);
     sessionPanelFullscreenStore.set(false);
   }, [threadId]);
@@ -382,18 +386,26 @@ export function ThreadView({
         onOpenFeature={onOpenFeature}
       />
     ) : null;
-  // The Technical Plan is written for the workflow the user confirmed: it
-  // reads right under it.
+  // The Technical Plan is written for the workflow the user confirmed: both
+  // read as one card, the workflow on top.
   const technicalPlan =
     threadId !== null && thread?.chatId != null ? (
-      <>
+      <div data-testid="plan-group" className={PLAN_GROUP_FRAME}>
         <WorkflowCard
           key={`workflow-${threadId}`}
           threadId={threadId}
           chatRunning={running}
+          grouped
         />
-        {planCard("technical")}
-      </>
+        <BacklogCard
+          key={`technical-${threadId}`}
+          part="technical"
+          threadId={threadId}
+          chatRunning={running}
+          onOpenFeature={onOpenFeature}
+          grouped
+        />
+      </div>
     ) : null;
   // The plans in their place in the conversation: earlier ones as one line,
   // the ones that hold now in full, each after the message it followed.
@@ -588,6 +600,7 @@ export function ThreadView({
                 repositories={repositories}
                 lockedConfig={locked}
                 running={running}
+                planWaiting={planWaiting}
                 disabled={archived || !sessionKnown}
                 sending={session.sending}
                 projectPicker={

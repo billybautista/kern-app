@@ -1,4 +1,4 @@
-import { Check, LoaderCircle, Minus } from "lucide-react";
+import { Check, ChevronDown, LoaderCircle, Minus } from "lucide-react";
 import type {
   Backlog,
   BacklogItem,
@@ -92,7 +92,7 @@ export const CONFIRM_KEYS: Record<BacklogPhase, I18nKey> = {
 };
 
 const SECTION_HEADING =
-  "text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wider text-[var(--kern-color-text-muted)]";
+  "text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]";
 
 /** A line the latest change to the plan added or rewrote: tinted, to find it at a glance. */
 const CHANGED_LINE =
@@ -159,7 +159,7 @@ function UnderstandingBlock({
       className="flex flex-col gap-[var(--kern-space-6)]"
     >
       <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border)] border-l-[3px] border-l-[var(--kern-color-accent)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]">
-        <h4 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
+        <h4 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
           {t("plan.understanding.goal")}
           {goalChanged ? <ChangeBadge label="plan.change.changed" /> : null}
         </h4>
@@ -555,66 +555,88 @@ export function PlanView({
         />
       </div>
       {phase === "tasks" ? (
-        <div
-          data-testid="plan-classify"
-          className="flex flex-col gap-[var(--kern-space-1)]"
+        // How the request is classified and delivered is decided for the
+        // user; it stays one line until they want to change it.
+        <details
+          data-testid="plan-options"
+          className="group/options rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] text-[length:var(--kern-font-size-sm)]"
         >
-          <div className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
-            <span className="font-semibold">{t("plan.classify.label")}</span>
-            {approved ? (
-              <Badge tone="neutral">{t(KIND_KEYS[kind])}</Badge>
-            ) : (
-              <Select
-                aria-label={t("plan.classify.aria")}
-                value={kind}
-                disabled={!editable}
-                options={(["task", "set", "stages"] as const).map((option) => ({
-                  value: option,
-                  label: t(KIND_KEYS[option]),
-                  // Stages are proposed by the orchestrator, never invented here.
-                  disabled: option === "stages" && kind !== "stages",
-                }))}
-                onValueChange={(next) => {
-                  if (next !== kind) {
-                    void classify(next as BacklogKind);
-                  }
-                }}
-              />
-            )}
-          </div>
-          {!approved && kind === "set" && backlog.items.length > 1 ? (
-            <p className={MUTED}>{t("plan.classify.hint")}</p>
-          ) : null}
+          <summary className="kern-focus-ring flex cursor-pointer list-none items-center justify-between gap-[var(--kern-space-2)] px-[var(--kern-space-3)] py-[var(--kern-space-2)] text-[var(--kern-color-text-muted)] [&::-webkit-details-marker]:hidden">
+            <span>
+              {t(KIND_KEYS[kind])} · {t(DELIVERY_KEYS[delivery])}
+            </span>
+            <ChevronDown
+              aria-hidden
+              size={14}
+              strokeWidth={2}
+              className="shrink-0 transition-transform group-open/options:rotate-180"
+            />
+          </summary>
           <div
-            data-testid="plan-delivery"
-            data-delivery={delivery}
-            className="flex flex-wrap items-center gap-[var(--kern-space-2)]"
+            data-testid="plan-classify"
+            className="flex flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-3)] pb-[var(--kern-space-3)]"
           >
-            <span className="font-semibold">{t("plan.delivery.label")}</span>
-            {approved ||
-            backlog.items.some((item) => item.featureId != null) ? (
-              <Badge tone="neutral">{t(DELIVERY_KEYS[delivery])}</Badge>
-            ) : (
-              <Select
-                aria-label={t("plan.delivery.aria")}
-                value={delivery}
-                disabled={!editable}
-                options={(["per_task", "combined"] as const).map((option) => ({
-                  value: option,
-                  label: t(DELIVERY_KEYS[option]),
-                }))}
-                onValueChange={(next) => {
-                  if (next !== delivery) {
-                    void setDelivery(next as DeliveryMode);
-                  }
-                }}
-              />
-            )}
+            <div className="flex flex-wrap items-center gap-[var(--kern-space-2)]">
+              <span className="font-semibold">{t("plan.classify.label")}</span>
+              {approved ? (
+                <Badge tone="neutral">{t(KIND_KEYS[kind])}</Badge>
+              ) : (
+                <Select
+                  aria-label={t("plan.classify.aria")}
+                  value={kind}
+                  disabled={!editable}
+                  options={(["task", "set", "stages"] as const).map(
+                    (option) => ({
+                      value: option,
+                      label: t(KIND_KEYS[option]),
+                      // Stages are proposed by the orchestrator, never invented here.
+                      disabled: option === "stages" && kind !== "stages",
+                    }),
+                  )}
+                  onValueChange={(next) => {
+                    if (next !== kind) {
+                      void classify(next as BacklogKind);
+                    }
+                  }}
+                />
+              )}
+            </div>
+            {!approved && kind === "set" && backlog.items.length > 1 ? (
+              <p className={MUTED}>{t("plan.classify.hint")}</p>
+            ) : null}
+            <div
+              data-testid="plan-delivery"
+              data-delivery={delivery}
+              className="flex flex-wrap items-center gap-[var(--kern-space-2)]"
+            >
+              <span className="font-semibold">{t("plan.delivery.label")}</span>
+              {approved ||
+              backlog.items.some((item) => item.featureId != null) ? (
+                <Badge tone="neutral">{t(DELIVERY_KEYS[delivery])}</Badge>
+              ) : (
+                <Select
+                  aria-label={t("plan.delivery.aria")}
+                  value={delivery}
+                  disabled={!editable}
+                  options={(["per_task", "combined"] as const).map(
+                    (option) => ({
+                      value: option,
+                      label: t(DELIVERY_KEYS[option]),
+                    }),
+                  )}
+                  onValueChange={(next) => {
+                    if (next !== delivery) {
+                      void setDelivery(next as DeliveryMode);
+                    }
+                  }}
+                />
+              )}
+            </div>
+            <p className={MUTED}>
+              {backlog.deliveryReason ?? t(DELIVERY_HINTS[delivery])}
+            </p>
           </div>
-          <p className={MUTED}>
-            {backlog.deliveryReason ?? t(DELIVERY_HINTS[delivery])}
-          </p>
-        </div>
+        </details>
       ) : null}
       {edit !== null ? (
         <p data-testid="plan-edit" className={MUTED}>
@@ -662,7 +684,7 @@ export function PlanView({
             <li
               key={item.key}
               data-testid="backlog-item"
-              className="flex flex-col gap-[var(--kern-space-1)]  pt-[var(--kern-space-2)]"
+              className="group/item flex flex-col gap-[var(--kern-space-1)] pt-[var(--kern-space-2)]"
             >
               <div className="flex items-start justify-between gap-[var(--kern-space-2)]">
                 <span className="min-w-0 font-semibold">
@@ -672,7 +694,8 @@ export function PlanView({
                   ) : null}
                 </span>
                 {!approved && item.featureId == null ? (
-                  <span className="flex shrink-0 gap-[var(--kern-space-1)]">
+                  // Secondary: they show when the task is pointed at or focused.
+                  <span className="flex shrink-0 gap-[var(--kern-space-1)] opacity-0 transition-opacity group-focus-within/item:opacity-100 group-hover/item:opacity-100">
                     {index > 0 ? (
                       <Button
                         size="sm"

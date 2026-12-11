@@ -1,8 +1,6 @@
 import {
-  ChevronRight,
   ClipboardList,
   ListChecks,
-  Maximize2,
   PanelRight,
   RotateCcw,
   SquareKanban,
@@ -22,6 +20,7 @@ import {
 import { LocalWorkNotice } from "./LocalWorkNotice";
 import { PlanSummary } from "./PlanSummary";
 import { type PlanPart, partOf, partVersion } from "./plan-anchors";
+import { planCardFrame } from "./plan-card-frame";
 import { useReportPlanStepButton } from "./plan-step-visibility";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
 import { WorkingNotice } from "./WorkingNotice";
@@ -31,9 +30,6 @@ function openFullView(tab: "tasks" | "technical"): void {
   openSessionPanel(tab);
   sessionPanelFullscreenStore.set(true);
 }
-
-/** Up to this many tasks the plan reads in the chat; more also opens apart. */
-const BIG_PLAN_TASKS = 4;
 
 const CONFIRM_KEYS = {
   understanding: "plan.confirm.understanding",
@@ -85,19 +81,22 @@ const TITLE_KEYS = {
  * (what to build) or the Technical Plan (those features with their tasks),
  * each in its own card so the chat reads in the order things happen. It is
  * changed by talking in the chat and confirmed with the button or by saying
- * so. Only a big plan also opens beside the chat or on a large screen.
+ * so; "Ver plan" opens the whole of it beside the chat.
  */
 export function BacklogCard({
   part,
   threadId,
   chatRunning,
   onOpenFeature,
+  grouped = false,
 }: {
   part: PlanPart;
   threadId: string;
   chatRunning: boolean;
   /** Open one task of the session. */
   onOpenFeature: (featureId: string) => void;
+  /** Inside the group with the workflow, which draws the border. */
+  grouped?: boolean;
 }) {
   const { t } = useI18n();
   const { state, error, reload } = useBacklog(threadId, chatRunning);
@@ -186,7 +185,7 @@ export function BacklogCard({
 
   const Icon = part === "features" ? ListChecks : ClipboardList;
   const heading = (
-    <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
+    <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold text-[var(--kern-color-text)] [&>svg]:text-[var(--kern-color-text-muted)]">
       <Icon aria-hidden size={16} strokeWidth={2} />
       {t(TITLE_KEYS[part])}
     </h3>
@@ -205,7 +204,7 @@ export function BacklogCard({
         data-testid="backlog-card"
         data-part={part}
         aria-label={t(TITLE_KEYS[part])}
-        className="my-[var(--kern-space-3)] flex w-full flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-xl)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-6)] shadow-sm"
+        className={planCardFrame(grouped)}
       >
         {heading}
         {notices}
@@ -217,12 +216,6 @@ export function BacklogCard({
     );
   }
 
-  // Only a big plan needs another screen: many tasks or stages.
-  const big =
-    part === "technical" &&
-    (backlog.kind === "stages" ||
-      (backlog.stages?.length ?? 0) > 0 ||
-      backlog.items.length > BIG_PLAN_TASKS);
   const confirmable =
     !approved &&
     !stale &&
@@ -263,50 +256,32 @@ export function BacklogCard({
       data-version={backlog.version}
       data-kind={backlog.kind}
       aria-label={t(TITLE_KEYS[part])}
-      className="my-[var(--kern-space-3)] flex w-full flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-xl)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-6)] shadow-sm transition-colors has-[[data-testid=backlog-card-open]:hover]:border-[var(--kern-color-accent)]"
+      className={planCardFrame(grouped)}
     >
-      {/* Until it is approved the plan itself is what the card shows, and
-            all of it opens the whole plan; the actions below stay their own. */}
-      <div
-        className={
-          approved
-            ? "contents"
-            : "relative flex flex-col gap-[var(--kern-space-3)]"
-        }
-      >
-        <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
+      <div className="flex items-baseline justify-between gap-[var(--kern-space-2)]">
+        <span className="flex items-baseline gap-[var(--kern-space-2)]">
           {heading}
-          <span className="flex items-center gap-[var(--kern-space-2)]">
-            {part === "technical" && backlog.items.length > 0 ? (
-              <Badge tone="neutral">{kindLabel(backlog, t)}</Badge>
-            ) : null}
-            {approved ? (
-              <Badge tone="success" data-testid="backlog-approved">
-                {t("plan.approved")}
-              </Badge>
-            ) : (
-              <button
-                type="button"
-                data-testid="backlog-card-open"
-                onClick={() => {
-                  openSessionPanel(part === "features" ? "plan" : "technical");
-                  sessionPanelFullscreenStore.set(true);
-                }}
-                className="kern-focus-ring flex cursor-pointer items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-sm)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)] after:absolute after:inset-0 after:content-[''] hover:text-[var(--kern-color-accent-text)]"
-              >
-                {t("plan.openFull")}
-                <ChevronRight aria-hidden size={16} strokeWidth={2} />
-              </button>
-            )}
-          </span>
-        </div>
-        {approved && part === "technical" ? null : (
-          <PlanSummary
-            backlog={backlog}
-            only={part === "features" ? "features" : "tasks"}
-          />
-        )}
+          {part === "technical" && backlog.items.length > 0 ? (
+            <span
+              data-testid="backlog-kind"
+              className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
+            >
+              {kindLabel(backlog, t)}
+            </span>
+          ) : null}
+        </span>
+        {approved ? (
+          <Badge tone="success" data-testid="backlog-approved">
+            {t("plan.approved")}
+          </Badge>
+        ) : null}
       </div>
+      {approved && part === "technical" ? null : (
+        <PlanSummary
+          backlog={backlog}
+          only={part === "features" ? "features" : "tasks"}
+        />
+      )}
       {approved && part === "technical" && board.cards.length > 0 ? (
         <ul
           data-testid="backlog-tasks"
@@ -429,32 +404,20 @@ export function BacklogCard({
             {t("plan.openBoard")}
           </Button>
         ) : null}
-        {big ? (
-          <>
-            <Button
-              size="sm"
-              variant="ghost"
-              data-testid="plan-open"
-              onClick={() => openSessionPanel("technical")}
-            >
-              <PanelRight aria-hidden size={14} strokeWidth={1.75} />
-              {t("plan.open")}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              data-testid="plan-open-large"
-              onClick={() => openFullView("technical")}
-            >
-              <Maximize2 aria-hidden size={14} strokeWidth={1.75} />
-              {t("plan.large")}
-            </Button>
-          </>
-        ) : null}
-        {confirmable ? (
-          <span className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-            {t("plan.chat.hint")}
-          </span>
+        {!approved ? (
+          // The one way to the whole plan: beside the chat. The panel's own
+          // button takes it over the window.
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="backlog-card-open"
+            onClick={() =>
+              openSessionPanel(part === "features" ? "plan" : "technical")
+            }
+          >
+            <PanelRight aria-hidden size={14} strokeWidth={1.75} />
+            {t("plan.open")}
+          </Button>
         ) : null}
       </div>
     </section>

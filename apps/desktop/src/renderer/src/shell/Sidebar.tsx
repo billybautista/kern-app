@@ -294,9 +294,8 @@ export function Sidebar({
             {t("shell.view.workspaceSettings")}
           </NavItem>
         ) : null}
-        <div className="flex flex-col gap-[var(--kern-space-1)] px-[var(--kern-space-4)] pb-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-          <ConnectionStatus />
-          <span>{environmentLabel}</span>
+        <div className="px-[var(--kern-space-4)] pb-[var(--kern-space-1)]">
+          <ConnectionStatus detail={environmentLabel} />
         </div>
       </div>
     </ResizablePanel>
