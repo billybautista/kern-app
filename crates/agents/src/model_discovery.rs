@@ -177,6 +177,105 @@ pub(crate) async fn discover_cursor_models(
     )))
 }
 
+/// `agy acp` lists a model once per effort (`claude-sonnet-5-5-high`), so the
+/// suffix is folded back into the efforts of one model.
+pub(crate) async fn discover_antigravity_models(
+    binary: &Path,
+    supervisor: &ProcessSupervisor,
+) -> Result<Vec<ProviderModel>, AgentError> {
+    let mut spec = piped_spec(binary, &["acp"]);
+    spec.stdout = StdioConfig::Piped;
+    let mut child = supervisor.spawn(spec)?;
+    let (rpc, _channels) = match StdioJsonRpc::from_child(&mut child, DEFAULT_MAX_LINE_BYTES) {
+        Ok(pair) => pair,
+        Err(err) => {
+            child.cancel().await;
+            return Err(err);
+        }
+    };
+    let ask = async {
+        rpc.request(
+            "initialize",
+            Some(json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {
+                    "fs": { "readTextFile": false, "writeTextFile": false },
+                    "terminal": false,
+                },
+            })),
+            DISCOVERY_TIMEOUT,
+        )
+        .await?;
+        let created = rpc
+            .request(
+                "session/new",
+                Some(json!({ "cwd": std::env::temp_dir(), "mcpServers": [] })),
+                DISCOVERY_TIMEOUT,
+            )
+            .await?;
+        Ok(parse_antigravity_models(&created["models"]))
+    };
+    let result = tokio::time::timeout(DISCOVERY_TIMEOUT, ask).await;
+    child.cancel().await;
+    result.unwrap_or(Err(AgentError::Timeout(DISCOVERY_TIMEOUT)))
+}
+
+const ANTIGRAVITY_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
+fn split_antigravity_effort(model_id: &str) -> (&str, Option<&'static str>) {
+    for effort in ANTIGRAVITY_EFFORTS {
+        if let Some(family) = model_id
+            .strip_suffix(effort)
+            .and_then(|rest| rest.strip_suffix('-'))
+        {
+            return (family, Some(effort));
+        }
+    }
+    (model_id, None)
+}
+
+fn parse_antigravity_models(models: &Value) -> Vec<ProviderModel> {
+    let current = text(models, "currentModelId")
+        .map(|id| split_antigravity_effort(id).0)
+        .unwrap_or_default();
+    let mut grouped: Vec<ProviderModel> = Vec::new();
+    for entry in list(models, "availableModels") {
+        let Some(model_id) = text(entry, "modelId") else {
+            continue;
+        };
+        let (family, effort) = split_antigravity_effort(model_id);
+        let index = match grouped.iter().position(|model| model.id == family) {
+            Some(index) => index,
+            None => {
+                let name = text(entry, "name").unwrap_or(family);
+                let name = match (effort, name.rsplit_once(" (")) {
+                    (Some(_), Some((base, tail))) if tail.ends_with(')') => base,
+                    _ => name,
+                };
+                grouped.push(ProviderModel {
+                    id: family.to_owned(),
+                    name: name.to_owned(),
+                    is_default: family == current,
+                    efforts: Vec::new(),
+                });
+                grouped.len() - 1
+            }
+        };
+        if let Some(effort) = effort {
+            grouped[index].efforts.push(effort.to_owned());
+        }
+    }
+    for model in &mut grouped {
+        model.efforts.sort_by_key(|effort| {
+            ANTIGRAVITY_EFFORTS
+                .iter()
+                .position(|known| known == effort)
+                .unwrap_or(usize::MAX)
+        });
+    }
+    grouped
+}
+
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value[key].as_str().filter(|text| !text.trim().is_empty())
 }
@@ -269,6 +368,27 @@ mod tests {
         assert!(models[0].is_default);
         assert_eq!(models[0].efforts, ["low", "high"]);
         assert!(!models[1].is_default);
+        assert!(models[1].efforts.is_empty());
+    }
+
+    #[test]
+    fn antigravity_efforts_fold_into_one_model() {
+        let models = parse_antigravity_models(&json!({
+            "currentModelId": "gemini-4-neon-high",
+            "availableModels": [
+                { "modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)" },
+                { "modelId": "gemini-4-neon-low", "name": "Gemini 4 Neon (Low)" },
+                { "modelId": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)" },
+                { "modelId": "gemini-pro-orchestrator", "name": "Orchestrator (Carbon)" }
+            ]
+        }));
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "gemini-4-neon");
+        assert_eq!(models[0].name, "Gemini 4 Neon");
+        assert!(models[0].is_default);
+        assert_eq!(models[0].efforts, ["low", "high", "xhigh"]);
+        assert_eq!(models[1].id, "gemini-pro-orchestrator");
+        assert_eq!(models[1].name, "Orchestrator (Carbon)");
         assert!(models[1].efforts.is_empty());
     }
 
