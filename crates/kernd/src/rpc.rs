@@ -783,6 +783,9 @@ impl Connection {
             methods::THREAD_LOCAL_WORK => {
                 repo_git_rpc::handle_thread_local_work(params, ctx).await?
             }
+            methods::THREAD_ENVIRONMENT => {
+                repo_git_rpc::handle_thread_environment(params, ctx).await?
+            }
             methods::REPO_REMOVE => {
                 let params: RepoRemoveParams = parse_params(params)?;
                 ctx.store

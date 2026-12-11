@@ -707,6 +707,34 @@ export const messagesEs = {
     "No pude subirlo: revisá que no haya archivos con secretos ni commits nuevos en origin, o hacelo vos.",
   "localWork.recheck": "Ya lo subí, revisar de nuevo",
   "localWork.confirmAnyway": "Aprobar igual",
+  "environment.title":
+    "Antes de aprobar: a esta Mac le falta algo para las tasks",
+  "environment.titleCovered": "Para que sepas antes de aprobar",
+  "environment.providerMissing":
+    "{provider} no está instalado. Lo usan: {agents}.",
+  "environment.providerMissing.fix":
+    "Instalalo o cambiá el modelo de esos agentes en Equipo, y revisá de nuevo.",
+  "environment.providerLoggedOut":
+    "{provider} no tiene la sesión iniciada. Lo usan: {agents}.",
+  "environment.providerLoggedOut.fix":
+    "Iniciá sesión en {provider} desde la terminal y revisá de nuevo.",
+  "environment.gitMissing": "No encuentro git.",
+  "environment.gitMissing.fix":
+    "Instalalo con «xcode-select --install» en la terminal y revisá de nuevo.",
+  "environment.ghMissing":
+    "No encuentro gh (GitHub CLI): sin él Kern no puede abrir los PRs.",
+  "environment.ghMissing.fix":
+    "Instalalo con «brew install gh», corré «gh auth login» y revisá de nuevo.",
+  "environment.ghLoggedOut":
+    "gh no tiene la sesión iniciada en GitHub: Kern no va a poder abrir los PRs.",
+  "environment.ghLoggedOut.fix":
+    "Corré «gh auth login» en la terminal y revisá de nuevo.",
+  "environment.toolMissing":
+    "No encuentro {tool}, que {repos} usa para instalar sus dependencias.",
+  "environment.toolMissing.fix": "Instalalo y revisá de nuevo.",
+  "environment.covered": "No frena nada: Kern sigue con el modelo de respaldo.",
+  "environment.recheck": "Ya lo arreglé, revisar de nuevo",
+  "environment.checking": "Revisando…",
   "backlog.change.send": "Enviar",
   "backlog.change.cancel": "Cancelar",
   "backlog.item.new": "Nueva",

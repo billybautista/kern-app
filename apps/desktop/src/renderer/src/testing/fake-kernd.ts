@@ -1272,6 +1272,9 @@ export function createFakeKerndClient(
         case "thread.local_work":
           return finish({ repos: [] }) as MethodMap[M]["result"];
 
+        case "thread.environment":
+          return finish({ issues: [] }) as MethodMap[M]["result"];
+
         case "repo.publish_local_work":
           return finish({
             branch: "main",

@@ -17,6 +17,7 @@ import {
   openSessionPanel,
   sessionPanelFullscreenStore,
 } from "../state/layout-store";
+import { EnvironmentNotice } from "./EnvironmentNotice";
 import { LocalWorkNotice } from "./LocalWorkNotice";
 import { PlanSummary } from "./PlanSummary";
 import { type PlanPart, partOf, partVersion } from "./plan-anchors";
@@ -362,6 +363,10 @@ export function BacklogCard({
       {approved && part === "technical" ? (
         <StageDeliveryPanel threadId={threadId} />
       ) : null}
+      <EnvironmentNotice
+        threadId={threadId}
+        enabled={confirmable && part === "technical"}
+      />
       {confirmable && part === "technical" ? (
         <LocalWorkNotice
           work={localWork}

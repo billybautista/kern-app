@@ -12,6 +12,7 @@ pub mod chat;
 pub mod diagnostics;
 pub mod endpoint;
 pub mod envelope;
+pub mod environment;
 pub mod error;
 pub mod features;
 pub mod incoming;
@@ -60,6 +61,9 @@ pub use diagnostics::{
 pub use endpoint::{AlreadyRunning, ENDPOINT_FILE_NAME, EXIT_ALREADY_RUNNING, EndpointFile};
 pub use envelope::{
     ErrorResponse, JsonRpcVersion, Notification, Request, RequestId, SuccessResponse,
+};
+pub use environment::{
+    EnvironmentIssue, EnvironmentIssueKind, ThreadEnvironmentParams, ThreadEnvironmentResult,
 };
 pub use error::{ErrorCode, RpcError};
 pub use features::{

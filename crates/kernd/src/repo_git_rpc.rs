@@ -1,5 +1,5 @@
 //! JSON-RPC handlers for `repo.clone`, `repo.branches`, `repo.switch_branch`,
-//! `thread.local_work` and `repo.publish_local_work`.
+//! `thread.local_work`, `thread.environment` and `repo.publish_local_work`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -8,7 +8,7 @@ use git::GitCli;
 use protocol::{
     RepoAddParams, RepoBranchesParams, RepoBranchesResult, RepoCloneParams,
     RepoPublishLocalWorkParams, RepoPublishLocalWorkResult, RepoSwitchBranchParams, RpcError,
-    ThreadLocalWorkParams, ThreadLocalWorkResult,
+    ThreadEnvironmentParams, ThreadEnvironmentResult, ThreadLocalWorkParams, ThreadLocalWorkResult,
 };
 use serde_json::Value;
 
@@ -118,6 +118,19 @@ pub async fn handle_thread_local_work(
         .await
         .map_err(|err| map_engine_error(err, &ctx.secrets))?;
     to_value(&ThreadLocalWorkResult { repos })
+}
+
+pub async fn handle_thread_environment(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: ThreadEnvironmentParams = parse_params(params)?;
+    let issues = ctx
+        .engine
+        .thread_environment(&params.thread_id, params.refresh)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&ThreadEnvironmentResult { issues })
 }
 
 /// The user asked for it from the plan: it is the one time Kern commits on the

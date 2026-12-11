@@ -6,6 +6,7 @@ pub mod builtin_templates;
 mod checkout_guard;
 pub(crate) mod delegated;
 pub mod engine_handle;
+mod env_preflight;
 pub mod error;
 pub mod events;
 pub mod evidence;

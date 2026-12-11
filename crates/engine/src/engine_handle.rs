@@ -1381,6 +1381,16 @@ impl EngineHandle {
         crate::repo_readiness::local_work(&self.shared, thread_id).await
     }
 
+    /// What the machine lacks for the tasks of the thread's plan to run.
+    /// `refresh` probes the providers and `gh` again.
+    pub async fn thread_environment(
+        &self,
+        thread_id: &str,
+        refresh: bool,
+    ) -> Result<Vec<protocol::EnvironmentIssue>, EngineError> {
+        crate::env_preflight::check(&self.shared, thread_id, refresh).await
+    }
+
     /// Whether confirming `version` creates tasks, rather than moving the plan
     /// to its next step.
     async fn confirms_tasks(&self, thread_id: &str, version: u32) -> Result<bool, EngineError> {

@@ -542,6 +542,31 @@ export type DiffSource =
  */
 export type EmptyParams = Record<string, never>;
 
+export type EnvironmentIssue = {
+	kind: EnvironmentIssueKind,
+	/**  The provider id or the tool's command. Absent for `git` and `gh`. */
+	subject?: string | null,
+	/**  The agents of the plan that run on that provider. */
+	agents?: string[],
+	/**  The repositories that need that tool. */
+	repos?: string[],
+	/**
+	 *  Every agent on that provider has another ready one to go on with, so
+	 *  nothing stops: it is only worth knowing.
+	 */
+	covered?: boolean,
+};
+
+export type EnvironmentIssueKind = 
+/**  A provider some agent of the plan runs on is not installed. */
+"provider_missing" | 
+/**  A provider some agent of the plan runs on is not logged in. */
+"provider_logged_out" | "git_missing" | "gh_missing" | 
+/**  `gh` cannot open pull requests: not logged in or its token expired. */
+"gh_logged_out" | 
+/**  A tool a repository of the plan installs its dependencies with. */
+"tool_missing";
+
 /**
  *  Error response. Never carries `result`. `id` is `null` when the request id
  *  could not be determined.
@@ -1917,6 +1942,17 @@ export type ThreadDeliveryRejectParams = {
 	note: string,
 };
 
+export type ThreadEnvironmentParams = {
+	threadId: string,
+	/**  Probe the providers and `gh` again instead of using recent answers. */
+	refresh?: boolean,
+};
+
+export type ThreadEnvironmentResult = {
+	/**  Empty when nothing is missing. */
+	issues: EnvironmentIssue[],
+};
+
 export type ThreadIdParams = {
 	threadId: string,
 };
@@ -2343,6 +2379,7 @@ export const METHODS = {
 	"thread.plan_assign": "thread.plan_assign",
 	"thread.plan_delivery": "thread.plan_delivery",
 	"thread.local_work": "thread.local_work",
+	"thread.environment": "thread.environment",
 	"thread.move": "thread.move",
 	"worktrees.list": "worktrees.list",
 	"worktrees.cleanup": "worktrees.cleanup",
@@ -2447,6 +2484,7 @@ export type MethodMap = {
 	"thread.plan_assign": { params: ThreadPlanAssignParams; result: Backlog };
 	"thread.plan_delivery": { params: ThreadPlanDeliveryParams; result: Backlog };
 	"thread.local_work": { params: ThreadLocalWorkParams; result: ThreadLocalWorkResult };
+	"thread.environment": { params: ThreadEnvironmentParams; result: ThreadEnvironmentResult };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
 	"worktrees.list": { params: WorktreesParams; result: WorktreesResult };
 	"worktrees.cleanup": { params: WorktreesParams; result: WorktreesResult };

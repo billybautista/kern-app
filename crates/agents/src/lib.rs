@@ -46,7 +46,8 @@ pub use fake::{FakeProvider, RecordingSource};
 pub use process_ledger::{LedgerEntry, ProcessIdentity, ProcessLedger, ReapOutcome, ReapReport};
 pub use provider_status_check::{
     DEFAULT_STATUS_CHECK_TIMEOUT, classify_login_output, classify_provider_error,
-    extract_iso_timestamp, normalize_version, resolve_binary_path, run_passive_status,
+    extract_iso_timestamp, normalize_version, resolve_binary_path, resolve_binary_path_in,
+    run_passive_status,
 };
 pub use registry::{
     DEFAULT_PROVIDER_CACHE_TTL, ProviderEntry, ProviderListSnapshot, ProviderRefreshSnapshot,
