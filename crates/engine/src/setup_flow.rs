@@ -124,6 +124,20 @@ async fn install_dependencies(
         {
             continue;
         }
+        if let Some(manifest) = missing_manifest(command, Path::new(&worktree.path)) {
+            block_feature_with_keyed_technical_task(
+                shared,
+                feature_id,
+                step_id,
+                &format!("technical:{key}"),
+                &format!(
+                    "La base de '{}' ({}) no tiene {manifest}: el código del repo no está commiteado y subido. Commitealo, subilo a {} y tocá Reanudar.",
+                    repo.name, worktree.base_branch, worktree.base_branch
+                ),
+            )
+            .await?;
+            return Ok(SetupGate::Stop);
+        }
         // Installing is heavy: wait for a slot before the run counts as started.
         let heavy = match acquire_heavy(shared, feature_id, cmd_rx).await? {
             Ok(permit) => permit,
@@ -172,6 +186,20 @@ async fn install_dependencies(
         }
     }
     Ok(SetupGate::Continue)
+}
+
+/// The file the install `command` needs, when the worktree at `dir` lacks it.
+/// Only for the package managers whose manifest is certain.
+fn missing_manifest(command: &str, dir: &Path) -> Option<&'static str> {
+    let manifest = match command.split_whitespace().next()? {
+        "pnpm" | "npm" | "yarn" | "bun" => "package.json",
+        "cargo" => "Cargo.toml",
+        "go" => "go.mod",
+        "bundle" => "Gemfile",
+        "composer" => "composer.json",
+        _ => return None,
+    };
+    (!dir.join(manifest).exists()).then_some(manifest)
 }
 
 async fn prepare_from_plan(
@@ -1024,6 +1052,36 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
+
+    #[test]
+    fn names_the_manifest_the_install_command_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            missing_manifest("pnpm install", dir.path()),
+            Some("package.json")
+        );
+        assert_eq!(
+            missing_manifest("cargo fetch", dir.path()),
+            Some("Cargo.toml")
+        );
+        assert_eq!(
+            missing_manifest("go mod download", dir.path()),
+            Some("go.mod")
+        );
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        assert_eq!(
+            missing_manifest("pnpm install --frozen-lockfile", dir.path()),
+            None
+        );
+    }
+
+    #[test]
+    fn unknown_install_commands_are_left_to_run() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(missing_manifest("make deps", dir.path()), None);
+        assert_eq!(missing_manifest("cd web && pnpm install", dir.path()), None);
+        assert_eq!(missing_manifest("  ", dir.path()), None);
+    }
 
     #[test]
     fn node_modules_cleanup_stays_inside_the_worktree() {

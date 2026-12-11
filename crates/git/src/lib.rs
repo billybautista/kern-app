@@ -3,6 +3,7 @@
 
 pub mod changes;
 pub mod checkout_guard;
+pub mod checkout_state;
 pub mod cleanup;
 pub mod content_version;
 pub mod delivery;
@@ -22,6 +23,10 @@ pub use changes::{
     ChangeSet, FileChange, FileChangeStatus, collect_checkout_changes, diff_for_review,
 };
 pub use checkout_guard::CheckoutSnapshot;
+pub use checkout_state::{
+    CheckoutState, LocalWork, StatusEntry, commit_and_push_to_base, local_work, parse_status_v2,
+    read_checkout_state,
+};
 pub use cleanup::{CleanupResult, discard_worktrees};
 pub use content_version::content_version;
 pub use delivery::{CommitOutcome, Delivery, PushOutcome, is_sensitive_file_path};
@@ -44,7 +49,7 @@ pub use repo_view::{
 pub use side_branch::commit_paths_to_branch;
 pub use worktree::{
     MAX_SLUG_LEN, WorktreeInfo, WorktreeManager, WorktreeSpec, compute_manifest_fingerprint,
-    is_manifest_file, slugify,
+    fast_forward_untouched, fetch_base_ref, is_manifest_file, slugify,
 };
 pub use worktree_disk::{
     BUILD_OUTPUT_DIRS, KeepReason, build_outputs, has_uncommitted_changes, remove_build_outputs,

@@ -544,7 +544,7 @@ pub async fn handle_thread_backlog_approve(
     let params: ThreadBacklogApproveParams = parse_params(params)?;
     let result = ctx
         .engine
-        .approve_thread_backlog(&params.thread_id, params.version)
+        .approve_thread_backlog(&params.thread_id, params.version, params.ignore_local_work)
         .await
         .map_err(|err| map_engine_error(err, &ctx.secrets))?;
     to_value(&result)

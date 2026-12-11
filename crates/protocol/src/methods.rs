@@ -60,6 +60,7 @@ pub const REPO_REMOVE: &str = "repo.remove";
 pub const REPO_CLONE: &str = "repo.clone";
 pub const REPO_BRANCHES: &str = "repo.branches";
 pub const REPO_SWITCH_BRANCH: &str = "repo.switch_branch";
+pub const REPO_PUBLISH_LOCAL_WORK: &str = "repo.publish_local_work";
 pub const INBOX_LIST: &str = "inbox.list";
 pub const TASK_GET: &str = "task.get";
 pub const TASK_RESPOND: &str = "task.respond";
@@ -136,6 +137,7 @@ pub const THREAD_PLAN_RULES: &str = "thread.plan_rules";
 pub const THREAD_PLAN_AGENT: &str = "thread.plan_agent";
 pub const THREAD_PLAN_ASSIGN: &str = "thread.plan_assign";
 pub const THREAD_PLAN_DELIVERY: &str = "thread.plan_delivery";
+pub const THREAD_LOCAL_WORK: &str = "thread.local_work";
 pub const THREAD_MOVE: &str = "thread.move";
 pub const WORKTREES_LIST: &str = "worktrees.list";
 pub const WORKTREES_CLEANUP: &str = "worktrees.cleanup";
@@ -145,7 +147,7 @@ pub const FILES_READ: &str = "files.read";
 pub const REPO_ICON: &str = "repo.icon";
 
 /// Every request method name.
-pub const ALL: [&str; 98] = [
+pub const ALL: [&str; 100] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -161,6 +163,7 @@ pub const ALL: [&str; 98] = [
     REPO_CLONE,
     REPO_BRANCHES,
     REPO_SWITCH_BRANCH,
+    REPO_PUBLISH_LOCAL_WORK,
     INBOX_LIST,
     TASK_GET,
     TASK_RESPOND,
@@ -237,6 +240,7 @@ pub const ALL: [&str; 98] = [
     THREAD_PLAN_AGENT,
     THREAD_PLAN_ASSIGN,
     THREAD_PLAN_DELIVERY,
+    THREAD_LOCAL_WORK,
     THREAD_MOVE,
     WORKTREES_LIST,
     WORKTREES_CLEANUP,
@@ -268,6 +272,7 @@ pub struct RepoRemove;
 pub struct RepoClone;
 pub struct RepoBranches;
 pub struct RepoSwitchBranch;
+pub struct RepoPublishLocalWork;
 pub struct InboxList;
 pub struct TaskGet;
 pub struct TaskRespond;
@@ -344,6 +349,7 @@ pub struct ThreadPlanRules;
 pub struct ThreadPlanAgent;
 pub struct ThreadPlanAssign;
 pub struct ThreadPlanDelivery;
+pub struct ThreadLocalWork;
 pub struct ThreadMove;
 pub struct WorktreesList;
 pub struct WorktreesCleanup;
@@ -434,6 +440,18 @@ impl Method for RepoSwitchBranch {
     const NAME: &'static str = REPO_SWITCH_BRANCH;
     type Params = crate::repo_git::RepoSwitchBranchParams;
     type Result = crate::repo_git::RepoBranchesResult;
+}
+
+impl Method for RepoPublishLocalWork {
+    const NAME: &'static str = REPO_PUBLISH_LOCAL_WORK;
+    type Params = crate::repo_git::RepoPublishLocalWorkParams;
+    type Result = crate::repo_git::RepoPublishLocalWorkResult;
+}
+
+impl Method for ThreadLocalWork {
+    const NAME: &'static str = THREAD_LOCAL_WORK;
+    type Params = crate::repo_git::ThreadLocalWorkParams;
+    type Result = crate::repo_git::ThreadLocalWorkResult;
 }
 
 impl Method for RepoRemove {

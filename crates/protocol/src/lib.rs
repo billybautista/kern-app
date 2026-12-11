@@ -122,7 +122,9 @@ pub use repo_files::{
     RepoIconParams, RepoIconResult,
 };
 pub use repo_git::{
-    RepoBranchesParams, RepoBranchesResult, RepoCloneParams, RepoSwitchBranchParams,
+    RepoBranchesParams, RepoBranchesResult, RepoCloneParams, RepoLocalWork,
+    RepoPublishLocalWorkParams, RepoPublishLocalWorkResult, RepoSwitchBranchParams,
+    ThreadLocalWorkParams, ThreadLocalWorkResult,
 };
 pub use settings::{QueueLimitValues, QueueLimitsResult, QueueLimitsSetParams};
 pub use system::{

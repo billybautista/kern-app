@@ -303,6 +303,10 @@ pub struct ThreadBacklogVersionsResult {
 pub struct ThreadBacklogApproveParams {
     pub thread_id: String,
     pub version: u32,
+    /// Confirms the tasks even though a repository has work that new
+    /// worktrees would not get (see `thread.local_work`).
+    #[serde(default)]
+    pub ignore_local_work: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

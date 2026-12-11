@@ -17,6 +17,7 @@ pub(crate) mod plan_tasks;
 mod pr_text;
 mod pr_watch;
 mod queue_settings;
+mod repo_readiness;
 mod review_evidence;
 mod review_fix;
 pub mod review_flow;

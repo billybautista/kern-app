@@ -158,7 +158,7 @@ async fn deliver_repo(
     Ok(Some(format!("PR de {}: {}", repo.name, pr.url)))
 }
 
-async fn has_secret(secrets: &SecretRegistry, path: &Path) -> bool {
+pub(crate) async fn has_secret(secrets: &SecretRegistry, path: &Path) -> bool {
     let Ok(meta) = tokio::fs::metadata(path).await else {
         return false;
     };

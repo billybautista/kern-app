@@ -1363,6 +1363,38 @@ export type RepoIconResult = {
 	content?: string | null,
 };
 
+/**
+ *  A repository whose checkout has work that the worktrees of the tasks,
+ *  which start from `baseBranch` on `origin`, would not get.
+ */
+export type RepoLocalWork = {
+	repoId: string,
+	repo: string,
+	/**  Absent on a detached HEAD. */
+	branch?: string | null,
+	baseBranch: string,
+	/**  Commits in the checkout that `baseBranch` on `origin` does not have. */
+	commitsMissing: number,
+	/**  Staged, unstaged, untracked and conflicted files. */
+	uncommittedFiles: number,
+};
+
+/**
+ *  Commits everything in the checkout and pushes it to its base branch. Only
+ *  when the checkout is on that branch; secret files stay out.
+ */
+export type RepoPublishLocalWorkParams = {
+	repoId: string,
+};
+
+export type RepoPublishLocalWorkResult = {
+	branch: string,
+	/**  The new commit; absent when there was nothing to commit, only to push. */
+	commit?: string | null,
+	/**  Secret files that were left out. */
+	skipped: string[],
+};
+
 export type RepoRemoveParams = {
 	workspaceId: string,
 	repoId: string,
@@ -1784,6 +1816,11 @@ export type TerminalWriteParams = {
 export type ThreadBacklogApproveParams = {
 	threadId: string,
 	version: number,
+	/**
+	 *  Confirms the tasks even though a repository has work that new
+	 *  worktrees would not get (see `thread.local_work`).
+	 */
+	ignoreLocalWork?: boolean,
 };
 
 export type ThreadBacklogMessageParams = {
@@ -1892,6 +1929,15 @@ export type ThreadListParams = {
 /**  The most recently used first. */
 export type ThreadListResult = {
 	threads: ThreadInfo[],
+};
+
+export type ThreadLocalWorkParams = {
+	threadId: string,
+};
+
+export type ThreadLocalWorkResult = {
+	/**  Only the repositories with such work; empty when the tasks can start. */
+	repos: RepoLocalWork[],
 };
 
 export type ThreadMoveParams = {
@@ -2197,6 +2243,7 @@ export const METHODS = {
 	"repo.clone": "repo.clone",
 	"repo.branches": "repo.branches",
 	"repo.switch_branch": "repo.switch_branch",
+	"repo.publish_local_work": "repo.publish_local_work",
 	"inbox.list": "inbox.list",
 	"task.get": "task.get",
 	"task.respond": "task.respond",
@@ -2273,6 +2320,7 @@ export const METHODS = {
 	"thread.plan_agent": "thread.plan_agent",
 	"thread.plan_assign": "thread.plan_assign",
 	"thread.plan_delivery": "thread.plan_delivery",
+	"thread.local_work": "thread.local_work",
 	"thread.move": "thread.move",
 	"worktrees.list": "worktrees.list",
 	"worktrees.cleanup": "worktrees.cleanup",
@@ -2299,6 +2347,7 @@ export type MethodMap = {
 	"repo.clone": { params: RepoCloneParams; result: RepositoryConfig };
 	"repo.branches": { params: RepoBranchesParams; result: RepoBranchesResult };
 	"repo.switch_branch": { params: RepoSwitchBranchParams; result: RepoBranchesResult };
+	"repo.publish_local_work": { params: RepoPublishLocalWorkParams; result: RepoPublishLocalWorkResult };
 	"inbox.list": { params: InboxListParams; result: InboxListResult };
 	"task.get": { params: TaskGetParams; result: HumanTaskItem };
 	"task.respond": { params: TaskRespondParams; result: TaskRespondResult };
@@ -2375,6 +2424,7 @@ export type MethodMap = {
 	"thread.plan_agent": { params: ThreadPlanAgentParams; result: Backlog };
 	"thread.plan_assign": { params: ThreadPlanAssignParams; result: Backlog };
 	"thread.plan_delivery": { params: ThreadPlanDeliveryParams; result: Backlog };
+	"thread.local_work": { params: ThreadLocalWorkParams; result: ThreadLocalWorkResult };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
 	"worktrees.list": { params: WorktreesParams; result: WorktreesResult };
 	"worktrees.cleanup": { params: WorktreesParams; result: WorktreesResult };

@@ -15,6 +15,8 @@ import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { backlogChanged } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
+import { useLocalWork } from "../kernd-data/use-local-work";
+import { LocalWorkNotice } from "./LocalWorkNotice";
 import { PlanChangeComposer } from "./PlanChangeComposer";
 import { PlanSideChat, type PlanSideChatStatus } from "./PlanSideChat";
 import { PlanVersionHistory } from "./PlanVersionHistory";
@@ -296,6 +298,14 @@ export function PlanView({
 
   const backlog = state.versions.at(-1);
   const version = backlog?.version;
+  // The work only in the user's checkouts, which the tasks would not get.
+  const localWork = useLocalWork(
+    threadId,
+    backlog !== undefined &&
+      backlog.approvedAt == null &&
+      (backlog.phase ?? "tasks") === "tasks" &&
+      backlog.items.some((item) => item.featureId == null),
+  );
   useEffect(() => {
     if (version === undefined) {
       return;
@@ -451,30 +461,42 @@ export function PlanView({
     }
   };
 
+  const confirm = (ignoreLocalWork: boolean) =>
+    act(async () => {
+      await client.request("thread.backlog_approve", {
+        threadId,
+        version: backlog.version,
+        ignoreLocalWork,
+      });
+      if (phase === "tasks") {
+        onConfirmed();
+      }
+    });
+  const waitsForLocalWork =
+    phase === "tasks" && (localWork.repos?.length ?? 0) > 0;
   const actions =
     phase !== "workflow" && (phase !== "tasks" || pending > 0) ? (
-      <div className="flex flex-wrap gap-[var(--kern-space-2)]">
-        <Button
-          size="md"
-          variant="primary"
-          className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
-          data-testid="backlog-confirm"
-          ref={reportStepButton}
-          disabled={busy || state.running}
-          onClick={() =>
-            void act(async () => {
-              await client.request("thread.backlog_approve", {
-                threadId,
-                version: backlog.version,
-              });
-              if (phase === "tasks") {
-                onConfirmed();
-              }
-            })
-          }
-        >
-          {t(CONFIRM_KEYS[phase])}
-        </Button>
+      <div className="flex flex-col gap-[var(--kern-space-2)]">
+        {phase === "tasks" ? (
+          <LocalWorkNotice
+            work={localWork}
+            disabled={busy || state.running}
+            onConfirmAnyway={() => void confirm(true)}
+          />
+        ) : null}
+        <div className="flex flex-wrap gap-[var(--kern-space-2)]">
+          <Button
+            size="md"
+            variant="primary"
+            className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
+            data-testid="backlog-confirm"
+            ref={reportStepButton}
+            disabled={busy || state.running || waitsForLocalWork}
+            onClick={() => void confirm(false)}
+          >
+            {t(CONFIRM_KEYS[phase])}
+          </Button>
+        </div>
       </div>
     ) : null;
 

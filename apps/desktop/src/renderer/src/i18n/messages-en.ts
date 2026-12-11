@@ -696,6 +696,19 @@ export const messagesEn: Record<I18nKey, string> = {
   "backlog.retryHint":
     "To try another model, pick it below and write “retry”: the chat keeps what you already said.",
   "backlog.confirm": "Approve and start",
+  "localWork.title": "Your checkout has work the tasks will not get",
+  "localWork.missing":
+    "The tasks start from {base} on origin. Push it so they see it.",
+  "localWork.otherBranch":
+    "You are on the branch {branch} and the tasks start from {base}: merge it into {base} or switch to {base}.",
+  "localWork.files": "{count} uncommitted files",
+  "localWork.commits": "{count} commits not pushed",
+  "localWork.publish": "Commit and push to {base}",
+  "localWork.publishing": "Pushing…",
+  "localWork.publishFailed":
+    "Could not push it: check that no file has secrets and that origin has no new commits, or do it yourself.",
+  "localWork.recheck": "I pushed it, check again",
+  "localWork.confirmAnyway": "Approve anyway",
   "backlog.change.send": "Send",
   "backlog.change.cancel": "Cancel",
   "backlog.item.new": "New",

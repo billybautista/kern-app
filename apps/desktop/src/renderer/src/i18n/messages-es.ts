@@ -691,6 +691,20 @@ export const messagesEs = {
   "backlog.retryHint":
     "Para probar con otro modelo, elegilo abajo y escribí «reintentá»: el chat sigue con lo que ya hablaron.",
   "backlog.confirm": "Aprobar y empezar",
+  "localWork.title":
+    "Hay trabajo en tu checkout que las tasks no van a recibir",
+  "localWork.missing":
+    "Las tasks parten de {base} en origin. Subilo para que lo vean.",
+  "localWork.otherBranch":
+    "Estás en la branch {branch} y las tasks parten de {base}: mergeala a {base} o cambiá a {base}.",
+  "localWork.files": "{count} archivos sin commitear",
+  "localWork.commits": "{count} commits sin subir",
+  "localWork.publish": "Commitear y subir a {base}",
+  "localWork.publishing": "Subiendo…",
+  "localWork.publishFailed":
+    "No pude subirlo: revisá que no haya archivos con secretos ni commits nuevos en origin, o hacelo vos.",
+  "localWork.recheck": "Ya lo subí, revisar de nuevo",
+  "localWork.confirmAnyway": "Aprobar igual",
   "backlog.change.send": "Enviar",
   "backlog.change.cancel": "Cancelar",
   "backlog.item.new": "Nueva",

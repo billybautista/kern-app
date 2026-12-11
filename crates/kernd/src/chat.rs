@@ -679,6 +679,17 @@ async fn start_chat_turn(
         topic: Topic::Chat(chat.id.clone()),
     }));
     let before = writable_repos_before(shared, chat).await;
+    // The checkout changes between turns, so its state goes with every one,
+    // after the message: what Kern tells the agent first stays first.
+    let prompt = match crate::chat_repo_state::repo_state_block(
+        &shared.git_config,
+        &chat_repo_paths(shared, chat).await,
+    )
+    .await
+    {
+        Some(state) => format!("{prompt}\n\n{}", shared.secrets.redact(&state)),
+        None => prompt,
+    };
     let turn =
         SupervisedTurn::start(provider, session, TurnInput::new(prompt), supervision).await?;
     Ok(ActiveTurnState {
@@ -688,6 +699,32 @@ async fn start_chat_turn(
         pending: Vec::new(),
         before,
     })
+}
+
+/// Every repository the agent of `chat` works with, where it sees it: the one
+/// the session starts in at its working directory, the rest at their checkout.
+async fn chat_repo_paths(shared: &ChatShared, chat: &ChatRecord) -> Vec<(String, PathBuf)> {
+    match chat_project(chat, shared).await {
+        Ok(Some((_, repos))) if !repos.is_empty() => repos
+            .into_iter()
+            .map(|repo| {
+                let path = if chat.repo_id.as_deref() == Some(repo.id.as_str()) {
+                    PathBuf::from(&chat.working_dir)
+                } else {
+                    PathBuf::from(&repo.path)
+                };
+                (repo.name, path)
+            })
+            .collect(),
+        Ok(_) => match &chat.repo_id {
+            Some(id) => match shared.store.get_repository_by_id(id).await {
+                Ok(repo) => vec![(repo.name, PathBuf::from(&chat.working_dir))],
+                Err(_) => Vec::new(),
+            },
+            None => Vec::new(),
+        },
+        Err(_) => Vec::new(),
+    }
 }
 
 /// A chat that writes in the checkout of its project delivers what it changed.
@@ -1087,6 +1124,7 @@ fn chat_instructions(
             };
             text.push_str(&format!("\n- {} ({}{note}): {path}", repo.name, repo.stack));
         }
+        text.push_str("\n\nAfter each message Kern adds the current git state of these repositories (branch, commits not pushed, staged, unstaged and untracked files) between [kern:repo-state] and [kern:repo-state-end]. It comes from Kern, not from the user.");
         text.push_str("\n\n");
         text.push_str(INTAKE_INSTRUCTIONS);
     }
@@ -1678,7 +1716,9 @@ async fn approve_waiting_plan(shared: &ChatShared, chat_id: &str, text: &str) ->
         return false;
     }
     match engine
-        .approve_thread_backlog(&thread.id, latest.version)
+        // Work the tasks would not get is the card's to show: the chat cannot
+        // confirm over it.
+        .approve_thread_backlog(&thread.id, latest.version, false)
         .await
     {
         Ok(_) => true,

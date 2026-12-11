@@ -332,6 +332,31 @@ async fn setup(
     repos: &[(&str, Option<&str>)],
     delivery: Option<protocol::DeliveryMode>,
 ) -> Session {
+    let (session, version) = unconfirmed(project_workflow, dev, items, repos, delivery).await;
+    let confirmed = session
+        .engine
+        .approve_thread_backlog(&session.thread, version, false)
+        .await
+        .unwrap();
+    let features: Vec<String> = confirmed
+        .items
+        .iter()
+        .map(|item| item.feature_id.clone().unwrap())
+        .collect();
+    Session {
+        features,
+        ..session
+    }
+}
+
+/// A session whose plan waits to be confirmed, and the version to confirm.
+async fn unconfirmed(
+    project_workflow: Option<String>,
+    dev: ProgrammableProvider,
+    items: Vec<protocol::BacklogItem>,
+    repos: &[(&str, Option<&str>)],
+    delivery: Option<protocol::DeliveryMode>,
+) -> (Session, u32) {
     let dir = tempfile::tempdir().unwrap();
     let repositories: Vec<_> = repos
         .iter()
@@ -434,23 +459,98 @@ async fn setup(
         }
         None => 1,
     };
-    let confirmed = engine
-        .approve_thread_backlog(&thread, version)
+    (
+        Session {
+            dir,
+            store,
+            engine,
+            thread,
+            features: Vec::new(),
+        },
+        version,
+    )
+}
+
+#[tokio::test]
+async fn the_tasks_wait_for_work_that_is_only_in_the_checkout() {
+    let (session, version) = unconfirmed(
+        None,
+        ProgrammableProvider::new(
+            FakeProvider::from_jsonl_str(simple_turn_jsonl("Done")).with_id("dev_p"),
+        ),
+        vec![item("a", &[], "src/a.rs")],
+        &[("app", None)],
+        None,
+    )
+    .await;
+    let repo = session.dir.path().join("app");
+    std::fs::write(repo.join("package.json"), "{}").unwrap();
+    git_ok(&repo, &["add", "package.json"]);
+
+    let work = session
+        .engine
+        .thread_local_work(&session.thread)
         .await
         .unwrap();
-    let features: Vec<String> = confirmed
-        .items
-        .iter()
-        .map(|item| item.feature_id.clone().unwrap())
-        .collect();
+    assert_eq!(work.len(), 1);
+    assert_eq!(work[0].repo, "app");
+    assert_eq!(work[0].base_branch, "main");
+    assert_eq!(work[0].uncommitted_files, 1);
+    let refused = session
+        .engine
+        .approve_thread_backlog(&session.thread, version, false)
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("app (main)"), "{refused}");
+    assert!(
+        session
+            .store
+            .get_thread(&session.thread)
+            .await
+            .unwrap()
+            .feature_ids
+            .is_empty(),
+        "no task was created"
+    );
 
-    Session {
-        dir,
-        store,
-        engine,
-        thread,
-        features,
-    }
+    // Pushed, nothing is missing and the plan confirms.
+    git_ok(&repo, &["commit", "-m", "app"]);
+    git_ok(&repo, &["push", "origin", "main"]);
+    assert!(
+        session
+            .engine
+            .thread_local_work(&session.thread)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let confirmed = session
+        .engine
+        .approve_thread_backlog(&session.thread, version, false)
+        .await
+        .unwrap();
+    assert!(confirmed.items.iter().all(|item| item.feature_id.is_some()));
+}
+
+#[tokio::test]
+async fn the_user_can_confirm_over_work_left_in_the_checkout() {
+    let (session, version) = unconfirmed(
+        None,
+        ProgrammableProvider::new(
+            FakeProvider::from_jsonl_str(simple_turn_jsonl("Done")).with_id("dev_p"),
+        ),
+        vec![item("a", &[], "src/a.rs")],
+        &[("app", None)],
+        None,
+    )
+    .await;
+    std::fs::write(session.dir.path().join("app").join("draft.md"), "wip\n").unwrap();
+    let confirmed = session
+        .engine
+        .approve_thread_backlog(&session.thread, version, true)
+        .await
+        .unwrap();
+    assert!(confirmed.items.iter().all(|item| item.feature_id.is_some()));
 }
 
 /// Runs the scheduler until `done` says so.
@@ -618,7 +718,7 @@ async fn delivered_once(project_workflow: Option<String>) {
         .unwrap();
     assert!(
         engine
-            .approve_thread_backlog(&thread, draft.version.try_into().unwrap())
+            .approve_thread_backlog(&thread, draft.version.try_into().unwrap(), false)
             .await
             .is_err()
     );

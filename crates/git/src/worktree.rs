@@ -502,6 +502,61 @@ async fn verify_git_repo(cli: &GitCli, repo_path: &Path) -> Result<(), GitError>
     Ok(())
 }
 
+/// The base new worktrees start from, fetched from `origin` when there is one:
+/// `(branch, ref, sha)`. Never touches a user ref.
+pub async fn fetch_base_ref(
+    cli: &GitCli,
+    repo_path: &Path,
+) -> Result<(String, String, String), GitError> {
+    resolve_base_ref(cli, repo_path).await
+}
+
+/// Moves a worktree that has no work of its own yet (HEAD still at `base_sha`
+/// and nothing changed) to the newest `base_branch` on `origin`. Returns the
+/// new base sha, or `None` when there was nothing to do or the worktree
+/// already has work: then the base is the developer's to merge.
+pub async fn fast_forward_untouched(
+    cli: &GitCli,
+    worktree: &Path,
+    base_branch: &str,
+    base_sha: &str,
+) -> Result<Option<String>, GitError> {
+    let head = cli.run(worktree, ["rev-parse", "HEAD"]).await?;
+    if head.stdout_lossy().trim() != base_sha {
+        return Ok(None);
+    }
+    let status = crate::checkout_state::read_checkout_state(cli, worktree).await?;
+    if !status.is_clean() {
+        return Ok(None);
+    }
+    let refspec = format!("+refs/heads/{base_branch}:refs/kern/bases/{base_branch}");
+    if !cli
+        .run_raw(worktree, ["fetch", "--no-tags", "origin", &refspec])
+        .await?
+        .success
+    {
+        return Ok(None);
+    }
+    let kern_ref = format!("refs/kern/bases/{base_branch}");
+    let newest = cli
+        .run(worktree, ["rev-parse", "--verify", &kern_ref])
+        .await?
+        .stdout_lossy()
+        .trim()
+        .to_owned();
+    if newest == base_sha {
+        return Ok(None);
+    }
+    if !cli
+        .run_raw(worktree, ["merge", "--ff-only", "--quiet", &newest])
+        .await?
+        .success
+    {
+        return Ok(None);
+    }
+    Ok(Some(newest))
+}
+
 /// Detects the base branch (`origin/HEAD` -> `main` -> `master` -> current branch)
 /// and updates `refs/kern/bases/<base>` from `origin` without touching any user ref.
 async fn resolve_base_ref(

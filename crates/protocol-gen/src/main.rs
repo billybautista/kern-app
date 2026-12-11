@@ -17,16 +17,16 @@ use protocol::methods::{
     ProjectAgentRulesGet, ProjectAgentRulesSet, ProjectContextSet, ProjectCreate, ProjectDelete,
     ProjectKnowledge, ProjectList, ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete,
     ProjectNoteSave, ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh,
-    RepoAdd, RepoBranches, RepoClone, RepoIcon, RepoRemove, RepoSwitchBranch,
+    RepoAdd, RepoBranches, RepoClone, RepoIcon, RepoPublishLocalWork, RepoRemove, RepoSwitchBranch,
     SettingsQueueLimitsGet, SettingsQueueLimitsSet, Subscribe, SystemActivity, SystemInfo, TaskGet,
     TaskRespond, TeamDeleteAgent, TeamList, TeamSaveAgent, TerminalClose, TerminalList,
     TerminalOpen, TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
     ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
     ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject, ThreadList,
-    ThreadMove, ThreadPlanAdvise, ThreadPlanAgent, ThreadPlanAssign, ThreadPlanClassify,
-    ThreadPlanDelivery, ThreadPlanRules, ThreadWaves, Unsubscribe, WorkflowSaveTemplate,
-    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
-    WorkspaceList, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
+    ThreadLocalWork, ThreadMove, ThreadPlanAdvise, ThreadPlanAgent, ThreadPlanAssign,
+    ThreadPlanClassify, ThreadPlanDelivery, ThreadPlanRules, ThreadWaves, Unsubscribe,
+    WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect,
+    WorkspaceGet, WorkspaceList, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -122,6 +122,7 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(RepoClone);
     method!(RepoBranches);
     method!(RepoSwitchBranch);
+    method!(RepoPublishLocalWork);
     method!(InboxList);
     method!(TaskGet);
     method!(TaskRespond);
@@ -198,6 +199,7 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ThreadPlanAgent);
     method!(ThreadPlanAssign);
     method!(ThreadPlanDelivery);
+    method!(ThreadLocalWork);
     method!(ThreadMove);
     method!(WorktreesList);
     method!(WorktreesCleanup);

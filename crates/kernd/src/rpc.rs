@@ -777,6 +777,12 @@ impl Connection {
             methods::REPO_CLONE => repo_git_rpc::handle_clone(params, ctx).await?,
             methods::REPO_BRANCHES => repo_git_rpc::handle_branches(params, ctx).await?,
             methods::REPO_SWITCH_BRANCH => repo_git_rpc::handle_switch_branch(params, ctx).await?,
+            methods::REPO_PUBLISH_LOCAL_WORK => {
+                repo_git_rpc::handle_publish_local_work(params, ctx).await?
+            }
+            methods::THREAD_LOCAL_WORK => {
+                repo_git_rpc::handle_thread_local_work(params, ctx).await?
+            }
             methods::REPO_REMOVE => {
                 let params: RepoRemoveParams = parse_params(params)?;
                 ctx.store
