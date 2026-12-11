@@ -2225,6 +2225,7 @@ pub fn agent_event_to_protocol(event: AgentEvent, secrets: &SecretRegistry) -> A
             cache_write_tokens,
             cost_usd,
         },
+        AgentEvent::UsageWarning { reset_at } => AgentEventInfo::UsageWarning { reset_at },
         AgentEvent::TurnCompleted {
             session_id,
             final_text,
@@ -2262,6 +2263,7 @@ fn event_info_kind(info: &AgentEventInfo) -> &'static str {
         AgentEventInfo::FileChanged { .. } => "file_changed",
         AgentEventInfo::Request { .. } => "request",
         AgentEventInfo::Usage { .. } => "usage",
+        AgentEventInfo::UsageWarning { .. } => "usage_warning",
         AgentEventInfo::TurnCompleted { .. } => "turn_completed",
         AgentEventInfo::TurnFailed { .. } => "turn_failed",
     }

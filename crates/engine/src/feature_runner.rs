@@ -1840,6 +1840,13 @@ AgentEvent::TurnFailed { message, .. }
                                                 .await?;
                                             return Ok(Some(InternalStepOutcome::Failed { findings }));
                                         }
+AgentEvent::UsageWarning { reset_at } => {
+    shared.usage_limits.record_warning(
+        &unit_model.provider,
+        reset_at.as_deref(),
+        shared.clock.now_ms(),
+    );
+}
 AgentEvent::Usage {
     input_tokens,
     output_tokens,

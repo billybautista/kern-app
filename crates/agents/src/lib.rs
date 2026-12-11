@@ -21,6 +21,7 @@ pub mod schema;
 pub mod supervisor;
 pub mod transport;
 pub mod turn_supervision;
+pub mod usage_warning;
 
 pub use antigravity::{AntigravityProvider, DEFAULT_ANTIGRAVITY_BINARY};
 pub use claude::{
