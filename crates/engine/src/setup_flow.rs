@@ -27,6 +27,7 @@ use crate::feature_summary::{
     block_feature_with_keyed_technical_task, feature_to_summary, task_record_to_protocol,
 };
 use crate::plan_schema::{LocalAction, LocalSetup, TechnicalPlan, validate_plan_output};
+use crate::setup_rescue::{Advice, Attempt, Failure};
 use crate::work_queue::{Halt, acquire_heavy};
 use crate::workflow_model::Deliverable;
 
@@ -98,7 +99,7 @@ async fn install_dependencies(
 ) -> Result<SetupGate, EngineError> {
     let feature = shared.store.get_feature(feature_id).await?;
     let workspace = shared.store.feature_workspace(&feature.id).await?;
-    for worktree in shared.store.list_feature_worktrees(feature_id).await? {
+    'worktrees: for worktree in shared.store.list_feature_worktrees(feature_id).await? {
         if worktree.state != WorktreeState::Active {
             continue;
         }
@@ -124,66 +125,160 @@ async fn install_dependencies(
         {
             continue;
         }
-        if let Some(manifest) = missing_manifest(command, Path::new(&worktree.path)) {
-            block_feature_with_keyed_technical_task(
+        let worktree_path = Path::new(&worktree.path);
+        // Installs already tried, and the one to run next with its folder.
+        let mut attempts: Vec<Attempt> = Vec::new();
+        let mut next = Some((command.to_owned(), String::new()));
+        if let Some(manifest) = missing_manifest(command, worktree_path) {
+            // Without the manifest anywhere, the code is not in the base: no
+            // agent can fix that.
+            if !crate::setup_rescue::manifest_below(worktree_path, manifest).await {
+                block_feature_with_keyed_technical_task(
+                    shared,
+                    feature_id,
+                    step_id,
+                    &format!("technical:{key}"),
+                    &format!(
+                        "La base de '{}' ({}) no tiene {manifest}: el código del repo no está commiteado y subido. Commitealo, subilo a {} y tocá Reanudar.",
+                        repo.name, worktree.base_branch, worktree.base_branch
+                    ),
+                )
+                .await?;
+                return Ok(SetupGate::Stop);
+            }
+            attempts.push(Attempt {
+                command: command.to_owned(),
+                folder: String::new(),
+                log: format!("The root of the worktree has no {manifest}."),
+            });
+            next = None;
+        }
+        let mut rescues = 0;
+        let mut diagnosis = None;
+        loop {
+            if let Some((run_command, folder)) = next.take() {
+                let cwd = if folder.is_empty() {
+                    worktree_path.to_path_buf()
+                } else {
+                    match crate::setup_rescue::accepted_folder(worktree_path, &folder).await {
+                        Some(cwd) => cwd,
+                        None => break,
+                    }
+                };
+                // Installing is heavy: wait for a slot before the run counts as started.
+                let heavy = match acquire_heavy(shared, feature_id, cmd_rx).await? {
+                    Ok(permit) => permit,
+                    Err(Halt::Paused) => return Ok(SetupGate::Paused),
+                    Err(Halt::Cancelled) => return Ok(SetupGate::Stop),
+                };
+                save_setup(shared, feature_id, &key, step_id, "running", None).await?;
+                let message = if rescues == 0 {
+                    format!("Instalando dependencias de {}…", repo.name)
+                } else if folder.is_empty() {
+                    format!("Probando `{run_command}` en {}…", repo.name)
+                } else {
+                    format!("Probando `{run_command}` en {}/{folder}…", repo.name)
+                };
+                emit_feature_event(
+                    shared,
+                    feature_id,
+                    FeatureEventKind::Setup,
+                    json!({
+                        "phase": "start",
+                        "action": "dependencies.install",
+                        "message": message,
+                    }),
+                )
+                .await?;
+                let result = supervised_install(&cwd, &run_command, &shared.redactor).await;
+                drop(heavy);
+                let (status, log) = match &result {
+                    Ok(log) => ("done", shared.redactor.redact(log)),
+                    Err(log) => ("failed", shared.redactor.redact(log)),
+                };
+                save_setup(shared, feature_id, &key, step_id, status, Some(log.clone())).await?;
+                emit_feature_event(
+                    shared,
+                    feature_id,
+                    FeatureEventKind::Setup,
+                    json!({ "phase": status, "action": "dependencies.install", "log": log }),
+                )
+                .await?;
+                if result.is_ok() {
+                    continue 'worktrees;
+                }
+                attempts.push(Attempt {
+                    command: run_command,
+                    folder,
+                    log,
+                });
+            }
+            if rescues == crate::setup_rescue::MAX_RESCUES {
+                break;
+            }
+            rescues += 1;
+            emit_feature_event(
                 shared,
                 feature_id,
-                step_id,
-                &format!("technical:{key}"),
-                &format!(
-                    "La base de '{}' ({}) no tiene {manifest}: el código del repo no está commiteado y subido. Commitealo, subilo a {} y tocá Reanudar.",
-                    repo.name, worktree.base_branch, worktree.base_branch
-                ),
+                FeatureEventKind::Setup,
+                json!({
+                    "phase": "start",
+                    "action": "dependencies.rescue",
+                    "message": format!("Revisando por qué falló la instalación de {}…", repo.name),
+                }),
             )
             .await?;
-            return Ok(SetupGate::Stop);
-        }
-        // Installing is heavy: wait for a slot before the run counts as started.
-        let heavy = match acquire_heavy(shared, feature_id, cmd_rx).await? {
-            Ok(permit) => permit,
-            Err(Halt::Paused) => return Ok(SetupGate::Paused),
-            Err(Halt::Cancelled) => return Ok(SetupGate::Stop),
-        };
-        save_setup(shared, feature_id, &key, step_id, "running", None).await?;
-        emit_feature_event(
-            shared,
-            feature_id,
-            FeatureEventKind::Setup,
-            json!({
-                "phase": "start",
-                "action": "dependencies.install",
-                "message": format!("Instalando dependencias de {}…", repo.name),
-            }),
-        )
-        .await?;
-        let result = supervised_install(Path::new(&worktree.path), command, &shared.redactor).await;
-        drop(heavy);
-        let (status, log) = match &result {
-            Ok(log) => ("done", shared.redactor.redact(log)),
-            Err(log) => ("failed", shared.redactor.redact(log)),
-        };
-        save_setup(shared, feature_id, &key, step_id, status, Some(log.clone())).await?;
-        emit_feature_event(
-            shared,
-            feature_id,
-            FeatureEventKind::Setup,
-            json!({ "phase": status, "action": "dependencies.install", "log": log }),
-        )
-        .await?;
-        if result.is_err() {
-            block_feature_with_keyed_technical_task(
+            let advice = crate::setup_rescue::advise(
                 shared,
-                feature_id,
-                step_id,
-                &format!("technical:{key}"),
-                &format!(
-                    "La instalación de dependencias de '{}' falló: {log}",
-                    repo.name
-                ),
+                Failure {
+                    feature_id,
+                    workspace_id: &feature.workspace_id,
+                    repos: &workspace.repositories,
+                    repo_name: &repo.name,
+                    worktree: worktree_path,
+                    attempts: &attempts,
+                },
             )
-            .await?;
-            return Ok(SetupGate::Stop);
+            .await;
+            match advice {
+                Some(Advice::Retry {
+                    command,
+                    folder,
+                    diagnosis: found,
+                }) => {
+                    diagnosis = Some(found);
+                    next = Some((command, folder));
+                }
+                Some(Advice::Stop { diagnosis: found }) => {
+                    diagnosis = Some(found);
+                    break;
+                }
+                None => break,
+            }
         }
+        let log = attempts
+            .last()
+            .map(|attempt| attempt.log.as_str())
+            .unwrap_or_default();
+        let reason = match diagnosis {
+            Some(diagnosis) => format!(
+                "La instalación de dependencias de '{}' falló.\n\n{diagnosis}\n\n{log}",
+                repo.name
+            ),
+            None => format!(
+                "La instalación de dependencias de '{}' falló: {log}",
+                repo.name
+            ),
+        };
+        block_feature_with_keyed_technical_task(
+            shared,
+            feature_id,
+            step_id,
+            &format!("technical:{key}"),
+            &reason,
+        )
+        .await?;
+        return Ok(SetupGate::Stop);
     }
     Ok(SetupGate::Continue)
 }
