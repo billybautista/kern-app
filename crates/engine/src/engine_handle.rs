@@ -669,8 +669,16 @@ impl EngineHandle {
             if !repo_path.join(".git").exists() {
                 continue;
             }
-            // A task of a backlog starts from what its session already integrated.
+            // A task of a backlog starts from what its session already integrated;
+            // one delivered on its own, from the task it depends on.
+            let stacked = match &cover {
+                Some(cover) => {
+                    crate::backlog_run::stacked_on(&self.shared, cover, &repo.id).await?
+                }
+                None => None,
+            };
             let session_branch = match &cover {
+                Some(cover) if cover.per_task() => stacked.clone(),
                 Some(cover) => {
                     let branch = crate::backlog_run::integration_branch(&cover.thread_id);
                     let head = format!("refs/heads/{branch}");
@@ -704,7 +712,8 @@ impl EngineHandle {
                     repo_id: repo.id.clone(),
                     path: wt.path.to_string_lossy().into_owned(),
                     branch: wt.branch.clone(),
-                    base_branch: wt.base_branch.clone(),
+                    // A stacked task's pull request targets the branch it started from.
+                    base_branch: stacked.clone().unwrap_or_else(|| wt.base_branch.clone()),
                     base_sha: wt.base_sha.clone(),
                     manifest_fingerprint: wt.manifest_fingerprint.clone(),
                     state: WorktreeState::Active,
@@ -1452,6 +1461,19 @@ impl EngineHandle {
         params: protocol::ThreadPlanAssignParams,
     ) -> Result<protocol::Backlog, EngineError> {
         crate::thread_backlog::assign(&self.shared, params).await
+    }
+
+    /// Looks at GitHub for the pull requests of tasks delivered on their own:
+    /// a merged one makes its task done.
+    pub async fn check_pull_requests(&self) -> Result<usize, EngineError> {
+        crate::pr_watch::check_pull_requests(&self.shared).await
+    }
+
+    pub async fn set_thread_plan_delivery(
+        &self,
+        params: protocol::ThreadPlanDeliveryParams,
+    ) -> Result<protocol::Backlog, EngineError> {
+        crate::thread_backlog::set_delivery(&self.shared, params).await
     }
 
     pub async fn save_thread_plan_workflow(

@@ -2,7 +2,9 @@
 
 use std::str::FromStr;
 
-use kern_core::{BoardColumn, BoardStage, BoardWait, FeatureStatus, QueueWait, place_task};
+use kern_core::{
+    BoardColumn, BoardStage, BoardWait, FeatureStatus, QueueWait, place_delivered, place_task,
+};
 use protocol::{
     BoardAgentInfo, BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, TaskStatusInfo,
 };
@@ -60,6 +62,27 @@ async fn card(
     let queue = queue_of(shared, &feature.id, started).await?;
     let stage = stage(workflow.as_ref(), current_step, started, &sessions);
     let placed = place_task(status, stage, queue);
+    // A task delivered on its own is done when the user merges its pull requests.
+    let deliveries = shared.store.list_feature_deliveries(&feature.id).await?;
+    let per_task = status == FeatureStatus::Completed
+        && crate::backlog_run::cover_of(shared, &feature.id)
+            .await?
+            .is_some_and(|cover| cover.per_task());
+    let prs: Vec<_> = deliveries
+        .iter()
+        .filter(|delivery| per_task && delivery.pr_number.is_some())
+        .collect();
+    let placed = place_delivered(
+        placed,
+        prs.iter()
+            .any(|delivery| delivery.stage == crate::pr_watch::OPEN),
+        prs.iter()
+            .any(|delivery| delivery.stage == crate::pr_watch::CLOSED),
+    );
+    let pr_urls = prs
+        .iter()
+        .filter_map(|delivery| delivery.pr_url.clone())
+        .collect();
     let tasks = shared.store.list_feature_tasks(&feature.id).await?;
     let done = tasks
         .iter()
@@ -115,6 +138,8 @@ async fn card(
             BoardWait::Blocked => BoardWaitInfo::Blocked,
             BoardWait::Interrupted => BoardWaitInfo::Interrupted,
             BoardWait::Failed => BoardWaitInfo::Failed,
+            BoardWait::Merge => BoardWaitInfo::Merge,
+            BoardWait::PullRequestClosed => BoardWaitInfo::PullRequestClosed,
         }),
         step_label,
         agents,
@@ -128,6 +153,7 @@ async fn card(
             .collect(),
         subtasks_done: u32::try_from(done).unwrap_or(u32::MAX),
         subtasks_total: u32::try_from(tasks.len()).unwrap_or(u32::MAX),
+        pr_urls,
     })
 }
 

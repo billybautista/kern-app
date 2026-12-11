@@ -85,6 +85,13 @@ export type Backlog = {
 	route?: WorkflowRoute | null,
 	/**  Why that route fits the request. */
 	routeReason?: string | null,
+	/**
+	 *  How the tasks reach the user: a pull request each, or one at the end.
+	 *  Plans saved before it existed deliver everything together.
+	 */
+	delivery?: DeliveryMode,
+	/**  Why the Tech Lead chose that delivery. */
+	deliveryReason?: string | null,
 	/**  The step the plan is in. Confirming it moves to the next one. */
 	phase?: BacklogPhase,
 	understanding?: Understanding | null,
@@ -176,6 +183,8 @@ export type BoardCard = {
 	repoIds: string[],
 	subtasksDone: number,
 	subtasksTotal: number,
+	/**  The pull requests of a task delivered on its own. */
+	prUrls?: string[],
 };
 
 export type BoardColumnInfo = 
@@ -195,7 +204,11 @@ export type BoardWaitInfo = "user" |
 /**  A task of the plan it depends on is blocked. */
 "dependency_blocked" | 
 /**  Another task in course touches the same files. */
-"zone" | "agent_slot" | "heavy_slot" | "usage_limit" | "paused" | "blocked" | "interrupted" | "failed";
+"zone" | "agent_slot" | "heavy_slot" | "usage_limit" | "paused" | "blocked" | "interrupted" | "failed" | 
+/**  Its pull request is open: the user's merge makes it done. */
+"merge" | 
+/**  Its pull request was closed without merging. */
+"pull_request_closed";
 
 export type Brief = {
 	affectedRepos: BriefAffectedRepo[],
@@ -407,6 +420,19 @@ export type ClientInfo = {
 	name: string,
 	version: string,
 };
+
+/**  How the tasks of a plan reach the user. */
+export type DeliveryMode = 
+/**
+ *  Each task opens its own pull request, reviewed by another dev; the
+ *  task is done when the user merges it.
+ */
+"per_task" | 
+/**
+ *  The tasks meet in a session branch and open one pull request per
+ *  repository at the end.
+ */
+"combined";
 
 export type DetectedRepository = {
 	name: string,
@@ -1058,7 +1084,9 @@ export type PlanEdit =
 /**  The models or rules of one agent of the team changed for this session. */
 { type: "agent_changed"; agentId: string } | 
 /**  A task was given to another dev. */
-{ type: "assigned"; key: string; assignee: string };
+{ type: "assigned"; key: string; assignee: string } | 
+/**  The tasks reach the user another way. */
+{ type: "delivery"; delivery: DeliveryMode };
 
 export type PlanEntryInfo = {
 	text: string,
@@ -2022,6 +2050,13 @@ export type ThreadPlanClassifyParams = {
 	kind: BacklogKind,
 };
 
+/**  Changes how the tasks of a plan that is not confirmed reach the user. */
+export type ThreadPlanDeliveryParams = {
+	threadId: string,
+	version: number,
+	delivery: DeliveryMode,
+};
+
 export type ThreadPlanRulesParams = {
 	threadId: string,
 	/**  The version the user was looking at; it must still be the latest. */
@@ -2397,6 +2432,7 @@ export const METHODS = {
 	"thread.plan_rules": "thread.plan_rules",
 	"thread.plan_agent": "thread.plan_agent",
 	"thread.plan_assign": "thread.plan_assign",
+	"thread.plan_delivery": "thread.plan_delivery",
 	"thread.plan_save_workflow": "thread.plan_save_workflow",
 	"thread.plan_advise": "thread.plan_advise",
 	"thread.move": "thread.move",
@@ -2516,6 +2552,7 @@ export type MethodMap = {
 	"thread.plan_rules": { params: ThreadPlanRulesParams; result: Backlog };
 	"thread.plan_agent": { params: ThreadPlanAgentParams; result: Backlog };
 	"thread.plan_assign": { params: ThreadPlanAssignParams; result: Backlog };
+	"thread.plan_delivery": { params: ThreadPlanDeliveryParams; result: Backlog };
 	"thread.plan_save_workflow": { params: ThreadPlanSaveWorkflowParams; result: Backlog };
 	"thread.plan_advise": { params: ThreadPlanAdviseParams; result: Backlog };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };

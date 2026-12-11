@@ -49,6 +49,11 @@ pub(crate) struct Notes {
     /// What the agents of the team do differently in this session.
     #[serde(default)]
     pub team_advice: Vec<protocol::AgentAdvice>,
+    /// Missing in plans saved before it existed: those deliver together.
+    #[serde(default)]
+    pub delivery: Option<protocol::DeliveryMode>,
+    #[serde(default)]
+    pub delivery_reason: Option<String>,
 }
 
 /// One item is a task, stages are stages, anything else is a set of tasks.
@@ -524,6 +529,26 @@ pub(crate) async fn assign(
     store_version_locked(shared, thread_id, &items, &notes).await
 }
 
+/// Changes how the tasks of a plan that is not confirmed reach the user.
+pub(crate) async fn set_delivery(
+    shared: &EngineShared,
+    params: protocol::ThreadPlanDeliveryParams,
+) -> Result<Backlog, EngineError> {
+    let thread_id = params.thread_id.as_str();
+    let _gate = shared.lifecycle_gate(thread_id).await;
+    let (items, mut notes) = editable_plan(shared, thread_id, params.version).await?;
+    if items.iter().any(|item| item.feature_id.is_some()) {
+        return Err(EngineError::InvalidInput(
+            "ya empezaron tasks de este plan: la entrega no cambia".to_owned(),
+        ));
+    }
+    notes.delivery = Some(params.delivery);
+    notes.edit = Some(protocol::PlanEdit::Delivery {
+        delivery: params.delivery,
+    });
+    store_version_locked(shared, thread_id, &items, &notes).await
+}
+
 /// Writes the agents, models and rules of this plan into the workflow of the
 /// project, so the next features start from them. The plan stays as it is.
 pub(crate) async fn save_workflow(
@@ -743,6 +768,8 @@ async fn advance(
         kind: None,
         edit: None,
         team_advice: current.team_advice,
+        delivery: Some(current.delivery),
+        delivery_reason: current.delivery_reason,
     };
     store_version_locked(shared, thread_id, &[], &notes).await
 }
@@ -950,6 +977,8 @@ fn backlog(record: BacklogRecord, branch: Option<String>) -> Result<Backlog, Eng
         edit: notes.edit,
         team_advice: notes.team_advice,
         team: Vec::new(),
+        delivery: notes.delivery.unwrap_or_default(),
+        delivery_reason: notes.delivery_reason,
         summary: notes.summary,
         questions: notes.questions,
         stages: notes.stages,

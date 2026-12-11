@@ -129,6 +129,10 @@ pub enum BoardWaitInfo {
     Blocked,
     Interrupted,
     Failed,
+    /// Its pull request is open: the user's merge makes it done.
+    Merge,
+    /// Its pull request was closed without merging.
+    PullRequestClosed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -154,6 +158,9 @@ pub struct BoardCard {
     pub repo_ids: Vec<String>,
     pub subtasks_done: u32,
     pub subtasks_total: u32,
+    /// The pull requests of a task delivered on its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pr_urls: Vec<String>,
 }
 
 /// An agent at work on a task of the board.

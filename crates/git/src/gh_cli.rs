@@ -240,6 +240,75 @@ impl GhCli {
         Ok(())
     }
 
+    /// The state of a pull request (`OPEN`, `MERGED`, `CLOSED`) and its base.
+    pub async fn pr_state(
+        &self,
+        repo_path: &Path,
+        number: u64,
+    ) -> Result<(String, String), GitError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PullRequestState {
+            state: String,
+            base_ref_name: String,
+        }
+        let output = self
+            .run_gh(
+                repo_path,
+                [
+                    "pr",
+                    "view",
+                    &number.to_string(),
+                    "--json",
+                    "state,baseRefName",
+                ],
+            )
+            .await?;
+        let pr: PullRequestState = serde_json::from_str(&output)
+            .map_err(|err| GitError::Parse(format!("failed to parse PR state: {err}")))?;
+        Ok((pr.state, pr.base_ref_name))
+    }
+
+    /// Points a pull request at another base branch.
+    pub async fn retarget_pr(
+        &self,
+        repo_path: &Path,
+        number: u64,
+        base: &str,
+    ) -> Result<(), GitError> {
+        self.run_gh(
+            repo_path,
+            ["pr", "edit", &number.to_string(), "--base", base],
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Leaves a comment on a pull request.
+    pub async fn comment_pr(
+        &self,
+        repo_path: &Path,
+        number: u64,
+        body: &str,
+    ) -> Result<(), GitError> {
+        let body_file = write_temp_body_file(body)?;
+        let body_path = body_file.path().to_string_lossy().into_owned();
+        let result = self
+            .run_gh(
+                repo_path,
+                [
+                    "pr",
+                    "comment",
+                    &number.to_string(),
+                    "--body-file",
+                    &body_path,
+                ],
+            )
+            .await;
+        drop(body_file);
+        result.map(|_| ())
+    }
+
     /// Returns the base branch when this PR was merged.
     pub async fn merged_pr_base(
         &self,

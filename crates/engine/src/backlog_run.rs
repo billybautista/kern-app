@@ -32,6 +32,17 @@ pub(crate) struct Cover {
     pub thread_id: String,
     pub version: u32,
     pub item: BacklogItem,
+    pub delivery: protocol::DeliveryMode,
+    /// The features of the tasks this one depends on, in the plan's order.
+    pub dependencies: Vec<String>,
+}
+
+impl Cover {
+    /// The task opens its own pull request instead of meeting the others in
+    /// the session branch.
+    pub fn per_task(&self) -> bool {
+        self.delivery == protocol::DeliveryMode::PerTask
+    }
 }
 
 pub(crate) async fn cover_of(
@@ -47,12 +58,21 @@ pub(crate) async fn cover_of(
         .find_map(|backlog| {
             let item = backlog
                 .items
-                .into_iter()
-                .find(|item| item.feature_id.as_deref() == Some(feature_id))?;
+                .iter()
+                .find(|item| item.feature_id.as_deref() == Some(feature_id))?
+                .clone();
+            let dependencies = backlog
+                .items
+                .iter()
+                .filter(|other| item.depends_on.contains(&other.key))
+                .filter_map(|other| other.feature_id.clone())
+                .collect();
             Some(Cover {
                 thread_id: thread.id.clone(),
                 version: backlog.version,
                 item,
+                delivery: backlog.delivery,
+                dependencies,
             })
         }))
 }
@@ -139,7 +159,12 @@ pub(crate) async fn covered_step(
                 output: Some(output),
             }))
         }
-        StepKind::Kern { kern } if *kern == integration_step(workflow) => {
+        // A task delivered on its own commits, pushes and opens its pull
+        // request as a feature does; confirming the plan approved it.
+        StepKind::Kern {
+            kern: KernStepKind::Commit | KernStepKind::PullRequest,
+        } if cover.per_task() => Ok(None),
+        StepKind::Kern { kern } if *kern == integration_step(workflow) && !cover.per_task() => {
             if *kern == KernStepKind::Commit {
                 // The commit runs first, and integrates right after.
                 return Ok(None);
@@ -153,6 +178,41 @@ pub(crate) async fn covered_step(
         } => Ok(Some(covered(cover))),
         _ => Ok(None),
     }
+}
+
+/// The branch a task delivered on its own starts from in `repo_id`: the one of
+/// a task it depends on whose pull request is not merged yet. Its pull request
+/// then targets that branch, and moves to the base when that one merges.
+pub(crate) async fn stacked_on(
+    shared: &EngineShared,
+    cover: &Cover,
+    repo_id: &str,
+) -> Result<Option<String>, EngineError> {
+    if !cover.per_task() {
+        return Ok(None);
+    }
+    for dependency in &cover.dependencies {
+        let merged = shared
+            .store
+            .list_feature_deliveries(dependency)
+            .await?
+            .into_iter()
+            .filter(|delivery| delivery.repo_id == repo_id && delivery.pr_number.is_some())
+            .all(|delivery| delivery.stage == crate::pr_watch::MERGED);
+        if merged {
+            continue;
+        }
+        if let Some(worktree) = shared
+            .store
+            .list_feature_worktrees(dependency)
+            .await?
+            .into_iter()
+            .find(|worktree| worktree.repo_id == repo_id)
+        {
+            return Ok(Some(worktree.branch));
+        }
+    }
+    Ok(None)
 }
 
 /// A task of a backlog hands its work over with a commit.

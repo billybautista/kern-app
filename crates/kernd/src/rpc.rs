@@ -1028,6 +1028,9 @@ impl Connection {
             methods::THREAD_PLAN_ASSIGN => {
                 project_rpc::handle_thread_plan_assign(params, ctx).await?
             }
+            methods::THREAD_PLAN_DELIVERY => {
+                project_rpc::handle_thread_plan_delivery(params, ctx).await?
+            }
             methods::THREAD_PLAN_SAVE_WORKFLOW => {
                 project_rpc::handle_thread_plan_save_workflow(params, ctx).await?
             }

@@ -18,7 +18,7 @@ use engine::{
 };
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskResponse};
-use serde_json::json;
+use serde_json::{Value, json};
 use store::{ChatPermission, NewChat, NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
 
 fn fake_gh_path() -> PathBuf {
@@ -386,7 +386,7 @@ async fn confirmed_in(
     runner: impl FnOnce(Store) -> Arc<dyn KernStepRunner>,
     items: Vec<protocol::BacklogItem>,
 ) -> Session {
-    setup(project_workflow, dev, runner, items, &[("app", None)]).await
+    setup(project_workflow, dev, runner, items, &[("app", None)], None).await
 }
 
 async fn confirmed_in_repos(
@@ -395,7 +395,7 @@ async fn confirmed_in_repos(
     items: Vec<protocol::BacklogItem>,
     repos: &[(&str, Option<&str>)],
 ) -> Session {
-    setup(None, dev, runner, items, repos).await
+    setup(None, dev, runner, items, repos, None).await
 }
 
 async fn setup(
@@ -404,6 +404,7 @@ async fn setup(
     runner: impl FnOnce(Store) -> Arc<dyn KernStepRunner>,
     items: Vec<protocol::BacklogItem>,
     repos: &[(&str, Option<&str>)],
+    delivery: Option<protocol::DeliveryMode>,
 ) -> Session {
     let dir = tempfile::tempdir().unwrap();
     let repositories: Vec<_> = repos
@@ -494,7 +495,24 @@ async fn setup(
         })
         .await
         .unwrap();
-    let confirmed = engine.approve_thread_backlog(&thread, 1).await.unwrap();
+    let version = match delivery {
+        Some(delivery) => {
+            engine
+                .set_thread_plan_delivery(protocol::ThreadPlanDeliveryParams {
+                    thread_id: thread.clone(),
+                    version: 1,
+                    delivery,
+                })
+                .await
+                .unwrap()
+                .version
+        }
+        None => 1,
+    };
+    let confirmed = engine
+        .approve_thread_backlog(&thread, version)
+        .await
+        .unwrap();
     let features: Vec<String> = confirmed
         .items
         .iter()
@@ -1012,4 +1030,169 @@ async fn a_merge_rechecks_the_browser_suite_of_an_earlier_repo() {
     })
     .await;
     assert!(browser_runs.lock().unwrap().contains(&session.features[0]));
+}
+
+// --- one pull request per task ---
+
+fn fake_prs(dir: &Path) -> (PathBuf, Value) {
+    let state_dir = dir.join("gh-state");
+    let file = std::fs::read_dir(&state_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let state = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    (file, state)
+}
+
+fn set_pr_state(dir: &Path, number: u64, state: &str) {
+    let (file, mut prs) = fake_prs(dir);
+    for pr in prs["prs"].as_array_mut().unwrap() {
+        if pr["number"] == number {
+            pr["state"] = json!(state);
+        }
+    }
+    std::fs::write(file, prs.to_string()).unwrap();
+}
+
+async fn board_of(
+    session: &Session,
+) -> Vec<(
+    String,
+    protocol::BoardColumnInfo,
+    Option<protocol::BoardWaitInfo>,
+)> {
+    let board = session.engine.thread_board(&session.thread).await.unwrap();
+    session
+        .features
+        .iter()
+        .map(|feature| {
+            let card = board
+                .cards
+                .iter()
+                .find(|card| &card.feature.id == feature)
+                .unwrap();
+            (feature.clone(), card.column, card.waiting_for)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn each_task_opens_its_pull_request_stacked_on_its_dependency_and_a_merge_makes_it_done() {
+    let dev = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(simple_turn_jsonl("Done")).with_id("dev_p"),
+    )
+    .with_on_turn(move |_, working_dir, count| {
+        let file = if count == 1 {
+            "api/one.txt"
+        } else {
+            "web/two.txt"
+        };
+        let path = working_dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "done\n").unwrap();
+    });
+    let session = setup(
+        None,
+        dev,
+        passing,
+        vec![item("api", &[], "api"), item("web", &["api"], "web")],
+        &[("app", None)],
+        Some(protocol::DeliveryMode::PerTask),
+    )
+    .await;
+    let plan = session
+        .engine
+        .thread_backlog(&session.thread)
+        .await
+        .unwrap()
+        .backlog
+        .unwrap();
+    assert_eq!(plan.delivery, protocol::DeliveryMode::PerTask);
+    drive(&session, || {
+        all_completed(&session.store, &session.features)
+    })
+    .await;
+
+    // Each task opened its own pull request; nothing met in a session branch.
+    let (_, prs) = fake_prs(session.dir.path());
+    let prs = prs["prs"].as_array().unwrap().clone();
+    assert_eq!(prs.len(), 2, "{prs:?}");
+    assert!(
+        prs.iter()
+            .all(|pr| !pr["head"].as_str().unwrap().starts_with("kern/session-"))
+    );
+    let api_branch = session
+        .store
+        .list_feature_worktrees(&session.features[0])
+        .await
+        .unwrap()[0]
+        .branch
+        .clone();
+    let api_pr = prs
+        .iter()
+        .find(|pr| pr["head"] == json!(api_branch))
+        .unwrap();
+    let web_pr = prs
+        .iter()
+        .find(|pr| pr["head"] != json!(api_branch))
+        .unwrap();
+    assert_eq!(api_pr["base"], "main");
+    assert_eq!(
+        web_pr["base"],
+        json!(api_branch),
+        "the dependent is stacked"
+    );
+    // The review is on each pull request.
+    for pr in &prs {
+        let comments = pr["comments"].as_array().unwrap();
+        assert!(
+            comments[0].as_str().unwrap().starts_with("## Review"),
+            "{pr:?}"
+        );
+    }
+
+    // Both wait in review for the user's merge.
+    let waiting = Some(protocol::BoardWaitInfo::Merge);
+    for (_, column, wait) in board_of(&session).await {
+        assert_eq!((column, wait), (protocol::BoardColumnInfo::Review, waiting));
+    }
+
+    // Merging the first one makes it done and moves the stacked one to main.
+    set_pr_state(
+        session.dir.path(),
+        api_pr["number"].as_u64().unwrap(),
+        "merged",
+    );
+    assert_eq!(session.engine.check_pull_requests().await.unwrap(), 1);
+    let board = board_of(&session).await;
+    assert_eq!(board[0].1, protocol::BoardColumnInfo::Done);
+    assert_eq!(board[0].2, None);
+    assert_eq!(
+        (board[1].1, board[1].2),
+        (protocol::BoardColumnInfo::Review, waiting)
+    );
+    let (_, after) = fake_prs(session.dir.path());
+    let web_after = after["prs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pr| pr["number"] == web_pr["number"])
+        .unwrap()
+        .clone();
+    assert_eq!(web_after["base"], "main");
+    assert_eq!(session.engine.check_pull_requests().await.unwrap(), 0);
+
+    // A pull request closed without merging leaves its task in review, flagged.
+    set_pr_state(
+        session.dir.path(),
+        web_pr["number"].as_u64().unwrap(),
+        "closed",
+    );
+    assert_eq!(session.engine.check_pull_requests().await.unwrap(), 1);
+    assert_eq!(
+        board_of(&session).await[1].2,
+        Some(protocol::BoardWaitInfo::PullRequestClosed)
+    );
+    session.engine.shutdown().await;
 }

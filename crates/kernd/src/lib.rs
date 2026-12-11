@@ -142,6 +142,21 @@ fn spawn_worktree_sweeps(engine: engine::EngineHandle, store: store::Store) {
     });
 }
 
+const PULL_REQUEST_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A task delivered on its own is done when the user merges its pull request.
+fn spawn_pull_request_checks(engine: engine::EngineHandle) {
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(PULL_REQUEST_CHECK_EVERY);
+        loop {
+            ticks.tick().await;
+            if let Err(err) = engine.check_pull_requests().await {
+                tracing::warn!(error = %err, "pull request check failed");
+            }
+        }
+    });
+}
+
 /// Open the SQLite store, recover orphaned intervals, bind on loopback, announce
 /// `ready` on stdout and serve until SIGTERM/SIGINT.
 pub async fn run(config: Config) -> Result<(), KerndError> {
@@ -242,6 +257,7 @@ pub async fn run_with_runtime(
     }
     // A pull request is merged outside Kern, so finished worktrees are looked at again.
     spawn_worktree_sweeps(rpc.engine.clone(), rpc.store.clone());
+    spawn_pull_request_checks(rpc.engine.clone());
     if let Err(err) = rpc.engine.load_saved_queue_limits().await {
         tracing::warn!(error = %err, "could not read the saved queue limits");
     }

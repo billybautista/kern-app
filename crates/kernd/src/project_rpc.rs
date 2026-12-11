@@ -479,6 +479,19 @@ pub async fn handle_thread_plan_assign(
     to_value(&backlog)
 }
 
+pub async fn handle_thread_plan_delivery(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::ThreadPlanDeliveryParams = parse_params(params)?;
+    let backlog = ctx
+        .engine
+        .set_thread_plan_delivery(params)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&backlog)
+}
+
 pub async fn handle_thread_plan_save_workflow(
     params: Option<Value>,
     ctx: &RpcContext,
