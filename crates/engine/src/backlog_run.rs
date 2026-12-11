@@ -44,6 +44,14 @@ impl Cover {
     }
 }
 
+/// Whether the commit step pushes the task's own branch. A task of a stage
+/// waits for the whole stage to be pushed once; any other task, and one that
+/// opens its own pull request, needs its branch on the remote before that
+/// pull request exists.
+pub(crate) fn commit_pushes_task_branch(delivery: Option<protocol::DeliveryMode>) -> bool {
+    delivery.is_none_or(|mode| mode == protocol::DeliveryMode::PerTask)
+}
+
 pub(crate) async fn cover_of(
     shared: &EngineShared,
     feature_id: &str,
@@ -764,4 +772,20 @@ pub(crate) async fn plan_queue(
             .find(|(key, _)| *key == item.key)
             .map_or("starting", |(_, reason)| reason.as_str()),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_task_of_a_stage_waits_to_be_pushed_with_the_stage() {
+        assert!(commit_pushes_task_branch(None));
+        assert!(commit_pushes_task_branch(Some(
+            protocol::DeliveryMode::PerTask
+        )));
+        assert!(!commit_pushes_task_branch(Some(
+            protocol::DeliveryMode::default()
+        )));
+    }
 }
