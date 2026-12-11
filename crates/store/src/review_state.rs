@@ -653,7 +653,7 @@ impl Store {
             ));
         }
         let has_other_task: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM human_tasks WHERE feature_id = ? AND id != ? AND status = 'pending')",
+            "SELECT EXISTS(SELECT 1 FROM human_tasks WHERE feature_id = ? AND id != ? AND status = 'pending' AND blocking = 1)",
         ).bind(feature_id).bind(&task_id).fetch_one(&mut *tx).await?;
         if has_other_task {
             return Err(StoreError::InvalidState(
@@ -1174,7 +1174,7 @@ impl Store {
 
     pub async fn count_pending_human_tasks(&self, feature_id: &str) -> Result<u32, StoreError> {
         let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM human_tasks WHERE feature_id = ? AND status = 'pending'",
+            "SELECT COUNT(*) FROM human_tasks WHERE feature_id = ? AND status = 'pending' AND blocking = 1",
         )
         .bind(feature_id)
         .fetch_one(self.pool())

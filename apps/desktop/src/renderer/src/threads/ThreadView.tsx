@@ -187,6 +187,7 @@ export function ThreadView({
       loadOlder={session.loadOlder}
       finishedTurn={live.clock?.state === "finished" ? live : null}
       changes={changes}
+      onOpenFeature={onOpenFeature}
       onChoose={
         running || archived
           ? null
@@ -346,6 +347,7 @@ export function ThreadView({
     <FeatureFocusView
       key={taskId}
       featureId={taskId}
+      onOpenFeature={onOpenFeature}
       renderLayout={renderTask}
       inSessionPanel={hasChat}
       onSplit={

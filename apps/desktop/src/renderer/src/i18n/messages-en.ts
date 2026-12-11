@@ -320,6 +320,18 @@ export const messagesEn: Record<I18nKey, string> = {
   "chat.role.user": "You",
   "chat.role.assistant": "Agent",
   "chat.role.system": "System",
+  "chat.notice.pullRequestOpen": "“{task}” has its PR ready to merge:",
+  "chat.notice.pullRequest": "see PR",
+  "chat.notice.pullRequestN": "PR {n}",
+  "chat.notice.halfway":
+    "Halfway there: {finished} of {total} tasks finished their work.",
+  "chat.notice.readyToMerge": "All set: {count} PRs left to merge.",
+  "chat.notice.blocked": "“{task}” is blocked. Open it to see what it needs.",
+  "chat.notice.failed": "“{task}” failed. Open it to see what happened.",
+  "chat.notice.needsYou": "“{task}” needs an answer from you: {ask}",
+  "chat.notice.modelChanged":
+    "{agent} goes on with “{task}” on {to}: {from} cannot run now.",
+  "chat.notice.allDone": "Done: all {total} tasks are finished.",
   "chat.message.copy": "Copy answer",
   "chat.message.copied": "Copied",
   "chat.message.queued": "Queued",
@@ -390,6 +402,12 @@ export const messagesEn: Record<I18nKey, string> = {
     "Kern starts it by itself once the tasks it depends on finish.",
   "feature.planQueue.blocked":
     "A task it depends on is blocked: once you solve it, Kern goes on with this one.",
+  "feature.planQueue.blockedBy.before": "Waiting for",
+  "feature.planQueue.blockedBy.one":
+    "which is blocked. You can go on without it or cancel this task.",
+  "feature.planQueue.blockedBy.many":
+    "which are blocked. You can go on without them or cancel this task.",
+  "feature.planQueue.skip": "Go on without waiting",
   "feature.planQueue.zone":
     "Kern starts it by itself once another task that touches the same files finishes.",
   "feature.planQueue.concurrency":
@@ -480,6 +498,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "feature.waiting.heading": "Waiting for you",
   "feature.deliveries.heading": "Pull requests",
   "task.kind.question": "Question",
+  "task.side.badge": "Yours to answer · not blocking",
   "task.kind.approval": "Approval",
   "task.kind.permission": "Permission",
   "task.kind.missing_setup": "Missing setup",

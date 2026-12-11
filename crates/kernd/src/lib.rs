@@ -12,6 +12,7 @@ pub mod chat_rpc;
 mod chat_session_state;
 pub mod cli;
 pub mod config;
+pub mod coordinator_notices;
 pub mod debug_agent;
 pub mod diagnostics_rpc;
 pub mod energy;

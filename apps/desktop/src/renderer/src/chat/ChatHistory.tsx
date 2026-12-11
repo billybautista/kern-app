@@ -12,6 +12,11 @@ import {
 } from "react";
 import { Button } from "ui";
 import { useI18n } from "../i18n";
+import {
+  CoordinatorNotices,
+  KERN_SUMMARY,
+  parseCoordinatorNotices,
+} from "./CoordinatorNotices";
 import { CopyMessageButton } from "./CopyMessageButton";
 import type { LiveTurn } from "./live-turn";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -45,8 +50,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
   turn,
   changes,
   onChoose,
+  onOpenFeature,
 }: {
   message: ChatMessage;
+  /** Opens a task of the session, from a notice of the Coordinator. */
+  onOpenFeature: ((featureId: string) => void) | null;
   /** Set on the last message while the user can answer it with one tap. */
   onChoose: ((option: string) => void) | null;
   /** The work that ended in this answer, when it is the last one. */
@@ -62,6 +70,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
         : "chat.role.user";
   const isUser = message.role === "user";
   const isSystem = message.role === "system";
+  const notices = isSystem ? parseCoordinatorNotices(message.text) : null;
   const reply =
     message.role === "assistant"
       ? splitReplyOptions(message.text)
@@ -87,7 +96,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
       ) : (
         <div className={isSystem ? "text-[var(--kern-color-text-muted)]" : ""}>
           {turn !== null ? <WorkedSummary turn={turn} /> : null}
-          <MarkdownMessage text={reply.text} />
+          {notices !== null ? (
+            <CoordinatorNotices items={notices} onOpenFeature={onOpenFeature} />
+          ) : (
+            <MarkdownMessage text={reply.text} />
+          )}
           {onChoose !== null && reply.options.length > 0 ? (
             <div
               data-testid="chat-reply-options"
@@ -138,6 +151,8 @@ export interface ChatHistoryProps {
   changes?: ChatChangesResult | null;
   /** Answers the question the last message asks with one of its options. */
   onChoose?: ((option: string) => void) | null;
+  /** Opens a task of the session, from a notice of the Coordinator. */
+  onOpenFeature?: ((featureId: string) => void) | null;
   /**
    * Content that belongs to the conversation after the last message, such as
    * the plan of a session. It scrolls with the messages, it is not a box apart.
@@ -159,6 +174,7 @@ function ChatHistoryList({
   finishedTurn = null,
   changes = null,
   onChoose = null,
+  onOpenFeature = null,
   footer = null,
   afterMessage,
 }: ChatHistoryProps) {
@@ -393,6 +409,7 @@ function ChatHistoryList({
                   onChoose={
                     item.index === messages.length - 1 ? onChoose : null
                   }
+                  onOpenFeature={onOpenFeature}
                 />
                 {afterMessage?.get(message.id) ?? null}
               </div>
@@ -425,7 +442,11 @@ export function ChatHistory(props: ChatHistoryProps) {
     () =>
       messages.filter(
         (message) =>
-          !(message.role === "user" && message.text.startsWith(KERN_PROCEED)),
+          !(
+            message.role === "user" &&
+            (message.text.startsWith(KERN_PROCEED) ||
+              message.text.startsWith(KERN_SUMMARY))
+          ),
       ),
     [messages],
   );

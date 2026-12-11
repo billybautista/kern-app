@@ -101,6 +101,35 @@ pub fn schedule(
     plan
 }
 
+/// The dependencies of the task with `key` that are blocked: waiting for
+/// them is not enough, so the user may go on without them.
+pub fn blocked_dependencies(tasks: &[ScheduledTask], key: &str) -> Vec<String> {
+    let Some(task) = tasks.iter().find(|task| task.entry.key == key) else {
+        return Vec::new();
+    };
+    task.entry
+        .depends_on
+        .iter()
+        .filter(|dependency| {
+            tasks.iter().any(|other| {
+                &other.entry.key == *dependency && other.entry.state == WorkState::Blocked
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+/// Drops from each task the dependencies the user chose not to wait for.
+pub fn without_skipped(tasks: &mut [ScheduledTask], skipped: &[(String, Vec<String>)]) {
+    for task in tasks.iter_mut() {
+        if let Some((_, keys)) = skipped.iter().find(|(key, _)| *key == task.entry.key) {
+            task.entry
+                .depends_on
+                .retain(|dependency| !keys.contains(dependency));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +175,38 @@ mod tests {
             ]
         );
         assert!(schedule(&tasks, 2, MAX_PENDING_DECISIONS).start.is_empty());
+    }
+
+    #[test]
+    fn a_task_skipping_its_blocked_dependency_starts_and_keeps_waiting_for_the_rest() {
+        let mut blocked = task("a", &[], "a");
+        blocked.started = true;
+        blocked.entry.state = WorkState::Blocked;
+        let pending = task("b", &[], "b");
+        let mut tasks = vec![
+            blocked,
+            pending,
+            task("c", &["a", "b"], "c"),
+            task("d", &["a"], "d"),
+        ];
+        assert_eq!(blocked_dependencies(&tasks, "c"), ["a"]);
+        assert_eq!(blocked_dependencies(&tasks, "b"), Vec::<String>::new());
+
+        without_skipped(
+            &mut tasks,
+            &[
+                ("d".to_owned(), vec!["a".to_owned()]),
+                ("c".to_owned(), vec!["a".to_owned()]),
+            ],
+        );
+        let plan = schedule(&tasks, 4, 0);
+        assert!(plan.start.contains(&"d".to_owned()), "{plan:?}");
+        assert!(
+            plan.queued
+                .contains(&("c".to_owned(), QueueReason::Dependencies)),
+            "c still waits for b: {plan:?}"
+        );
+        assert!(blocked_dependencies(&tasks, "d").is_empty());
     }
 
     #[test]

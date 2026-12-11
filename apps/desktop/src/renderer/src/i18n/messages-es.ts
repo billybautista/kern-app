@@ -283,6 +283,18 @@ export const messagesEs = {
   "chat.role.user": "Vos",
   "chat.role.assistant": "Agente",
   "chat.role.system": "Sistema",
+  "chat.notice.pullRequestOpen": "«{task}» tiene su PR listo para mergear:",
+  "chat.notice.pullRequest": "ver PR",
+  "chat.notice.pullRequestN": "PR {n}",
+  "chat.notice.halfway":
+    "Vamos por la mitad: {finished} de {total} tasks terminaron su trabajo.",
+  "chat.notice.readyToMerge": "Todo listo: quedan {count} PRs para mergear.",
+  "chat.notice.blocked": "«{task}» se bloqueó. Abrila para ver qué necesita.",
+  "chat.notice.failed": "«{task}» falló. Abrila para ver qué pasó.",
+  "chat.notice.needsYou": "«{task}» necesita una respuesta tuya: {ask}",
+  "chat.notice.modelChanged":
+    "{agent} sigue «{task}» con {to}: {from} no puede correr ahora.",
+  "chat.notice.allDone": "Listo: las {total} tasks están hechas.",
   "chat.message.copy": "Copiar respuesta",
   "chat.message.copied": "Copiado",
   "chat.message.queued": "En cola",
@@ -419,6 +431,12 @@ export const messagesEs = {
     "Kern la empieza sola cuando terminen las tasks de las que depende.",
   "feature.planQueue.blocked":
     "Una task de la que depende está bloqueada: cuando la resuelvas, Kern sigue con esta.",
+  "feature.planQueue.blockedBy.before": "Espera a",
+  "feature.planQueue.blockedBy.one":
+    "que está bloqueada. Podés seguir sin esperarla o cancelar esta task.",
+  "feature.planQueue.blockedBy.many":
+    "que están bloqueadas. Podés seguir sin esperarlas o cancelar esta task.",
+  "feature.planQueue.skip": "Seguir sin esperar",
   "feature.planQueue.zone":
     "Kern la empieza sola cuando termine otra task que toca los mismos archivos.",
   "feature.planQueue.concurrency":
@@ -473,6 +491,7 @@ export const messagesEs = {
   "feature.waiting.heading": "Te espera",
   "feature.deliveries.heading": "Pull requests",
   "task.kind.question": "Pregunta",
+  "task.side.badge": "Pendiente tuyo · no frena",
   "task.kind.approval": "Aprobación",
   "task.kind.permission": "Permiso",
   "task.kind.missing_setup": "Falta configuración",

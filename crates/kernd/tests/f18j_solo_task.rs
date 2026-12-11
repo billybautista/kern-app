@@ -685,3 +685,95 @@ async fn a_new_model_of_the_coordinator_gets_where_the_session_stands() {
     let asked = prompt.find("¿Cómo va?").expect(&prompt);
     assert!(earlier < asked, "{prompt}");
 }
+
+fn notice(key: &str, notice: protocol::CoordinatorNotice) -> protocol::CoordinatorNoticeItem {
+    protocol::CoordinatorNoticeItem {
+        key: key.to_owned(),
+        notice,
+    }
+}
+
+#[tokio::test]
+async fn the_coordinator_tells_each_fact_once_and_sums_up_at_the_end() {
+    let harness = harness().await;
+    let provider = MarkerProvider::new("fake_marker", &["Se hicieron las dos tasks."]);
+    let ctx = context(&harness, harness.store.clone(), &provider);
+    let mut conn = connect(&ctx).await;
+    let chat_id = create_writing_chat(&mut conn, &ctx, &harness.repo_id).await;
+    let pr = notice(
+        "pr:a",
+        protocol::CoordinatorNotice::PullRequestOpen {
+            task: "Report".to_owned(),
+            urls: vec!["https://example.test/pr/1".to_owned()],
+        },
+    );
+    let notices = |texts: Vec<String>| {
+        texts
+            .into_iter()
+            .filter(|text| text.starts_with(protocol::COORDINATOR_NOTICE_PREFIX))
+            .collect::<Vec<_>>()
+    };
+
+    // Two facts that land together are one message.
+    ctx.chats
+        .tell_progress(
+            &chat_id,
+            vec![
+                pr.clone(),
+                notice(
+                    "halfway:4",
+                    protocol::CoordinatorNotice::Halfway {
+                        finished: 2,
+                        total: 4,
+                    },
+                ),
+            ],
+            None,
+        )
+        .await;
+    let told = notices(message_texts(&harness.store, &chat_id).await);
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains("\"pr:a\"") && told[0].contains("\"halfway:4\""));
+
+    // The board still shows the open pull request: it is not told again.
+    ctx.chats
+        .tell_progress(&chat_id, vec![pr.clone()], None)
+        .await;
+    assert_eq!(
+        notices(message_texts(&harness.store, &chat_id).await).len(),
+        1
+    );
+    assert!(provider.prompts().is_empty());
+
+    // The last task is done: the Coordinator sums up the session.
+    ctx.chats
+        .tell_progress(
+            &chat_id,
+            vec![
+                pr,
+                notice(
+                    "all_done:4",
+                    protocol::CoordinatorNotice::AllDone { total: 4 },
+                ),
+            ],
+            Some("[kern:summary] Every task is done.".to_owned()),
+        )
+        .await;
+    until("the Coordinator is asked for the summary", || async {
+        provider
+            .prompts()
+            .iter()
+            .any(|prompt| prompt.contains("[kern:summary]"))
+    })
+    .await;
+    until("the summary is saved", || async {
+        message_texts(&harness.store, &chat_id)
+            .await
+            .iter()
+            .any(|text| text == "Se hicieron las dos tasks.")
+    })
+    .await;
+    let told = notices(message_texts(&harness.store, &chat_id).await);
+    assert_eq!(told.len(), 2);
+    assert!(!told[1].contains("\"pr:a\""));
+}

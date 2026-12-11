@@ -79,6 +79,13 @@ pub struct HumanTaskItem {
     /// RFC 3339, UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<String>,
+    /// `false` when the task waits on the side and its feature goes on.
+    #[serde(default = "stops_the_task")]
+    pub blocking: bool,
+}
+
+fn stops_the_task() -> bool {
+    true
 }
 
 /// Optional filters for `inbox.list`. Accepts `null`, `{}` or an object with

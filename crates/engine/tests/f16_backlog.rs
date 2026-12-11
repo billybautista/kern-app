@@ -1027,3 +1027,46 @@ async fn each_task_opens_its_pull_request_stacked_on_its_dependency_and_a_merge_
     );
     session.engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_task_waiting_for_a_blocked_task_can_go_on_without_it() {
+    let session = confirmed(
+        ProgrammableProvider::new(
+            FakeProvider::from_jsonl_str(simple_turn_jsonl("Done")).with_id("dev_p"),
+        ),
+        vec![item("a", &[], "src/a.rs"), item("b", &["a"], "src/b.rs")],
+    )
+    .await;
+    let (a, b) = (session.features[0].clone(), session.features[1].clone());
+    session
+        .store
+        .block_feature_with_technical_task(&a, "develop", "technical:test", "Falló", None)
+        .await
+        .unwrap();
+
+    let waiting = session.engine.get_feature(&b).await.unwrap();
+    assert_eq!(waiting.plan_queue.as_deref(), Some("blocked"));
+    assert_eq!(waiting.blocked_dependencies.len(), 1);
+    assert_eq!(waiting.blocked_dependencies[0].feature_id, a);
+    assert!(
+        waiting.blocked_dependencies[0]
+            .readable_id
+            .starts_with("FEAT-")
+    );
+
+    let going = session.engine.skip_blocked_dependencies(&b).await.unwrap();
+    assert!(going.blocked_dependencies.is_empty());
+    assert!(
+        session
+            .store
+            .get_feature(&b)
+            .await
+            .unwrap()
+            .workflow_started_at
+            .is_some(),
+        "the plan started it: {:?}",
+        going.plan_queue
+    );
+    // Nothing is left to skip.
+    assert!(session.engine.skip_blocked_dependencies(&b).await.is_err());
+}

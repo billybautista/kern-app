@@ -143,6 +143,9 @@ pub async fn check_pull_requests(shared: &EngineShared) -> Result<usize, EngineE
                 )
                 .await?;
                 changed += 1;
+                shared.events.publish(FeatureNotification::DeliveryChanged {
+                    feature_id: delivery.feature_id.clone(),
+                });
             }
             "CLOSED" => {
                 shared
@@ -150,6 +153,9 @@ pub async fn check_pull_requests(shared: &EngineShared) -> Result<usize, EngineE
                     .set_delivery_stage(&delivery.id, CLOSED)
                     .await?;
                 changed += 1;
+                shared.events.publish(FeatureNotification::DeliveryChanged {
+                    feature_id: delivery.feature_id.clone(),
+                });
             }
             _ => {}
         }

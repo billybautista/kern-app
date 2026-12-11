@@ -79,7 +79,11 @@ async fn cancel_stale_requests(
                 .await?,
         );
     }
-    for request in requests.into_iter().filter(|task| task.step == step_id) {
+    // A side question never held the session: it stays for the user.
+    for request in requests
+        .into_iter()
+        .filter(|task| task.step == step_id && task.blocking)
+    {
         let receipt = shared
             .store
             .cancel_human_task(&request.id, Some(&shared.redactor))

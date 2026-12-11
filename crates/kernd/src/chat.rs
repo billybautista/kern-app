@@ -184,6 +184,82 @@ impl ChatService {
             .await;
     }
 
+    /// Tells the chat what is new on its session's board, once per fact. When
+    /// the last task is done the Coordinator sums up the session in a turn.
+    pub async fn tell_progress(
+        &self,
+        chat_id: &str,
+        items: Vec<protocol::CoordinatorNoticeItem>,
+        summary: Option<String>,
+    ) {
+        let store = &self.shared.store;
+        let Ok(chat) = store.get_chat(chat_id).await else {
+            return;
+        };
+        if chat.status == StoreChatStatus::Archived {
+            return;
+        }
+        let Ok(page) = store.list_chat_messages_page(chat_id, None, 200).await else {
+            return;
+        };
+        let told = crate::coordinator_notices::told_keys(
+            page.messages
+                .iter()
+                .filter(|message| message.role == StoreMessageRole::System)
+                .map(|message| message.text.as_str()),
+        );
+        let fresh: Vec<_> = items
+            .into_iter()
+            .filter(|item| !told.contains(&item.key))
+            .collect();
+        if fresh.is_empty() {
+            return;
+        }
+        let all_done = fresh.iter().any(crate::coordinator_notices::is_all_done);
+        let payload = serde_json::to_value(&fresh).unwrap_or(serde_json::Value::Null);
+        let text =
+            crate::coordinator_notices::notice_message(&self.shared.secrets.redact_json(&payload));
+        if let Err(err) = store
+            .append_chat_message(
+                chat_id,
+                StoreMessageRole::System,
+                &text,
+                StoreMessageState::Final,
+                None,
+            )
+            .await
+        {
+            tracing::warn!(
+                error = %self.shared.secrets.redact(&err.to_string()),
+                "could not tell the chat how its session goes"
+            );
+            return;
+        }
+        if let Ok(chat) = store.get_chat(chat_id).await {
+            publish_chat_updated(
+                &self.shared.events,
+                chat_summary_from_store(chat, &self.shared.secrets),
+            );
+        }
+        if all_done && let Some(summary) = summary {
+            let asked = store
+                .append_chat_message(
+                    chat_id,
+                    StoreMessageRole::User,
+                    &self.shared.secrets.redact(&summary),
+                    StoreMessageState::Queued,
+                    None,
+                )
+                .await;
+            if asked.is_ok() {
+                let _ = self
+                    .ensure_task(chat_id)
+                    .send(ChatCommand::StartQueued)
+                    .await;
+            }
+        }
+    }
+
     /// New sessions are named by the model after their first message.
     pub fn with_model_titles(mut self) -> Self {
         self.shared.model_titles = true;

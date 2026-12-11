@@ -652,6 +652,7 @@ pub(crate) async fn scheduled_tasks(
     };
     let mut tasks = Vec::new();
     let mut items = Vec::new();
+    let mut skips = Vec::new();
     let mut decisions = 0;
     for item in backlog.items {
         let Some(feature_id) = item.feature_id.clone() else {
@@ -668,9 +669,67 @@ pub(crate) async fn scheduled_tasks(
             started,
             waits_for_user,
         });
+        let skipped = shared.store.skipped_plan_dependencies(&feature_id).await?;
+        if !skipped.is_empty() {
+            skips.push((item.key.clone(), skipped));
+        }
         items.push(item);
     }
+    kern_core::without_skipped(&mut tasks, &skips);
     Ok((tasks, items, decisions))
+}
+
+/// A blocked task that a not-started task of the same plan waits for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BlockedDependency {
+    pub key: String,
+    pub feature_id: String,
+    pub readable_id: String,
+    pub title: String,
+}
+
+/// The blocked tasks that `feature_id` waits for. Empty for a task outside a
+/// plan, already started, or that waits for nothing blocked.
+pub(crate) async fn blocked_dependencies(
+    shared: &EngineShared,
+    feature_id: &str,
+) -> Result<Vec<BlockedDependency>, EngineError> {
+    let thread = match shared.store.thread_of_feature(feature_id).await {
+        Ok(thread) => thread,
+        Err(store::StoreError::NotFound(_)) => return Ok(Vec::new()),
+        Err(err) => return Err(err.into()),
+    };
+    let (tasks, items, _) = scheduled_tasks(shared, &thread.id).await?;
+    let Some(item) = items
+        .iter()
+        .find(|item| item.feature_id.as_deref() == Some(feature_id))
+    else {
+        return Ok(Vec::new());
+    };
+    if tasks
+        .iter()
+        .any(|task| task.entry.key == item.key && task.started)
+    {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    for key in kern_core::blocked_dependencies(&tasks, &item.key) {
+        let Some(dependency_id) = items
+            .iter()
+            .find(|other| other.key == key)
+            .and_then(|other| other.feature_id.clone())
+        else {
+            continue;
+        };
+        let dependency = shared.store.get_feature(&dependency_id).await?;
+        found.push(BlockedDependency {
+            key,
+            feature_id: dependency.id,
+            readable_id: dependency.readable_id,
+            title: dependency.title,
+        });
+    }
+    Ok(found)
 }
 
 /// For a task of a confirmed plan that has not started: why Kern has not

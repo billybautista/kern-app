@@ -838,7 +838,7 @@ async fn block_feature_tx(
             // the last one also moves `waiting_for_user` back to `running`.
             let pending_ids: Vec<String> = sqlx::query_scalar(
                 "SELECT id FROM human_tasks
-                 WHERE feature_id = ? AND status = 'pending'
+                 WHERE feature_id = ? AND status = 'pending' AND blocking = 1
                  ORDER BY created_at ASC, id ASC",
             )
             .bind(feature_id)
@@ -1141,7 +1141,7 @@ async fn pending_task_id_tx(
 ) -> Result<Option<String>, StoreError> {
     let id: Option<String> = sqlx::query_scalar(
         "SELECT id FROM human_tasks
-         WHERE feature_id = ? AND step = ? AND status = 'pending'
+         WHERE feature_id = ? AND step = ? AND status = 'pending' AND blocking = 1
          ORDER BY created_at ASC, id ASC
          LIMIT 1",
     )
