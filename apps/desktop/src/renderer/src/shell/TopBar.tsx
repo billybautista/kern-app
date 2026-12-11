@@ -11,7 +11,7 @@ export type ShellView =
   | "workspace-settings"
   | "workspace-create"
   | "thread"
-  | "inbox";
+  | "project";
 
 const VIEW_LABEL_KEYS: Record<ShellView, I18nKey> = {
   welcome: "shell.view.welcome",
@@ -19,7 +19,7 @@ const VIEW_LABEL_KEYS: Record<ShellView, I18nKey> = {
   "workspace-settings": "shell.view.workspaceSettings",
   "workspace-create": "shell.view.workspaceCreate",
   thread: "shell.view.thread",
-  inbox: "shell.view.inbox",
+  project: "shell.view.project",
 };
 
 export interface TopBarProps {
@@ -49,7 +49,7 @@ export function TopBar({
   ];
 
   return (
-    <header className="app-drag-region flex h-11 shrink-0 items-center border-b border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)]">
+    <header className="app-drag-region flex h-11 shrink-0 items-center  bg-[var(--kern-color-bg-elevated)]">
       <div className="flex min-w-0 flex-1 items-center justify-between gap-[var(--kern-space-3)] pl-[var(--kern-space-4)] pr-[var(--kern-space-3)]">
         <nav
           aria-label={t("shell.breadcrumbAria")}

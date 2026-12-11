@@ -148,7 +148,12 @@ function createMainWindow(): BrowserWindow {
     backgroundColor: BACKGROUND_COLOR,
     show: false,
     ...(process.platform === "darwin"
-      ? { titleBarStyle: "hiddenInset" as const }
+      ? {
+          titleBarStyle: "hiddenInset" as const,
+          // First light 22px from the left edge, and the three centred on the
+          // middle of the 44px bar of the sidebar, where its toggle and name sit.
+          trafficLightPosition: { x: 16, y: 15 },
+        }
       : {}),
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
@@ -166,6 +171,12 @@ function createMainWindow(): BrowserWindow {
     saveWindowBounds(userDataPath, window.getBounds());
   };
 
+  window.on("enter-full-screen", () =>
+    window.webContents.send("system:fullscreen", true),
+  );
+  window.on("leave-full-screen", () =>
+    window.webContents.send("system:fullscreen", false),
+  );
   window.on("resize", persistBounds);
   window.on("move", persistBounds);
   window.on("close", (event) => {
@@ -316,6 +327,11 @@ if (!gotSingleInstanceLock) {
       iconPath: join(app.getAppPath(), "build/icon.png"),
     });
     systemPresence = desktopPresence.presence;
+    ipcMain.handle(
+      "system:is-fullscreen",
+      (event) =>
+        BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false,
+    );
     ipcMain.on("system:set-locale", (_event, locale: unknown) => {
       if (locale === "es" || locale === "en") {
         desktopPresence.setLocale(locale);

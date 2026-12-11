@@ -105,6 +105,18 @@ const kernApi: KernApi = {
     consumeOpenFeature(): Promise<OpenFeatureTarget | null> {
       return ipcRenderer.invoke("system:consume-open-feature");
     },
+    isFullscreen(): Promise<boolean> {
+      return ipcRenderer.invoke("system:is-fullscreen");
+    },
+    onFullscreenChange(listener: (fullscreen: boolean) => void): () => void {
+      const wrapper = (_event: Electron.IpcRendererEvent, payload: boolean) => {
+        listener(payload);
+      };
+      ipcRenderer.on("system:fullscreen", wrapper);
+      return () => {
+        ipcRenderer.removeListener("system:fullscreen", wrapper);
+      };
+    },
     onOpenFeature(listener: (target: OpenFeatureTarget) => void): () => void {
       const wrapper = (
         _event: Electron.IpcRendererEvent,

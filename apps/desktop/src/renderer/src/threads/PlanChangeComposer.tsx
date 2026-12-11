@@ -1,6 +1,7 @@
 import { ArrowUp } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useI18n } from "../i18n";
+import { WorkingNotice } from "./WorkingNotice";
 
 /**
  * A chat box at the foot of the plan: what the user writes is a change to this
@@ -83,12 +84,12 @@ export function PlanChangeComposer({
           </button>
         </div>
         {running ? (
-          <p
+          <WorkingNotice
             data-testid="backlog-running"
-            className="px-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
+            className="px-[var(--kern-space-2)]"
           >
             {t("backlog.running")}
-          </p>
+          </WorkingNotice>
         ) : null}
       </div>
     </>

@@ -41,7 +41,7 @@ export function SettingsNav({ current, onSelect, hasCli }: SettingsNavProps) {
   return (
     <nav
       aria-label={t("settings.nav.aria")}
-      className="flex w-64 shrink-0 flex-col gap-[var(--kern-space-4)] overflow-y-auto border-r border-[var(--kern-color-border)] p-[var(--kern-space-3)]"
+      className="flex w-64 shrink-0 flex-col gap-[var(--kern-space-4)] overflow-y-auto  p-[var(--kern-space-3)]"
     >
       <div className="relative">
         <Search

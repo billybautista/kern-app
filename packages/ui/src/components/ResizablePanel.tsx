@@ -157,7 +157,10 @@ export function ResizablePanel({
     >
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--kern-color-border)] group-hover:bg-[var(--kern-color-accent-text)]"
+        className={joinClasses(
+          "pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 group-hover:bg-[var(--kern-color-accent-text)]",
+          side === "right" ? "bg-[var(--kern-color-border)]" : "bg-transparent",
+        )}
       />
     </div>
   );

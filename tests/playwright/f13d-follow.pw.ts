@@ -112,14 +112,12 @@ test("lists the feature, advances the state label live and unblocks the feature 
     title: "¿Qué ruta usamos?",
     instructionsMd: "Elegí la ruta de la API.",
   });
-  await expect(page.getByTestId("sidebar-inbox-count")).toHaveText("1");
   await expect(page.getByTestId("feature-waits-for-you")).toBeVisible();
   await expect(page.getByTestId("feature-focus")).toHaveAttribute(
     "data-feature-status",
     "waiting_for_user",
   );
 
-  await page.getByTestId("sidebar-inbox").click();
   const card = page.getByTestId("task-card");
   await expect(card).toContainText("¿Qué ruta usamos?");
   const send = card.getByTestId("task-send-answer");
@@ -128,7 +126,6 @@ test("lists the feature, advances the state label live and unblocks the feature 
   await send.click();
 
   await expect(page.getByTestId("task-card")).toHaveCount(0);
-  await expect(page.getByTestId("sidebar-inbox-count")).toHaveCount(0);
   const responses = await sentRequests("task.respond");
   expect(responses).toHaveLength(1);
   expect(responses[0]?.params).toMatchObject({

@@ -1348,6 +1348,21 @@ export type RepoCommands = {
 	e2e?: string | null,
 };
 
+/**  Params of `repo.icon`. */
+export type RepoIconParams = {
+	workspaceId: string,
+	repoId: string,
+};
+
+/**
+ *  The icon the repository ships, base64 in `content`. Both are absent when it
+ *  has none.
+ */
+export type RepoIconResult = {
+	mime?: string | null,
+	content?: string | null,
+};
+
 /**
  *  A repository whose checkout has work that the worktrees of the tasks,
  *  which start from `baseBranch` on `origin`, would not get.
@@ -2312,6 +2327,7 @@ export const METHODS = {
 	"git.diff": "git.diff",
 	"files.tree": "files.tree",
 	"files.read": "files.read",
+	"repo.icon": "repo.icon",
 } as const;
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 
@@ -2415,6 +2431,7 @@ export type MethodMap = {
 	"git.diff": { params: GitDiffParams; result: GitDiffResult };
 	"files.tree": { params: FilesTreeParams; result: FilesTreeResult };
 	"files.read": { params: FilesReadParams; result: FilesReadResult };
+	"repo.icon": { params: RepoIconParams; result: RepoIconResult };
 };
 
 export const NOTIFICATIONS = {

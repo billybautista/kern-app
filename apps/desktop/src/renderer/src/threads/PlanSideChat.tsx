@@ -91,7 +91,7 @@ export function PlanSideChat({
     <aside
       data-testid="plan-side-chat"
       aria-label={t("plan.sideChat.title")}
-      className="flex w-[26rem] max-w-[40%] shrink-0 flex-col border-l border-[var(--kern-color-border)] bg-[var(--kern-color-bg)]"
+      className="flex h-full w-[26rem] shrink-0 flex-col border-l border-[var(--kern-color-border)] bg-[var(--kern-color-bg)]"
     >
       <h2 className="shrink-0 px-[var(--kern-space-5)] pt-[var(--kern-space-4)] pb-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] font-semibold text-[var(--kern-color-text-muted)]">
         {t("plan.sideChat.title")}

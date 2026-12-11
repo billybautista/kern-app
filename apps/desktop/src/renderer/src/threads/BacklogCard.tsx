@@ -8,8 +8,7 @@ import {
   SquareKanban,
 } from "lucide-react";
 import type { Backlog } from "protocol-ts";
-import { type ReactNode, useState } from "react";
-import { createPortal } from "react-dom";
+import { useState } from "react";
 import { Badge, Button } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
@@ -22,10 +21,16 @@ import {
 } from "../state/layout-store";
 import { LocalWorkNotice } from "./LocalWorkNotice";
 import { PlanSummary } from "./PlanSummary";
-import { PlanView } from "./PlanView";
 import { type PlanPart, partOf, partVersion } from "./plan-anchors";
 import { useReportPlanStepButton } from "./plan-step-visibility";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
+import { WorkingNotice } from "./WorkingNotice";
+
+/** Opens one tab of the session panel over the whole window. */
+function openFullView(tab: "tasks" | "technical"): void {
+  openSessionPanel(tab);
+  sessionPanelFullscreenStore.set(true);
+}
 
 /** Up to this many tasks the plan reads in the chat; more also opens apart. */
 const BIG_PLAN_TASKS = 4;
@@ -86,28 +91,13 @@ export function BacklogCard({
   part,
   threadId,
   chatRunning,
-  panelOpen,
-  panelSlot,
-  onOpenPanel,
-  onClosePanel,
-  onOpenLarge,
-  onOpenBoard,
   onOpenFeature,
 }: {
   part: PlanPart;
   threadId: string;
   chatRunning: boolean;
-  panelOpen: boolean;
-  /** Where the plan goes when it opens beside the chat. */
-  panelSlot: HTMLElement | null;
-  onOpenPanel: () => void;
-  onClosePanel: () => void;
-  /** Open the plan as a subpage of the session. */
-  onOpenLarge: () => void;
   /** Open one task of the session. */
   onOpenFeature: (featureId: string) => void;
-  /** Open the board of the session on a page of its own. */
-  onOpenBoard: () => void;
 }) {
   const { t } = useI18n();
   const { state, error, reload } = useBacklog(threadId, chatRunning);
@@ -165,9 +155,9 @@ export function BacklogCard({
   const notices = (
     <>
       {state.running && showsRunning ? (
-        <p data-testid="backlog-running" className={MUTED}>
+        <WorkingNotice data-testid="backlog-running">
           {t(runningKey)}
-        </p>
+        </WorkingNotice>
       ) : null}
       {state.error != null && !state.running && showsError ? (
         <div
@@ -227,16 +217,6 @@ export function BacklogCard({
     );
   }
 
-  const plan: ReactNode = (
-    <PlanView
-      threadId={threadId}
-      state={state}
-      reload={reload}
-      onConfirmed={() => {
-        onClosePanel();
-      }}
-    />
-  );
   // Only a big plan needs another screen: many tasks or stages.
   const big =
     part === "technical" &&
@@ -258,9 +238,6 @@ export function BacklogCard({
         version: backlog.version,
         ignoreLocalWork,
       });
-      if (part === "technical") {
-        onClosePanel();
-      }
     } catch (err: unknown) {
       setApproveFailed(mapKerndErrorToI18nKey(err));
     }
@@ -280,211 +257,206 @@ export function BacklogCard({
     );
   }
   return (
-    <>
-      <section
-        data-testid="backlog-card"
-        data-part={part}
-        data-version={backlog.version}
-        data-kind={backlog.kind}
-        aria-label={t(TITLE_KEYS[part])}
-        className="my-[var(--kern-space-3)] flex w-full flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-xl)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-6)] shadow-sm transition-colors has-[[data-testid=backlog-card-open]:hover]:border-[var(--kern-color-accent)]"
-      >
-        {/* Until it is approved the plan itself is what the card shows, and
+    <section
+      data-testid="backlog-card"
+      data-part={part}
+      data-version={backlog.version}
+      data-kind={backlog.kind}
+      aria-label={t(TITLE_KEYS[part])}
+      className="my-[var(--kern-space-3)] flex w-full flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-xl)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-6)] shadow-sm transition-colors has-[[data-testid=backlog-card-open]:hover]:border-[var(--kern-color-accent)]"
+    >
+      {/* Until it is approved the plan itself is what the card shows, and
             all of it opens the whole plan; the actions below stay their own. */}
-        <div
-          className={
-            approved
-              ? "contents"
-              : "relative flex flex-col gap-[var(--kern-space-3)]"
-          }
-        >
-          <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
-            {heading}
-            <span className="flex items-center gap-[var(--kern-space-2)]">
-              {part === "technical" && backlog.items.length > 0 ? (
-                <Badge tone="neutral">{kindLabel(backlog, t)}</Badge>
-              ) : null}
-              {approved ? (
-                <Badge tone="success" data-testid="backlog-approved">
-                  {t("plan.approved")}
-                </Badge>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="backlog-card-open"
-                  onClick={() => {
-                    openSessionPanel(
-                      part === "features" ? "plan" : "technical",
-                    );
-                    sessionPanelFullscreenStore.set(true);
-                  }}
-                  className="kern-focus-ring flex cursor-pointer items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-sm)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)] after:absolute after:inset-0 after:content-[''] hover:text-[var(--kern-color-accent-text)]"
-                >
-                  {t("plan.openFull")}
-                  <ChevronRight aria-hidden size={16} strokeWidth={2} />
-                </button>
-              )}
-            </span>
-          </div>
-          {approved && part === "technical" ? null : (
-            <PlanSummary
-              backlog={backlog}
-              only={part === "features" ? "features" : "tasks"}
-            />
-          )}
+      <div
+        className={
+          approved
+            ? "contents"
+            : "relative flex flex-col gap-[var(--kern-space-3)]"
+        }
+      >
+        <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
+          {heading}
+          <span className="flex items-center gap-[var(--kern-space-2)]">
+            {part === "technical" && backlog.items.length > 0 ? (
+              <Badge tone="neutral">{kindLabel(backlog, t)}</Badge>
+            ) : null}
+            {approved ? (
+              <Badge tone="success" data-testid="backlog-approved">
+                {t("plan.approved")}
+              </Badge>
+            ) : (
+              <button
+                type="button"
+                data-testid="backlog-card-open"
+                onClick={() => {
+                  openSessionPanel(part === "features" ? "plan" : "technical");
+                  sessionPanelFullscreenStore.set(true);
+                }}
+                className="kern-focus-ring flex cursor-pointer items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-sm)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)] after:absolute after:inset-0 after:content-[''] hover:text-[var(--kern-color-accent-text)]"
+              >
+                {t("plan.openFull")}
+                <ChevronRight aria-hidden size={16} strokeWidth={2} />
+              </button>
+            )}
+          </span>
         </div>
-        {approved && part === "technical" && board.cards.length > 0 ? (
-          <ul
-            data-testid="backlog-tasks"
-            className="flex flex-col gap-[var(--kern-space-1)]"
-          >
-            {board.cards.map((card) => (
-              <li key={card.feature.id}>
-                <button
-                  type="button"
-                  data-testid="backlog-task"
-                  data-column={card.column}
-                  onClick={() => onOpenFeature(card.feature.id)}
-                  className="kern-focus-ring flex w-full cursor-pointer items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-left text-[length:var(--kern-font-size-sm)] hover:bg-[var(--kern-color-surface)]"
-                >
-                  <span className="min-w-0 truncate">{card.feature.title}</span>
-                  <span className="flex shrink-0 items-center gap-[var(--kern-space-2)]">
-                    {card.stepLabel != null && card.column !== "done" ? (
-                      <span className={MUTED}>{card.stepLabel}</span>
-                    ) : null}
-                    <Badge
-                      tone={
-                        card.waitingFor === "user"
-                          ? "warning"
-                          : card.column === "done"
-                            ? "success"
-                            : "info"
-                      }
-                    >
-                      {card.waitingFor === "user"
-                        ? t("board.wait.user")
-                        : t(
-                            card.column === "done"
-                              ? "board.column.done"
-                              : card.column === "review"
-                                ? "board.column.review"
-                                : card.column === "in_progress"
-                                  ? "board.column.inProgress"
-                                  : card.column === "backlog"
-                                    ? "board.column.backlog"
-                                    : "board.column.todo",
-                          )}
-                    </Badge>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {approved && part === "technical" && board.cards.length > 0 ? (
-          <p data-testid="backlog-progress" className={MUTED}>
-            {t("plan.progress", {
-              done: board.cards.filter((card) => card.column === "done").length,
-              total: board.cards.length,
-            })}
-          </p>
-        ) : null}
-        {approved && part === "technical" ? (
-          // Once approved the tasks above are what matters: what was agreed
-          // stays one click away instead of repeating the whole plan.
-          <details data-testid="plan-approved-details">
-            <summary className={`cursor-pointer ${MUTED}`}>
-              {t("plan.details")}
-            </summary>
-            <div className="mt-[var(--kern-space-2)]">
-              <PlanSummary backlog={backlog} only="tasks" />
-            </div>
-          </details>
-        ) : null}
-        {notices}
-        {approveFailed !== null ? (
-          <p
-            role="alert"
-            className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
-          >
-            {t(approveFailed)}
-          </p>
-        ) : null}
-        {approved && part === "technical" ? (
-          <StageDeliveryPanel threadId={threadId} />
-        ) : null}
-        {confirmable && part === "technical" ? (
-          <LocalWorkNotice
-            work={localWork}
-            disabled={approving || state.running}
-            onConfirmAnyway={() => void approve(true)}
+        {approved && part === "technical" ? null : (
+          <PlanSummary
+            backlog={backlog}
+            only={part === "features" ? "features" : "tasks"}
           />
-        ) : null}
-        <div
-          className={`flex flex-wrap items-center gap-[var(--kern-space-2)] ${
-            confirmable
-              ? "mt-[var(--kern-space-1)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
-              : ""
-          }`}
+        )}
+      </div>
+      {approved && part === "technical" && board.cards.length > 0 ? (
+        <ul
+          data-testid="backlog-tasks"
+          className="flex flex-col gap-[var(--kern-space-1)]"
         >
-          {confirmable ? (
-            <Button
-              size="md"
-              variant="primary"
-              className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
-              data-testid="backlog-card-approve"
-              ref={reportStepButton}
-              disabled={
-                approving ||
-                state.running ||
-                (part === "technical" && waitsForLocalWork)
-              }
-              onClick={() => void approve()}
-            >
-              {t(CONFIRM_KEYS[part === "features" ? "understanding" : "tasks"])}
-            </Button>
-          ) : null}
-          {approved && part === "technical" && board.cards.length > 0 ? (
+          {board.cards.map((card) => (
+            <li key={card.feature.id}>
+              <button
+                type="button"
+                data-testid="backlog-task"
+                data-column={card.column}
+                onClick={() => onOpenFeature(card.feature.id)}
+                className="kern-focus-ring flex w-full cursor-pointer items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] py-[var(--kern-space-1)] text-left text-[length:var(--kern-font-size-sm)] hover:bg-[var(--kern-color-surface)]"
+              >
+                <span className="min-w-0 truncate">{card.feature.title}</span>
+                <span className="flex shrink-0 items-center gap-[var(--kern-space-2)]">
+                  {card.stepLabel != null && card.column !== "done" ? (
+                    <span className={MUTED}>{card.stepLabel}</span>
+                  ) : null}
+                  <Badge
+                    tone={
+                      card.waitingFor === "user"
+                        ? "warning"
+                        : card.column === "done"
+                          ? "success"
+                          : "info"
+                    }
+                  >
+                    {card.waitingFor === "user"
+                      ? t("board.wait.user")
+                      : t(
+                          card.column === "done"
+                            ? "board.column.done"
+                            : card.column === "review"
+                              ? "board.column.review"
+                              : card.column === "in_progress"
+                                ? "board.column.inProgress"
+                                : card.column === "backlog"
+                                  ? "board.column.backlog"
+                                  : "board.column.todo",
+                        )}
+                  </Badge>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {approved && part === "technical" && board.cards.length > 0 ? (
+        <p data-testid="backlog-progress" className={MUTED}>
+          {t("plan.progress", {
+            done: board.cards.filter((card) => card.column === "done").length,
+            total: board.cards.length,
+          })}
+        </p>
+      ) : null}
+      {approved && part === "technical" ? (
+        // Once approved the tasks above are what matters: what was agreed
+        // stays one click away instead of repeating the whole plan.
+        <details data-testid="plan-approved-details">
+          <summary className={`cursor-pointer ${MUTED}`}>
+            {t("plan.details")}
+          </summary>
+          <div className="mt-[var(--kern-space-2)]">
+            <PlanSummary backlog={backlog} only="tasks" />
+          </div>
+        </details>
+      ) : null}
+      {notices}
+      {approveFailed !== null ? (
+        <p
+          role="alert"
+          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
+        >
+          {t(approveFailed)}
+        </p>
+      ) : null}
+      {approved && part === "technical" ? (
+        <StageDeliveryPanel threadId={threadId} />
+      ) : null}
+      {confirmable && part === "technical" ? (
+        <LocalWorkNotice
+          work={localWork}
+          disabled={approving || state.running}
+          onConfirmAnyway={() => void approve(true)}
+        />
+      ) : null}
+      <div
+        className={`flex flex-wrap items-center gap-[var(--kern-space-2)] ${
+          confirmable
+            ? "mt-[var(--kern-space-1)]  pt-[var(--kern-space-4)]"
+            : ""
+        }`}
+      >
+        {confirmable ? (
+          <Button
+            size="md"
+            variant="primary"
+            className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
+            data-testid="backlog-card-approve"
+            ref={reportStepButton}
+            disabled={
+              approving ||
+              state.running ||
+              (part === "technical" && waitsForLocalWork)
+            }
+            onClick={() => void approve()}
+          >
+            {t(CONFIRM_KEYS[part === "features" ? "understanding" : "tasks"])}
+          </Button>
+        ) : null}
+        {approved && part === "technical" && board.cards.length > 0 ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="plan-open-board"
+            onClick={() => openFullView("tasks")}
+          >
+            <SquareKanban aria-hidden size={14} strokeWidth={1.75} />
+            {t("plan.openBoard")}
+          </Button>
+        ) : null}
+        {big ? (
+          <>
             <Button
               size="sm"
               variant="ghost"
-              data-testid="plan-open-board"
-              onClick={onOpenBoard}
+              data-testid="plan-open"
+              onClick={() => openSessionPanel("technical")}
             >
-              <SquareKanban aria-hidden size={14} strokeWidth={1.75} />
-              {t("plan.openBoard")}
+              <PanelRight aria-hidden size={14} strokeWidth={1.75} />
+              {t("plan.open")}
             </Button>
-          ) : null}
-          {big ? (
-            <>
-              <Button
-                size="sm"
-                variant="ghost"
-                data-testid="plan-open"
-                onClick={() => (panelOpen ? onClosePanel() : onOpenPanel())}
-              >
-                <PanelRight aria-hidden size={14} strokeWidth={1.75} />
-                {panelOpen ? t("plan.close") : t("plan.open")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                data-testid="plan-open-large"
-                onClick={onOpenLarge}
-              >
-                <Maximize2 aria-hidden size={14} strokeWidth={1.75} />
-                {t("plan.large")}
-              </Button>
-            </>
-          ) : null}
-          {confirmable ? (
-            <span className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-              {t("plan.chat.hint")}
-            </span>
-          ) : null}
-        </div>
-      </section>
-      {panelOpen && panelSlot !== null ? createPortal(plan, panelSlot) : null}
-    </>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="plan-open-large"
+              onClick={() => openFullView("technical")}
+            >
+              <Maximize2 aria-hidden size={14} strokeWidth={1.75} />
+              {t("plan.large")}
+            </Button>
+          </>
+        ) : null}
+        {confirmable ? (
+          <span className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+            {t("plan.chat.hint")}
+          </span>
+        ) : null}
+      </div>
+    </section>
   );
 }

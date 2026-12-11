@@ -1,3 +1,4 @@
+import { Link2, Link2Off } from "lucide-react";
 import type { BoardCard, BoardColumnInfo, BoardWaitInfo } from "protocol-ts";
 import { Badge, type BadgeTone } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
@@ -13,6 +14,15 @@ export const BOARD_COLUMNS: ReadonlyArray<{
   { id: "review", labelKey: "board.column.review" },
   { id: "done", labelKey: "board.column.done" },
 ];
+
+/** The colour of each column's title and its dot. */
+export const BOARD_COLUMN_TONES: Record<BoardColumnInfo, string> = {
+  backlog: "text-[var(--kern-color-text-muted)]",
+  todo: "text-[var(--kern-color-warning)]",
+  in_progress: "text-[var(--kern-color-info)]",
+  review: "text-[var(--kern-color-accent-text)]",
+  done: "text-[var(--kern-color-success)]",
+};
 
 export const WAITS: Record<
   BoardWaitInfo,
@@ -39,6 +49,61 @@ export const WAITS: Record<
   },
 };
 
+const NOTE_TONES: Record<BadgeTone, string> = {
+  neutral: "text-[var(--kern-color-text-muted)]",
+  success: "text-[var(--kern-color-success)]",
+  warning: "text-[var(--kern-color-warning)]",
+  danger: "text-[var(--kern-color-danger)]",
+  info: "text-[var(--kern-color-info)]",
+};
+
+/**
+ * Why a card is not moving, in a line of its own: an icon and the reason in
+ * the colour of its tone, wrapping like any text. Not a badge, which does not
+ * wrap and overflowed the narrow cards.
+ */
+export function WaitNote({
+  waitingFor,
+  size = "sm",
+}: {
+  waitingFor: BoardWaitInfo;
+  size?: "sm" | "md";
+}) {
+  const { t } = useI18n();
+  const wait = WAITS[waitingFor];
+  const Icon =
+    waitingFor === "dependency_blocked"
+      ? Link2Off
+      : waitingFor === "dependencies"
+        ? Link2
+        : null;
+  return (
+    <span
+      data-testid="board-card-wait"
+      className={`flex w-full items-start gap-[var(--kern-space-2)] leading-snug ${NOTE_TONES[wait.tone]} ${
+        size === "md"
+          ? "text-[length:var(--kern-font-size-sm)]"
+          : "text-[length:var(--kern-font-size-xs)]"
+      }`}
+    >
+      {Icon !== null ? (
+        <Icon
+          aria-hidden
+          size={14}
+          strokeWidth={1.75}
+          className="mt-px shrink-0"
+        />
+      ) : (
+        <span
+          aria-hidden
+          className="mt-[0.4em] size-1.5 shrink-0 rounded-[var(--kern-radius-full)] bg-current"
+        />
+      )}
+      <span className="min-w-0">{t(wait.labelKey)}</span>
+    </span>
+  );
+}
+
 export function TaskSummary({
   card,
   repoNames,
@@ -51,7 +116,6 @@ export function TaskSummary({
   onOpen: () => void;
 }) {
   const { t } = useI18n();
-  const wait = card.waitingFor != null ? WAITS[card.waitingFor] : null;
   const details = [
     ...card.repoIds.flatMap((id) => repoNames.get(id) ?? []),
     ...(card.subtasksTotal > 0
@@ -72,10 +136,10 @@ export function TaskSummary({
       draggable={false}
       onClick={onOpen}
       aria-current={open ? "true" : undefined}
-      className={`kern-focus-ring flex w-full cursor-pointer flex-col items-start gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] border bg-[var(--kern-color-bg)] p-[var(--kern-space-3)] text-left transition-colors ${
+      className={`kern-focus-ring flex w-full cursor-pointer flex-col items-start gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] border bg-[var(--kern-color-surface)] p-[var(--kern-space-3)] text-left transition-colors ${
         open
           ? "border-[var(--kern-color-accent-text)]"
-          : "border-[var(--kern-color-border)] hover:border-[var(--kern-color-border-strong)]"
+          : "border-transparent hover:border-[var(--kern-color-border-strong)]"
       }`}
     >
       <span className="flex w-full min-w-0 flex-col gap-[var(--kern-space-1)]">
@@ -97,10 +161,8 @@ export function TaskSummary({
         ) : null}
       </span>
       <BoardCardAgents card={card} />
-      {wait !== null ? (
-        <Badge tone={wait.tone} data-testid="board-card-wait">
-          {t(wait.labelKey)}
-        </Badge>
+      {card.waitingFor != null ? (
+        <WaitNote waitingFor={card.waitingFor} />
       ) : null}
       {card.feature.status === "cancelled" ? (
         <Badge tone="neutral">{t("feature.status.cancelled")}</Badge>

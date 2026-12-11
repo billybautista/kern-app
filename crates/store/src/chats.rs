@@ -496,6 +496,22 @@ impl Store {
         self.get_chat(chat_id).await
     }
 
+    /// Renames a chat. The order of the lists does not change: only the title.
+    pub async fn update_chat_title(
+        &self,
+        chat_id: &str,
+        title: &str,
+    ) -> Result<ChatRecord, StoreError> {
+        let mut tx = self.begin_write().await?;
+        sqlx::query("UPDATE chats SET title = ? WHERE id = ?")
+            .bind(title)
+            .bind(chat_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        self.get_chat(chat_id).await
+    }
+
     /// Providers a chat has run with, the first one used first.
     pub async fn list_chat_providers(&self, chat_id: &str) -> Result<Vec<String>, StoreError> {
         let rows: Vec<(String,)> = sqlx::query_as(

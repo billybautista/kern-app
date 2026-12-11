@@ -4,10 +4,10 @@ import { Badge } from "ui";
 import { useI18n } from "../i18n";
 import { useBoard } from "../kernd-data";
 import { BoardCardAgents } from "./BoardCardAgents";
-import { BOARD_COLUMNS, WAITS } from "./SessionBoard";
+import { BOARD_COLUMN_TONES, BOARD_COLUMNS, WaitNote } from "./SessionBoard";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
 
-function BoardPageCard({
+function TaskBoardCard({
   card,
   repoNames,
   open,
@@ -19,7 +19,6 @@ function BoardPageCard({
   onOpen: () => void;
 }) {
   const { t } = useI18n();
-  const wait = card.waitingFor != null ? WAITS[card.waitingFor] : null;
   const repos = card.repoIds.flatMap((id) => repoNames.get(id) ?? []);
   const subtasks =
     card.subtasksTotal > 0
@@ -61,22 +60,22 @@ function BoardPageCard({
         </span>
       ) : null}
       <BoardCardAgents card={card} />
-      <span className="flex w-full min-w-0 items-center justify-between gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]">
-        <span className="flex min-w-0 flex-wrap items-center gap-x-[var(--kern-space-3)]">
-          {repos.map((name) => (
-            <span key={name} className="flex items-center gap-0.5">
-              <Hash aria-hidden size={13} strokeWidth={1.75} />
-              {name}
-            </span>
-          ))}
-          {subtasks !== null ? <span>{subtasks}</span> : null}
-        </span>
-        {wait !== null ? (
-          <Badge tone={wait.tone} data-testid="board-card-wait">
-            {t(wait.labelKey)}
-          </Badge>
+      <span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-[var(--kern-space-2)] gap-y-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]">
+        {repos.length > 0 || subtasks !== null ? (
+          <span className="flex min-w-0 flex-wrap items-center gap-x-[var(--kern-space-3)]">
+            {repos.map((name) => (
+              <span key={name} className="flex items-center gap-0.5">
+                <Hash aria-hidden size={13} strokeWidth={1.75} />
+                {name}
+              </span>
+            ))}
+            {subtasks !== null ? <span>{subtasks}</span> : null}
+          </span>
         ) : null}
       </span>
+      {card.waitingFor != null ? (
+        <WaitNote waitingFor={card.waitingFor} size="md" />
+      ) : null}
       {card.feature.status === "cancelled" ? (
         <Badge tone="neutral">{t("feature.status.cancelled")}</Badge>
       ) : null}
@@ -84,8 +83,8 @@ function BoardPageCard({
   );
 }
 
-/** The tasks of a session as kanban columns on a page of their own. */
-export function BoardPage({
+/** The tasks of a session as kanban columns, for the panel in full view. */
+export function TaskBoardColumns({
   threadId,
   openTaskId,
   repositories,
@@ -103,7 +102,7 @@ export function BoardPage({
   return (
     <div
       data-testid="board-page"
-      className="flex flex-col gap-[var(--kern-space-8)]"
+      className="flex flex-col gap-[var(--kern-space-8)] p-[var(--kern-space-6)]"
     >
       <header className="flex max-w-3xl flex-col gap-[var(--kern-space-3)]">
         <h1 className="font-[family-name:var(--kern-font-plan)] text-[length:var(--kern-font-size-3xl)] font-semibold leading-9 tracking-tight">
@@ -133,10 +132,14 @@ export function BoardPage({
             >
               <h3
                 id={`board-page-column-${column.id}`}
-                className="flex items-baseline gap-[var(--kern-space-2)] px-[var(--kern-space-1)] text-[length:var(--kern-font-size-lg)] font-medium"
+                className={`flex h-10 items-center gap-[var(--kern-space-2)] px-[var(--kern-space-1)] text-[length:var(--kern-font-size-md)] ${BOARD_COLUMN_TONES[column.id]}`}
               >
-                {t(column.labelKey)}
-                <span className="tabular-nums text-[var(--kern-color-text-muted)]">
+                <span
+                  aria-hidden
+                  className="size-2 shrink-0 rounded-[var(--kern-radius-full)] bg-current"
+                />
+                <span className="flex-1 truncate">{t(column.labelKey)}</span>
+                <span className="tabular-nums text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
                   {cards.length}
                 </span>
               </h3>
@@ -144,7 +147,7 @@ export function BoardPage({
                 <ul className="flex flex-col gap-[var(--kern-space-3)]">
                   {cards.map((card) => (
                     <li key={card.feature.id}>
-                      <BoardPageCard
+                      <TaskBoardCard
                         card={card}
                         repoNames={repoNames}
                         open={card.feature.id === openTaskId}

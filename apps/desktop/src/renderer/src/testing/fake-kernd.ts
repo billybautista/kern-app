@@ -1318,6 +1318,9 @@ export function createFakeKerndClient(
           }) as MethodMap[M]["result"];
         }
 
+        case "repo.icon":
+          return finish({}) as MethodMap[M]["result"];
+
         case "task.respond": {
           const body = params as { id: string; text?: string | null };
           for (const item of features.values()) {

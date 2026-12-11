@@ -195,7 +195,7 @@ export function WorkspaceSettingsView({
     >
       <SettingsNav current={pageId} onSelect={setPageId} hasCli={hasCli} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-[var(--kern-space-3)] border-b border-[var(--kern-color-border)] px-[var(--kern-space-6)]">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-[var(--kern-space-3)]  px-[var(--kern-space-6)]">
           <nav
             aria-label={t("settings.breadcrumb")}
             className="flex min-w-0 items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)]"
@@ -310,7 +310,7 @@ export function WorkspaceSettingsView({
         </div>
 
         {dirty || errorKey !== null ? (
-          <div className="flex shrink-0 flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] bg-[var(--kern-color-bg-elevated)] px-[var(--kern-space-6)] py-[var(--kern-space-3)]">
+          <div className="flex shrink-0 flex-col gap-[var(--kern-space-2)]  bg-[var(--kern-color-bg-elevated)] px-[var(--kern-space-6)] py-[var(--kern-space-3)]">
             {errorKey !== null ? (
               <SettingsError>{t(errorKey)}</SettingsError>
             ) : null}

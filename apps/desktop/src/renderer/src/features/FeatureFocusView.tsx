@@ -32,9 +32,7 @@ function CollapsibleBrief({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
       className={`flex flex-col gap-[var(--kern-space-4)] ${
-        initiallyOpen
-          ? ""
-          : "border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
+        initiallyOpen ? "" : " pt-[var(--kern-space-4)]"
       }`}
     >
       <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-md)] font-medium">

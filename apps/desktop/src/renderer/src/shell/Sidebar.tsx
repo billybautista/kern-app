@@ -8,7 +8,6 @@ import {
   CircleX,
   Ellipsis,
   Folder,
-  Inbox,
   LoaderCircle,
   type LucideIcon,
   PanelLeft,
@@ -23,7 +22,7 @@ import type {
   WorkspaceSummary,
 } from "protocol-ts";
 import { type ReactNode, useState } from "react";
-import { Menu } from "ui";
+import { Menu, ResizablePanel } from "ui";
 import { ConnectionStatus } from "../ConnectionStatus";
 import { ProviderIcon } from "../chat/ProviderIcon";
 import { featureStatusKey } from "../features/feature-status";
@@ -32,23 +31,22 @@ import type { UseThreadsResult } from "../kernd-data";
 import { DeleteProjectDialog } from "../projects/DeleteProjectDialog";
 import { ProjectDialog } from "../projects/ProjectDialog";
 import {
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  sidebarWidthStore,
   toggleSidebarCollapsed,
   useSidebarCollapsed,
 } from "../state/layout-store";
+import { usePersistedStore } from "../state/persisted-store";
 import { DeleteThreadDialog } from "../threads/DeleteThreadDialog";
 import {
   type ThreadActivity,
   threadActivity,
 } from "../threads/thread-activity";
-import {
-  currentTask,
-  threadIsFinished,
-  threadWaitsForUser,
-} from "../threads/thread-state";
+import { currentTask, threadWaitsForUser } from "../threads/thread-state";
 import type { ShellView } from "./TopBar";
 import { threadAgeLabel } from "./thread-age";
-
-const MAX_PROJECT_THREADS = 8;
+import { useWindowFullscreen } from "./use-window-fullscreen";
 
 const NOTE =
   "px-[var(--kern-space-4)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]";
@@ -59,7 +57,7 @@ const ICON_BUTTON =
 function itemClass(active: boolean): string {
   return `kern-focus-ring mx-[var(--kern-space-2)] flex h-9 w-[calc(100%-var(--kern-space-4))] min-w-0 cursor-pointer items-center gap-[var(--kern-space-3)] rounded-[var(--kern-radius-md)] border pl-[var(--kern-space-3)] pr-[var(--kern-space-3)] text-left text-[length:var(--kern-font-size-md)] transition-colors ${
     active
-      ? "border-[var(--kern-color-border)] bg-[var(--kern-color-surface)] text-[var(--kern-color-text)]"
+      ? "border-transparent bg-[color-mix(in_srgb,var(--kern-color-text)_10%,transparent)] text-[var(--kern-color-text)]"
       : "border-transparent text-[var(--kern-color-text-muted)] hover:bg-[var(--kern-color-surface)] hover:text-[var(--kern-color-text)]"
   }`;
 }
@@ -88,7 +86,7 @@ function NavItem({
       onClick={onClick}
       className={itemClass(active)}
     >
-      <Icon aria-hidden size={18} strokeWidth={1.75} className="shrink-0" />
+      <Icon aria-hidden size={16} strokeWidth={1.75} className="shrink-0" />
       {children}
     </button>
   );
@@ -99,14 +97,12 @@ function RailButton({
   label,
   onClick,
   active = false,
-  badge = 0,
   testId,
 }: {
   icon: LucideIcon;
   label: string;
   onClick: () => void;
   active?: boolean;
-  badge?: number;
   testId?: string;
 }) {
   return (
@@ -117,18 +113,13 @@ function RailButton({
       title={label}
       aria-current={active ? "page" : undefined}
       onClick={onClick}
-      className={`kern-focus-ring relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[var(--kern-radius-sm)] ${
+      className={`kern-focus-ring relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--kern-radius-sm)] ${
         active
           ? "bg-[var(--kern-color-accent-soft)] text-[var(--kern-color-text)]"
           : "text-[var(--kern-color-text-muted)] hover:bg-[var(--kern-color-border)] hover:text-[var(--kern-color-text)]"
       }`}
     >
-      <Icon aria-hidden size={18} strokeWidth={1.75} />
-      {badge > 0 ? (
-        <span className="absolute right-0.5 top-0.5 text-[length:var(--kern-font-size-xs)] font-medium tabular-nums text-[var(--kern-color-warning)]">
-          {badge}
-        </span>
-      ) : null}
+      <Icon aria-hidden size={15} strokeWidth={1.75} />
     </button>
   );
 }
@@ -143,7 +134,8 @@ export interface SidebarProps {
   onSelectWorkspace: (workspaceId: string) => void;
   onCreateWorkspace: () => void;
   onOpenSettings: () => void;
-  onOpenInbox: () => void;
+  onOpenProject: (project: ProjectInfo) => void;
+  openProjectId: string | null;
   onNewThread: (project: ProjectInfo) => void;
   onOpenThread: (thread: ThreadInfo) => void;
   /** A session was deleted for good; the app leaves it if it was on screen. */
@@ -163,7 +155,8 @@ export function Sidebar({
   onSelectWorkspace,
   onCreateWorkspace,
   onOpenSettings,
-  onOpenInbox,
+  onOpenProject,
+  openProjectId,
   onNewThread,
   onOpenThread,
   onThreadDeleted,
@@ -171,63 +164,59 @@ export function Sidebar({
   "data-testid": testId,
 }: SidebarProps) {
   const { t } = useI18n();
-  const inboxCount = inboxTasks.length;
   const collapsed = useSidebarCollapsed();
+  const fullscreen = useWindowFullscreen();
+  const width = usePersistedStore(sidebarWidthStore);
   const activeWorkspace =
     workspaces.find((ws) => ws.id === activeWorkspaceId) ?? null;
 
+  // Hidden: only the button to bring it back stays, beside the traffic lights.
   if (collapsed) {
     return (
-      <aside
+      <div
         data-testid={testId}
         data-collapsed="true"
-        className="flex w-20 shrink-0 flex-col items-center gap-[var(--kern-space-1)] bg-[var(--kern-color-sidebar)] pb-[var(--kern-space-2)]"
+        className={`app-no-drag fixed top-2 z-50 ${fullscreen ? "left-3" : "left-20"}`}
       >
-        <div className="app-drag-region h-11 w-full shrink-0" />
         <RailButton
           icon={PanelLeft}
           label={t("shell.sidebar.expand")}
           testId="sidebar-toggle"
           onClick={toggleSidebarCollapsed}
         />
-        {activeWorkspaceId !== null ? (
-          <RailButton
-            icon={Inbox}
-            label={
-              inboxCount > 0
-                ? `${t("shell.sidebar.inbox")}: ${t("shell.sidebar.inboxCount", { count: inboxCount })}`
-                : t("shell.sidebar.inbox")
-            }
-            testId="sidebar-inbox"
-            active={view === "inbox"}
-            badge={inboxCount}
-            onClick={onOpenInbox}
-          />
-        ) : null}
-        <div className="flex-1" />
-        {activeWorkspaceId !== null ? (
-          <RailButton
-            icon={Settings}
-            label={t("shell.sidebar.workspaceSettings")}
-            active={view === "workspace-settings"}
-            onClick={onOpenSettings}
-          />
-        ) : null}
-      </aside>
+      </div>
     );
   }
 
   return (
-    <aside
+    <ResizablePanel
+      side="left"
+      width={width}
+      minWidth={SIDEBAR_MIN_WIDTH}
+      maxWidth={SIDEBAR_MAX_WIDTH}
+      ariaLabel={t("shell.sidebar.resizeAria")}
+      onWidthChange={sidebarWidthStore.set}
+      className="bg-[var(--kern-color-sidebar)]!"
       data-testid={testId}
-      className="flex w-72 shrink-0 flex-col bg-[var(--kern-color-sidebar)]"
     >
-      <div className="app-drag-region flex h-11 shrink-0 items-center pl-20">
-        <h1 className="text-[length:var(--kern-font-size-lg)] font-medium text-[var(--kern-color-text)]">
+      <div
+        className={`app-drag-region flex h-11 shrink-0 items-center gap-[var(--kern-space-1)] pr-[var(--kern-space-2)] ${
+          fullscreen ? "pl-3" : "pl-20"
+        }`}
+      >
+        <span className="app-no-drag flex">
+          <RailButton
+            icon={PanelLeft}
+            label={t("shell.sidebar.collapse")}
+            testId="sidebar-toggle"
+            onClick={toggleSidebarCollapsed}
+          />
+        </span>
+        <h1 className="pl-[var(--kern-space-2)] text-[length:var(--kern-font-size-lg)] font-semibold text-[var(--kern-color-text)]">
           {t("app.name")}
         </h1>
       </div>
-      <div className="flex items-center gap-[var(--kern-space-1)] p-[var(--kern-space-2)]">
+      <div className="p-[var(--kern-space-2)]">
         <Menu.Root>
           <Menu.Trigger asChild>
             <button
@@ -236,7 +225,7 @@ export function Sidebar({
               aria-label={t("shell.sidebar.switchWorkspace", {
                 name: activeWorkspace?.name ?? t("shell.sidebar.noWorkspaces"),
               })}
-              className="kern-focus-ring flex h-9 w-full cursor-pointer items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] px-[var(--kern-space-2)] text-left text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)] hover:bg-[var(--kern-color-border)]"
+              className="kern-focus-ring flex h-9 w-full cursor-pointer items-center justify-between gap-[var(--kern-space-2)] rounded-[var(--kern-radius-md)] px-[var(--kern-space-2)] text-left text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)] hover:bg-[var(--kern-color-border)]"
             >
               <span className="truncate">
                 {activeWorkspace?.name ?? t("shell.sidebar.noWorkspaces")}
@@ -273,61 +262,28 @@ export function Sidebar({
             </Menu.Item>
           </Menu.Content>
         </Menu.Root>
-        <RailButton
-          icon={PanelLeft}
-          label={t("shell.sidebar.collapse")}
-          testId="sidebar-toggle"
-          onClick={toggleSidebarCollapsed}
-        />
       </div>
 
       {activeWorkspaceId !== null ? (
-        <>
-          <nav
-            aria-label={t("shell.sidebar.navAria")}
-            className="flex flex-col pb-[var(--kern-space-3)]"
-          >
-            <NavItem
-              icon={Inbox}
-              active={view === "inbox"}
-              data-testid="sidebar-inbox"
-              aria-label={
-                inboxCount > 0
-                  ? `${t("shell.sidebar.inbox")}: ${t("shell.sidebar.inboxCount", { count: inboxCount })}`
-                  : t("shell.sidebar.inbox")
-              }
-              onClick={onOpenInbox}
-            >
-              <span className="flex-1">{t("shell.view.inbox")}</span>
-              {inboxCount > 0 ? (
-                <span
-                  data-testid="sidebar-inbox-count"
-                  className="text-[length:var(--kern-font-size-sm)] font-medium tabular-nums text-[var(--kern-color-warning)]"
-                >
-                  {inboxCount}
-                </span>
-              ) : null}
-            </NavItem>
-          </nav>
-
-          <div className="flex min-h-0 flex-1 flex-col gap-[var(--kern-space-4)] overflow-y-auto pb-[var(--kern-space-3)]">
-            <SidebarProjects
-              key={activeWorkspaceId}
-              workspaceId={activeWorkspaceId}
-              work={work}
-              inboxTasks={inboxTasks}
-              openThreadId={view === "thread" ? openThreadId : null}
-              onNewThread={onNewThread}
-              onOpenThread={onOpenThread}
-              onThreadDeleted={onThreadDeleted}
-            />
-          </div>
-        </>
+        <div className="flex min-h-0 flex-1 flex-col gap-[var(--kern-space-4)] overflow-y-auto pb-[var(--kern-space-3)]">
+          <SidebarProjects
+            key={activeWorkspaceId}
+            workspaceId={activeWorkspaceId}
+            work={work}
+            inboxTasks={inboxTasks}
+            openThreadId={view === "thread" ? openThreadId : null}
+            openProjectId={view === "project" ? openProjectId : null}
+            onOpenProject={onOpenProject}
+            onNewThread={onNewThread}
+            onOpenThread={onOpenThread}
+            onThreadDeleted={onThreadDeleted}
+          />
+        </div>
       ) : (
         <div className="flex-1" />
       )}
 
-      <div className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] py-[var(--kern-space-2)]">
+      <div className="flex flex-col gap-[var(--kern-space-2)] py-[var(--kern-space-2)]">
         {activeWorkspaceId !== null ? (
           <NavItem
             icon={Settings}
@@ -343,11 +299,11 @@ export function Sidebar({
           <span>{environmentLabel}</span>
         </div>
       </div>
-    </aside>
+    </ResizablePanel>
   );
 }
 
-const ACTIVITY_STYLES = {
+export const ACTIVITY_STYLES = {
   working: {
     icon: LoaderCircle,
     tone: "text-[var(--kern-color-info)]",
@@ -395,30 +351,22 @@ const ACTIVITY_STYLES = {
 /** What waits for the user gets a labelled pill; the rest is a coloured badge. */
 function ThreadActivityIcon({ activity }: { activity: ThreadActivity }) {
   const { t } = useI18n();
-  const { icon: Icon, tone, soft, spin, pill } = ACTIVITY_STYLES[activity];
+  const { icon: Icon, tone, soft, spin } = ACTIVITY_STYLES[activity];
   const label = t(`thread.activity.${activity}`);
   return (
     <span
       data-testid="sidebar-thread-activity"
       data-activity={activity}
       title={label}
-      className={`flex h-6 shrink-0 items-center gap-1 rounded-[var(--kern-radius-full)] group-focus-within:hidden group-hover:hidden ${soft} ${tone} ${
-        pill ? "pl-1.5 pr-2" : "w-6 justify-center"
-      }`}
+      className={`flex size-5 shrink-0 items-center justify-center rounded-[var(--kern-radius-full)] group-focus-within:hidden group-hover:hidden ${soft} ${tone}`}
     >
       <Icon
         aria-hidden
-        size={16}
+        size={13}
         strokeWidth={2}
         className={spin ? "animate-spin" : undefined}
       />
-      {pill ? (
-        <span className="text-[length:var(--kern-font-size-xs)] font-medium">
-          {label}
-        </span>
-      ) : (
-        <span className="sr-only">{label}</span>
-      )}
+      <span className="sr-only">{label}</span>
     </span>
   );
 }
@@ -448,7 +396,7 @@ function SidebarThread({
     />
   );
   return (
-    <li className="group relative">
+    <li className="kern-enter group relative">
       <button
         type="button"
         data-testid="sidebar-thread"
@@ -462,14 +410,20 @@ function SidebarThread({
             : `${thread.title} · ${t(featureStatusKey(status))}`
         }
         onClick={onOpen}
-        className={`${itemClass(selected)} h-auto! py-1.5 pl-[var(--kern-space-4)]! group-focus-within:pr-10 group-hover:pr-10`}
+        className={`${itemClass(selected)} relative h-auto! py-1.5 text-[length:var(--kern-font-size-sm)]! group-focus-within:pr-10 group-hover:pr-10`}
       >
+        {selected ? (
+          <span
+            aria-hidden
+            className="absolute top-1/2 left-0 h-5 w-[3px] -translate-y-1/2 rounded-[var(--kern-radius-full)] bg-[var(--kern-color-accent-text)]"
+          />
+        ) : null}
         {lastProvider !== undefined ? (
           <span
             data-testid="sidebar-thread-providers"
             className="flex shrink-0 items-center"
           >
-            <ProviderIcon provider={lastProvider} size={18} />
+            <ProviderIcon provider={lastProvider} size={14} />
           </span>
         ) : (
           emptyDot
@@ -480,6 +434,12 @@ function SidebarThread({
             data-testid="sidebar-thread-age"
             className="truncate text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
           >
+            {activity !== null && ACTIVITY_STYLES[activity].pill ? (
+              <span className={`font-medium ${ACTIVITY_STYLES[activity].tone}`}>
+                {t(`thread.activity.${activity}`)}
+                {" · "}
+              </span>
+            ) : null}
             {threadAgeLabel(thread.updatedAt, t)}
           </span>
         </span>
@@ -511,7 +471,9 @@ function SidebarProject({
   project,
   threads,
   openThreadId,
+  selected,
   inboxTasks,
+  onOpenProject,
   onNewThread,
   onOpenThread,
   onThreadDeleted,
@@ -520,6 +482,8 @@ function SidebarProject({
   project: ProjectInfo;
   threads: readonly ThreadInfo[];
   openThreadId: string | null;
+  selected: boolean;
+  onOpenProject: () => void;
   inboxTasks: readonly HumanTaskItem[];
   onNewThread: () => void;
   onOpenThread: (thread: ThreadInfo) => void;
@@ -528,7 +492,6 @@ function SidebarProject({
   onDeleted: () => void;
 }) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -537,37 +500,29 @@ function SidebarProject({
   );
   const waits = (thread: ThreadInfo): boolean =>
     threadWaitsForUser(thread, inboxTasks);
-  const short = own
-    .filter((thread) => !threadIsFinished(thread))
-    // What waits for the user must not fall off the short list.
-    .sort((left, right) => Number(waits(right)) - Number(waits(left)))
-    .slice(0, MAX_PROJECT_THREADS);
-  const visible = expanded
-    ? own
-    : own.filter(
-        (thread) => short.includes(thread) || thread.id === openThreadId,
-      );
-
   return (
     <section
       data-testid="sidebar-project"
       data-project-id={project.id}
       aria-label={project.name}
-      className="flex flex-col"
+      className="mb-[var(--kern-space-3)] flex flex-col"
     >
       <div className="relative">
         <button
           type="button"
           data-testid="sidebar-project-open"
-          aria-expanded={!collapsed}
-          onClick={() => setCollapsed(!collapsed)}
-          className={`${itemClass(false)} pr-16! font-medium`}
+          aria-current={selected ? "page" : undefined}
+          onClick={() => {
+            setCollapsed(false);
+            onOpenProject();
+          }}
+          className={`${itemClass(selected)} pr-16! font-semibold text-[var(--kern-color-text)]!`}
         >
           <Folder
             aria-hidden
             size={16}
             strokeWidth={1.75}
-            className="shrink-0"
+            className="shrink-0 text-[var(--kern-color-text)]"
           />
           <span className="truncate">{project.name}</span>
         </button>
@@ -635,9 +590,9 @@ function SidebarProject({
       </div>
       {collapsed ? null : (
         <div className="flex flex-col">
-          {visible.length > 0 ? (
+          {own.length > 0 ? (
             <ul className="flex flex-col">
-              {visible.map((thread) => (
+              {own.map((thread) => (
                 <SidebarThread
                   key={thread.id}
                   thread={thread}
@@ -649,27 +604,13 @@ function SidebarProject({
               ))}
             </ul>
           ) : null}
-          {own.length > visible.length || expanded ? (
-            <button
-              type="button"
-              aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
-              className="kern-focus-ring h-7 cursor-pointer pl-[calc(var(--kern-space-6)+var(--kern-space-3)+6px)] text-left text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)] hover:text-[var(--kern-color-text)]"
-            >
-              {expanded
-                ? t("shell.sidebar.showLess")
-                : t("shell.sidebar.showMore", {
-                    count: own.length - visible.length,
-                  })}
-            </button>
-          ) : null}
           {
             <button
               type="button"
               data-testid="sidebar-project-new-thread"
               aria-label={t("project.newThreadIn", { name: project.name })}
               onClick={onNewThread}
-              className={`${itemClass(false)} gap-[var(--kern-space-2)]! pl-[var(--kern-space-4)]!`}
+              className={`${itemClass(false)} gap-[var(--kern-space-2)]!`}
             >
               <Plus
                 aria-hidden
@@ -691,6 +632,8 @@ function SidebarProjects({
   work,
   inboxTasks,
   openThreadId,
+  openProjectId,
+  onOpenProject,
   onNewThread,
   onOpenThread,
   onThreadDeleted,
@@ -699,6 +642,8 @@ function SidebarProjects({
   work: UseThreadsResult;
   inboxTasks: readonly HumanTaskItem[];
   openThreadId: string | null;
+  openProjectId: string | null;
+  onOpenProject: (project: ProjectInfo) => void;
   onNewThread: (project: ProjectInfo) => void;
   onOpenThread: (thread: ThreadInfo) => void;
   onThreadDeleted: (thread: ThreadInfo) => void;
@@ -777,7 +722,9 @@ function SidebarProjects({
           project={project}
           threads={work.threads}
           openThreadId={openThreadId}
+          selected={project.id === openProjectId}
           inboxTasks={inboxTasks}
+          onOpenProject={() => onOpenProject(project)}
           onNewThread={() => onNewThread(project)}
           onOpenThread={onOpenThread}
           onThreadDeleted={onThreadDeleted}

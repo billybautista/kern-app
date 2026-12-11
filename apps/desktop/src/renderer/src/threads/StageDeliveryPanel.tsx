@@ -1,4 +1,4 @@
-import type { StageDelivery, ThreadWavesResult } from "protocol-ts";
+import type { StageDelivery } from "protocol-ts";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Textarea } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
@@ -10,14 +10,6 @@ const MUTED =
   "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
 const POLL_MS = 3000;
 
-const REASONS: Record<string, I18nKey> = {
-  dependencies: "delivery.queued.dependencies",
-  blocked: "delivery.queued.blocked",
-  zone: "delivery.queued.zone",
-  concurrency: "delivery.queued.concurrency",
-  pending_decisions: "delivery.queued.decisions",
-};
-
 /**
  * How the confirmed tasks are doing and, once all are integrated, the pull
  * requests Kern opened.
@@ -26,7 +18,6 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
   const { t } = useI18n();
   const client = getKerndClient();
   const [stage, setStage] = useState<StageDelivery | null>(null);
-  const [waves, setWaves] = useState<ThreadWavesResult | null>(null);
   const [problem, setProblem] = useState<{ key: string; note: string } | null>(
     null,
   );
@@ -35,12 +26,7 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
 
   const load = useCallback(async () => {
     try {
-      const [next, plan] = await Promise.all([
-        client.request("thread.delivery_get", { threadId }),
-        client.request("thread.waves", { threadId }),
-      ]);
-      setStage(next);
-      setWaves(plan);
+      setStage(await client.request("thread.delivery_get", { threadId }));
     } catch (err: unknown) {
       setError(mapKerndErrorToI18nKey(err));
     }
@@ -81,13 +67,11 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
     );
   }
   const integrated = stage.tasks.filter((task) => task.status === "completed");
-  const title = (key: string) =>
-    stage.tasks.find((task) => task.key === key)?.title ?? key;
 
   return (
     <div
       data-testid="stage-delivery"
-      className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-2)]"
+      className="flex flex-col gap-[var(--kern-space-2)]  pt-[var(--kern-space-2)]"
     >
       <p className="text-[length:var(--kern-font-size-sm)]">
         {t("delivery.progress", {
@@ -95,12 +79,6 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
           total: stage.tasks.length,
         })}
       </p>
-      {(waves?.queued ?? []).map((queued) => (
-        <p key={queued.key} className={MUTED}>
-          {title(queued.key)}:{" "}
-          {t(REASONS[queued.reason] ?? "delivery.queued.dependencies")}
-        </p>
-      ))}
       {delivered ? (
         <ul className="flex flex-col gap-[var(--kern-space-1)]">
           {stage.prs.map((pr) => (

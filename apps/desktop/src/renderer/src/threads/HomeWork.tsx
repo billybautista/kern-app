@@ -58,7 +58,7 @@ export function HomeWork({
         <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
           {heading}
         </h3>
-        <ul className="flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]">
+        <ul className="flex flex-col divide-y divide-[var(--kern-color-border)] ">
           {list.map(({ thread, feature }) => {
             const decision = inboxTasks.find(
               (task) =>

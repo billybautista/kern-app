@@ -50,7 +50,10 @@ import { PlanSummary } from "./PlanSummary";
 import { PlanView } from "./PlanView";
 import { type PlanPart, partOf, partVersion } from "./plan-anchors";
 import type { PlanChat } from "./plan-chat";
-import { BOARD_COLUMNS, TaskSummary } from "./SessionBoard";
+import { BOARD_COLUMN_TONES, BOARD_COLUMNS, TaskSummary } from "./SessionBoard";
+import { StageDeliveryPanel } from "./StageDeliveryPanel";
+import { TaskBoardColumns } from "./TaskBoardColumns";
+import { WorkingNotice } from "./WorkingNotice";
 
 const TAB_LABEL_KEYS: Record<SessionPanelTab, I18nKey> = {
   plan: "plan.name.features",
@@ -101,14 +104,19 @@ function PlanTab({
       state?.running === true &&
       latest !== undefined &&
       partOf(latest) === "technical";
+    if (building) {
+      return (
+        <WorkingNotice className="p-[var(--kern-space-4)]">
+          {t("backlog.running")}
+        </WorkingNotice>
+      );
+    }
     return (
       <p className={`p-[var(--kern-space-4)] ${MUTED}`}>
         {t(
-          building
-            ? "backlog.running"
-            : part === "technical"
-              ? "session.panel.technical.empty"
-              : "session.panel.plan.empty",
+          part === "technical"
+            ? "session.panel.technical.empty"
+            : "session.panel.plan.empty",
         )}
       </p>
     );
@@ -119,12 +127,14 @@ function PlanTab({
     return (
       <div
         data-testid="plan-features-confirmed"
-        className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-4)] overflow-y-auto p-[var(--kern-space-4)]"
+        className="min-h-0 flex-1 overflow-y-auto p-[var(--kern-space-4)]"
       >
-        <Badge tone="success" className="self-start">
-          {t("plan.approved")}
-        </Badge>
-        <PlanSummary backlog={shown} only="features" />
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--kern-space-4)]">
+          <Badge tone="success" className="self-start">
+            {t("plan.approved")}
+          </Badge>
+          <PlanSummary backlog={shown} only="features" />
+        </div>
       </div>
     );
   }
@@ -151,7 +161,7 @@ function WorkflowTab({
   const { t } = useI18n();
   const { state, reload } = useBacklog(threadId, chatRunning);
   if (workflowPreparing(state)) {
-    return <p className={MUTED}>{t("backlog.running.workflow")}</p>;
+    return <WorkingNotice>{t("backlog.running.workflow")}</WorkingNotice>;
   }
   if (state === null || workflowVersion(state) === undefined) {
     return <p className={MUTED}>{t("session.panel.workflow.empty")}</p>;
@@ -164,7 +174,9 @@ function TasksTab({
   openTaskId,
   repositories,
   onOpenFeature,
+  fullscreen,
 }: {
+  fullscreen: boolean;
   threadId: string;
   openTaskId: string | null;
   repositories: ReadonlyArray<{ id: string; name: string }>;
@@ -173,11 +185,24 @@ function TasksTab({
   const { t } = useI18n();
   const board = useBoard(threadId);
   const repoNames = new Map(repositories.map((repo) => [repo.id, repo.name]));
+  // In full view the tasks are the board, with room for every column.
+  if (fullscreen) {
+    return (
+      <TaskBoardColumns
+        threadId={threadId}
+        openTaskId={openTaskId}
+        repositories={repositories}
+        onOpenFeature={onOpenFeature}
+      />
+    );
+  }
   if (board.error === null && board.cards.length === 0) {
     return <p className={MUTED}>{t("session.panel.tasks.empty")}</p>;
   }
   return (
     <div className="flex flex-col gap-[var(--kern-space-5)]">
+      {/* The pull requests open from here once every task is integrated. */}
+      <StageDeliveryPanel threadId={threadId} />
       {board.error !== null ? (
         <p role="alert" className="text-[var(--kern-color-danger)]">
           {t(board.error)}
@@ -194,9 +219,17 @@ function TasksTab({
             data-column={column.id}
             className="flex flex-col gap-[var(--kern-space-2)]"
           >
-            <h3 className="flex gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] font-medium text-[var(--kern-color-text-muted)]">
-              {t(column.labelKey)}
-              <span className="tabular-nums">{cards.length}</span>
+            <h3
+              className={`flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] ${BOARD_COLUMN_TONES[column.id]}`}
+            >
+              <span
+                aria-hidden
+                className="size-2 shrink-0 rounded-[var(--kern-radius-full)] bg-current"
+              />
+              <span className="flex-1 truncate">{t(column.labelKey)}</span>
+              <span className="tabular-nums text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+                {cards.length}
+              </span>
             </h3>
             <ul className="flex flex-col gap-[var(--kern-space-2)]">
               {cards.map((card) => (
@@ -416,6 +449,7 @@ export function SessionPanel({
       >
         {threadId !== null ? (
           <TasksTab
+            fullscreen={fullscreen}
             threadId={threadId}
             openTaskId={openTaskId}
             repositories={repositories}

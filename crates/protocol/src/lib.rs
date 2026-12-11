@@ -84,7 +84,7 @@ pub use methods::{
     FeaturePlannedTasks, FeatureReopen, FeatureReportMethod, FeatureResume, FeatureSetSize,
     FeatureSetTaskModel, FeatureStart, FilesRead, FilesTree, GitDiff, Handshake, HandshakeParams,
     HandshakeResult, InboxList, Method, Ping, Pong, ProjectCreate, ProjectDelete, ProjectList,
-    ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd,
+    ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoIcon,
     RepoRemove, SettingsQueueLimitsGet, SettingsQueueLimitsSet, Subscribe, SubscriptionParams,
     SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet, TaskRespond,
     TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite,
@@ -119,6 +119,7 @@ pub use providers::{
 pub use repo_diff::{DiffFileInfo, DiffFileStatus, DiffSource, GitDiffParams, GitDiffResult};
 pub use repo_files::{
     FileContentKindInfo, FilesReadParams, FilesReadResult, FilesTreeParams, FilesTreeResult,
+    RepoIconParams, RepoIconResult,
 };
 pub use repo_git::{
     RepoBranchesParams, RepoBranchesResult, RepoCloneParams, RepoLocalWork,

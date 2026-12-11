@@ -34,6 +34,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use ulid::Ulid;
 
+mod title;
+
 use crate::chat_intake::{INTAKE_INSTRUCTIONS, IntakeDecision, board_skill, intake_decision};
 use crate::events::EventBus;
 use crate::project_knowledge::{MEMORY_INSTRUCTIONS, knowledge_prompt, memory_proposals};
@@ -91,6 +93,8 @@ struct ChatShared {
     git_config: GitConfig,
     data_dir: PathBuf,
     engine: Option<engine::EngineHandle>,
+    /// Ask the model for a short title after the first message of a session.
+    model_titles: bool,
     /// What each running turn waits for the user to answer. Only lives while the turn does.
     waiting: Arc<Mutex<HashMap<String, AgentRequestKindInfo>>>,
     /// A task the plan handed to a chat while it asks about uncommitted changes:
@@ -158,6 +162,7 @@ impl ChatService {
                 git_config,
                 data_dir,
                 engine: None,
+                model_titles: false,
                 waiting: Arc::new(Mutex::new(HashMap::new())),
                 handed: Arc::new(Mutex::new(HashMap::new())),
             },
@@ -177,6 +182,12 @@ impl ChatService {
             .ensure_task(chat_id)
             .send(ChatCommand::StartQueued)
             .await;
+    }
+
+    /// New sessions are named by the model after their first message.
+    pub fn with_model_titles(mut self) -> Self {
+        self.shared.model_titles = true;
+        self
     }
 
     /// Lets a session that was asked for work get its tasks proposed.
@@ -1290,6 +1301,11 @@ async fn handle_send(
         )
         .await
         .map_err(|e| map_store_err(e, &shared.secrets))?;
+
+    // The first message names the session: a short title written by the model.
+    if msg.seq == 1 && shared.model_titles {
+        title::spawn_title(shared, chat.clone(), safe_text.clone());
+    }
 
     let updated_chat = shared
         .store
