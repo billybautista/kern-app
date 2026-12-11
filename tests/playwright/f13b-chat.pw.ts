@@ -18,7 +18,7 @@ test("streams deltas, approves permission, steers active turn, and interrupts tu
 
   const permissionSelect = page.getByRole("combobox", { name: "Permisos" });
   await permissionSelect.click();
-  await page.getByRole("option", { name: "Escribir en checkout" }).click();
+  await page.getByRole("option", { name: "Checkout actual" }).click();
 
   // 1. Turn with interactive permission approval (SCENARIO_APPROVAL_CMD).
   await composerInput.fill("Run SCENARIO_APPROVAL_CMD");

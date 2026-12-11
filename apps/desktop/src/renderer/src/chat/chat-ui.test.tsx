@@ -111,7 +111,6 @@ function renderChat(seed?: { chat: ChatSummary; messages: ChatMessage[] }[]) {
 }
 
 async function openNewChat(): Promise<HTMLElement> {
-  fireEvent.click(await screen.findByTestId("sidebar-home"));
   return screen.findByTestId("composer-chat-textarea");
 }
 
@@ -138,7 +137,7 @@ describe("composer and chat session", () => {
     expect(picker.textContent).toContain("GPT FastAlto");
     fireEvent.click(picker);
     await choose("Repositorio", "sample-repo");
-    await choose("Permisos", "Escribir en worktree");
+    await choose("Permisos", "Worktree nuevo");
     fireEvent.change(textarea, { target: { value: "Primer mensaje" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
 
@@ -172,9 +171,7 @@ describe("composer and chat session", () => {
     expect(
       await screen.findByRole("option", { name: "Solo lectura" }),
     ).toBeTruthy();
-    expect(
-      screen.queryByRole("option", { name: "Escribir en worktree" }),
-    ).toBeNull();
+    expect(screen.queryByRole("option", { name: "Worktree nuevo" })).toBeNull();
     fireEvent.keyDown(textarea, { key: "Escape" });
 
     fireEvent.click(await screen.findByTestId("sidebar-thread"));
@@ -316,28 +313,28 @@ describe("composer and chat session", () => {
     ).toBeNull();
   });
 
-  it("archives a chat from the sidebar and keeps a read-only history after reload @AC-7", async () => {
-    const seeded = summary({ id: "chat-live", title: "Conversación viva" });
+  // The sidebar deletes sessions now (with a confirmation) instead of archiving
+  // them, so an archived chat is one that already was: it stays readable.
+  it("keeps an archived chat as a read-only history across a reload @AC-7", async () => {
+    // Archived chats are not listed in the sidebar: the stored id reopens it.
+    window.localStorage.setItem(
+      "kern.activeChatId",
+      JSON.stringify("chat-live"),
+    );
+    const seeded = summary({
+      id: "chat-live",
+      title: "Conversación viva",
+      status: "archived",
+    });
     const { view } = renderChat([
       {
         chat: seeded,
         messages: [message("m1", 1, "Texto persistido", "user")],
       },
     ]);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Conversación viva" }),
-    );
     expect(await screen.findByText("Texto persistido")).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Archivar Conversación viva" }),
-    );
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("button", { name: "Conversación viva" }),
-      ).toBeNull();
-    });
     expect(
-      await screen.findByText(
+      screen.getByText(
         "Esta sesión está archivada. Su historial es de solo lectura.",
       ),
     ).toBeTruthy();
@@ -346,15 +343,8 @@ describe("composer and chat session", () => {
     ) as HTMLTextAreaElement;
     expect(archivedComposer.disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Archivados" }));
-    expect(
-      await screen.findByRole("button", { name: "Conversación viva" }),
-    ).toBeTruthy();
     view.unmount();
     renderWithProviders(<App />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Conversación viva" }),
-    );
     expect(await screen.findByText("Texto persistido")).toBeTruthy();
     expect(
       screen.getByText(
@@ -796,7 +786,9 @@ describe("live activity of a chat turn", () => {
     act(() => {
       fake.emit("turn.activity", { ...clock("t1", 7), state: "running" });
     });
-    expect(indicator()?.textContent).toBe("Trabajando · 7 s");
+    // While it works the turn shows quiet rows, not a clock.
+    expect(indicator()).toBeNull();
+    expect(screen.getByTestId("work-rows")).toBeTruthy();
 
     act(() => {
       fake.emit("chat.event", {
@@ -822,9 +814,10 @@ describe("live activity of a chat turn", () => {
     const reasoning = screen.getByTestId("reasoning-summary");
     expect(reasoning.hasAttribute("open")).toBe(false);
     expect(reasoning.textContent).toContain("Reviso.");
-    expect(screen.getByTestId("turn-plan").textContent).toContain("Leer");
+    // The plan goes in the closed detail, which a working turn replaces with rows.
+    expect(screen.queryByTestId("turn-plan")).toBeNull();
     expect(screen.queryByText(/INTRUSO/)).toBeNull();
-    expect(indicator()?.textContent).toBe("Trabajando · 7 s");
+    expect(indicator()).toBeNull();
 
     act(() => {
       fake.emit("turn.idle", { ...clock("t1", 130), idleSeconds: 120 });
@@ -835,5 +828,6 @@ describe("live activity of a chat turn", () => {
       fake.emit("turn.activity", { ...clock("t1", 131), state: "finished" });
     });
     expect(indicator()).toBeNull();
+    expect(screen.queryByTestId("work-rows")).toBeNull();
   });
 });

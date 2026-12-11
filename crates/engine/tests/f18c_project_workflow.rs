@@ -91,13 +91,25 @@ impl Roles {
             fake
         };
         let plan = json!({ "repos": [{ "repo": "app", "steps": ["write the file"] }] });
+        // The orchestrator plans in three answers: understanding, workflow, tasks.
+        let understanding = json!({
+            "summary": "Split", "stages": [], "tasks": [],
+            "understanding": { "goal": "Split", "scope": ["a file"],
+                               "outOfScope": [], "assumptions": [] }
+        });
+        let workflow = json!({
+            "summary": "", "stages": [], "tasks": [],
+            "workflow": { "route": "full", "reason": "The project workflow fits",
+                          "steps": [] }
+        });
         let backlog = json!({
             "summary": "Split", "stages": [],
             "tasks": [{
                 "key": "one", "title": "First half", "summary": "Add a file",
                 "criteria": ["The file passes `stub-test`"],
                 "zones": [{ "repo": "app", "paths": ["src"] }],
-                "dependsOn": [], "size": "small", "stage": ""
+                "dependsOn": [], "size": "small", "stage": "",
+                "developerPlan": ["Create the file", "Run stub-test"]
             }]
         });
         let roles = HashMap::from([
@@ -109,7 +121,7 @@ impl Roles {
             ),
             (
                 "orchestrator",
-                role(orchestrator.unwrap_or_else(|| vec![backlog; 2])),
+                role(orchestrator.unwrap_or_else(|| vec![understanding, workflow, backlog])),
             ),
         ]);
         Self {
@@ -669,9 +681,22 @@ async fn ac_8_confirming_the_split_replaces_the_task_without_starting_it() {
     let detail = world.engine.get_feature(&id).await.unwrap();
     assert!(detail.size.unwrap().split_requested);
 
+    let before = detail.status;
+
+    // The plan has three steps; the first two only move it on.
+    for version in [1_u32, 3] {
+        world
+            .engine
+            .approve_thread_backlog(&world.thread_id, version)
+            .await
+            .unwrap();
+        wait_for_version(&world, i64::from(version) + 2).await;
+    }
+    // Nothing replaced the task until the tasks themselves are confirmed.
+    assert_eq!(world.engine.get_feature(&id).await.unwrap().status, before);
     let backlog = world
         .engine
-        .approve_thread_backlog(&world.thread_id, 1)
+        .approve_thread_backlog(&world.thread_id, 5)
         .await
         .unwrap();
     let original = world.engine.get_feature(&id).await.unwrap();

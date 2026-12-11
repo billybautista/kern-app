@@ -119,11 +119,16 @@ fn regex_literal(path: &Path) -> io::Result<String> {
 
 fn deny_checkout_secrets(policy: &mut String, checkout_roots: &[PathBuf]) -> io::Result<()> {
     for root in checkout_roots {
-        let filter = path_filter("subpath", root)?;
-        let _ = writeln!(
-            policy,
-            "(deny file-read* (require-all {filter} (regex #\"{CHECKOUT_SECRET_FILES}\")))"
-        );
+        // The sandbox matches resolved paths, so a root behind a symlink
+        // (`/var` on macOS) needs its canonical form too.
+        let canonical = root.canonicalize().ok().filter(|path| path != root);
+        for root in std::iter::once(root).chain(canonical.as_ref()) {
+            let filter = path_filter("subpath", root)?;
+            let _ = writeln!(
+                policy,
+                "(deny file-read* (require-all {filter} (regex #\"{CHECKOUT_SECRET_FILES}\")))"
+            );
+        }
     }
     Ok(())
 }

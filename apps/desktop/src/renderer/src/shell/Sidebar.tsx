@@ -191,20 +191,18 @@ export function Sidebar({
           onClick={toggleSidebarCollapsed}
         />
         {activeWorkspaceId !== null ? (
-          <>
-            <RailButton
-              icon={Inbox}
-              label={
-                inboxCount > 0
-                  ? `${t("shell.sidebar.inbox")}: ${t("shell.sidebar.inboxCount", { count: inboxCount })}`
-                  : t("shell.sidebar.inbox")
-              }
-              testId="sidebar-inbox"
-              active={view === "inbox"}
-              badge={inboxCount}
-              onClick={onOpenInbox}
-            />
-          </>
+          <RailButton
+            icon={Inbox}
+            label={
+              inboxCount > 0
+                ? `${t("shell.sidebar.inbox")}: ${t("shell.sidebar.inboxCount", { count: inboxCount })}`
+                : t("shell.sidebar.inbox")
+            }
+            testId="sidebar-inbox"
+            active={view === "inbox"}
+            badge={inboxCount}
+            onClick={onOpenInbox}
+          />
         ) : null}
         <div className="flex-1" />
         {activeWorkspaceId !== null ? (

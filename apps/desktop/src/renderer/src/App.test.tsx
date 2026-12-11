@@ -64,7 +64,8 @@ describe("App layout", () => {
   it("keeps the right panel closed until the user opens it", () => {
     render(<App />);
     expect(screen.queryByTestId("right-panel")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Panel derecho" }));
+    // The panel has no button of its own: it opens with its shortcut.
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true });
     expect(screen.getByTestId("right-panel")).toBeTruthy();
   });
 });

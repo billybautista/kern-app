@@ -431,7 +431,7 @@ export const messagesEs = {
     "Kern la empieza sola cuando haya un agente libre.",
   "feature.planQueue.pending_decisions":
     "Kern la empieza cuando respondas lo que está pendiente.",
-  "plan.rules.title": "Reglas por paso (solo para esta feature)",
+  "plan.rules.title": "Reglas por paso (solo para esta task)",
   "plan.rules.hint":
     "Le llegan a este agente solo en este pedido. Para que valgan siempre, guardalas en el proyecto.",
   "plan.rules.placeholder": "Sin reglas: el paso sigue las del proyecto",
@@ -688,7 +688,7 @@ export const messagesEs = {
   "plan.changes.removed": "Quitadas: {items}",
   "plan.steps.rules": "Reglas de los pasos",
   "backlog.title": "Plan",
-  "plan.name.features": "Features Plan",
+  "plan.name.features": "Plan funcional",
   "plan.name.technical": "Technical Plan",
   "backlog.confirmed": "Confirmadas",
   "backlog.running": "Armando las tasks…",

@@ -3,13 +3,14 @@
 use engine::{builtin_templates, parse_and_validate_workflow, render_workflow_yaml};
 
 /// The built-in complete workflow with `extra` added under the given step.
+/// Agents share ids with their steps and come first, so the last match is the step.
 fn completo_with(step_id: &str, extra: &str) -> String {
     let template = builtin_templates()
         .into_iter()
         .find(|t| t.id == "completo")
         .unwrap();
     let marker = format!("  - id: {step_id}\n");
-    let at = template.yaml.find(&marker).unwrap();
+    let at = template.yaml.rfind(&marker).unwrap();
     let line_end = template.yaml[at + marker.len()..]
         .find('\n')
         .map(|n| at + marker.len() + n + 1)
