@@ -121,6 +121,9 @@ pub struct AgentDef {
     /// Rules this session adds; they win when rules conflict.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_rules: Vec<String>,
+    /// Models to go on with, in order, when the primary cannot run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallbacks: Vec<SizeModel>,
 }
 
 /// Built-in approval gate type.

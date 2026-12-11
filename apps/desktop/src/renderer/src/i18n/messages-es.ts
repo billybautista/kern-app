@@ -714,6 +714,10 @@ export const messagesEs = {
     "{provider} llegó a su límite de uso. Kern sigue solo cuando se reinicie, {when}. Si no querés esperar, cambiá el modelo de una subtask a otro proveedor.",
   "feature.limit.noTime":
     "{provider} llegó a su límite de uso. Kern sigue solo apenas se reinicie. Si no querés esperar, cambiá el modelo de una subtask a otro proveedor.",
+  "feature.fallback.notice":
+    "{agent} sigue con {to} porque {from} no puede correr. Vuelve a {from} cuando se recupere, {when}.",
+  "feature.fallback.noTime":
+    "{agent} sigue con {to} porque {from} no puede correr ahora. Vuelve a {from} cuando se recupere.",
   "feature.limit.at": "a las {time}",
   "feature.limit.atDay": "el {day} a las {time}",
   "settings.queue.title": "Trabajo a la vez",
@@ -1191,7 +1195,7 @@ export const messagesEs = {
     "Los agentes que hacen el trabajo. El PM entiende el pedido, el Tech Lead lo divide en tasks y se las da a los devs, y otro dev revisa cada una.",
   "settings.team.role.pm": "PM",
   "settings.team.role.pmHelp":
-    "Entiende el pedido desde el lado del usuario y escribe el Features Plan.",
+    "Entiende el pedido desde el lado del usuario y escribe qué hay que construir.",
   "settings.team.role.techLead": "Tech Lead",
   "settings.team.role.techLeadHelp":
     "Divide el pedido en tasks con el PM, especifica cada una y se la da a un dev.",
@@ -1206,8 +1210,16 @@ export const messagesEs = {
   "settings.team.specialty": "Especialidad",
   "settings.team.specialtyPlaceholder": "Por ejemplo: frontend, Rust, datos",
   "settings.team.provider": "Proveedor",
-  "settings.team.model": "Modelo principal",
-  "settings.team.fallbacks": "{count} de respaldo",
+  "settings.team.model": "Modelo",
+  "settings.team.models": "Modelos",
+  "modelChain.primary": "Principal",
+  "modelChain.fallback": "Respaldo {position}",
+  "modelChain.add": "Agregar respaldo",
+  "modelChain.up": "Subir",
+  "modelChain.down": "Bajar",
+  "modelChain.remove": "Quitar",
+  "modelChain.help":
+    "Si un modelo se queda sin tokens o no puede iniciar sesión, el agente sigue con el siguiente y vuelve al principal cuando se recupera.",
   "settings.team.rules": "Reglas",
   "settings.team.save": "Guardar",
   "settings.team.saved": "Agente guardado.",

@@ -1968,3 +1968,140 @@ async fn f10b_a_limit_of_the_setter_waits_until_the_reset_time() {
 async fn f10b_a_limit_of_the_setter_without_a_time_waits_too() {
     setter_at_its_limit(None).await;
 }
+
+// --- model fallbacks ---
+
+/// The workflow whose developer goes on with `top_p` when its model cannot run.
+fn workflow_with_fallback() -> String {
+    WORKFLOW.replace(
+        "  - id: developer\n    name: developer\n    provider: dev_p\n",
+        "  - id: developer\n    name: developer\n    provider: dev_p\n    fallbacks:\n      - provider: top_p\n",
+    )
+}
+
+async fn small_feature_with_fallback(env: &Env, title: &str) -> String {
+    approved_feature_with(
+        env,
+        title,
+        &single_task_plan("small"),
+        &workflow_with_fallback(),
+    )
+    .await
+}
+
+async fn fallback_events(env: &Env, feature_id: &str) -> Vec<Value> {
+    env.store
+        .list_feature_events(feature_id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "escalation")
+        .map(|event| serde_json::from_str::<Value>(&event.payload_json).unwrap())
+        .filter(|payload| payload["stage"] == "model_fallback")
+        .collect()
+}
+
+#[tokio::test]
+async fn a_limit_goes_on_with_the_next_model_without_waiting_or_spending_an_attempt() {
+    let clock = new_clock();
+    let scripts = Scripts {
+        dev: Box::new(reply),
+        cheap: limited_cheap(&clock, 1, Some(3600)),
+        top: Box::new(reply),
+    };
+    let env = environment_at(WorkLimits::new(2, 1), clock, scripts).await;
+    let id = small_feature_with_fallback(&env, "Respaldo").await;
+    env.engine.start_feature(&id).await.unwrap();
+    until_status(&env, &id, FeatureStatus::Completed).await;
+
+    assert_eq!(env.cheap.turn_count(), 1);
+    assert_eq!(env.top.tasks(), ["t1"], "the fallback did the task");
+    let info = task_info(&env, &id, "t1").await;
+    assert_eq!((info.attempts, info.escalated), (0, false));
+    assert!(
+        escalations(&env, &id).await.is_empty(),
+        "a fallback is no escalation"
+    );
+    let told = fallback_events(&env, &id).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["from"], "cheap_p (mini)");
+    assert_eq!(told[0]["to"], "top_p");
+    assert_eq!(
+        told[0]["until"],
+        format_rfc3339_ms(START_MS + 3_600_000).unwrap()
+    );
+
+    let shown = detail(&env, &id).await.fallback.unwrap();
+    assert_eq!(
+        (shown.provider.as_str(), shown.to.as_str()),
+        ("top_p", "top_p")
+    );
+    assert_eq!(shown.from, "cheap_p (mini)");
+
+    // While the primary is limited the next task goes straight to the fallback.
+    let second = small_feature_with_fallback(&env, "Sigue").await;
+    env.engine.start_feature(&second).await.unwrap();
+    until_status(&env, &second, FeatureStatus::Completed).await;
+    assert_eq!(env.cheap.turn_count(), 1);
+    assert_eq!(env.top.tasks(), ["t1", "t1"]);
+
+    // Once it recovers, the primary takes the work again.
+    advance(&env, 3_601);
+    let third = small_feature_with_fallback(&env, "Vuelve").await;
+    env.engine.start_feature(&third).await.unwrap();
+    until_status(&env, &third, FeatureStatus::Completed).await;
+    assert_eq!(env.cheap.tasks(), ["t1", "t1"]);
+    assert_eq!(env.top.turn_count(), 2);
+    assert!(fallback_events(&env, &third).await.is_empty());
+    assert!(detail(&env, &third).await.fallback.is_none());
+}
+
+#[tokio::test]
+async fn with_every_model_limited_the_task_waits_for_the_first_one_back() {
+    let clock = new_clock();
+    let top_clock = Arc::clone(&clock);
+    let top_calls = Arc::new(AtomicUsize::new(0));
+    let scripts = Scripts {
+        dev: Box::new(reply),
+        cheap: limited_cheap(&clock, 1, Some(3600)),
+        top: Box::new(move |call| {
+            if top_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                limit_in(&top_clock, 1800)
+            } else {
+                reply(call)
+            }
+        }),
+    };
+    let env = environment_at(WorkLimits::new(2, 1), clock, scripts).await;
+    let id = small_feature_with_fallback(&env, "Todos").await;
+    env.engine.start_feature(&id).await.unwrap();
+
+    let wait = until_limit_wait(&env, &id).await;
+    assert_eq!(wait.provider, "top_p");
+    assert_eq!(
+        wait.reset_at,
+        format_rfc3339_ms(START_MS + 1_800_000).unwrap()
+    );
+
+    advance(&env, 1_801);
+    until_status(&env, &id, FeatureStatus::Completed).await;
+    assert_eq!(env.cheap.turn_count(), 1, "cheap_p is still limited");
+    assert_eq!(env.top.turn_count(), 2);
+    assert_eq!(task_info(&env, &id, "t1").await.attempts, 0);
+}
+
+#[tokio::test]
+async fn a_provider_that_cannot_log_in_is_skipped_for_the_next_model() {
+    let scripts = Scripts {
+        dev: Box::new(reply),
+        cheap: Box::new(|_| fail_with(ErrorClass::Auth, "sin sesión")),
+        top: Box::new(reply),
+    };
+    let env = environment(WorkLimits::new(2, 1), scripts).await;
+    let id = small_feature_with_fallback(&env, "Sin login").await;
+    env.engine.start_feature(&id).await.unwrap();
+    until_status(&env, &id, FeatureStatus::Completed).await;
+    assert_eq!(env.cheap.turn_count(), 1);
+    assert_eq!(env.top.tasks(), ["t1"]);
+    assert_eq!(task_info(&env, &id, "t1").await.attempts, 0);
+}

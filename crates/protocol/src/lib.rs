@@ -76,8 +76,8 @@ pub use features::{
     FeatureSuggestWorkflowResult, FeatureSummary, FeatureTaskInfo,
     FeatureUpdateWorkflowDraftParams, FeatureUpdateWorkflowDraftResult, FeatureUpdatedParams,
     FeatureWorktreeInfo, FindingInfo, FindingObservationInfo, FindingResponseInfo, LimitWaitInfo,
-    RepairAttemptInfo, ReportCriterion, ReportPullRequest, ScopeRiskInfo, ScopeSizeInfo,
-    StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, TaskUsageInfo,
+    ModelFallbackInfo, RepairAttemptInfo, ReportCriterion, ReportPullRequest, ScopeRiskInfo,
+    ScopeSizeInfo, StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, TaskUsageInfo,
     VerificationMethod, WorkSlotInfo, WorkflowAssignmentInfo, WorktreeStateInfo,
 };
 pub use incoming::{Incoming, classify};

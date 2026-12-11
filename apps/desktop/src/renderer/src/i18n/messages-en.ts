@@ -730,6 +730,10 @@ export const messagesEn: Record<I18nKey, string> = {
     "{provider} reached its usage limit. Kern continues by itself when it resets, {when}. If you would rather not wait, change the model of a subtask to another provider.",
   "feature.limit.noTime":
     "{provider} reached its usage limit. Kern continues by itself as soon as it resets. If you would rather not wait, change the model of a subtask to another provider.",
+  "feature.fallback.notice":
+    "{agent} goes on with {to} because {from} cannot run. It returns to {from} when it recovers, {when}.",
+  "feature.fallback.noTime":
+    "{agent} goes on with {to} because {from} cannot run now. It returns to {from} once it recovers.",
   "feature.limit.at": "at {time}",
   "feature.limit.atDay": "on {day} at {time}",
   "settings.queue.title": "Work at once",
@@ -1151,7 +1155,7 @@ export const messagesEn: Record<I18nKey, string> = {
     "The agents that do the work. The PM understands the request, the Tech Lead splits it into tasks and gives them to the devs, and another dev reviews each one.",
   "settings.team.role.pm": "PM",
   "settings.team.role.pmHelp":
-    "Understands the request from the user's side and writes the Features Plan.",
+    "Understands the request from the user's side and writes what to build.",
   "settings.team.role.techLead": "Tech Lead",
   "settings.team.role.techLeadHelp":
     "Splits the request into tasks with the PM, specifies each one and gives it to a dev.",
@@ -1166,8 +1170,16 @@ export const messagesEn: Record<I18nKey, string> = {
   "settings.team.specialty": "Specialty",
   "settings.team.specialtyPlaceholder": "For example: frontend, Rust, data",
   "settings.team.provider": "Provider",
-  "settings.team.model": "Primary model",
-  "settings.team.fallbacks": "{count} fallback",
+  "settings.team.model": "Model",
+  "settings.team.models": "Models",
+  "modelChain.primary": "Primary",
+  "modelChain.fallback": "Fallback {position}",
+  "modelChain.add": "Add fallback",
+  "modelChain.up": "Move up",
+  "modelChain.down": "Move down",
+  "modelChain.remove": "Remove",
+  "modelChain.help":
+    "If a model runs out of tokens or cannot log in, the agent goes on with the next one and returns to the primary once it recovers.",
   "settings.team.rules": "Rules",
   "settings.team.save": "Save",
   "settings.team.saved": "Agent saved.",

@@ -1269,6 +1269,7 @@ impl EngineHandle {
                         .map(|reset_at| protocol::LimitWaitInfo { provider, reset_at })
                 },
             ),
+            fallback: self.shared.usage_limits.fallback(feature_id),
             size: crate::task_size::size_of(&self.shared, feature_id)
                 .await?
                 .map(|(_, size)| size),

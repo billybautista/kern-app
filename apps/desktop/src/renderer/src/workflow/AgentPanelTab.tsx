@@ -3,6 +3,7 @@ import type { PlanAgentInfo } from "protocol-ts";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Button } from "ui";
+import { ModelChainEditor } from "../features/ModelChainEditor";
 import { ProviderModelPicker } from "../features/ProviderModelPicker";
 import { useI18n } from "../i18n";
 import { useBacklog } from "../kernd-data";
@@ -250,7 +251,6 @@ function TeamAgentDetails({
   const { t } = useI18n();
   const providers = useProviders().data ?? [];
   const [draft, setDraft] = useState<string[] | undefined>(undefined);
-  const primary = agent.modelChain[0];
   const sessionChain = agent.modelsChanged ? agent.modelChain : [];
 
   return (
@@ -292,30 +292,16 @@ function TeamAgentDetails({
           ) : null
         }
       >
-        <ProviderModelPicker
-          value={{
-            provider: primary?.providerId ?? "",
-            model: primary?.modelId ?? "",
-          }}
+        <ModelChainEditor
+          chain={agent.modelChain}
           providers={providers}
+          label={agent.name}
           disabled={!editable}
-          providerAriaLabel={`${agent.name} ${t("settings.team.provider")}`}
-          modelAriaLabel={`${agent.name} ${t("settings.team.model")}`}
-          onChange={(next) => {
-            if (next === null) {
-              return;
+          onChange={(chain) => {
+            const usable = chain.filter((model) => model.providerId !== "");
+            if (usable.length > 0) {
+              void actions.agent(agent.id, usable, agent.sessionRules);
             }
-            void actions.agent(
-              agent.id,
-              [
-                {
-                  providerId: next.provider,
-                  ...(next.model !== "" ? { modelId: next.model } : {}),
-                },
-                ...agent.modelChain.slice(1),
-              ],
-              agent.sessionRules,
-            );
           }}
         />
       </Section>

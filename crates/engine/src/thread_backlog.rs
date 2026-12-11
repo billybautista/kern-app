@@ -432,6 +432,12 @@ pub(crate) async fn set_agent(
             "ese agente no es del equipo".to_owned(),
         ));
     };
+    if params.model_chain.len() > store::MAX_MODEL_CHAIN {
+        return Err(EngineError::InvalidInput(format!(
+            "un agente usa como mucho {} modelos",
+            store::MAX_MODEL_CHAIN
+        )));
+    }
     if let Some(unknown) = params
         .model_chain
         .iter()

@@ -84,8 +84,8 @@ struct Job {
     workspace_id: String,
     project_id: String,
     repos: Vec<Repository>,
-    provider: Arc<dyn AgentProvider>,
-    model: Option<String>,
+    /// The planner's models: the primary first, then its fallbacks.
+    models: Vec<(Arc<dyn AgentProvider>, Option<String>)>,
     message: Option<String>,
     team: crate::team_workflow::Team,
     /// Who of the team plans this step, as the agent is told.
@@ -134,16 +134,15 @@ async fn prepare(
         _ => team.pm(),
     };
     let planned = member.and_then(|member| {
-        let primary = team.chain(member, &session).into_iter().next()?;
-        let provider = shared.providers.get(&primary.provider_id)?;
-        Some((
-            provider,
-            primary.model_id,
-            team.planner_instructions(member, &session),
-        ))
+        let models: Vec<_> = team
+            .chain(member, &session)
+            .into_iter()
+            .filter_map(|model| Some((shared.providers.get(&model.provider_id)?, model.model_id)))
+            .collect();
+        (!models.is_empty()).then(|| (models, team.planner_instructions(member, &session)))
     });
     // A team whose model is not installed plans with the agent of the session.
-    let (provider, model, planner) = match planned {
+    let (models, planner) = match planned {
         Some(found) => found,
         None => {
             let chat = match &thread.chat_id {
@@ -151,8 +150,11 @@ async fn prepare(
                 None => None,
             };
             match chat.and_then(|chat| Some((shared.providers.get(&chat.provider)?, chat.model))) {
-                Some((provider, model)) => (provider, model, String::new()),
-                None => (shared.resolve_setter_provider()?, None, String::new()),
+                Some((provider, model)) => (vec![(provider, model)], String::new()),
+                None => (
+                    vec![(shared.resolve_setter_provider()?, None)],
+                    String::new(),
+                ),
             }
         }
     };
@@ -166,8 +168,7 @@ async fn prepare(
         workspace_id: project.workspace_id,
         project_id: project.id,
         repos,
-        provider,
-        model,
+        models,
         message: message.map(|text| shared.redactor.redact(&text)),
         team,
         planner,
@@ -245,7 +246,7 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
     }
 
     let working_dir = PathBuf::from(&job.repos[0].path);
-    let request = SessionRequest {
+    let base_request = SessionRequest {
         role: "orchestrator".to_owned(),
         sandbox_profile: Some(shared.agent_filesystem_profile(&job.repos, &working_dir, &[])?),
         working_dir,
@@ -256,50 +257,63 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         env_overrides: Default::default(),
         instructions: format!("{PROMPT_ORCHESTRATOR_MD}{}", job.planner),
         output_schema: Some(proposal_schema(phase)),
-        model: job.model.clone(),
+        model: None,
         effort: None,
         timeout: agents::DEFAULT_TURN_TIMEOUT,
         redactor: shared.redactor.clone(),
         skills: Vec::new(),
     };
     let policy = shared.idle_policy_of_workspace(&job.workspace_id).await;
-    let session = job.provider.open_session(request).await?;
-    let answered = async {
-        let first = turn(Arc::clone(&job.provider), policy, &session, prompt, phase).await?;
-        match parse(&first, &repo_names, phase) {
-            Ok(proposal)
-                if proposal.fits(max_criteria) && !(wants_plan && proposal.lacks_plan()) =>
-            {
-                Ok(proposal)
-            }
-            outcome => {
-                let problems = match &outcome {
-                    Ok(proposal) if !proposal.fits(max_criteria) => vec![format!(
-                        "a task has more than {max_criteria} acceptance criteria: split it"
-                    )],
-                    Ok(_) => vec!["every task needs a developerPlan with its steps".to_owned()],
-                    Err(errors) => errors.clone(),
-                };
-                let repair = format!(
-                    "Fix your answer and return the whole JSON again:\n- {}",
-                    problems.join("\n- ")
-                );
-                let second =
-                    turn(Arc::clone(&job.provider), policy, &session, repair, phase).await?;
-                // A task that is still too big is split below.
-                parse(&second, &repo_names, phase)
-                    .or(outcome)
-                    .map_err(|errors| {
-                        EngineError::InvalidState(format!(
-                            "el orquestador no devolvió un backlog válido: {}",
-                            errors.join("; ")
-                        ))
-                    })
-            }
+    // The planner goes on with its next model when one cannot run; a model
+    // already known to be blocked is skipped while another one is left.
+    let now = shared.clock.now_ms();
+    let mut order: Vec<_> = job
+        .models
+        .iter()
+        .filter(|(provider, _)| {
+            shared
+                .usage_limits
+                .blocked_until(provider.id(), now)
+                .is_none()
+        })
+        .cloned()
+        .collect();
+    if order.is_empty() {
+        order = job.models.iter().take(1).cloned().collect();
+    }
+    let mut answered = Err(EngineError::InvalidState(
+        "el orquestador no tiene un modelo para correr".to_owned(),
+    ));
+    for (index, (provider, model)) in order.iter().enumerate() {
+        let request = SessionRequest {
+            model: model.clone(),
+            ..base_request.clone()
+        };
+        let has_next = index + 1 < order.len();
+        answered = plan_with(
+            shared,
+            provider,
+            request,
+            policy,
+            PlanTurn {
+                prompt: prompt.clone(),
+                phase,
+                repo_names: &repo_names,
+                max_criteria,
+                wants_plan,
+                switch_on_block: has_next,
+            },
+        )
+        .await;
+        let blocked = answered.is_err()
+            && shared
+                .usage_limits
+                .blocked_until(provider.id(), shared.clock.now_ms())
+                .is_some();
+        if !(blocked && has_next) {
+            break;
         }
     }
-    .await;
-    let _ = job.provider.close(session).await;
 
     for (name, path, snapshot) in &before {
         if let Ok(after) = CheckoutSnapshot::capture(&git_cli, path).await
@@ -438,16 +452,111 @@ fn solo_task_text(item: &BacklogItem) -> String {
     text
 }
 
+/// One plan attempt on one model.
+struct PlanTurn<'a> {
+    prompt: String,
+    phase: BacklogPhase,
+    repo_names: &'a [String],
+    max_criteria: usize,
+    wants_plan: bool,
+    /// Another model is left: a model that cannot run is recorded as blocked
+    /// so the next one takes the plan.
+    switch_on_block: bool,
+}
+
+/// Opens a session on `provider`, asks for the plan and repairs it once.
+async fn plan_with(
+    shared: &EngineShared,
+    provider: &Arc<dyn AgentProvider>,
+    request: SessionRequest,
+    policy: agents::IdlePolicy,
+    plan: PlanTurn<'_>,
+) -> Result<Proposal, EngineError> {
+    let PlanTurn {
+        prompt,
+        phase,
+        repo_names,
+        max_criteria,
+        wants_plan,
+        switch_on_block,
+    } = plan;
+    let session = provider.open_session(request).await?;
+    let blocks = BlockOn {
+        shared,
+        switch: switch_on_block,
+    };
+    let answered = async {
+        let first = turn(
+            Arc::clone(provider),
+            policy,
+            &session,
+            prompt,
+            phase,
+            &blocks,
+        )
+        .await?;
+        match parse(&first, repo_names, phase) {
+            Ok(proposal)
+                if proposal.fits(max_criteria) && !(wants_plan && proposal.lacks_plan()) =>
+            {
+                Ok(proposal)
+            }
+            outcome => {
+                let problems = match &outcome {
+                    Ok(proposal) if !proposal.fits(max_criteria) => vec![format!(
+                        "a task has more than {max_criteria} acceptance criteria: split it"
+                    )],
+                    Ok(_) => vec!["every task needs a developerPlan with its steps".to_owned()],
+                    Err(errors) => errors.clone(),
+                };
+                let repair = format!(
+                    "Fix your answer and return the whole JSON again:\n- {}",
+                    problems.join("\n- ")
+                );
+                let second = turn(
+                    Arc::clone(provider),
+                    policy,
+                    &session,
+                    repair,
+                    phase,
+                    &blocks,
+                )
+                .await?;
+                // A task that is still too big is split below.
+                parse(&second, repo_names, phase)
+                    .or(outcome)
+                    .map_err(|errors| {
+                        EngineError::InvalidState(format!(
+                            "el orquestador no devolvió un backlog válido: {}",
+                            errors.join("; ")
+                        ))
+                    })
+            }
+        }
+    }
+    .await;
+    let _ = provider.close(session).await;
+    answered
+}
+
+/// Where a plan turn records a model that cannot run.
+struct BlockOn<'a> {
+    shared: &'a EngineShared,
+    switch: bool,
+}
+
 async fn turn(
     provider: Arc<dyn AgentProvider>,
     policy: agents::IdlePolicy,
     session: &agents::SessionHandle,
     prompt: String,
     phase: BacklogPhase,
+    blocks: &BlockOn<'_>,
 ) -> Result<(Option<Value>, String), EngineError> {
     let mut input = TurnInput::new(prompt);
     input.output_schema = Some(proposal_schema(phase));
     let supervision = agents::Supervision::new(ulid::Ulid::generate().to_string(), policy);
+    let provider_id = provider.id().to_owned();
     let mut stream = agents::SupervisedTurn::start(provider, session, input, supervision).await?;
     let mut text = String::new();
     let mut structured = None;
@@ -474,7 +583,23 @@ async fn turn(
                 structured = structured_output.or(structured);
                 break;
             }
-            AgentEvent::TurnFailed { message, .. } => {
+            AgentEvent::TurnFailed {
+                message,
+                error_class,
+                reset_at,
+                ..
+            } => {
+                let now = blocks.shared.clock.now_ms();
+                let limits = &blocks.shared.usage_limits;
+                match error_class {
+                    agents::ErrorClass::RateLimit => {
+                        limits.record(&provider_id, reset_at.as_deref(), now);
+                    }
+                    agents::ErrorClass::Auth | agents::ErrorClass::Environment if blocks.switch => {
+                        limits.mark_unavailable(&provider_id, now);
+                    }
+                    _ => {}
+                }
                 return Err(EngineError::InvalidState(message));
             }
             _ => {}

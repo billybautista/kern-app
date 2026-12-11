@@ -610,7 +610,10 @@ async fn execute_and_validate_setter_turn(
     loop {
         let provider_id = provider.id().to_owned();
         match crate::usage_limits::wait_out_limits(shared, feature_id, cmd_rx, || async {
-            Ok(provider_id.clone())
+            Ok(vec![crate::usage_limits::Candidate {
+                provider: provider_id.clone(),
+                model: None,
+            }])
         })
         .await
         {

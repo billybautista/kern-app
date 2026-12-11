@@ -64,4 +64,46 @@ describe("team settings", () => {
     });
     expect(within(devs).queryByText(/él mismo revisa sus tasks/)).toBeNull();
   });
+
+  it("adds a fallback to an agent and saves the chain in order", async () => {
+    const fake = createFakeKerndClient({
+      providers: [
+        makeProvider({ id: "claude", name: "Claude Code" }),
+        makeProvider({ id: "codex", name: "Codex" }),
+      ],
+    });
+    setKerndClientForTests(fake);
+    renderWithProviders(<TeamSettings workspaceId="ws-1" />);
+
+    const pm = await screen.findByTestId("team-role-pm");
+    const agent = within(pm).getByTestId("team-agent");
+    fireEvent.click(within(agent).getByTestId("model-chain-add"));
+    expect(within(agent).getAllByTestId("model-chain-row")).toHaveLength(2);
+    expect(within(agent).getByText(/sigue con el siguiente/)).toBeTruthy();
+    fireEvent.click(
+      within(agent).getByRole("combobox", {
+        name: "PM Respaldo 1 Proveedor",
+      }),
+    );
+    fireEvent.click(await screen.findByRole("option", { name: "Codex" }));
+
+    // The fallback moves above the primary: it becomes the primary.
+    fireEvent.click(
+      within(agent).getByRole("button", { name: "Subir Respaldo 1" }),
+    );
+    fireEvent.click(within(agent).getByRole("button", { name: "Guardar" }));
+
+    await waitFor(() => {
+      expect(
+        fake.requests.some((request) => request.method === "team.save_agent"),
+      ).toBe(true);
+    });
+    const saved = fake.requests.find(
+      (request) => request.method === "team.save_agent",
+    );
+    expect(saved?.params).toMatchObject({
+      role: "pm",
+      modelChain: [{ providerId: "codex" }, { providerId: "claude" }],
+    });
+  });
 });
