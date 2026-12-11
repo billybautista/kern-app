@@ -39,6 +39,7 @@ import { useChatChanges } from "../kernd-data/use-chat-changes";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { useWindowFullscreen } from "../shell/use-window-fullscreen";
 import {
+  openSessionPanel,
   sessionDetailsOpenStore,
   sessionPanelFullscreenStore,
   sessionPanelOpenStore,
@@ -274,6 +275,15 @@ export function ThreadView({
   const [inlineTask, setInlineTask] = useState<HTMLDivElement | null>(null);
   const [closedTaskId, setClosedTaskId] = useState<string | null>(null);
   const showTask = taskId !== null && (!hasChat || taskId !== closedTaskId);
+  // Beside the chat a task opens in the panel, in the board's place: the
+  // window never holds more than the sidebar, the chat and one panel.
+  const [panelTaskSlot, setPanelTaskSlot] = useState<HTMLElement | null>(null);
+  const taskInPanel = hasChat && !panelFullscreen;
+  useEffect(() => {
+    if (taskId !== null && taskInPanel) {
+      openSessionPanel("tasks");
+    }
+  }, [taskId, taskInPanel]);
 
   function renderTask(content: ReactNode, compact: boolean) {
     if (!hasChat) {
@@ -285,6 +295,11 @@ export function ThreadView({
           {content}
         </div>
       );
+    }
+    if (taskInPanel) {
+      return panelTaskSlot === null
+        ? null
+        : createPortal(content, panelTaskSlot);
     }
     if (compact && inlineTask !== null) {
       return createPortal(content, inlineTask);
@@ -661,6 +676,11 @@ export function ThreadView({
             setClosedTaskId(null);
             onOpenFeature(featureId);
           }}
+          task={
+            showTask
+              ? { slot: setPanelTaskSlot, onClose: onShowChat }
+              : undefined
+          }
           planChat={
             archived
               ? undefined

@@ -24,7 +24,6 @@ import type {
 import { type ReactNode, useState } from "react";
 import { Menu, ResizablePanel } from "ui";
 import { ConnectionStatus } from "../ConnectionStatus";
-import { ProviderIcon } from "../chat/ProviderIcon";
 import { featureStatusKey } from "../features/feature-status";
 import { useI18n } from "../i18n";
 import type { UseThreadsResult } from "../kernd-data";
@@ -47,6 +46,9 @@ import { currentTask, threadWaitsForUser } from "../threads/thread-state";
 import type { ShellView } from "./TopBar";
 import { threadAgeLabel } from "./thread-age";
 import { useWindowFullscreen } from "./use-window-fullscreen";
+
+const HOVER =
+  "opacity-0 focus-visible:opacity-100 group-focus-within/project:opacity-100 group-hover/project:opacity-100";
 
 const NOTE =
   "px-[var(--kern-space-4)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]";
@@ -347,28 +349,15 @@ export const ACTIVITY_STYLES = {
   },
 } as const;
 
-/** What waits for the user gets a labelled pill; the rest is a coloured badge. */
-function ThreadActivityIcon({ activity }: { activity: ThreadActivity }) {
-  const { t } = useI18n();
-  const { icon: Icon, tone, soft, spin } = ACTIVITY_STYLES[activity];
-  const label = t(`thread.activity.${activity}`);
-  return (
-    <span
-      data-testid="sidebar-thread-activity"
-      data-activity={activity}
-      title={label}
-      className={`flex size-5 shrink-0 items-center justify-center rounded-[var(--kern-radius-full)] group-focus-within:hidden group-hover:hidden ${soft} ${tone}`}
-    >
-      <Icon
-        aria-hidden
-        size={13}
-        strokeWidth={2}
-        className={spin ? "animate-spin" : undefined}
-      />
-      <span className="sr-only">{label}</span>
-    </span>
-  );
-}
+/** The dot of a session in the sidebar: grey when idle, coloured by what it does. */
+const ACTIVITY_DOT: Record<ThreadActivity, string> = {
+  working: "bg-[var(--kern-color-info)] animate-pulse",
+  blocked: "bg-[var(--kern-color-danger)]",
+  approval: "bg-[var(--kern-color-warning)]",
+  question: "bg-[var(--kern-color-warning)]",
+  failed: "bg-[var(--kern-color-danger)]",
+  done: "bg-[var(--kern-color-success)]",
+};
 
 function SidebarThread({
   thread,
@@ -386,14 +375,13 @@ function SidebarThread({
   const { t } = useI18n();
   const [deleting, setDeleting] = useState(false);
   const status = currentTask(thread)?.status ?? null;
-  const lastProvider = thread.providers?.at(-1);
   const activity = threadActivity(thread, waits);
-  const emptyDot = (
-    <span
-      aria-hidden
-      className="h-1.5 w-1.5 shrink-0 rounded-[var(--kern-radius-full)] border border-[var(--kern-color-border-strong)]"
-    />
-  );
+  const activityLabel =
+    activity === null ? null : t(`thread.activity.${activity}`);
+  const details = [
+    status === null ? null : t(featureStatusKey(status)),
+    activityLabel,
+  ].filter((part) => part !== null);
   return (
     <li className="kern-enter group relative">
       <button
@@ -403,48 +391,31 @@ function SidebarThread({
         data-waits={waits ? "true" : "false"}
         aria-current={selected ? "page" : undefined}
         aria-label={thread.title}
-        title={
-          status === null
-            ? thread.title
-            : `${thread.title} · ${t(featureStatusKey(status))}`
-        }
+        title={[thread.title, ...details].join(" · ")}
         onClick={onOpen}
-        className={`${itemClass(selected)} relative h-auto! py-1.5 text-[length:var(--kern-font-size-sm)]! group-focus-within:pr-10 group-hover:pr-10`}
+        className={`${itemClass(selected)} h-8! gap-[var(--kern-space-2)]! text-[length:var(--kern-font-size-sm)]! group-focus-within:pr-10 group-hover:pr-10`}
       >
-        {selected ? (
-          <span
-            aria-hidden
-            className="absolute top-1/2 left-0 h-5 w-[3px] -translate-y-1/2 rounded-[var(--kern-radius-full)] bg-[var(--kern-color-accent-text)]"
-          />
+        {/* One dot says what the session is doing; the words are for screen
+            readers and the tooltip. */}
+        <span
+          data-testid="sidebar-thread-activity"
+          data-activity={activity ?? "idle"}
+          className={`size-1.5 shrink-0 rounded-[var(--kern-radius-full)] ${
+            activity === null
+              ? "border border-[var(--kern-color-border-strong)]"
+              : ACTIVITY_DOT[activity]
+          }`}
+        />
+        {activityLabel !== null ? (
+          <span className="sr-only">{activityLabel}</span>
         ) : null}
-        {lastProvider !== undefined ? (
-          <span
-            data-testid="sidebar-thread-providers"
-            className="flex shrink-0 items-center"
-          >
-            <ProviderIcon provider={lastProvider} size={14} />
-          </span>
-        ) : (
-          emptyDot
-        )}
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate">{thread.title}</span>
-          <span
-            data-testid="sidebar-thread-age"
-            className="truncate text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
-          >
-            {activity !== null && ACTIVITY_STYLES[activity].pill ? (
-              <span className={`font-medium ${ACTIVITY_STYLES[activity].tone}`}>
-                {t(`thread.activity.${activity}`)}
-                {" · "}
-              </span>
-            ) : null}
-            {threadAgeLabel(thread.updatedAt, t)}
-          </span>
+        <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+        <span
+          data-testid="sidebar-thread-age"
+          className="shrink-0 text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)] group-focus-within:hidden group-hover:hidden"
+        >
+          {threadAgeLabel(thread.updatedAt, t)}
         </span>
-        {activity === null || activity === "done" ? null : (
-          <ThreadActivityIcon activity={activity} />
-        )}
       </button>
       <button
         type="button"
@@ -452,7 +423,7 @@ function SidebarThread({
         aria-label={t("shell.sidebar.deleteChatAria", { title: thread.title })}
         title={t("shell.sidebar.deleteChat")}
         onClick={() => setDeleting(true)}
-        className={`${ICON_BUTTON} absolute right-[var(--kern-space-4)] top-1.5 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100`}
+        className={`${ICON_BUTTON} absolute right-[var(--kern-space-4)] top-1 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100`}
       >
         <Trash2 aria-hidden size={14} strokeWidth={1.75} />
       </button>
@@ -506,7 +477,8 @@ function SidebarProject({
       aria-label={project.name}
       className="mb-[var(--kern-space-3)] flex flex-col"
     >
-      <div className="relative">
+      {/* The project's actions show when it is pointed at or focused. */}
+      <div className="group/project relative">
         <button
           type="button"
           data-testid="sidebar-project-open"
@@ -536,7 +508,7 @@ function SidebarProject({
             { name: project.name },
           )}
           onClick={() => setCollapsed(!collapsed)}
-          className={`${ICON_BUTTON} absolute right-[var(--kern-space-4)] top-1.5`}
+          className={`${ICON_BUTTON} absolute right-[var(--kern-space-4)] top-1.5${collapsed ? "" : ` ${HOVER}`}`}
         >
           <ChevronDown
             aria-hidden
@@ -551,7 +523,7 @@ function SidebarProject({
               type="button"
               data-testid="sidebar-project-menu"
               aria-label={t("project.actions", { name: project.name })}
-              className={`${ICON_BUTTON} absolute right-[calc(var(--kern-space-4)+28px)] top-1.5`}
+              className={`${ICON_BUTTON} absolute right-[calc(var(--kern-space-4)+28px)] top-1.5 data-[state=open]:opacity-100 ${HOVER}`}
             >
               <Ellipsis aria-hidden size={16} strokeWidth={1.75} />
             </button>
@@ -696,7 +668,7 @@ function SidebarProjects({
           {t(work.error)}
         </p>
       ) : null}
-      {withoutProjects ? (
+      {withoutProjects && projects.length === 0 ? (
         <>
           <p className={NOTE}>{t("shell.sidebar.noProjects")}</p>
           <button

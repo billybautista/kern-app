@@ -209,20 +209,22 @@ function ProjectForm({
               </ul>
             ) : null}
             <div
-              className={`flex flex-col items-center gap-[var(--kern-space-3)] px-[var(--kern-space-3)] ${
+              // Add a folder or clone one: two buttons in a row; the clone
+              // form takes the whole width when it opens.
+              className={`flex flex-wrap items-center justify-center gap-[var(--kern-space-2)] px-[var(--kern-space-3)] ${
                 options.length > 0
                   ? "py-[var(--kern-space-2)]"
                   : "py-[var(--kern-space-5)]"
               }`}
             >
               {options.length === 0 && workspace.data !== null ? (
-                <p className="text-center text-[var(--kern-color-text-muted)]">
+                <p className="w-full text-center text-[var(--kern-color-text-muted)]">
                   {t("project.form.noRepos")}
                 </p>
               ) : null}
               <Button
                 size="sm"
-                variant={options.length > 0 ? "ghost" : "secondary"}
+                variant="secondary"
                 data-testid="project-add-folder"
                 disabled={detecting || saving}
                 onClick={() => void addFolder()}
@@ -245,15 +247,28 @@ function ProjectForm({
             </div>
           </div>
         </fieldset>
-        <div className="flex flex-col gap-[var(--kern-space-1)]">
-          <label htmlFor="project-goal">{t("project.form.goal")}</label>
+        {/* Optional, so it waits folded unless the project already has one. */}
+        <details
+          data-testid="project-goal-section"
+          open={(project?.goal ?? "") !== ""}
+          className="group/goal"
+        >
+          <summary className="kern-focus-ring w-fit cursor-pointer list-none rounded-[var(--kern-radius-sm)] text-[var(--kern-color-text-muted)] hover:text-[var(--kern-color-text)] group-open/goal:mb-[var(--kern-space-1)] group-open/goal:text-[var(--kern-color-text)] [&::-webkit-details-marker]:hidden">
+            <span className="group-open/goal:hidden">
+              + {t("project.form.addGoal")}
+            </span>
+            <span className="hidden group-open/goal:inline">
+              {t("project.form.goal")}
+            </span>
+          </summary>
           <Textarea
             id="project-goal"
+            aria-label={t("project.form.goal")}
             value={goal}
             placeholder={t("project.form.goalPlaceholder")}
             onChange={(event) => setGoal(event.target.value)}
           />
-        </div>
+        </details>
         {error !== null || workspace.error !== null ? (
           <p role="alert" className="text-[var(--kern-color-danger)]">
             {t(error ?? workspace.error ?? "errors.generic")}

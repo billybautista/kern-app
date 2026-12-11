@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import type { ModelRef, ProviderInfo, TeamAgent, TeamRole } from "protocol-ts";
 import { useId, useState } from "react";
 import { Button, Input, useToast } from "ui";
@@ -6,7 +6,7 @@ import { ModelChainEditor } from "../features/ModelChainEditor";
 import { type I18nKey, useI18n } from "../i18n";
 import { useProviders, useTeam } from "../kernd-data";
 import { StepRulesEditor } from "../workflow/StepRulesEditor";
-import { SettingsError, SettingsGroup } from "./SettingsPrimitives";
+import { SettingsError } from "./SettingsPrimitives";
 
 const ROLES: readonly {
   role: TeamRole;
@@ -61,7 +61,23 @@ function chainOf(draft: Draft): ModelRef[] {
   return draft.chain.filter((model) => model.providerId.length > 0);
 }
 
-/** The team of the workspace: who plans, who builds and who reviews. */
+/** How a model of an agent's chain reads in its row. */
+function modelLabel(
+  model: ModelRef,
+  providers: readonly ProviderInfo[],
+): string {
+  const provider =
+    providers.find((option) => option.id === model.providerId)?.name ??
+    model.providerId;
+  return model.modelId != null && model.modelId !== ""
+    ? `${provider} · ${model.modelId}`
+    : provider;
+}
+
+/**
+ * The team of the workspace: who plans, who builds and who reviews. Each role
+ * is a row with its agents under it; an agent opens to be edited.
+ */
 export function TeamSettings({ workspaceId }: { workspaceId: string }) {
   const { t } = useI18n();
   const toast = useToast();
@@ -115,46 +131,25 @@ export function TeamSettings({ workspaceId }: { workspaceId: string }) {
       {ROLES.map(({ role, title, help, add }) => {
         const members = agents.filter((agent) => agent.role === role);
         return (
-          <SettingsGroup
+          <section
             key={role}
-            title={t(title)}
-            description={t(help)}
-            testId={`team-role-${role}`}
+            data-testid={`team-role-${role}`}
+            aria-label={t(title)}
+            className="flex flex-col gap-[var(--kern-space-2)]"
           >
-            {members.map((agent) => (
-              <AgentEditor
-                key={agent.id}
-                initial={draftOf(agent)}
-                providers={providers.data ?? []}
-                canRemove={members.length > 1}
-                onSave={save}
-                onRemove={() => void remove(agent.id)}
-              />
-            ))}
-            {adding?.role === role ? (
-              <AgentEditor
-                initial={adding}
-                providers={providers.data ?? []}
-                canRemove
-                onSave={async (draft) => {
-                  const saved = await save(draft);
-                  if (saved) {
-                    setAdding(null);
-                  }
-                  return saved;
-                }}
-                onRemove={() => setAdding(null)}
-              />
-            ) : null}
-            {role === "dev" && devs === 1 ? (
-              <p className="px-[var(--kern-space-4)] py-[var(--kern-space-3)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-                {t("settings.team.oneDev")}
-              </p>
-            ) : null}
-            <div className="px-[var(--kern-space-4)] py-[var(--kern-space-2)]">
+            <div className="flex items-start justify-between gap-[var(--kern-space-4)] px-[var(--kern-space-1)]">
+              <div className="flex min-w-0 flex-col gap-[var(--kern-space-1)]">
+                <h3 className="text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)]">
+                  {t(title)}
+                </h3>
+                <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+                  {t(help)}
+                </p>
+              </div>
               <Button
                 size="sm"
                 variant="ghost"
+                className="shrink-0"
                 disabled={adding !== null}
                 onClick={() =>
                   setAdding({
@@ -170,7 +165,42 @@ export function TeamSettings({ workspaceId }: { workspaceId: string }) {
                 {t(add)}
               </Button>
             </div>
-          </SettingsGroup>
+            {members.length > 0 || adding?.role === role ? (
+              <div className="flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]">
+                {members.map((agent) => (
+                  <AgentEditor
+                    key={agent.id}
+                    initial={draftOf(agent)}
+                    providers={providers.data ?? []}
+                    canRemove={members.length > 1}
+                    collapsible
+                    onSave={save}
+                    onRemove={() => void remove(agent.id)}
+                  />
+                ))}
+                {adding?.role === role ? (
+                  <AgentEditor
+                    initial={adding}
+                    providers={providers.data ?? []}
+                    canRemove
+                    onSave={async (draft) => {
+                      const saved = await save(draft);
+                      if (saved) {
+                        setAdding(null);
+                      }
+                      return saved;
+                    }}
+                    onRemove={() => setAdding(null)}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+            {role === "dev" && devs === 1 ? (
+              <p className="px-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
+                {t("settings.team.oneDev")}
+              </p>
+            ) : null}
+          </section>
         );
       })}
     </div>
@@ -181,12 +211,15 @@ function AgentEditor({
   initial,
   providers,
   canRemove,
+  collapsible = false,
   onSave,
   onRemove,
 }: {
   initial: Draft;
   providers: readonly ProviderInfo[];
   canRemove: boolean;
+  /** A saved agent reads as one row and opens to be edited. */
+  collapsible?: boolean;
   onSave: (draft: Draft) => Promise<boolean>;
   onRemove: () => void;
 }) {
@@ -198,11 +231,8 @@ function AgentEditor({
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   const label = draft.name.trim() || t("settings.team.unnamed");
 
-  return (
-    <div
-      className="flex flex-col gap-[var(--kern-space-3)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]"
-      data-testid="team-agent"
-    >
+  const fields = (
+    <div className="flex flex-col gap-[var(--kern-space-3)] px-[var(--kern-space-1)] py-[var(--kern-space-3)]">
       <div className="flex flex-wrap items-end gap-[var(--kern-space-3)]">
         <label
           htmlFor={nameId}
@@ -283,5 +313,43 @@ function AgentEditor({
         </Button>
       </div>
     </div>
+  );
+  if (!collapsible) {
+    return <div data-testid="team-agent">{fields}</div>;
+  }
+  return (
+    <details data-testid="team-agent" className="group/agent">
+      <summary className="kern-focus-ring flex cursor-pointer list-none items-center gap-[var(--kern-space-3)] px-[var(--kern-space-1)] py-[var(--kern-space-2)] [&::-webkit-details-marker]:hidden">
+        <span className="flex min-w-0 flex-1 items-baseline gap-[var(--kern-space-2)]">
+          <span className="truncate text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text)]">
+            {label}
+          </span>
+          {draft.specialty.trim() !== "" ? (
+            <span className="truncate text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+              {draft.specialty}
+            </span>
+          ) : null}
+        </span>
+        <span className="flex shrink-0 items-center gap-[var(--kern-space-1)]">
+          {chainOf(draft).map((model, index) => (
+            <span
+              // A chain may repeat a provider with another model.
+              // biome-ignore lint/suspicious/noArrayIndexKey: the order is the identity
+              key={index}
+              className="rounded-[var(--kern-radius-full)] border border-[var(--kern-color-border)] px-[var(--kern-space-2)] py-0.5 text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+            >
+              {modelLabel(model, providers)}
+            </span>
+          ))}
+        </span>
+        <ChevronDown
+          aria-hidden
+          size={14}
+          strokeWidth={2}
+          className="shrink-0 text-[var(--kern-color-text-muted)] transition-transform group-open/agent:rotate-180"
+        />
+      </summary>
+      {fields}
+    </details>
   );
 }
