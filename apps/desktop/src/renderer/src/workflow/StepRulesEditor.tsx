@@ -69,9 +69,14 @@ export function StepRulesEditor({
             <li
               key={rule}
               data-testid="step-rule"
-              className="flex items-center gap-[var(--kern-space-1)]"
+              className="group flex items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-xl)] bg-[var(--kern-color-bg)] pr-1 pl-[var(--kern-space-3)]"
             >
+              <span
+                aria-hidden
+                className="size-1.5 shrink-0 rounded-[var(--kern-radius-full)] bg-[var(--kern-color-accent)]"
+              />
               <Input
+                className="h-10 border-0! bg-transparent! px-[var(--kern-space-2)]! hover:border-0!"
                 aria-label={t("workflow.rules.editAria", {
                   step: stepName,
                   index: index + 1,
@@ -96,6 +101,7 @@ export function StepRulesEditor({
               <Button
                 size="sm"
                 variant="ghost"
+                className="size-8 rounded-[var(--kern-radius-full)] px-0 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
                 aria-label={t("workflow.rules.removeAria", {
                   step: stepName,
                   index: index + 1,
@@ -109,8 +115,15 @@ export function StepRulesEditor({
           ))}
         </ol>
       ) : null}
-      <div className="flex items-center gap-[var(--kern-space-1)]">
+      <div className="flex items-center gap-[var(--kern-space-1)] rounded-[var(--kern-radius-lg)] border border-dashed border-[var(--kern-color-border-strong)] pr-1 pl-[var(--kern-space-3)] transition-colors focus-within:border-solid focus-within:border-[var(--kern-color-accent)]">
+        <Plus
+          aria-hidden
+          size={14}
+          strokeWidth={1.75}
+          className="shrink-0 text-[var(--kern-color-text-muted)]"
+        />
         <Input
+          className="h-10 border-0! bg-transparent! px-[var(--kern-space-2)]! hover:border-0!"
           data-testid="step-rule-new"
           aria-label={t("workflow.rules.addAria", { step: stepName })}
           placeholder={t("workflow.rules.addPlaceholder")}
@@ -126,12 +139,14 @@ export function StepRulesEditor({
         />
         <Button
           size="sm"
-          variant="secondary"
+          variant="primary"
+          className={`h-8 rounded-[var(--kern-radius-md)] px-[var(--kern-space-3)] transition-opacity ${
+            adding.trim() === "" ? "pointer-events-none opacity-0" : ""
+          }`}
           data-testid="step-rule-add"
           disabled={disabled || adding.trim() === ""}
           onClick={commitAdd}
         >
-          <Plus aria-hidden size={14} strokeWidth={1.75} />
           {t("workflow.rules.add")}
         </Button>
       </div>

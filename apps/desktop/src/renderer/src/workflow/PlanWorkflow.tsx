@@ -7,6 +7,7 @@ import type {
   TeamRole,
 } from "protocol-ts";
 import { useState } from "react";
+import { ProviderIcon } from "../chat/ProviderIcon";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { backlogChanged } from "../kernd-data";
@@ -19,7 +20,10 @@ import {
   sessionPanelTabStore,
 } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
-import { agentRunnerLabel } from "../threads/agent-runner-label";
+import {
+  agentModelName,
+  agentRunnerLabel,
+} from "../threads/agent-runner-label";
 import { RoleAvatar } from "./WorkflowGraph";
 import { roleOfStep, type WorkflowRole } from "./workflow-roles";
 
@@ -166,6 +170,29 @@ export function rulesInPlan(backlog: Backlog, step: PlanStepInfo): string[] {
   return own.length > 0 ? own : (step.rules ?? []);
 }
 
+/** The provider as its icon, then the model: the name is in the tooltip. */
+function RunnerLine({
+  provider,
+  model,
+  providers,
+}: {
+  provider: string;
+  model: string | null | undefined;
+  providers: readonly ProviderInfo[];
+}) {
+  return (
+    <span
+      title={agentRunnerLabel(provider, model, providers)}
+      className="flex min-w-0 items-center gap-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]"
+    >
+      <ProviderIcon provider={provider} size={14} />
+      <span className="truncate">
+        {agentModelName(provider, model, providers)}
+      </span>
+    </span>
+  );
+}
+
 export interface PlanAgent {
   step: PlanStepInfo;
   role: WorkflowRole;
@@ -251,11 +278,6 @@ export function PlanWorkflow({
           const key = teamAgentKey(agent.id);
           const selected = key === openStep;
           const primary = agent.modelChain[0];
-          const runner = agentRunnerLabel(
-            primary?.providerId ?? "",
-            primary?.modelId ?? null,
-            providers,
-          );
           const changed = teamAgentChanged(agent);
           const frame = `flex min-w-0 items-center gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] border py-[var(--kern-space-2)] pr-[var(--kern-space-3)] pl-[var(--kern-space-2)] ${
             selected
@@ -265,7 +287,11 @@ export function PlanWorkflow({
           const body = (
             <>
               <span className="relative">
-                <RoleAvatar role={TEAM_ROLE_AVATARS[agent.role]} size="sm" />
+                <RoleAvatar
+                  role={TEAM_ROLE_AVATARS[agent.role]}
+                  size="md"
+                  solid
+                />
                 {changed ? (
                   <span
                     aria-hidden
@@ -277,9 +303,11 @@ export function PlanWorkflow({
                 <span className="truncate text-[length:var(--kern-font-size-md)] font-medium">
                   {agent.name}
                 </span>
-                <span className="truncate text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-                  {t(TEAM_ROLE_KEYS[agent.role])} · {runner}
-                </span>
+                <RunnerLine
+                  provider={primary?.providerId ?? ""}
+                  model={primary?.modelId}
+                  providers={providers}
+                />
               </span>
             </>
           );
@@ -321,7 +349,7 @@ export function PlanWorkflow({
         const body = (
           <>
             <span className="relative">
-              <RoleAvatar role={agent.role} size="sm" />
+              <RoleAvatar role={agent.role} size="md" solid />
               {agent.changed ? (
                 <span
                   aria-hidden
@@ -333,9 +361,11 @@ export function PlanWorkflow({
               <span className="truncate text-[length:var(--kern-font-size-md)] font-medium">
                 {agent.step.agent}
               </span>
-              <span className="truncate text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-                {agent.runner}
-              </span>
+              <RunnerLine
+                provider={agent.provider}
+                model={agent.model}
+                providers={providers}
+              />
             </span>
           </>
         );

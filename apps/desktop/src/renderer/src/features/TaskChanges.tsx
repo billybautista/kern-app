@@ -97,7 +97,7 @@ export function TaskChanges({
     <section
       data-testid="task-changes"
       aria-label={t("feature.changes.title")}
-      className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]"
+      className="flex flex-col gap-[var(--kern-space-2)]  pt-[var(--kern-space-4)]"
     >
       <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
         <h3 className="flex items-baseline gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-medium">

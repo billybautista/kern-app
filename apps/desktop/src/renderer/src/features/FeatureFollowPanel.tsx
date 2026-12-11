@@ -175,7 +175,7 @@ function TasksSection({
           ) : null}
           <ul
             data-testid="feature-tasks"
-            className="flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]"
+            className="flex flex-col divide-y divide-[var(--kern-color-border)] "
           >
             {group.tasks.map((task) => (
               <li
@@ -574,7 +574,7 @@ export function FeatureFollowPanel({
       {compact ? null : activity}
 
       {!compact && subtasks.total > 0 ? (
-        <section className="flex flex-col gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]">
+        <section className="flex flex-col gap-[var(--kern-space-2)]  pt-[var(--kern-space-4)]">
           <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
             {t("feature.plan.heading")}
           </h3>

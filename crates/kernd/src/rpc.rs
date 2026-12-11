@@ -71,11 +71,16 @@ impl RpcContext {
         providers: agents::ProviderRegistry,
         git_config: git::GitConfig,
     ) -> Self {
-        Self::with_process_ledger(info, store, events, secrets, providers, git_config, None)
+        Self::build(
+            info, store, events, secrets, providers, git_config, None, false,
+        )
     }
 
     /// Like [`Self::new`], and the engine stops the process groups recorded in
     /// `process_ledger` that a previous `kernd` left alive.
+    ///
+    /// This is the daemon: new sessions also get a short title written by the
+    /// model, which a context built with [`Self::new`] (tests) does not ask for.
     pub fn with_process_ledger(
         info: ServerInfo,
         store: store::Store,
@@ -84,6 +89,29 @@ impl RpcContext {
         providers: agents::ProviderRegistry,
         git_config: git::GitConfig,
         process_ledger: Option<agents::ProcessLedger>,
+    ) -> Self {
+        Self::build(
+            info,
+            store,
+            events,
+            secrets,
+            providers,
+            git_config,
+            process_ledger,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        info: ServerInfo,
+        store: store::Store,
+        events: EventBus,
+        secrets: SecretRegistry,
+        providers: agents::ProviderRegistry,
+        git_config: git::GitConfig,
+        process_ledger: Option<agents::ProcessLedger>,
+        model_titles: bool,
     ) -> Self {
         let chats = ChatService::new(
             store.clone(),
@@ -112,6 +140,11 @@ impl RpcContext {
         engine_cfg.process_ledger = process_ledger;
         let engine = engine::EngineHandle::new(engine_cfg);
         let chats = chats.with_engine(engine.clone());
+        let chats = if model_titles {
+            chats.with_model_titles()
+        } else {
+            chats
+        };
         // A plan that came out as one task goes back to its chat to be done there.
         let solo_chats = chats.clone();
         tokio::spawn(async move {
@@ -958,6 +991,7 @@ impl Connection {
             methods::GIT_DIFF => repo_view_rpc::handle_diff(params, ctx).await?,
             methods::FILES_TREE => repo_view_rpc::handle_tree(params, ctx).await?,
             methods::FILES_READ => repo_view_rpc::handle_read(params, ctx).await?,
+            methods::REPO_ICON => repo_view_rpc::handle_icon(params, ctx).await?,
             methods::SYSTEM_ACTIVITY => {
                 parse_params::<protocol::methods::EmptyParams>(params)?;
                 to_value(&crate::activity::activity_snapshot(ctx).await?)?

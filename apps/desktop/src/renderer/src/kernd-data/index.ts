@@ -14,6 +14,7 @@ export {
 export { type UseBoardResult, useBoard } from "./use-board";
 export { type UseFeaturesResult, useFeatures } from "./use-features";
 export { type UseInboxResult, useInbox } from "./use-inbox";
+export { useProjectIcon } from "./use-project-icon";
 export {
   type UseProjectKnowledgeResult,
   useProjectKnowledge,

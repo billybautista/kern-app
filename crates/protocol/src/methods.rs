@@ -142,9 +142,10 @@ pub const WORKTREES_CLEANUP: &str = "worktrees.cleanup";
 pub const GIT_DIFF: &str = "git.diff";
 pub const FILES_TREE: &str = "files.tree";
 pub const FILES_READ: &str = "files.read";
+pub const REPO_ICON: &str = "repo.icon";
 
 /// Every request method name.
-pub const ALL: [&str; 97] = [
+pub const ALL: [&str; 98] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -242,6 +243,7 @@ pub const ALL: [&str; 97] = [
     GIT_DIFF,
     FILES_TREE,
     FILES_READ,
+    REPO_ICON,
 ];
 
 /// A request method: its wire name and its params/result types.
@@ -348,6 +350,7 @@ pub struct WorktreesCleanup;
 pub struct GitDiff;
 pub struct FilesTree;
 pub struct FilesRead;
+pub struct RepoIcon;
 
 impl Method for Handshake {
     const NAME: &'static str = HANDSHAKE;
@@ -701,6 +704,12 @@ impl Method for FilesRead {
     const NAME: &'static str = FILES_READ;
     type Params = crate::repo_files::FilesReadParams;
     type Result = crate::repo_files::FilesReadResult;
+}
+
+impl Method for RepoIcon {
+    const NAME: &'static str = REPO_ICON;
+    type Params = crate::repo_files::RepoIconParams;
+    type Result = crate::repo_files::RepoIconResult;
 }
 
 impl Method for WorktreesCleanup {

@@ -121,7 +121,7 @@ export function WorkedSummary({ turn }: { turn: LiveTurn }) {
           className="[details[open]_&]:rotate-90"
         />
       </summary>
-      <div className="mt-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-3)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-3)]">
+      <div className="mt-[var(--kern-space-3)] flex flex-col gap-[var(--kern-space-3)]  pt-[var(--kern-space-3)]">
         {reasoning.length > 0 ? (
           <p className="whitespace-pre-wrap text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
             {reasoning}

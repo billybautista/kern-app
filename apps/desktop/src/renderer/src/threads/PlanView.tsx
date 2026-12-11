@@ -26,6 +26,7 @@ import {
 } from "./plan-chat";
 import { isProposal, planHistory } from "./plan-history";
 import { useReportPlanStepButton } from "./plan-step-visibility";
+import { WorkingNotice } from "./WorkingNotice";
 
 const MUTED =
   "text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]";
@@ -639,7 +640,7 @@ export function PlanView({
             <li
               key={item.key}
               data-testid="backlog-item"
-              className="flex flex-col gap-[var(--kern-space-1)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-2)]"
+              className="flex flex-col gap-[var(--kern-space-1)]  pt-[var(--kern-space-2)]"
             >
               <div className="flex items-start justify-between gap-[var(--kern-space-2)]">
                 <span className="min-w-0 font-semibold">
@@ -772,9 +773,9 @@ export function PlanView({
         </p>
       ) : null}
       {state.running && approved ? (
-        <p data-testid="backlog-running" className={MUTED}>
+        <WorkingNotice data-testid="backlog-running">
           {t("backlog.running")}
-        </p>
+        </WorkingNotice>
       ) : null}
       {failed !== null ? (
         <p
@@ -788,7 +789,7 @@ export function PlanView({
         <ol
           ref={exchangeRef}
           data-testid="plan-chat-exchange"
-          className="flex flex-col gap-[var(--kern-space-3)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)] font-[family-name:var(--kern-font-sans)] text-[length:var(--kern-font-size-md)]"
+          className="flex flex-col gap-[var(--kern-space-3)]  pt-[var(--kern-space-4)] font-[family-name:var(--kern-font-sans)] text-[length:var(--kern-font-size-md)]"
         >
           {exchange.map((message) =>
             message.role === "user" ? (
@@ -840,17 +841,23 @@ export function PlanView({
       {sideChat ? null : footer}
     </div>
   );
+  // One scroller for the whole page, so its bar sits on the right edge of the
+  // window; the chat stays in view beside the plan while this one moves.
   return sideChat ? (
-    <div className="flex min-h-0 flex-1">
-      {plan}
-      <PlanSideChat
-        messages={conversation}
-        disabled={busy}
-        running={state.running}
-        onSend={askChange}
-        actions={actions}
-        status={sideStatus}
-      />
+    <div className="flex min-h-0 flex-1 overflow-y-auto">
+      <div className="min-w-0 flex-1 p-[var(--kern-space-4)] [overflow-wrap:anywhere]">
+        <div className="mx-auto w-full max-w-3xl">{body}</div>
+      </div>
+      <div className="sticky top-0 h-full shrink-0 self-start">
+        <PlanSideChat
+          messages={conversation}
+          disabled={busy}
+          running={state.running}
+          onSend={askChange}
+          actions={actions}
+          status={sideStatus}
+        />
+      </div>
     </div>
   ) : (
     plan

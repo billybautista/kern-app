@@ -17,10 +17,10 @@ use protocol::methods::{
     ProjectAgentRulesGet, ProjectAgentRulesSet, ProjectContextSet, ProjectCreate, ProjectDelete,
     ProjectKnowledge, ProjectList, ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete,
     ProjectNoteSave, ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh,
-    RepoAdd, RepoBranches, RepoClone, RepoRemove, RepoSwitchBranch, SettingsQueueLimitsGet,
-    SettingsQueueLimitsSet, Subscribe, SystemActivity, SystemInfo, TaskGet, TaskRespond,
-    TeamDeleteAgent, TeamList, TeamSaveAgent, TerminalClose, TerminalList, TerminalOpen,
-    TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
+    RepoAdd, RepoBranches, RepoClone, RepoIcon, RepoRemove, RepoSwitchBranch,
+    SettingsQueueLimitsGet, SettingsQueueLimitsSet, Subscribe, SystemActivity, SystemInfo, TaskGet,
+    TaskRespond, TeamDeleteAgent, TeamList, TeamSaveAgent, TerminalClose, TerminalList,
+    TerminalOpen, TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
     ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
     ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject, ThreadList,
     ThreadMove, ThreadPlanAdvise, ThreadPlanAgent, ThreadPlanAssign, ThreadPlanClassify,
@@ -204,6 +204,7 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(GitDiff);
     method!(FilesTree);
     method!(FilesRead);
+    method!(RepoIcon);
 
     let mut notifications = Vec::new();
     macro_rules! notification {
