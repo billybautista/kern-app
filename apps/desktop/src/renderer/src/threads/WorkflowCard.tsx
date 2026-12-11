@@ -6,15 +6,22 @@ import {
   workflowPreparing,
   workflowVersion,
 } from "../workflow/WorkflowView";
+import { planCardFrame } from "./plan-card-frame";
 import { WorkingNotice } from "./WorkingNotice";
 
-/** The workflow of the request, in the chat and apart from the plan card. */
+/**
+ * The workflow of the request in the chat: on its own while it waits to be
+ * confirmed, and at the top of the Technical Plan's card once that is written.
+ */
 export function WorkflowCard({
   threadId,
   chatRunning,
+  grouped = false,
 }: {
   threadId: string;
   chatRunning: boolean;
+  /** Inside the group with the Technical Plan, which draws the border. */
+  grouped?: boolean;
 }) {
   const { t } = useI18n();
   const { state, reload } = useBacklog(threadId, chatRunning);
@@ -26,7 +33,7 @@ export function WorkflowCard({
     <section
       data-testid="workflow-card"
       aria-label={t("workflow.card.title")}
-      className="my-[var(--kern-space-3)] flex w-full flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-xl)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-6)] shadow-sm"
+      className={planCardFrame(grouped)}
     >
       <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold text-[var(--kern-color-text)] [&>svg]:text-[var(--kern-color-text-muted)]">
         <Workflow aria-hidden size={16} strokeWidth={2} />

@@ -57,7 +57,6 @@ test("asks in the chat with options and shows no plan until there are tasks @AC-
     "kern:options",
   );
   await expect(page.getByTestId("backlog-card")).toHaveCount(0);
-  await expect(page.getByTestId("plan-open")).toHaveCount(0);
 
   // Answering with one tap is a normal chat message and brings the tasks.
   await options.getByRole("button", { name: "Por proyecto" }).click();
@@ -87,7 +86,7 @@ test("the plan reads in the chat: tasks, route and only the exceptions @AC-3", a
 }) => {
   await openSession(page, "Quiero varias tasks de reportes");
 
-  // No other screen is needed to read it, and a small plan offers none.
+  // It reads whole in the chat; the plan beside it is one click away.
   const card = page.getByTestId("backlog-card");
   const tasks = card.getByTestId("plan-summary-tasks");
   await expect(tasks.getByRole("listitem")).toHaveCount(2);
@@ -106,6 +105,5 @@ test("the plan reads in the chat: tasks, route and only the exceptions @AC-3", a
   await expect(page.getByTestId("agent-panel-note")).toContainText(
     "Alcanza con el modelo actual",
   );
-  await expect(card.getByTestId("plan-open")).toHaveCount(0);
-  await expect(card.getByTestId("plan-open-large")).toHaveCount(0);
+  await expect(card.getByTestId("backlog-card-open")).toHaveCount(1);
 });

@@ -135,9 +135,6 @@ export function WorkflowView({
           >
             {t("plan.confirm.workflow")}
           </Button>
-          <span className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-            {t("plan.chat.hint")}
-          </span>
         </div>
       ) : null}
     </div>

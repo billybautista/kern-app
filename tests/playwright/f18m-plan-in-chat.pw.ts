@@ -45,16 +45,14 @@ async function openSession(page: Page, request: string): Promise<void> {
   await composer.press("Enter");
 }
 
-test("a small plan reads in the chat and offers no other screen @AC-2", async ({
-  page,
-}) => {
+test("a small plan reads whole in the chat @AC-2", async ({ page }) => {
   await openSession(page, "Quiero varias tasks de reportes");
   const card = page.getByTestId("backlog-card");
   await expect(
     card.getByTestId("plan-summary-tasks").getByRole("listitem"),
   ).toHaveCount(2);
-  await expect(card.getByTestId("plan-open")).toHaveCount(0);
-  await expect(card.getByTestId("plan-open-large")).toHaveCount(0);
+  // One way to the whole plan, whatever its size.
+  await expect(card.getByTestId("backlog-card-open")).toHaveCount(1);
 });
 
 test("a change asked in the chat brings a new version and the old one collapses @AC-3", async ({
@@ -106,20 +104,22 @@ test("saying so in the chat confirms the plan like the button @AC-4", async ({
   await expect(card.getByTestId("backlog-card-approve")).toHaveCount(0);
 });
 
-test("only a big plan offers the plan screen @AC-5", async ({ page }) => {
+test("the whole plan opens beside the chat @AC-5", async ({ page }) => {
   await openSession(page, "Quiero varias tasks de reportes (muchas)");
 
   const card = page.getByTestId("backlog-card");
   await expect(
     card.getByTestId("plan-summary-tasks").getByRole("listitem"),
   ).toHaveCount(5);
-  await card.getByTestId("plan-open").click();
-  const plan = page.getByTestId("plan-panel").getByTestId("plan-view");
-  // The classification editor stays in the plan screen.
+  await card.getByTestId("backlog-card-open").click();
+  const plan = page.getByTestId("session-panel").getByTestId("plan-view");
+  // The classification editor stays in the plan screen, folded.
+  await plan.getByTestId("plan-options").locator("summary").click();
   await expect(
     plan.getByRole("combobox", { name: "Clasificación del pedido" }),
   ).toBeVisible();
-  await expect(plan.getByTestId("backlog-confirm")).toHaveText(
-    "Aprobar y empezar",
-  );
+  // Its confirmation stays at the foot of the panel, under the plan.
+  await expect(
+    page.getByTestId("session-panel").getByTestId("backlog-confirm"),
+  ).toHaveText("Aprobar y empezar");
 });

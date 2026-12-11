@@ -120,7 +120,7 @@ export const sidebarWidthStore = createPersistedStore<number>(
 export const sessionDetailsOpenStore = createPersistedStore<boolean>(
   "kern.sessionDetails.open",
   parseBoolean,
-  true,
+  false,
 );
 
 /** The side panel takes the whole session area instead of sitting beside the chat. */
