@@ -320,6 +320,18 @@ export const messagesEn: Record<I18nKey, string> = {
   "chat.role.user": "You",
   "chat.role.assistant": "Agent",
   "chat.role.system": "System",
+  "chat.notice.pullRequestOpen": "“{task}” has its PR ready to merge:",
+  "chat.notice.pullRequest": "see PR",
+  "chat.notice.pullRequestN": "PR {n}",
+  "chat.notice.halfway":
+    "Halfway there: {finished} of {total} tasks finished their work.",
+  "chat.notice.readyToMerge": "All set: {count} PRs left to merge.",
+  "chat.notice.blocked": "“{task}” is blocked. Open it to see what it needs.",
+  "chat.notice.failed": "“{task}” failed. Open it to see what happened.",
+  "chat.notice.needsYou": "“{task}” needs an answer from you: {ask}",
+  "chat.notice.modelChanged":
+    "{agent} goes on with “{task}” on {to}: {from} cannot run now.",
+  "chat.notice.allDone": "Done: all {total} tasks are finished.",
   "chat.message.copy": "Copy answer",
   "chat.message.copied": "Copied",
   "chat.message.queued": "Queued",

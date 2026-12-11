@@ -378,3 +378,54 @@ pub struct ChatEventParams {
 pub struct ChatUpdatedParams {
     pub chat: ChatSummary,
 }
+
+/// Start of a system chat message that carries the Coordinator's notices.
+/// The rest of the text is a JSON array of [`CoordinatorNoticeItem`]; the
+/// app shows them in the user's language.
+pub const COORDINATOR_NOTICE_PREFIX: &str = "[kern:notice]";
+
+/// What the Coordinator tells the user about the work of a session. Each one
+/// comes from what happened on the board, never from an agent saying so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CoordinatorNotice {
+    /// A task finished its work: its pull request waits for the user's merge.
+    #[serde(rename_all = "camelCase")]
+    PullRequestOpen { task: String, urls: Vec<String> },
+    /// Half the tasks of the session finished their work.
+    #[serde(rename_all = "camelCase")]
+    Halfway { finished: u32, total: u32 },
+    /// Every task that is not done waits only for the user's merge.
+    #[serde(rename_all = "camelCase")]
+    ReadyToMerge { count: u32 },
+    /// A task stopped and needs a look.
+    #[serde(rename_all = "camelCase")]
+    Blocked { task: String, failed: bool },
+    /// A task needs an answer from the user: `taskId` is the decision.
+    #[serde(rename_all = "camelCase")]
+    NeedsYou {
+        task: String,
+        feature_id: String,
+        task_id: String,
+        ask: String,
+    },
+    /// An agent went on with another model.
+    #[serde(rename_all = "camelCase")]
+    ModelChanged {
+        task: String,
+        agent: String,
+        from: String,
+        to: String,
+    },
+    /// Every task of the session is done.
+    #[serde(rename_all = "camelCase")]
+    AllDone { total: u32 },
+}
+
+/// One notice and the key that keeps it from being told twice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CoordinatorNoticeItem {
+    pub key: String,
+    pub notice: CoordinatorNotice,
+}

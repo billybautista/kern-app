@@ -47,13 +47,13 @@ pub use backlog::{
     ThreadWavesResult, Understanding, WorkflowRoute,
 };
 pub use chat::{
-    AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
-    ChatArchiveParams, ChatChangesParams, ChatChangesResult, ChatCreateParams, ChatEventParams,
-    ChatFileChange, ChatGetParams, ChatGetResult, ChatInterruptParams, ChatListParams,
-    ChatListResult, ChatMessage, ChatMessageRole, ChatMessageState, ChatPermission,
+    AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, COORDINATOR_NOTICE_PREFIX,
+    ChatAckResult, ChatArchiveParams, ChatChangesParams, ChatChangesResult, ChatCreateParams,
+    ChatEventParams, ChatFileChange, ChatGetParams, ChatGetResult, ChatInterruptParams,
+    ChatListParams, ChatListResult, ChatMessage, ChatMessageRole, ChatMessageState, ChatPermission,
     ChatRespondDecision, ChatRespondParams, ChatSendParams, ChatSendResult, ChatStatus,
     ChatSteerDelivery, ChatSteerParams, ChatSteerResult, ChatSummary, ChatUpdatedParams,
-    PlanEntryInfo, PlanStatusInfo,
+    CoordinatorNotice, CoordinatorNoticeItem, PlanEntryInfo, PlanStatusInfo,
 };
 pub use diagnostics::{
     DiagnosticsExportResult, DiagnosticsFeatureCount, DiagnosticsParams, DiagnosticsProvider,

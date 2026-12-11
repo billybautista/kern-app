@@ -98,7 +98,8 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
         .register::<ClientInfo>()
         .register::<ProtocolVersionMismatchData>()
         .register::<LogLevel>()
-        .register::<ServerNotification>();
+        .register::<ServerNotification>()
+        .register::<protocol::CoordinatorNoticeItem>();
 
     let mut methods = Vec::new();
     macro_rules! method {

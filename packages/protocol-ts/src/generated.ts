@@ -450,6 +450,32 @@ export type ClientInfo = {
 	version: string,
 };
 
+/**
+ *  What the Coordinator tells the user about the work of a session. Each one
+ *  comes from what happened on the board, never from an agent saying so.
+ */
+export type CoordinatorNotice = 
+/**  A task finished its work: its pull request waits for the user's merge. */
+{ type: "pull_request_open"; task: string; urls: string[] } | 
+/**  Half the tasks of the session finished their work. */
+{ type: "halfway"; finished: number; total: number } | 
+/**  Every task that is not done waits only for the user's merge. */
+{ type: "ready_to_merge"; count: number } | 
+/**  A task stopped and needs a look. */
+{ type: "blocked"; task: string; failed: boolean } | 
+/**  A task needs an answer from the user: `taskId` is the decision. */
+{ type: "needs_you"; task: string; featureId: string; taskId: string; ask: string } | 
+/**  An agent went on with another model. */
+{ type: "model_changed"; task: string; agent: string; from: string; to: string } | 
+/**  Every task of the session is done. */
+{ type: "all_done"; total: number };
+
+/**  One notice and the key that keeps it from being told twice. */
+export type CoordinatorNoticeItem = {
+	key: string,
+	notice: CoordinatorNotice,
+};
+
 /**  How the tasks of a plan reach the user. */
 export type DeliveryMode = 
 /**

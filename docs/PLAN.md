@@ -120,6 +120,18 @@ flowchart LR
 4. **Entrega:** Kern commitea, sube la branch y abre el PR.
 5. **Merge:** la task queda en Code review esperando tu merge. Kern mira los PRs abiertos cada minuto: mergeado, la task pasa a Listo y se borra su worktree; cerrado sin mergear, la task se bloquea con ese motivo.
 
+### El Coordinador cuenta el avance
+
+Mientras el equipo trabaja, el Coordinador avisa en el chat de la sesión lo que pasó en el tablero, no lo que un agente dice que hizo:
+
+- un PR listo para mergear;
+- una task que se bloqueó o falló;
+- una decisión que espera al usuario, con la misma tarjeta para responderla ahí;
+- un agente que siguió con otro modelo;
+- la mitad del trabajo, y cuando solo quedan PRs para mergear.
+
+Son textos fijos, así que no gastan tokens. Lo que pasa junto llega en un solo mensaje y cada hecho se cuenta una vez. Cuando todas las tasks quedan Listas, el Coordinador resume la sesión en un turno corto: qué se hizo, qué PRs hay y qué quedó pendiente.
+
 ### Qué aprueba el usuario
 
 | Momento | Qué decide |

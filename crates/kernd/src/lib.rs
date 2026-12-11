@@ -11,6 +11,7 @@ pub(crate) mod chat_repo_state;
 pub mod chat_rpc;
 pub mod cli;
 pub mod config;
+pub mod coordinator_notices;
 pub mod debug_agent;
 pub mod diagnostics_rpc;
 pub mod energy;

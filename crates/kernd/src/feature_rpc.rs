@@ -26,6 +26,8 @@ pub struct BusEngineEvents {
     energy: std::sync::Arc<EnergySupervisor>,
     /// Where a plan that came out as one task goes: `(chat id, task)`.
     solo_tasks: Option<tokio::sync::mpsc::UnboundedSender<(String, String)>>,
+    /// Tasks whose board changed, for the Coordinator's notices.
+    progress: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 }
 
 impl BusEngineEvents {
@@ -39,6 +41,19 @@ impl BusEngineEvents {
             secrets,
             energy,
             solo_tasks: None,
+            progress: None,
+        }
+    }
+
+    /// Sends the ids of the tasks whose board changed through `sender`.
+    pub fn with_progress(mut self, sender: tokio::sync::mpsc::UnboundedSender<String>) -> Self {
+        self.progress = Some(sender);
+        self
+    }
+
+    fn progressed(&self, feature_id: &str) {
+        if let Some(sender) = &self.progress {
+            let _ = sender.send(feature_id.to_owned());
         }
     }
 
@@ -56,6 +71,10 @@ impl EngineEvents for BusEngineEvents {
     fn publish(&self, notification: FeatureNotification) {
         match notification {
             FeatureNotification::FeatureEvent(mut params) => {
+                // A model that changed arrives as an escalation.
+                if params.kind == protocol::FeatureEventKind::Escalation {
+                    self.progressed(&params.feature_id);
+                }
                 params.payload = self.secrets.redact_json(&params.payload);
                 let topic = Topic::Feature(params.feature_id.clone());
                 self.events
@@ -76,6 +95,7 @@ impl EngineEvents for BusEngineEvents {
                 );
             }
             FeatureNotification::FeatureUpdated(mut feature) => {
+                self.progressed(&feature.id);
                 feature.title = self.secrets.redact(&feature.title);
                 let topic = Topic::Feature(feature.id.clone());
                 publish_feature_transition(
@@ -97,7 +117,12 @@ impl EngineEvents for BusEngineEvents {
             FeatureNotification::ThreadPlanChanged => {
                 self.events.publish_activity_changed();
             }
+            FeatureNotification::DeliveryChanged { feature_id } => {
+                self.progressed(&feature_id);
+                self.events.publish_activity_changed();
+            }
             FeatureNotification::TaskCreated(task) => {
+                self.progressed(&task.feature_id);
                 self.events
                     .publish_task_created(redact_task_item(task, &self.secrets));
                 self.events.publish_activity_changed();
