@@ -64,6 +64,9 @@ struct State {
     unavailable: HashMap<String, i64>,
     /// The fallback each feature runs on, so the switch is noted once.
     fallbacks: HashMap<String, protocol::ModelFallbackInfo>,
+    /// Per feature, the providers that could not log in or start since its
+    /// last turn that worked: its chain does not go back to them.
+    start_failures: HashMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Default)]
@@ -153,6 +156,33 @@ impl UsageLimits {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         }
+    }
+
+    /// `provider` could not log in or start for `feature_id`.
+    pub(crate) fn note_start_failure(&self, feature_id: &str, provider: &str) {
+        let mut state = self.lock();
+        let failed = state
+            .start_failures
+            .entry(feature_id.to_owned())
+            .or_default();
+        if !failed.iter().any(|seen| seen == provider) {
+            failed.push(provider.to_owned());
+        }
+    }
+
+    /// The providers that could not log in or start for `feature_id`.
+    pub(crate) fn start_failures(&self, feature_id: &str) -> Vec<String> {
+        self.lock()
+            .start_failures
+            .get(feature_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// A turn of `feature_id` worked, or the feature stopped: the next failure
+    /// starts from its whole chain again.
+    pub(crate) fn clear_start_failures(&self, feature_id: &str) {
+        self.lock().start_failures.remove(feature_id);
     }
 
     /// Records that `feature_id` now runs on a fallback instead of its

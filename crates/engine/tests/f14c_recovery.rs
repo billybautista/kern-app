@@ -1055,3 +1055,39 @@ async fn a_task_left_in_the_setter_is_blocked_on_startup_with_a_clear_reason() {
     assert!(blocks[0].instructions_md.contains("Setter"), "{blocks:?}");
     assert!(env.dev.prompts("developer").is_empty());
 }
+
+#[tokio::test]
+async fn a_task_waiting_for_an_answer_that_no_longer_exists_is_blocked_with_a_way_out() {
+    let env = environment(Options::default(), ordinary_reply).await;
+    let (feature, _) = env
+        .store
+        .create_running_feature_in(
+            store::TaskTarget::Workspace(&env.workspace_id),
+            "Colgada",
+            "Su pregunta se canceló.",
+            "developer",
+            1_800_000_000_000,
+        )
+        .await
+        .unwrap();
+    // A wait left by an older Kern: no pending question behind it.
+    sqlx::query("UPDATE features SET status = 'waiting_for_user' WHERE id = ?")
+        .bind(&feature.id)
+        .execute(env.store.pool())
+        .await
+        .unwrap();
+
+    let restarted = restart(&env, None);
+    restarted.resume_all_on_startup().await.unwrap();
+    assert_eq!(
+        status_of(&restarted, &feature.id).await,
+        FeatureStatus::Blocked
+    );
+    let blocks = pending_blocks(&env, &feature.id).await;
+    assert_eq!(blocks.len(), 1, "{blocks:?}");
+    assert!(
+        blocks[0].instructions_md.contains("ya no existe"),
+        "{blocks:?}"
+    );
+    assert!(blocks[0].instructions_md.contains("Reanudar"), "{blocks:?}");
+}

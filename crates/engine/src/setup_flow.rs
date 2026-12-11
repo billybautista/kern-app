@@ -190,7 +190,7 @@ async fn install_dependencies(
                     }),
                 )
                 .await?;
-                let result = supervised_install(&cwd, &run_command, &shared.redactor).await;
+                let result = install_with_repairs(shared, &cwd, &run_command).await;
                 drop(heavy);
                 let (status, log) = match &result {
                     Ok(log) => ("done", shared.redactor.redact(log)),
@@ -963,7 +963,28 @@ pub async fn supervised_install(
     command: &str,
     redactor: &kern_core::Redactor,
 ) -> Result<String, String> {
-    let first = run_setup_command(worktree, command, redactor).await;
+    supervised_install_in(worktree, command, redactor, &BTreeMap::new()).await
+}
+
+/// Like [`supervised_install`], with `env` added to the install's environment.
+async fn supervised_install_in(
+    worktree: &Path,
+    command: &str,
+    redactor: &kern_core::Redactor,
+    env: &BTreeMap<String, String>,
+) -> Result<String, String> {
+    let run = |command: String| async move {
+        run_setup_command_with(
+            worktree,
+            &command,
+            redactor,
+            env,
+            git::DEFAULT_INSTALL_TIMEOUT,
+            None,
+        )
+        .await
+    };
+    let first = run(command.to_owned()).await;
     let Err(output) = first else {
         return first;
     };
@@ -971,8 +992,85 @@ pub async fn supervised_install(
         return Err(output);
     }
     remove_contained_node_modules(worktree).map_err(|err| err.to_string())?;
-    let retry = strip_frozen_install(command);
-    run_setup_command(worktree, &retry, redactor).await
+    run(strip_frozen_install(command)).await
+}
+
+/// What a failed install says about fixing it without an agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstallRepair {
+    /// `node_modules` was left half-written or corrupt: delete it, install again.
+    CleanReinstall,
+    /// The package manager itself is missing: Kern installs it among its tools.
+    MissingTool(&'static str),
+    None,
+}
+
+/// Package managers Kern can install among its own tools with npm.
+const NPM_TOOLS: [&str; 2] = ["pnpm", "yarn"];
+
+/// Signs, in an install's output, of a `node_modules` that is broken rather
+/// than of a problem in the project.
+const BROKEN_MODULES: [&str; 6] = [
+    "ENOTEMPTY",
+    "EEXIST",
+    "EINTEGRITY",
+    "ERR_PNPM_TARBALL_INTEGRITY",
+    "ERR_PNPM_ENOENT",
+    "Cannot read properties of null",
+];
+
+pub(crate) fn install_repair(command: &str, output: &str) -> InstallRepair {
+    let program = command
+        .split_whitespace()
+        .find(|word| !word.contains('='))
+        .unwrap_or_default();
+    if let Some(tool) = NPM_TOOLS.iter().find(|tool| **tool == program) {
+        let missing = [
+            format!("{tool}: command not found"),
+            format!("{tool}: not found"),
+            format!("command not found: {tool}"),
+        ];
+        if missing.iter().any(|sign| output.contains(sign.as_str())) {
+            return InstallRepair::MissingTool(tool);
+        }
+    }
+    if BROKEN_MODULES.iter().any(|sign| output.contains(sign)) {
+        return InstallRepair::CleanReinstall;
+    }
+    InstallRepair::None
+}
+
+/// Installs the dependencies with Kern's tools on `PATH`, and fixes by itself
+/// what needs no agent: a broken `node_modules` or a missing pnpm or yarn.
+async fn install_with_repairs(
+    shared: &EngineShared,
+    cwd: &Path,
+    command: &str,
+) -> Result<String, String> {
+    let redactor = &shared.redactor;
+    let first = supervised_install_in(cwd, command, redactor, &tools_env(&shared.data_dir)).await;
+    let Err(output) = first else {
+        return first;
+    };
+    match install_repair(command, &output) {
+        InstallRepair::CleanReinstall => {
+            remove_contained_node_modules(cwd).map_err(|err| err.to_string())?;
+            supervised_install_in(cwd, command, redactor, &tools_env(&shared.data_dir))
+                .await
+                .map_err(|again| {
+                    format!("{output}\n\nKern borró node_modules y volvió a instalar:\n{again}")
+                })
+        }
+        InstallRepair::MissingTool(tool) => {
+            let install =
+                format!("npm install --prefix . --cache ./npm-cache --no-audit --no-fund {tool}");
+            install_tool(shared, &install).await.map_err(|log| {
+                format!("{output}\n\nKern no pudo instalar {tool} entre sus herramientas: {log}")
+            })?;
+            supervised_install_in(cwd, command, redactor, &tools_env(&shared.data_dir)).await
+        }
+        InstallRepair::None => Err(output),
+    }
 }
 
 pub fn strip_frozen_install(command: &str) -> String {
@@ -1037,22 +1135,6 @@ fn remove_tree_nofollow(path: &Path, is_symlink: bool) -> io::Result<()> {
         fs::remove_file(path)?;
     }
     Ok(())
-}
-
-async fn run_setup_command(
-    cwd: &Path,
-    command: &str,
-    redactor: &kern_core::Redactor,
-) -> Result<String, String> {
-    run_setup_command_with(
-        cwd,
-        command,
-        redactor,
-        &BTreeMap::new(),
-        git::DEFAULT_INSTALL_TIMEOUT,
-        None,
-    )
-    .await
 }
 
 async fn run_setup_command_with(
@@ -1147,6 +1229,44 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
+
+    #[test]
+    fn a_missing_pnpm_or_yarn_is_installed_and_a_broken_node_modules_is_cleaned() {
+        assert_eq!(
+            install_repair("pnpm install", "sh: pnpm: command not found"),
+            InstallRepair::MissingTool("pnpm")
+        );
+        assert_eq!(
+            install_repair(
+                "CI=true yarn install --frozen-lockfile",
+                "/bin/sh: yarn: not found"
+            ),
+            InstallRepair::MissingTool("yarn")
+        );
+        assert_eq!(
+            install_repair("npm ci", "npm ERR! code ENOTEMPTY rename node_modules/.x"),
+            InstallRepair::CleanReinstall
+        );
+        assert_eq!(
+            install_repair(
+                "pnpm install",
+                "ERR_PNPM_TARBALL_INTEGRITY  Got unexpected checksum"
+            ),
+            InstallRepair::CleanReinstall
+        );
+        // npm is not installed by Kern, and a project error is the project's.
+        assert_eq!(
+            install_repair("npm install", "sh: npm: command not found"),
+            InstallRepair::None
+        );
+        assert_eq!(
+            install_repair(
+                "pnpm install",
+                "ERR_PNPM_NO_MATCHING_VERSION  No matching version"
+            ),
+            InstallRepair::None
+        );
+    }
 
     #[test]
     fn names_the_manifest_the_install_command_needs() {

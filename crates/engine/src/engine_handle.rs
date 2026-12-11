@@ -114,6 +114,7 @@ pub(crate) struct EngineShared {
     cores: usize,
     pub(crate) process_ledger: Option<agents::ProcessLedger>,
     pub(crate) usage_limits: crate::usage_limits::UsageLimits,
+    pub(crate) start_heal: crate::start_heal::StartHeal,
     pub(crate) clock: Arc<dyn kern_core::Clock>,
     pub(crate) turn_gates: crate::turn_watch::TurnGates,
     pub(crate) idle_policy: Option<agents::IdlePolicy>,
@@ -266,6 +267,7 @@ impl EngineHandle {
                 cores: std::thread::available_parallelism().map_or(1, usize::from),
                 process_ledger: config.process_ledger,
                 usage_limits: crate::usage_limits::UsageLimits::default(),
+                start_heal: crate::start_heal::StartHeal::default(),
                 clock: config.clock,
                 turn_gates: Default::default(),
                 idle_policy: config.idle_policy,
@@ -1470,13 +1472,20 @@ impl EngineHandle {
         let engine = self.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+            let mut ticks: u64 = 0;
             loop {
                 tick.tick().await;
+                ticks = ticks.wrapping_add(1);
                 if let Err(err) = engine.run_backlogs().await {
                     tracing::warn!(
                         error = %engine.shared.redactor.redact(&err.to_string()),
                         "backlog scheduler"
                     );
+                }
+                // About once a minute: a provider installed or logged in since
+                // may unblock the tasks no provider could start.
+                if ticks.is_multiple_of(20) {
+                    engine.heal_on_provider_change().await;
                 }
             }
         });
@@ -1559,6 +1568,26 @@ impl EngineHandle {
         let mut resumed_ids = Vec::new();
 
         for feature in features {
+            // Waiting for an answer that no longer exists holds the task
+            // forever: it is blocked with a way out instead.
+            if feature.status == "waiting_for_user"
+                && self
+                    .shared
+                    .store
+                    .count_pending_human_tasks(&feature.id)
+                    .await?
+                    == 0
+            {
+                crate::feature_summary::block_feature_with_keyed_technical_task(
+                    &self.shared,
+                    &feature.id,
+                    feature.current_step.as_deref().unwrap_or("engine"),
+                    "technical:stale_wait",
+                    crate::feature_summary::STALE_WAIT_REASON,
+                )
+                .await?;
+                continue;
+            }
             if !matches!(
                 feature.status.as_str(),
                 "running" | "waiting_for_user" | "interrupted"
@@ -1625,7 +1654,72 @@ impl EngineHandle {
             resumed_ids.push(feature.id);
         }
 
+        // A new kernd may have what the last one lacked (a fix, a PATH).
+        self.retry_start_blocks("kernd volvió a arrancar").await;
         Ok(resumed_ids)
+    }
+
+    /// Resumes, by itself, each task blocked because no provider could start,
+    /// while it has tries left. `why` is what may have fixed it.
+    pub async fn retry_start_blocks(&self, why: &str) -> Vec<String> {
+        let blocked = match crate::start_heal::start_blocked(&self.shared).await {
+            Ok(blocked) => blocked,
+            Err(err) => {
+                tracing::warn!(
+                    error = %self.shared.redactor.redact(&err.to_string()),
+                    "could not list the tasks blocked at start"
+                );
+                return Vec::new();
+            }
+        };
+        let mut resumed = Vec::new();
+        for feature_id in blocked {
+            if !self.shared.start_heal.take_retry(&feature_id) {
+                continue;
+            }
+            let note = crate::feature_runner::emit_feature_event(
+                &self.shared,
+                &feature_id,
+                protocol::FeatureEventKind::Escalation,
+                serde_json::json!({
+                    "stage": "start_retry",
+                    "reason": format!("Kern la reanuda sola: {why}."),
+                }),
+            )
+            .await;
+            if let Err(err) = note {
+                tracing::warn!(
+                    error = %self.shared.redactor.redact(&err.to_string()),
+                    "could not record a retry"
+                );
+            }
+            match self.resume_feature(&feature_id).await {
+                Ok(_) => resumed.push(feature_id),
+                Err(err) => tracing::warn!(
+                    error = %self.shared.redactor.redact(&err.to_string()),
+                    "could not resume a task blocked at start"
+                ),
+            }
+        }
+        resumed
+    }
+
+    /// Retries the tasks blocked at start when what the providers say about
+    /// themselves changed since the last look. Probes nothing while no task
+    /// is blocked that way.
+    pub async fn heal_on_provider_change(&self) {
+        let blocked = crate::start_heal::start_blocked(&self.shared)
+            .await
+            .unwrap_or_default();
+        if blocked.is_empty() {
+            return;
+        }
+        let snapshot = self.shared.providers.list().await;
+        let fingerprint = crate::start_heal::fingerprint(&snapshot.providers);
+        if self.shared.start_heal.providers_changed(fingerprint) {
+            self.retry_start_blocks("cambió algún provider instalado o con sesión")
+                .await;
+        }
     }
 
     /// Stops every feature without changing its state, so that the next `kernd`

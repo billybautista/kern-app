@@ -27,6 +27,7 @@ pub mod review_model;
 pub mod setup_flow;
 mod setup_rescue;
 mod stage_delivery;
+pub mod start_heal;
 pub mod step_planner;
 pub(crate) mod task_attempts;
 pub(crate) mod task_flow;

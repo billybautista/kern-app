@@ -50,8 +50,9 @@ pub(crate) struct PrTextInput<'a> {
     pub rules: &'a [String],
 }
 
-/// The Coordinator of the team writes the text, with the first of its models whose
-/// provider is installed; without one, the engine's default provider.
+/// The Coordinator of the team writes the text, with the first of its models
+/// whose provider is installed, logged in and not held by a limit; without
+/// one, another provider that is, and last the engine's default provider.
 pub(crate) async fn writer(
     shared: &EngineShared,
     feature_id: &str,
@@ -66,15 +67,46 @@ pub(crate) async fn writer(
     let team = crate::team_workflow::load(shared, workspace_id, project.as_deref())
         .await
         .ok()?;
-    let chosen = team.pm().and_then(|pm| {
-        pm.model_chain
-            .iter()
-            .find_map(|model| Some((shared.providers.get(&model.provider)?, model.model.clone())))
-    });
+    let chain: Vec<(String, Option<String>)> = team
+        .pm()
+        .map(|pm| {
+            pm.model_chain
+                .iter()
+                .map(|model| (model.provider.clone(), model.model.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let snapshot = shared.providers.list().await;
+    let now = shared.clock.now_ms();
+    let ready: Vec<String> = snapshot
+        .providers
+        .iter()
+        .filter(|entry| {
+            entry.status.installed
+                && entry.status.authenticated != agents::AuthState::Unauthenticated
+                && shared.usage_limits.blocked_until(&entry.id, now).is_none()
+        })
+        .map(|entry| entry.id.clone())
+        .collect();
+    let chosen = pick_writer(&chain, &ready)
+        .and_then(|(id, model)| Some((shared.providers.get(&id)?, model)));
     match chosen {
         Some(found) => Some(found),
         None => shared.default_provider().ok().map(|p| (p, None)),
     }
+}
+
+/// The first model of `chain` on a ready provider, else the first ready
+/// provider with its default model.
+fn pick_writer(
+    chain: &[(String, Option<String>)],
+    ready: &[String],
+) -> Option<(String, Option<String>)> {
+    chain
+        .iter()
+        .find(|(provider, _)| ready.contains(provider))
+        .cloned()
+        .or_else(|| ready.first().map(|provider| (provider.clone(), None)))
 }
 
 fn schema() -> Value {
@@ -209,6 +241,25 @@ pub(crate) async fn one_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_writer_skips_models_whose_provider_cannot_run() {
+        let chain = vec![
+            ("claude".to_owned(), Some("opus".to_owned())),
+            ("codex".to_owned(), None),
+        ];
+        let ready = vec!["codex".to_owned(), "cursor".to_owned()];
+        assert_eq!(
+            pick_writer(&chain, &ready),
+            Some(("codex".to_owned(), None))
+        );
+        let only_other = vec!["cursor".to_owned()];
+        assert_eq!(
+            pick_writer(&chain, &only_other),
+            Some(("cursor".to_owned(), None))
+        );
+        assert_eq!(pick_writer(&chain, &[]), None);
+    }
 
     #[test]
     fn instructions_carry_every_rule() {

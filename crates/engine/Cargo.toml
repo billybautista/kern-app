@@ -28,6 +28,7 @@ url = { workspace = true }
 
 [dev-dependencies]
 nix = { workspace = true }
+sqlx = { workspace = true }
 
 [lints]
 workspace = true
