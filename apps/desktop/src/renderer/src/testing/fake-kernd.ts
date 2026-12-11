@@ -1478,6 +1478,16 @@ export function createFakeKerndClient(
         case "thread.plan_level":
           return { started: true } as MethodMap[M]["result"];
 
+        case "thread.plan_seat": {
+          const seatParams = params as MethodMap["thread.plan_seat"]["params"];
+          return {
+            threadId: seatParams.threadId,
+            version: seatParams.version + 1,
+            items: [],
+            createdAt: new Date(0).toISOString(),
+          } as MethodMap[M]["result"];
+        }
+
         default:
           throw new RpcRequestError(
             ErrorCode.MethodNotFound,

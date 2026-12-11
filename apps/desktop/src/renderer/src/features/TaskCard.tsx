@@ -1,6 +1,6 @@
 import type { HumanTaskItem } from "protocol-ts";
 import { useState } from "react";
-import { Badge, Button } from "ui";
+import { Button } from "ui";
 import { MarkdownMessage } from "../chat/MarkdownMessage";
 import { useI18n } from "../i18n";
 import { CancelFeatureDialog } from "./CancelFeatureDialog";
@@ -169,7 +169,8 @@ export function TaskCard({
       data-testid="task-card"
       data-task-id={task.id}
       data-task-kind={task.kind}
-      className="flex flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] p-[var(--kern-space-4)]"
+      // What waits for the user is the one thing in colour on the screen.
+      className="flex flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-lg)] border border-[color-mix(in_srgb,var(--kern-color-warning)_45%,transparent)] p-[var(--kern-space-4)]"
     >
       <header className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
         <div className="flex min-w-0 flex-col">
@@ -184,11 +185,16 @@ export function TaskCard({
         </div>
         <div className="flex items-center gap-[var(--kern-space-2)]">
           {stopsTheTask(task) ? (
-            <Badge tone="warning">{t(`task.kind.${task.kind}`)}</Badge>
+            <span className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+              {t(`task.kind.${task.kind}`)}
+            </span>
           ) : (
-            <Badge tone="info" data-testid="task-side">
+            <span
+              data-testid="task-side"
+              className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-info)]"
+            >
               {t("task.side.badge")}
-            </Badge>
+            </span>
           )}
           {onOpenFeature !== undefined ? (
             <Button size="sm" variant="ghost" onClick={onOpenFeature}>

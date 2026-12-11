@@ -52,8 +52,8 @@ El equipo vive en el workspace y lo arma el usuario. Los roles son fijos; los ag
 | Rol | Qué hace |
 |---|---|
 | **Coordinador** | Es con quien habla el usuario en el chat. Entiende el pedido desde su lado (objetivo, alcance, lo que queda afuera, supuestos) y propone el equipo con su porqué. Sin modelo propio usa el del chat |
-| **Tech Lead** | Divide el pedido en tasks, especifica cada una, se la asigna a un dev y elige cómo se entrega. En cada task escribe el plan técnico antes de que empiece el dev |
-| **Dev** | Hace las tasks que le asignan. Cada dev puede tener una especialidad. Otro dev revisa su PR; con un solo dev, lo revisa una sesión nueva del mismo agente |
+| **Tech Lead** | Divide el pedido en tasks, especifica cada una (el plan técnico que sigue el dev, así la task no se planifica otra vez), se la asigna a un puesto y elige cómo se entrega. Se queda con las tasks delicadas |
+| **Dev** | Hace las tasks que le asignan. Cada dev puede tener una especialidad. Otro puesto revisa su PR: otro dev o, si no hay, el Tech Lead |
 
 Cada agente tiene:
 - **Una cadena de modelos:** un principal y hasta cuatro respaldos en orden. Si el modelo que toca se queda sin tokens o su provider no puede entrar, sigue con el siguiente sin esperar ni gastar un intento. Solo espera cuando están todos bloqueados.
@@ -102,7 +102,7 @@ El plan llega entero y el usuario lo aprueba una sola vez. El agente del chat pr
    - **Un PR por task** (lo normal): cada task abre su PR. Si depende de otra, sale de la branch de esa task y su PR apunta ahí; cuando la dependencia se mergea, Kern mueve el PR a la base.
    - **Un PR al final:** las tasks se integran de a una en la rama de la sesión y Kern abre los PRs cuando quedan todas integradas.
 
-El usuario puede cambiar el dev de cada task, la entrega y los modelos y reglas de cada agente antes de confirmar. Confirmar el plan crea las tasks con su **brief**, escrito a partir del plan: título, resumen, criterios, la especificación del Tech Lead y el Features Plan. Es la entrada de la task; no se aprueba aparte.
+Cada plan tiene **puestos**: el Tech Lead y los devs que hacen falta (uno en un pedido mediano; en uno grande, los que el Coordinador propone según lo que se puede hacer en paralelo, hasta cuatro). Dos puestos pueden ser el mismo dev del equipo, cada uno con sus sesiones: «Dev 1» y «Dev 2». Antes de confirmar, el usuario puede sumar o sacar devs, cambiar el modelo de un puesto, el puesto de cada task, la entrega y los modelos y reglas de cada agente. Confirmar el plan crea las tasks con su **brief**, escrito a partir del plan: título, resumen, criterios, la especificación del Tech Lead y el Features Plan. Es la entrada de la task; no se aprueba aparte.
 
 ### El recorrido de una task
 

@@ -1,4 +1,3 @@
-import { X } from "lucide-react";
 import type { RepositoryUpdate, WorkspaceUpdateParams } from "protocol-ts";
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Input, useToast } from "ui";
@@ -193,8 +192,13 @@ export function WorkspaceSettingsView({
       }}
       className="flex h-full min-h-0 w-full"
     >
-      <SettingsNav current={pageId} onSelect={setPageId} hasCli={hasCli} />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <SettingsNav
+        current={pageId}
+        onSelect={setPageId}
+        hasCli={hasCli}
+        onBack={onClose}
+      />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-l-[var(--kern-radius-xl)] bg-[var(--kern-color-bg)]">
         <header className="flex h-12 shrink-0 items-center justify-between gap-[var(--kern-space-3)]  px-[var(--kern-space-6)]">
           <nav
             aria-label={t("settings.breadcrumb")}
@@ -213,17 +217,6 @@ export function WorkspaceSettingsView({
               · {workspace.name}
             </span>
           </nav>
-          {onClose !== undefined ? (
-            <button
-              type="button"
-              aria-label={t("settings.back")}
-              title={t("settings.back")}
-              onClick={onClose}
-              className="kern-focus-ring cursor-pointer rounded-[var(--kern-radius-sm)] p-[var(--kern-space-1)] text-[var(--kern-color-text-muted)] hover:bg-[var(--kern-color-surface)] hover:text-[var(--kern-color-text)]"
-            >
-              <X size={16} strokeWidth={1.75} />
-            </button>
-          ) : null}
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto">

@@ -16,7 +16,7 @@ export const BOARD_COLUMNS: ReadonlyArray<{
   { id: "done", labelKey: "board.column.done" },
 ];
 
-/** The colour of each column's title and its dot. */
+/** The colour of each column's dot; its title stays grey. */
 export const BOARD_COLUMN_TONES: Record<BoardColumnInfo, string> = {
   backlog: "text-[var(--kern-color-text-muted)]",
   todo: "text-[var(--kern-color-warning)]",
@@ -139,7 +139,7 @@ export function TaskSummary({
       aria-current={open ? "true" : undefined}
       className={`kern-focus-ring flex w-full cursor-pointer flex-col items-start gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] border bg-[var(--kern-color-surface)] p-[var(--kern-space-3)] text-left transition-colors ${
         open
-          ? "border-[var(--kern-color-accent-text)]"
+          ? "border-[var(--kern-color-border-strong)]"
           : "border-transparent hover:border-[var(--kern-color-border-strong)]"
       }`}
     >
@@ -150,7 +150,7 @@ export function TaskSummary({
         (card.agents ?? []).length === 0 ? (
           <span
             data-testid="board-card-step"
-            className="text-[length:var(--kern-font-size-sm)]"
+            className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
           >
             {card.stepLabel}
           </span>

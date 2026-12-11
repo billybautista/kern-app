@@ -67,23 +67,30 @@ pub(crate) async fn resolve(
     };
     // The team plays what Kern ships; a workflow the user wrote keeps its agents.
     let team = crate::team_workflow::load(shared, &feature.workspace_id, Some(&project.id)).await?;
-    let assignee = plan.as_ref().and_then(|plan| {
+    let item = plan.as_ref().and_then(|plan| {
         plan.items
             .iter()
             .find(|item| item.feature_id.as_deref() == Some(feature_id))
-            .and_then(|item| item.assignee.clone())
     });
+    let assignee = item.and_then(|item| item.assignee.clone());
+    // The Tech Lead already wrote what the developer does in the approved
+    // plan: the task does not plan it again.
+    let planned = item.is_some_and(|item| !item.developer_plan.is_empty());
+    let seats = plan
+        .as_ref()
+        .map(|plan| plan.seats.clone())
+        .unwrap_or_default();
     let session = plan
         .as_ref()
         .map(|plan| plan.team_advice.clone())
         .unwrap_or_default();
     if written.is_none() {
-        team.apply(&mut workflow, assignee.as_deref(), &session);
+        team.apply_seats(&mut workflow, &seats, assignee.as_deref(), &session);
     }
     let (workflow, yaml, source) = if short {
         let mut corto = parse(TEMPLATE_CORTO_YAML)?;
         if project.workflow_yaml.is_none() {
-            team.apply(&mut corto, assignee.as_deref(), &session);
+            team.apply_seats(&mut corto, &seats, assignee.as_deref(), &session);
         } else {
             take_models(&mut corto, &workflow);
         }
@@ -96,8 +103,9 @@ pub(crate) async fn resolve(
     };
 
     let mut workflow = workflow;
+    let replanned = source == "builtin" && planned && workflow.drop_plan_steps();
     // A task starts at its first step: the plan the user confirmed wrote its brief.
-    let yaml = if workflow.drop_setter_steps() {
+    let yaml = if workflow.drop_setter_steps() | replanned {
         render_workflow_yaml(&workflow)
     } else {
         yaml

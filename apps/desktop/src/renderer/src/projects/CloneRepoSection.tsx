@@ -30,7 +30,7 @@ export function CloneRepoSection({
     return (
       <Button
         size="sm"
-        variant="ghost"
+        variant="secondary"
         data-testid="project-clone-open"
         onClick={() => setOpen(true)}
       >

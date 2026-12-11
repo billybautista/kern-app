@@ -39,7 +39,7 @@ function TaskBoardCard({
       aria-current={open ? "true" : undefined}
       className={`kern-focus-ring flex w-full cursor-pointer flex-col items-start gap-[var(--kern-space-2)] rounded-[var(--kern-radius-xl)] border bg-[var(--kern-color-surface)] px-[var(--kern-space-5)] py-[var(--kern-space-4)] text-left transition-colors ${
         open
-          ? "border-[var(--kern-color-accent-text)]"
+          ? "border-[var(--kern-color-border-strong)]"
           : "border-transparent hover:border-[var(--kern-color-border-strong)]"
       }`}
     >
@@ -134,11 +134,11 @@ export function TaskBoardColumns({
             >
               <h3
                 id={`board-page-column-${column.id}`}
-                className={`flex h-10 items-center gap-[var(--kern-space-2)] px-[var(--kern-space-1)] text-[length:var(--kern-font-size-md)] ${BOARD_COLUMN_TONES[column.id]}`}
+                className={`flex h-10 items-center gap-[var(--kern-space-2)] px-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)] font-medium text-[var(--kern-color-text-muted)]`}
               >
                 <span
                   aria-hidden
-                  className="size-2 shrink-0 rounded-[var(--kern-radius-full)] bg-current"
+                  className={`size-1.5 shrink-0 rounded-[var(--kern-radius-full)] bg-current ${BOARD_COLUMN_TONES[column.id]}`}
                 />
                 <span className="flex-1 truncate">{t(column.labelKey)}</span>
                 <span className="tabular-nums text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">

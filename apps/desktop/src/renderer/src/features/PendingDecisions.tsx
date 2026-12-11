@@ -29,11 +29,10 @@ export function PendingDecisions({
       aria-label={t("feature.waiting.heading")}
       className="flex flex-col gap-[var(--kern-space-3)]"
     >
-      <div className="flex h-7 items-center justify-between">
-        <h3 className="text-[length:var(--kern-font-size-md)] font-medium">
-          {t("feature.waiting.heading")}
-        </h3>
-        {tasks.length > 1 ? (
+      {/* The task's status already says it waits for the user. */}
+      <h3 className="sr-only">{t("feature.waiting.heading")}</h3>
+      {tasks.length > 1 ? (
+        <div className="flex h-7 items-center justify-end">
           <div className="flex items-center gap-[var(--kern-space-2)]">
             <span
               data-testid="pending-decisions-count"
@@ -55,8 +54,8 @@ export function PendingDecisions({
               {t("decisions.next")}
             </Button>
           </div>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
       {children(task)}
     </section>
   );

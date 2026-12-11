@@ -515,7 +515,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::FilesRead::NAME, "files.read");
     assert_eq!(methods::RepoIcon::NAME, "repo.icon");
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
-    assert_eq!(methods::ALL.len(), 103);
+    assert_eq!(methods::ALL.len(), 104);
     assert_eq!(
         methods::FeatureSkipBlockedDependencies::NAME,
         "feature.skip_blocked_dependencies"

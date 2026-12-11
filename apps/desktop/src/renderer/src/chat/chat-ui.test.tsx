@@ -129,8 +129,13 @@ describe("composer and chat session", () => {
   it("creates one chat with the chosen configuration and sends the text once @AC-3", async () => {
     const { fake } = renderChat();
     const textarea = await openNewChat();
+    // The default model shows once the providers have loaded.
+    await waitFor(() => {
+      expect(screen.getByTestId("composer-model").textContent).toContain(
+        "GPT Default",
+      );
+    });
     const picker = screen.getByTestId("composer-model");
-    expect(picker.textContent).toContain("GPT Default");
     fireEvent.click(picker);
     fireEvent.click(await screen.findByRole("button", { name: "GPT Fast" }));
     fireEvent.click(screen.getByRole("button", { name: "Alto" }));

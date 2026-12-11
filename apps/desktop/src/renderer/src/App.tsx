@@ -458,31 +458,37 @@ export function App() {
       className="flex h-full min-h-0 flex-col bg-[var(--kern-color-sidebar)] text-[var(--kern-color-text)]"
     >
       <div className="flex min-h-0 flex-1">
-        <Sidebar
-          data-testid="sidebar"
-          workspaces={workspaces}
-          activeWorkspaceId={effectiveWorkspaceId}
-          view={currentView}
-          work={work}
-          openThreadId={openedThread?.id ?? null}
-          environmentLabel={environmentLabel}
-          onSelectWorkspace={openWorkspace}
-          onCreateWorkspace={() => setExplicitView("workspace-create")}
-          onOpenSettings={() => setExplicitView("workspace-settings")}
-          inboxTasks={inbox.tasks}
-          openProjectId={openProjectId}
-          onOpenProject={(project) => {
-            setOpenProjectId(project.id);
-            setExplicitView("project");
-          }}
-          onNewThread={(project) => openNewThread(project.id)}
-          onOpenThread={openThread}
-          onThreadDeleted={leaveDeletedThread}
-        />
+        {/* Settings bring their own menu in the sidebar's place: one
+            navigation at a time. */}
+        {currentView === "workspace-settings" ? null : (
+          <Sidebar
+            data-testid="sidebar"
+            workspaces={workspaces}
+            activeWorkspaceId={effectiveWorkspaceId}
+            view={currentView}
+            work={work}
+            openThreadId={openedThread?.id ?? null}
+            environmentLabel={environmentLabel}
+            onSelectWorkspace={openWorkspace}
+            onCreateWorkspace={() => setExplicitView("workspace-create")}
+            onOpenSettings={() => setExplicitView("workspace-settings")}
+            inboxTasks={inbox.tasks}
+            openProjectId={openProjectId}
+            onOpenProject={(project) => {
+              setOpenProjectId(project.id);
+              setExplicitView("project");
+            }}
+            onNewThread={(project) => openNewThread(project.id)}
+            onOpenThread={openThread}
+            onThreadDeleted={leaveDeletedThread}
+          />
+        )}
 
         <div
           className={`flex min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--kern-color-bg)] ${
-            sidebarHidden ? "" : "rounded-l-[var(--kern-radius-xl)]"
+            sidebarHidden || currentView === "workspace-settings"
+              ? ""
+              : "rounded-l-[var(--kern-radius-xl)]"
           }`}
         >
           <main

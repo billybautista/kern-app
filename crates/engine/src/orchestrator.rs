@@ -350,6 +350,13 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
     // the tasks for what the Coordinator understood.
     let mut written: Option<Understanding> = None;
     let mut team_reason: Option<String> = None;
+    // Who works on the plan: kept across changes, made anew for a new plan.
+    // A medium request has one dev; the Coordinator sizes a large one.
+    let mut seats: Vec<protocol::PlanSeat> = match base {
+        Some(backlog) if !backlog.seats.is_empty() => backlog.seats.clone(),
+        _ if job.level.is_some() => job.team.seats_for(1),
+        _ => Vec::new(),
+    };
     let mut last: Option<(Ask, Proposal)> = None;
     for planner in &job.turns {
         let ask = planner.ask;
@@ -370,8 +377,10 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         // Tasks can come from the understanding of a small request too.
         let prompt = if matches!(ask, Ask::Workflow | Ask::Coordinator) {
             prompt
-        } else {
+        } else if seats.is_empty() {
             format!("{prompt}{}", job.team.devs_text())
+        } else {
+            format!("{prompt}{}", job.team.seats_text(&seats))
         };
         // The developer needs the plan of each task spelled out, except in a
         // plan made before levels that is still understanding the request.
@@ -407,6 +416,9 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         }
         if ask == Ask::Coordinator {
             written.clone_from(&proposal.understanding);
+            seats = job
+                .team
+                .seats_for(proposal.dev_seats.unwrap_or(DEFAULT_LARGE_DEV_SEATS));
         }
         last = Some((ask, proposal));
     }
@@ -438,7 +450,11 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         proposal.stages.clear();
     }
     split_large(&mut proposal.tasks, max_criteria);
-    job.team.assign(&mut proposal.tasks);
+    if seats.is_empty() {
+        job.team.assign(&mut proposal.tasks);
+    } else {
+        crate::team_workflow::assign_seats(&mut proposal.tasks, &seats);
+    }
     let items = keep_created(current.as_ref(), proposal.tasks);
     check_graph(&items).map_err(EngineError::InvalidState)?;
     let kind = match (proposal.stages.is_empty(), items.len()) {
@@ -537,6 +553,7 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
                 .as_ref()
                 .and_then(|backlog| backlog.team_reason.clone())
         }),
+        seats,
     };
     // One task is not worth a plan: the agent of the chat does it right there,
     // in the checkout, with no workflow and no board. A change asked for
@@ -896,6 +913,9 @@ fn phase_of(current: Option<&Backlog>) -> BacklogPhase {
     }
 }
 
+/// Devs of a large request whose Coordinator did not say how many.
+const DEFAULT_LARGE_DEV_SEATS: usize = 2;
+
 const TASKS_DUTY: &str = "Each task has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks, and an `assignee`: who of the team builds it. Choose the `delivery`: `per_task` gives each task its own pull request, reviewed by another dev and done when the user merges it; `combined` joins the tasks and opens one pull request per repository at the end, for tasks that only make sense together. Prefer `per_task` unless a rule of yours or of the project says otherwise, and say why in `deliveryReason`.";
 
 fn ask_instructions(ask: Ask) -> &'static str {
@@ -907,7 +927,7 @@ fn ask_instructions(ask: Ask) -> &'static str {
             "\n\nPhase: workflow. The understanding is confirmed. Return no tasks: only `workflow`: the route, the steps that should differ from the project and the rules the request implies for a step. The user confirms this workflow first; the tasks are written under it afterwards."
         }
         Ask::Coordinator => {
-            "\n\nPhase: understanding, as the Coordinator of a large request. Say what you understood in `understanding`: the goal, what will be done, what will not, and what you took for granted; never ask questions. In `teamReason`, tell the user in two or three plain sentences why this request needs the team: the parts it touches and what can be built at the same time. Return no tasks: the Tech Lead writes them next from your understanding, and the user approves both together."
+            "\n\nPhase: understanding, as the Coordinator of a large request. Say what you understood in `understanding`: the goal, what will be done, what will not, and what you took for granted; never ask questions. In `teamReason`, tell the user in two or three plain sentences why this request needs the team: the parts it touches and what can be built at the same time. In `devSeats`, say how many devs can work at the same time (1 to 4): one for each part that can be built apart. Return no tasks: the Tech Lead writes them next from your understanding, and the user approves both together."
         }
         Ask::Plan => {
             "\n\nPhase: plan, as the Tech Lead of a medium request, alone. In one answer say what you understood in `understanding` (short; never ask questions), propose the tasks and say in `teamReason`, in one plain sentence, who builds them and why that is enough. "
@@ -932,6 +952,9 @@ struct Proposal {
     delivery_reason: Option<String>,
     #[serde(default)]
     team_reason: Option<String>,
+    /// How many devs a large request needs at once, as the Coordinator sees it.
+    #[serde(default)]
+    dev_seats: Option<usize>,
 }
 
 /// The workflows a request can run, as the agent is told about them.
@@ -1069,6 +1092,7 @@ fn proposal_schema(ask: Ask) -> Value {
             "delivery": { "type": "string", "enum": ["per_task", "combined"] },
             "deliveryReason": { "type": "string" },
             "teamReason": { "type": "string" },
+            "devSeats": { "type": "integer", "minimum": 1, "maximum": 4 },
         }),
     )
 }

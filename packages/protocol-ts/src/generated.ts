@@ -108,6 +108,11 @@ export type Backlog = {
 	level?: PlanLevel | null,
 	/**  Why this team, in words for the user. */
 	teamReason?: string | null,
+	/**
+	 *  Who works on this plan. Empty in plans made before seats: those give
+	 *  each task to an agent of the team.
+	 */
+	seats?: PlanSeat[],
 };
 
 export type BacklogItem = {
@@ -1083,7 +1088,13 @@ export type PlanEdit =
 /**  The tasks reach the user another way. */
 { type: "delivery"; delivery: DeliveryMode } | 
 /**  The plan was made again for another level. */
-{ type: "level"; level: PlanLevel };
+{ type: "level"; level: PlanLevel } | 
+/**  A dev joined the plan. */
+{ type: "seat_added"; label: string } | 
+/**  A seat left the plan and its tasks went to the others. */
+{ type: "seat_removed"; label: string } | 
+/**  A seat works with other models. */
+{ type: "seat_models"; label: string };
 
 export type PlanEntryInfo = {
 	text: string,
@@ -1102,6 +1113,23 @@ export type PlanLevel =
  *  writes the tasks.
  */
 "large";
+
+/**
+ *  A place in the team of one plan: who works there, and with which models
+ *  when they differ from the agent's. Two seats can hold the same agent, each
+ *  in sessions of its own.
+ */
+export type PlanSeat = {
+	/**  Stable inside the plan; tasks are given to it. */
+	id: string,
+	/**  The team agent that works in this seat. */
+	agentId: string,
+	role: TeamRole,
+	/**  How the plan and the board name it, like "Dev 2". */
+	label: string,
+	/**  Empty means the agent's own models, with the session's changes. */
+	modelChain?: ModelRef[],
+};
 
 export type PlanStatusInfo = "pending" | "in_progress" | "completed";
 
@@ -1580,6 +1608,15 @@ export type ScopeRiskInfo = "product_decision" | "schema_change" | "cross_repo_c
 
 /**  How much a whole task asks for. Not the size of a plan step (`TaskSizeInfo`). */
 export type ScopeSizeInfo = "small" | "normal" | "large";
+
+/**  A change to the seats of a plan before it is approved. */
+export type SeatChange = 
+/**  One more dev, working as this agent of the team. */
+{ type: "add"; agentId: string } | 
+/**  The seat goes; its tasks go to the other devs. */
+{ type: "remove"; seatId: string } | 
+/**  Other models for this seat only. Empty goes back to the agent's. */
+{ type: "models"; seatId: string; modelChain: ModelRef[] };
 
 /**  Every server notification as one tagged union. */
 export type ServerNotification = { method: "system.log"; params: SystemLogParams } | { method: "task.created"; params: TaskCreatedParams } | { method: "task.resolved"; params: TaskResolvedParams } | { method: "providers.changed"; params: ProvidersChangedParams } | { method: "chat.event"; params: ChatEventParams } | { method: "chat.updated"; params: ChatUpdatedParams } | { method: "feature.event"; params: FeatureEventParams } | { method: "feature.updated"; params: FeatureUpdatedParams } | { method: "system.activity_changed"; params: SystemActivityChangedParams } | { method: "system.feature_finished"; params: SystemFeatureFinishedParams } | { method: "turn.activity"; params: TurnActivityParams } | { method: "turn.idle"; params: TurnIdleParams };
@@ -2100,6 +2137,13 @@ export type ThreadPlanRulesParams = {
 	rules: string[],
 };
 
+export type ThreadPlanSeatParams = {
+	threadId: string,
+	/**  The version the user was looking at; it must still be the latest. */
+	version: number,
+	change: SeatChange,
+};
+
 /**  Computed from the latest backlog and the current state of its tasks. */
 export type ThreadWavesResult = {
 	waves: string[][],
@@ -2423,6 +2467,7 @@ export const METHODS = {
 	"thread.plan_assign": "thread.plan_assign",
 	"thread.plan_delivery": "thread.plan_delivery",
 	"thread.plan_level": "thread.plan_level",
+	"thread.plan_seat": "thread.plan_seat",
 	"thread.local_work": "thread.local_work",
 	"thread.environment": "thread.environment",
 	"thread.move": "thread.move",
@@ -2530,6 +2575,7 @@ export type MethodMap = {
 	"thread.plan_assign": { params: ThreadPlanAssignParams; result: Backlog };
 	"thread.plan_delivery": { params: ThreadPlanDeliveryParams; result: Backlog };
 	"thread.plan_level": { params: ThreadPlanLevelParams; result: ThreadBacklogMessageResult };
+	"thread.plan_seat": { params: ThreadPlanSeatParams; result: Backlog };
 	"thread.local_work": { params: ThreadLocalWorkParams; result: ThreadLocalWorkResult };
 	"thread.environment": { params: ThreadEnvironmentParams; result: ThreadEnvironmentResult };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };

@@ -28,7 +28,7 @@ Each message tells you which phase you are in.
 - **plan, as the Tech Lead alone** (a medium request): `understanding` in short, and the tasks.
 - **tasks**: propose the tasks for the understanding you are given. Return `understanding` as you were given it.
 
-In every phase with tasks, each task has a `developerPlan`: what the developer agent will do, as ordered steps, naming the files or folders it touches and the checks it runs. Concrete enough that the developer needs no more questions. Give each task to the dev who fits it best in `assignee`.
+In every phase with tasks, each task has a `developerPlan`: what the developer agent will do, as ordered steps, naming the files or folders it touches and the checks it runs. Concrete enough that the developer needs no more questions. Give each task to a seat of the plan in `assignee`: keep the delicate tasks for the Tech Lead's seat, and spread the rest over the devs so they can work at the same time. A plan made before seats lists devs instead; give each task to the dev who fits it best.
 
 Plans made before this way of working still have two older phases: **understanding** without a team (say what you understood; return no tasks unless the request is small and clear, then return them with `workflow`) and **workflow** (return no tasks, only `workflow`).
 

@@ -1,4 +1,4 @@
-import { Search, X } from "lucide-react";
+import { ArrowLeft, Search, X } from "lucide-react";
 import { useState } from "react";
 import { type I18nKey, useI18n } from "../i18n";
 import {
@@ -13,6 +13,8 @@ export interface SettingsNavProps {
   onSelect: (page: SettingsPageId) => void;
   /** The CLI link only exists in the desktop app. */
   hasCli: boolean;
+  /** Back to where the user was; the menu sits in the sidebar's place. */
+  onBack?: (() => void) | undefined;
 }
 
 function navButtonClass(active: boolean): string {
@@ -23,7 +25,12 @@ function navButtonClass(active: boolean): string {
   }`;
 }
 
-export function SettingsNav({ current, onSelect, hasCli }: SettingsNavProps) {
+export function SettingsNav({
+  current,
+  onSelect,
+  hasCli,
+  onBack,
+}: SettingsNavProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
@@ -41,8 +48,24 @@ export function SettingsNav({ current, onSelect, hasCli }: SettingsNavProps) {
   return (
     <nav
       aria-label={t("settings.nav.aria")}
-      className="flex w-64 shrink-0 flex-col gap-[var(--kern-space-4)] overflow-y-auto  p-[var(--kern-space-3)]"
+      className="flex w-64 shrink-0 flex-col gap-[var(--kern-space-4)] overflow-y-auto bg-[var(--kern-color-sidebar)] px-[var(--kern-space-3)] pb-[var(--kern-space-3)]"
     >
+      {/* Room for the window buttons, and a handle to move the window. */}
+      <div
+        aria-hidden
+        className="app-drag-region -mb-[var(--kern-space-2)] h-9 shrink-0"
+      />
+      {onBack !== undefined ? (
+        <button
+          type="button"
+          data-testid="settings-back"
+          onClick={onBack}
+          className={navButtonClass(false)}
+        >
+          <ArrowLeft aria-hidden size={16} strokeWidth={1.75} />
+          {t("settings.back")}
+        </button>
+      ) : null}
       <div className="relative">
         <Search
           aria-hidden
@@ -85,7 +108,6 @@ export function SettingsNav({ current, onSelect, hasCli }: SettingsNavProps) {
           <ul className="flex flex-col gap-[var(--kern-space-1)]">
             {results.map((entry) => {
               const page = findPage(entry.page);
-              const Icon = page.icon;
               return (
                 <li key={`${entry.page}-${entry.labelKey}`}>
                   <button
@@ -96,7 +118,6 @@ export function SettingsNav({ current, onSelect, hasCli }: SettingsNavProps) {
                       setQuery("");
                     }}
                   >
-                    <Icon size={16} strokeWidth={1.75} aria-hidden />
                     <span className="flex min-w-0 flex-col">
                       <span className="truncate">{t(entry.labelKey)}</span>
                       <span className="truncate text-[length:var(--kern-font-size-xs)] opacity-70">
@@ -119,7 +140,6 @@ export function SettingsNav({ current, onSelect, hasCli }: SettingsNavProps) {
               {t(group.titleKey)}
             </span>
             {group.pages.map((page) => {
-              const Icon = page.icon;
               const active = page.id === current;
               return (
                 <button
@@ -129,7 +149,6 @@ export function SettingsNav({ current, onSelect, hasCli }: SettingsNavProps) {
                   className={navButtonClass(active)}
                   onClick={() => onSelect(page.id)}
                 >
-                  <Icon size={16} strokeWidth={1.75} aria-hidden />
                   {t(page.labelKey as I18nKey)}
                 </button>
               );

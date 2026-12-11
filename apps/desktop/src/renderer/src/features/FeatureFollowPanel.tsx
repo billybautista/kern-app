@@ -252,22 +252,29 @@ function ExecutionClock({
     now,
   );
   return (
-    <p className="text-[length:var(--kern-font-size-sm)]">
-      <span className="text-[var(--kern-color-text-muted)]">
-        {t("feature.clock.label")}{" "}
-      </span>
+    <span title={t("feature.clock.label")}>
+      <span className="sr-only">{t("feature.clock.label")} </span>
       <span
         data-testid="execution-clock"
         data-running={running ? "true" : "false"}
-        className="font-medium tabular-nums"
+        className="tabular-nums"
       >
         {formatDuration(ms)}
       </span>
-    </p>
+    </span>
   );
 }
 
-function MoreActionsMenu({ actions }: { actions: FeatureActions }) {
+/** Pausing and cancelling are rare: they wait in "…". */
+function MoreActionsMenu({
+  actions,
+  canPause,
+  canCancel,
+}: {
+  actions: FeatureActions;
+  canPause: boolean;
+  canCancel: boolean;
+}) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return (
@@ -285,14 +292,25 @@ function MoreActionsMenu({ actions }: { actions: FeatureActions }) {
           </Button>
         </Menu.Trigger>
         <Menu.Content align="end">
-          <Menu.Item
-            data-testid="feature-cancel"
-            disabled={actions.busy !== null}
-            className="text-[var(--kern-color-danger)]"
-            onSelect={() => setOpen(true)}
-          >
-            {t("feature.controls.cancel")}
-          </Menu.Item>
+          {canPause ? (
+            <Menu.Item
+              data-testid="feature-pause"
+              disabled={actions.busy !== null}
+              onSelect={() => void actions.pause()}
+            >
+              {t("feature.controls.pause")}
+            </Menu.Item>
+          ) : null}
+          {canCancel ? (
+            <Menu.Item
+              data-testid="feature-cancel"
+              disabled={actions.busy !== null}
+              className="text-[var(--kern-color-danger)]"
+              onSelect={() => setOpen(true)}
+            >
+              {t("feature.controls.cancel")}
+            </Menu.Item>
+          ) : null}
         </Menu.Content>
       </Menu.Root>
       <CancelFeatureDialog
@@ -399,112 +417,102 @@ export function FeatureFollowPanel({
       aria-label={t("feature.follow.heading")}
       className="flex flex-col gap-[var(--kern-space-5)]"
     >
-      <div className="flex flex-wrap items-center gap-[var(--kern-space-4)]">
-        {feature.status === "waiting_for_user" && stopping.length > 0 ? null : (
-          <Badge tone={featureStatusTone(feature.status)}>
-            {t(featureStatusKey(feature.status))}
-          </Badge>
-        )}
-        {limit !== null ? (
-          <Badge tone="info" data-testid="feature-limit-badge">
-            {t("feature.limit.badge")}
-          </Badge>
-        ) : null}
-        {queued !== null ? (
-          <Badge tone="info" data-testid="feature-queued">
-            {t("feature.queue.badge")}
-          </Badge>
-        ) : null}
-        {stopping.length > 0 ? (
-          <Badge tone="warning" data-testid="feature-waits-for-you">
-            {t("feature.waitsForYou")}
-          </Badge>
-        ) : null}
-        {aside > 0 ? (
-          <Badge tone="info" data-testid="feature-side-tasks">
-            {t("task.side.badge")}
-          </Badge>
-        ) : null}
-        <div className="ml-auto flex gap-[var(--kern-space-2)]">
-          {allowed.pause ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              data-testid="feature-pause"
-              disabled={actions.busy !== null}
-              onClick={() => void actions.pause()}
-            >
-              {t("feature.controls.pause")}
-            </Button>
+      {/* Status and progress in two quiet lines: one word for the state,
+          then how far it is. */}
+      <div className="flex flex-col gap-[var(--kern-space-2)]">
+        <div className="flex flex-wrap items-center gap-x-[var(--kern-space-2)] gap-y-[var(--kern-space-1)] text-[length:var(--kern-font-size-sm)]">
+          {stopping.length > 0 ? (
+            <Badge tone="warning" data-testid="feature-waits-for-you">
+              {t("feature.waitsForYou")}
+            </Badge>
+          ) : (
+            <Badge tone={featureStatusTone(feature.status)}>
+              {t(featureStatusKey(feature.status))}
+            </Badge>
+          )}
+          {aside > 0 ? (
+            <Badge tone="info" data-testid="feature-side-tasks">
+              {t("task.side.badge")}
+            </Badge>
           ) : null}
-          {allowed.resume ? (
-            <Button
-              size="sm"
-              variant="primary"
-              data-testid="feature-resume"
-              disabled={actions.busy !== null}
-              onClick={() => void actions.resume()}
-            >
-              {t("feature.controls.resume")}
-            </Button>
+          {limit !== null ? (
+            <Badge tone="info" data-testid="feature-limit-badge">
+              {t("feature.limit.badge")}
+            </Badge>
           ) : null}
-          {allowed.cancel ? <MoreActionsMenu actions={actions} /> : null}
-        </div>
-      </div>
-
-      {activeStep !== undefined ? (
-        <p
-          data-testid="feature-state-label"
-          data-step-id={activeStep.id}
-          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
-        >
-          {t(stateLabelKey(activeStep.id), { step: activeStep.label })}
-        </p>
-      ) : null}
-      {compact ? null : (
-        <div className="flex flex-col gap-[var(--kern-space-2)]">
-          <div className="flex flex-wrap items-baseline justify-between gap-[var(--kern-space-2)]">
-            <p
-              data-testid="feature-progress"
-              className="text-[length:var(--kern-font-size-sm)] tabular-nums"
-            >
-              {t("feature.progress.label", {
-                done: progress.done,
-                total: progress.total,
-                percent: progress.percent,
-              })}
-            </p>
-            <ExecutionClock feature={feature} syncedAt={syncedAt} />
-          </div>
+          {queued !== null ? (
+            <Badge tone="info" data-testid="feature-queued">
+              {t("feature.queue.badge")}
+            </Badge>
+          ) : null}
           {activeStep !== undefined ? (
-            <p data-testid="feature-current-step" className="font-medium">
-              {activeStep.label}
+            <span
+              data-testid="feature-state-label"
+              data-step-id={activeStep.id}
+              className="text-[var(--kern-color-text-muted)]"
+            >
+              {t(stateLabelKey(activeStep.id), { step: activeStep.label })}
+            </span>
+          ) : null}
+          <span className="ml-auto flex items-center gap-[var(--kern-space-1)]">
+            {allowed.resume ? (
+              <Button
+                size="sm"
+                variant="primary"
+                data-testid="feature-resume"
+                disabled={actions.busy !== null}
+                onClick={() => void actions.resume()}
+              >
+                {t("feature.controls.resume")}
+              </Button>
+            ) : null}
+            {allowed.pause || allowed.cancel ? (
+              <MoreActionsMenu
+                actions={actions}
+                canPause={allowed.pause}
+                canCancel={allowed.cancel}
+              />
+            ) : null}
+          </span>
+        </div>
+        {compact ? null : (
+          <>
+            <p className="flex flex-wrap items-baseline gap-x-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
+              <span data-testid="feature-progress" className="tabular-nums">
+                {t("feature.progress.label", {
+                  done: progress.done,
+                  total: progress.total,
+                  percent: progress.percent,
+                })}
+              </span>
               {subtasks.total > 0 ? (
-                <span className="font-normal text-[var(--kern-color-text-muted)]">
-                  {" · "}
+                <span>
+                  {"· "}
                   {t("feature.tasks.count", {
                     done: subtasks.done,
                     total: subtasks.total,
                   })}
                 </span>
               ) : null}
+              <span aria-hidden>·</span>
+              <ExecutionClock feature={feature} syncedAt={syncedAt} />
             </p>
-          ) : null}
-          <div
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={progress.percent}
-            aria-label={t("feature.progress.aria")}
-            className="h-1 w-full overflow-hidden rounded-[var(--kern-radius-full)] bg-[var(--kern-color-border)]"
-          >
             <div
-              className="h-full bg-[var(--kern-color-accent-text)]"
-              style={{ width: `${progress.percent}%` }}
-            />
-          </div>
-        </div>
-      )}
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress.percent}
+              aria-label={t("feature.progress.aria")}
+              className="h-0.5 w-full overflow-hidden rounded-[var(--kern-radius-full)] bg-[var(--kern-color-border)]"
+            >
+              <div
+                className="h-full bg-[var(--kern-color-accent-text)]"
+                style={{ width: `${progress.percent}%` }}
+              />
+            </div>
+          </>
+        )}
+      </div>
 
       {limit !== null ? (
         <LimitNotice limit={limit} providers={providers} />

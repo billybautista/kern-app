@@ -1259,6 +1259,14 @@ impl EngineHandle {
         crate::thread_backlog::set_delivery(&self.shared, params).await
     }
 
+    /// Changes who works on a plan that has not started.
+    pub async fn set_thread_plan_seat(
+        &self,
+        params: protocol::ThreadPlanSeatParams,
+    ) -> Result<protocol::Backlog, EngineError> {
+        crate::thread_backlog::set_seat(&self.shared, params).await
+    }
+
     /// Makes the plan again for another level, in the background.
     pub async fn set_thread_plan_level(
         &self,
