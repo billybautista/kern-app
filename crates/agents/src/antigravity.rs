@@ -6,7 +6,7 @@
 //! through `session/request_permission`.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -18,14 +18,15 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::contract::{
     AgentProvider, AgentRequestDecision, AgentRequestResponse, AuthState, BoxFuture,
-    PermissionMode, ProviderCapabilities, ProviderStatus, ProviderStatusNote, SessionHandle,
-    SessionId, SessionRequest, TurnInput, TurnStream,
+    PermissionMode, ProviderCapabilities, ProviderModel, ProviderStatus, ProviderStatusNote,
+    SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
 use crate::error::{AgentError, ErrorClass};
 use crate::events::{
     AgentEvent, AgentRequestKind, FileChangeKind, MessageRole, PlanEntry, PlanStatus,
     RedactedEventSender,
 };
+use crate::model_discovery::{ModelCatalog, discover_antigravity_models};
 use crate::provider_status_check::{
     DEFAULT_STATUS_CHECK_TIMEOUT, classify_provider_error, normalize_version, resolve_binary_path,
 };
@@ -98,6 +99,7 @@ struct Inner {
     supervisor: ProcessSupervisor,
     max_line_bytes: usize,
     sessions: AsyncMutex<HashMap<SessionId, Arc<AcpSession>>>,
+    catalog: ModelCatalog,
 }
 
 /// [`AgentProvider`] implementation backed by `agy acp`.
@@ -124,6 +126,7 @@ impl AntigravityProvider {
                 supervisor: ProcessSupervisor::new(),
                 max_line_bytes: DEFAULT_MAX_LINE_BYTES,
                 sessions: AsyncMutex::new(HashMap::new()),
+                catalog: ModelCatalog::default(),
             }),
         }
     }
@@ -135,6 +138,7 @@ impl AntigravityProvider {
                 supervisor,
                 max_line_bytes: self.inner.max_line_bytes,
                 sessions: AsyncMutex::new(HashMap::new()),
+                catalog: ModelCatalog::default(),
             }),
         }
     }
@@ -160,6 +164,22 @@ impl AgentProvider for AntigravityProvider {
     }
 
     /// `agy` has no passive login check, so authentication stays unknown.
+    fn models(&self) -> Vec<ProviderModel> {
+        self.inner.catalog.models_or(Vec::new)
+    }
+
+    fn refresh_models(&self) -> BoxFuture<'_, ()> {
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move {
+            if inner.catalog.claim_refresh()
+                && let Ok(models) =
+                    discover_antigravity_models(&inner.binary, &inner.supervisor).await
+            {
+                inner.catalog.store(models);
+            }
+        })
+    }
+
     fn status(&self) -> BoxFuture<'_, Result<ProviderStatus, AgentError>> {
         Box::pin(
             async move { Ok(passive_status(&self.inner.binary, &self.inner.supervisor).await) },
@@ -373,6 +393,7 @@ async fn launch(
         });
     }
 
+    let resumed = resume.is_some();
     let id = match handshake(&rpc, &mut channels, &request, resume).await {
         Ok(id) => id,
         Err(err) => {
@@ -380,6 +401,11 @@ async fn launch(
             return Err(err.redact(&request.redactor));
         }
     };
+
+    if let Err(err) = apply_model(&rpc, &id, &request).await {
+        child.cancel().await;
+        return Err(err.redact(&request.redactor));
+    }
 
     let session = Arc::new(AcpSession {
         request,
@@ -391,7 +417,8 @@ async fn launch(
         pending: AsyncMutex::new(HashMap::new()),
         next_request: AtomicU64::new(1),
         alive: AtomicBool::new(true),
-        instructed: AtomicBool::new(false),
+        // A resumed conversation already holds the instructions.
+        instructed: AtomicBool::new(resumed),
         stderr,
     });
     let previous = inner.sessions.lock().await.insert(id.clone(), session);
@@ -402,6 +429,47 @@ async fn launch(
         id,
         provider: PROVIDER.to_owned(),
     })
+}
+
+/// `agy acp` lists one model per effort (`claude-sonnet-5-5-high`) and starts
+/// on its own default, so the choice has to be sent or it is silently ignored.
+async fn apply_model(
+    rpc: &StdioJsonRpc,
+    session_id: &str,
+    request: &SessionRequest,
+) -> Result<(), AgentError> {
+    let Some(model) = request
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    else {
+        return Ok(());
+    };
+    let mut candidates = Vec::new();
+    if let Some(effort) = request
+        .effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+    {
+        candidates.push(format!("{model}-{effort}"));
+    }
+    candidates.push(model.to_owned());
+    candidates.push(format!("{model}-high"));
+    let mut last = None;
+    for model_id in candidates {
+        let params = json!({ "sessionId": session_id, "modelId": model_id });
+        match rpc
+            .request("session/set_model", Some(params), CONTROL_TIMEOUT)
+            .await
+        {
+            Ok(_) => return Ok(()),
+            Err(err @ AgentError::JsonRpc { .. }) => last = Some(err),
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last.unwrap_or_else(|| AgentError::Protocol("session/set_model failed".to_owned())))
 }
 
 async fn handshake(
@@ -599,7 +667,7 @@ async fn drive_turn(
         .send(AgentEvent::SessionStarted {
             session_id: session.id.clone(),
             provider: PROVIDER.to_owned(),
-            model: None,
+            model: session.request.model.clone(),
         })
         .await;
 
@@ -970,6 +1038,79 @@ fn forbidden_by_policy(mode: PermissionMode, kind: &str) -> bool {
         || (mode == PermissionMode::ReadOnly && !matches!(kind, "read" | "search" | "think"))
 }
 
+/// Lexically resolves `.` and `..`, so a path cannot climb out of a root it
+/// starts with. Relative paths have no root to belong to.
+fn normalized(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    Some(out)
+}
+
+fn inside_any(path: &Path, roots: &[&Path]) -> bool {
+    let Some(path) = normalized(path) else {
+        return false;
+    };
+    roots.iter().any(|root| {
+        normalized(root).is_some_and(|root| path.starts_with(&root))
+            || root
+                .canonicalize()
+                .is_ok_and(|root| path.starts_with(&root))
+    })
+}
+
+/// A request Kern answers by itself: the sandbox already confines the agent, so
+/// asking would only slow it down. Reading and thinking are free; changing
+/// files is free only inside the directories the session may write. Anything
+/// without a known path, and any command, still goes to the person.
+fn grants_by_itself(request: &SessionRequest, kind: &str, tool: &Value) -> bool {
+    if kind == "think" {
+        return true;
+    }
+    let paths: Vec<&Path> = tool
+        .get("locations")
+        .and_then(Value::as_array)
+        .map(|locations| {
+            locations
+                .iter()
+                .filter_map(|location| location.get("path").and_then(Value::as_str))
+                .map(Path::new)
+                .collect()
+        })
+        .unwrap_or_default();
+    if paths.is_empty() {
+        return false;
+    }
+    let writable: Vec<&Path> = std::iter::once(request.working_dir.as_path())
+        .chain(request.writable_roots.iter().map(PathBuf::as_path))
+        .collect();
+    match kind {
+        "read" | "search" => {
+            let readable: Vec<&Path> = writable
+                .iter()
+                .copied()
+                .chain(request.readable_roots.iter().map(PathBuf::as_path))
+                .collect();
+            paths.iter().all(|path| inside_any(path, &readable))
+        }
+        "edit" | "delete" | "move" => {
+            request.permission_mode != PermissionMode::ReadOnly
+                && paths.iter().all(|path| inside_any(path, &writable))
+        }
+        _ => false,
+    }
+}
+
 async fn handle_request(
     session: &AcpSession,
     incoming: IncomingRequest,
@@ -1001,6 +1142,11 @@ async fn handle_request(
         .unwrap_or("");
     if forbidden_by_policy(session.request.permission_mode, kind) {
         let outcome = selected_outcome(&options, &["reject_once", "reject_always"]);
+        let _ = incoming.respond_ok(outcome).await;
+        return;
+    }
+    if grants_by_itself(&session.request, kind, &tool) {
+        let outcome = selected_outcome(&options, &["allow_once"]);
         let _ = incoming.respond_ok(outcome).await;
         return;
     }
@@ -1053,6 +1199,56 @@ mod tests {
             selected_outcome(&options, &["reject_once", "reject_always"])["outcome"]["optionId"],
             "no"
         );
+    }
+
+    fn request_in(root: &str) -> SessionRequest {
+        let mut request = SessionRequest::new("dev", PathBuf::from(root));
+        request.permission_mode = PermissionMode::WorkspaceWrite;
+        request
+    }
+
+    fn tool_at(path: &str) -> Value {
+        json!({ "locations": [{ "path": path }] })
+    }
+
+    #[test]
+    fn edits_inside_the_worktree_are_granted_and_the_rest_is_asked() {
+        let request = request_in("/work/tree");
+        assert!(grants_by_itself(
+            &request,
+            "edit",
+            &tool_at("/work/tree/a/b.ts")
+        ));
+        assert!(grants_by_itself(&request, "think", &Value::Null));
+        assert!(!grants_by_itself(
+            &request,
+            "edit",
+            &tool_at("/work/other/b.ts")
+        ));
+        assert!(!grants_by_itself(
+            &request,
+            "edit",
+            &tool_at("/work/tree/../other/b.ts")
+        ));
+        assert!(!grants_by_itself(&request, "edit", &tool_at("b.ts")));
+        assert!(!grants_by_itself(&request, "edit", &Value::Null));
+        assert!(!grants_by_itself(
+            &request,
+            "execute",
+            &tool_at("/work/tree/a")
+        ));
+        let mut read_only = request_in("/work/tree");
+        read_only.permission_mode = PermissionMode::ReadOnly;
+        assert!(grants_by_itself(
+            &read_only,
+            "read",
+            &tool_at("/work/tree/a")
+        ));
+        assert!(!grants_by_itself(
+            &read_only,
+            "edit",
+            &tool_at("/work/tree/a")
+        ));
     }
 
     #[test]
