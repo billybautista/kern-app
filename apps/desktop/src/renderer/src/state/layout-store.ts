@@ -100,6 +100,22 @@ export const sessionPanelWidthStore = createPersistedStore<number>(
   SESSION_PANEL_DEFAULT_WIDTH,
 );
 
+export const SIDEBAR_MIN_WIDTH = 220;
+export const SIDEBAR_MAX_WIDTH = 480;
+export const SIDEBAR_DEFAULT_WIDTH = 288;
+
+export const sidebarWidthStore = createPersistedStore<number>(
+  "kern.sidebar.width",
+  (raw) =>
+    typeof raw === "number" && Number.isFinite(raw)
+      ? Math.min(
+          SIDEBAR_MAX_WIDTH,
+          Math.max(SIDEBAR_MIN_WIDTH, Math.round(raw)),
+        )
+      : undefined,
+  SIDEBAR_DEFAULT_WIDTH,
+);
+
 /** The floating summary of the session: changes, plan and tasks. */
 export const sessionDetailsOpenStore = createPersistedStore<boolean>(
   "kern.sessionDetails.open",

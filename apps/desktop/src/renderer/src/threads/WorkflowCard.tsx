@@ -6,6 +6,7 @@ import {
   workflowPreparing,
   workflowVersion,
 } from "../workflow/WorkflowView";
+import { WorkingNotice } from "./WorkingNotice";
 
 /** The workflow of the request, in the chat and apart from the plan card. */
 export function WorkflowCard({
@@ -32,12 +33,9 @@ export function WorkflowCard({
         {t("workflow.card.title")}
       </h3>
       {preparing ? (
-        <p
-          data-testid="workflow-preparing"
-          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]"
-        >
+        <WorkingNotice data-testid="workflow-preparing">
           {t("backlog.running.workflow")}
-        </p>
+        </WorkingNotice>
       ) : (
         <WorkflowView threadId={threadId} state={state} reload={reload} />
       )}

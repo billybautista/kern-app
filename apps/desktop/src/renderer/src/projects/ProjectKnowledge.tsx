@@ -6,8 +6,7 @@ import { useProjectKnowledge } from "../kernd-data";
 
 const MUTED =
   "text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]";
-const LIST =
-  "flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]";
+const LIST = "flex flex-col divide-y divide-[var(--kern-color-border)] ";
 const TITLE = "text-[length:var(--kern-font-size-md)] font-medium";
 
 function ContextEditor({

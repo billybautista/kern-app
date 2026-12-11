@@ -79,7 +79,7 @@ export function WelcomeView({ onCreateWorkspace, onSkip }: WelcomeViewProps) {
         ) : null}
 
         {providers !== null && providers.length > 0 ? (
-          <ul className="flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]">
+          <ul className="flex flex-col divide-y divide-[var(--kern-color-border)] ">
             {providers.map((provider) => {
               const info = describeProviderStatus(provider);
               return (
@@ -131,7 +131,7 @@ export function WelcomeView({ onCreateWorkspace, onSkip }: WelcomeViewProps) {
         >
           {t("onboarding.toolsHeading")}
         </h3>
-        <ul className="flex flex-col divide-y divide-[var(--kern-color-border)] border-y border-[var(--kern-color-border)]">
+        <ul className="flex flex-col divide-y divide-[var(--kern-color-border)] ">
           <li className="flex flex-col gap-[var(--kern-space-1)] py-[var(--kern-space-3)]">
             <div className="flex items-center justify-between gap-[var(--kern-space-2)]">
               <span className="text-[length:var(--kern-font-size-md)] font-medium text-[var(--kern-color-text)]">

@@ -123,7 +123,7 @@ export function WorkflowView({
         </p>
       ) : null}
       {confirmable ? (
-        <div className="mt-[var(--kern-space-1)] flex flex-wrap items-center gap-[var(--kern-space-2)] border-t border-[var(--kern-color-border)] pt-[var(--kern-space-4)]">
+        <div className="mt-[var(--kern-space-1)] flex flex-wrap items-center gap-[var(--kern-space-2)]  pt-[var(--kern-space-4)]">
           <Button
             size="md"
             variant="primary"

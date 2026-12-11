@@ -56,7 +56,7 @@ export function RightPanel({ "data-testid": testId }: RightPanelProps) {
           onValueChange={selectPanelTab}
           className="h-full min-h-0 gap-0"
         >
-          <div className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-2)] border-b border-[var(--kern-color-border)] px-[var(--kern-space-3)]">
+          <div className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-2)]  px-[var(--kern-space-3)]">
             <Tabs.List
               aria-label={t("shell.rightPanel.title")}
               className="self-center!"

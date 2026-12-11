@@ -59,6 +59,9 @@ export interface KernApi {
   system?: {
     setLocale(locale: NativeLocale): void;
     consumeOpenFeature(): Promise<OpenFeatureTarget | null>;
+    /** Whether the window is in macOS full screen (no traffic lights). */
+    isFullscreen(): Promise<boolean>;
+    onFullscreenChange(listener: (fullscreen: boolean) => void): () => void;
     onOpenFeature(listener: (target: OpenFeatureTarget) => void): () => void;
   };
 }

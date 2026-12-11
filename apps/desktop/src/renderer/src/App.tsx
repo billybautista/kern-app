@@ -6,10 +6,10 @@ import { CommandPalette } from "./commands/CommandPalette";
 import { registerCommand } from "./commands/command-registry";
 import { ShortcutsDialog } from "./commands/ShortcutsDialog";
 import { useGlobalShortcuts } from "./commands/use-global-shortcuts";
-import { InboxView } from "./features/InboxView";
 import { useI18n } from "./i18n";
 import { useInbox, useThreads, useWorkspaces } from "./kernd-data";
 import { WelcomeView } from "./onboarding";
+import { ProjectView } from "./projects/ProjectView";
 import { FilesSurface } from "./repo-view/FilesSurface";
 import { RepoDiffSurface } from "./repo-view/RepoDiffSurface";
 import { RightPanel } from "./shell/RightPanel";
@@ -28,7 +28,11 @@ import {
   setActiveWorkspaceId,
   useActiveWorkspaceId,
 } from "./state/active-workspace-store";
-import { toggleRightPanel, useRightPanelOpen } from "./state/layout-store";
+import {
+  toggleRightPanel,
+  useRightPanelOpen,
+  useSidebarCollapsed,
+} from "./state/layout-store";
 import {
   setOnboardingCompleted,
   useOnboardingCompleted,
@@ -68,8 +72,10 @@ export function App() {
   const storedWorkspaceId = useActiveWorkspaceId();
   const onboardingCompleted = useOnboardingCompleted();
   const rightPanelOpen = useRightPanelOpen();
+  const sidebarHidden = useSidebarCollapsed();
 
   const [explicitView, setExplicitView] = useState<ShellView | null>(null);
+  const [openProjectId, setOpenProjectId] = useState<string | null>(null);
   const [focusedFeatureId, setFocusedFeatureId] = useState<string | null>(null);
   /** Where the home starts a session: the last project the user was in. */
   const [newThreadProjectId, setNewThreadProjectId] = useState<string | null>(
@@ -404,14 +410,20 @@ export function App() {
         ) : (
           noWorkspace
         );
-      case "inbox":
-        return (
-          <InboxView
-            inbox={inbox}
-            workspaceId={effectiveWorkspaceId}
-            onOpenFeature={openFeature}
+      case "project": {
+        const project = work.projects.find((p) => p.id === openProjectId);
+        return project !== undefined ? (
+          <ProjectView
+            project={project}
+            threads={work.threads}
+            inboxTasks={inbox.tasks}
+            onOpenThread={openThread}
+            onNewThread={() => openNewThread(project.id)}
           />
+        ) : (
+          noWorkspace
         );
+      }
       case "thread":
       case "workspace-home":
         return activeWorkspace !== null ? (
@@ -458,13 +470,21 @@ export function App() {
           onCreateWorkspace={() => setExplicitView("workspace-create")}
           onOpenSettings={() => setExplicitView("workspace-settings")}
           inboxTasks={inbox.tasks}
-          onOpenInbox={() => setExplicitView("inbox")}
+          openProjectId={openProjectId}
+          onOpenProject={(project) => {
+            setOpenProjectId(project.id);
+            setExplicitView("project");
+          }}
           onNewThread={(project) => openNewThread(project.id)}
           onOpenThread={openThread}
           onThreadDeleted={leaveDeletedThread}
         />
 
-        <div className="mb-[var(--kern-space-2)] mr-[var(--kern-space-2)] mt-[var(--kern-space-2)] flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-bg)]">
+        <div
+          className={`flex min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--kern-color-bg)] ${
+            sidebarHidden ? "" : "rounded-l-[var(--kern-radius-xl)]"
+          }`}
+        >
           <main
             data-testid="center-panel"
             className={`min-h-0 min-w-0 flex-1 bg-[var(--kern-color-bg)] ${

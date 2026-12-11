@@ -1,4 +1,11 @@
-import { ArrowLeft, Folder, ListTodo, PanelRight, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Folder,
+  ListTodo,
+  PanelRight,
+  X,
+} from "lucide-react";
 import type {
   HumanTaskItem,
   ProjectInfo,
@@ -11,6 +18,7 @@ import {
   type ReactNode,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
@@ -28,23 +36,24 @@ import { useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { useBacklog, useProviders, useWorkspace } from "../kernd-data";
 import { useChatChanges } from "../kernd-data/use-chat-changes";
+import { ProjectIcon } from "../projects/ProjectIcon";
+import { useWindowFullscreen } from "../shell/use-window-fullscreen";
 import {
   sessionDetailsOpenStore,
   sessionPanelFullscreenStore,
   sessionPanelOpenStore,
   sessionPanelWidthStore,
+  useSidebarCollapsed,
 } from "../state/layout-store";
 import { usePersistedStore } from "../state/persisted-store";
 import { BacklogCard } from "./BacklogCard";
-import { BoardPage } from "./BoardPage";
 import { HomeWork } from "./HomeWork";
 import { PlanEarlierCard } from "./PlanEarlierCard";
-import { PlanPage, SessionSubpage } from "./PlanPage";
-import { PlanStepBar } from "./PlanStepBar";
 import { type PlanPart, planAnchors } from "./plan-anchors";
 import { SessionPanel } from "./SessionPanel";
 import { SessionSummaryCard } from "./SessionSummaryCard";
 import { StarterSuggestions } from "./StarterSuggestions";
+import { useComposerGlide } from "./use-composer-glide";
 import { WorkflowCard } from "./WorkflowCard";
 
 export interface ThreadViewProps {
@@ -214,10 +223,6 @@ export function ThreadView({
   ) : null;
 
   const taskCount = thread?.features.length ?? 0;
-  const [planOpenFor, setPlanOpenFor] = useState<string | null>(null);
-  const [planSlot, setPlanSlot] = useState<HTMLDivElement | null>(null);
-  const planOpen = threadId !== null && planOpenFor === threadId;
-  const [planPageFor, setPlanPageFor] = useState<string | null>(null);
   const planVersions = useBacklog(
     thread?.chatId != null ? threadId : null,
     running,
@@ -229,12 +234,11 @@ export function ThreadView({
         : planAnchors(planVersions, session.messages),
     [planVersions, session.messages],
   );
-  const planPageOpen = threadId !== null && planPageFor === threadId;
-  const [boardPageFor, setBoardPageFor] = useState<string | null>(null);
-  const boardPageOpen = threadId !== null && boardPageFor === threadId;
-  // The task open from the board page shows beside it, not instead of it.
-  const [boardTaskId, setBoardTaskId] = useState<string | null>(null);
   // A task that was just created has no known session for a moment.
+  const sidebarHidden = useSidebarCollapsed();
+  const fullscreen = useWindowFullscreen();
+  const composerRef = useRef<HTMLDivElement>(null);
+  useComposerGlide(composerRef, isNew);
   const sessionKnown = taskId === null || thread !== null;
   const hasChat =
     taskId === null ||
@@ -287,7 +291,7 @@ export function ThreadView({
         data-testid="task-thread"
         className="flex h-full w-2/5 max-w-md shrink-0 flex-col border-l border-[var(--kern-color-border)] bg-[var(--kern-color-bg)]"
       >
-        <header className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-2)] border-b border-[var(--kern-color-border)] px-[var(--kern-space-4)]">
+        <header className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-2)]  px-[var(--kern-space-4)]">
           {several ? (
             <Button
               size="sm"
@@ -374,20 +378,8 @@ export function ThreadView({
         key={`${part}-${threadId}`}
         part={part}
         threadId={threadId}
-        panelOpen={planOpen}
-        panelSlot={planSlot}
-        onOpenPanel={() => {
-          setClosedTaskId(taskId);
-          setPlanOpenFor(threadId);
-        }}
-        onClosePanel={() => setPlanOpenFor(null)}
-        onOpenLarge={() => {
-          setPlanOpenFor(null);
-          setPlanPageFor(threadId);
-        }}
         chatRunning={running}
         onOpenFeature={onOpenFeature}
-        onOpenBoard={() => setBoardPageFor(threadId)}
       />
     ) : null;
   // The Technical Plan is written for the workflow the user confirmed: it
@@ -434,8 +426,7 @@ export function ThreadView({
     hasChat &&
     threadId !== null &&
     !panelFullscreen &&
-    !showTask &&
-    !planOpen;
+    !showTask;
   const summaryOpen = summaryEligible && summaryVisible;
   // With the side panel open the chat is narrow already, so the card covers it.
   const reserveSummarySpace = summaryOpen && !sessionPanelOpen;
@@ -464,7 +455,15 @@ export function ThreadView({
         className={`flex h-full min-h-0 min-w-0 flex-1 flex-col ${isNew ? "overflow-y-auto" : ""} ${panelFullscreen ? "hidden" : ""}`}
       >
         {!isNew && (hasChat || several) ? (
-          <header className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-3)] border-b border-[var(--kern-color-border)] pl-[var(--kern-space-6)] pr-[var(--kern-space-3)]">
+          <header
+            className={`kern-enter flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-3)] pr-[var(--kern-space-3)] ${
+              sidebarHidden
+                ? fullscreen
+                  ? "pl-12"
+                  : "pl-28"
+                : "pl-[var(--kern-space-6)]"
+            }`}
+          >
             <div className="flex min-w-0 items-center gap-[var(--kern-space-3)]">
               {project !== null ? (
                 <>
@@ -472,16 +471,17 @@ export function ThreadView({
                     type="button"
                     onClick={onNewThread}
                     title={t("project.newThreadIn", { name: project.name })}
-                    className="kern-focus-ring max-w-48 shrink-0 cursor-pointer truncate rounded-[var(--kern-radius-sm)] text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)] transition-colors hover:text-[var(--kern-color-text)]"
+                    className="kern-focus-ring flex max-w-48 shrink-0 cursor-pointer items-center gap-[var(--kern-space-2)] rounded-[var(--kern-radius-sm)] text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)] transition-colors hover:text-[var(--kern-color-text)]"
                   >
-                    {project.name}
+                    <ProjectIcon project={project} size={20} />
+                    <span className="truncate">{project.name}</span>
                   </button>
-                  <span
+                  <ChevronRight
                     aria-hidden
-                    className="-mx-[var(--kern-space-1)] text-[var(--kern-color-text-muted)]"
-                  >
-                    /
-                  </span>
+                    size={14}
+                    strokeWidth={1.75}
+                    className="-mx-[var(--kern-space-1)] shrink-0 text-[var(--kern-color-text-muted)]"
+                  />
                 </>
               ) : null}
               <h2 className="truncate text-[length:var(--kern-font-size-md)] font-medium">
@@ -575,18 +575,12 @@ export function ThreadView({
           task
         )}
         <div
+          ref={composerRef}
           data-testid="session-composer"
           className="pointer-events-none relative z-10 -mt-[var(--kern-space-6)] shrink-0 pr-[var(--kern-chat-gutter,0px)]"
         >
           <div className="pointer-events-auto">
             {chatNotices}
-            {threadId !== null && thread?.chatId != null && !archived ? (
-              <PlanStepBar
-                key={`plan-step-${threadId}`}
-                threadId={threadId}
-                chatRunning={running}
-              />
-            ) : null}
             {/* A session without a conversation only shows its task. */}
             {hasChat ? (
               <Composer
@@ -630,7 +624,7 @@ export function ThreadView({
           </div>
         ) : null}
       </div>
-      {hasChat && !boardPageOpen ? task : null}
+      {hasChat && !panelFullscreen ? task : null}
       {summaryEligible && threadId !== null ? (
         <SessionSummaryCard
           threadId={threadId}
@@ -672,116 +666,11 @@ export function ThreadView({
                 }
           }
         />
-      ) : planOpen && (!showTask || !hasChat) ? (
-        <aside
-          aria-label={t("backlog.title")}
-          data-testid="plan-panel"
-          className="flex h-full w-2/5 max-w-lg shrink-0 flex-col border-l border-[var(--kern-color-border)] bg-[var(--kern-color-bg)]"
-        >
-          <header className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-2)] border-b border-[var(--kern-color-border)] px-[var(--kern-space-4)]">
-            <h2 className="text-[length:var(--kern-font-size-sm)] font-medium">
-              {t("backlog.title")}
-            </h2>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={t("plan.close")}
-              onClick={() => setPlanOpenFor(null)}
-            >
-              <X aria-hidden size={16} strokeWidth={1.75} />
-            </Button>
-          </header>
-          <div
-            ref={setPlanSlot}
-            className="min-h-0 flex-1 overflow-y-auto p-[var(--kern-space-4)] [overflow-wrap:anywhere]"
-          />
-        </aside>
       ) : null}
+      {/* In full view the panel is the page: the task opens at its right. */}
+      {hasChat && panelFullscreen ? task : null}
     </div>
   );
 
-  // The chat stays mounted behind the page, so the draft and the stream survive.
-  return (
-    <>
-      <div className={planPageOpen || boardPageOpen ? "hidden" : "contents"}>
-        {chatView}
-      </div>
-      {planPageOpen && threadId !== null ? (
-        <SessionSubpage
-          projectName={project?.name ?? null}
-          threadTitle={
-            thread?.title ?? session.chat?.title ?? t("chat.loading")
-          }
-          pageTitle={t("plan.page")}
-          onBack={() => setPlanPageFor(null)}
-          onProject={onNewThread}
-        >
-          <PlanPage
-            threadId={threadId}
-            chatRunning={running}
-            onConfirmed={() => setPlanPageFor(null)}
-          />
-        </SessionSubpage>
-      ) : null}
-      {boardPageOpen && threadId !== null ? (
-        <SessionSubpage
-          wide
-          projectName={project?.name ?? null}
-          threadTitle={
-            thread?.title ?? session.chat?.title ?? t("chat.loading")
-          }
-          pageTitle={t("board.page")}
-          onBack={() => {
-            setBoardTaskId(null);
-            setBoardPageFor(null);
-          }}
-          onProject={onNewThread}
-          aside={
-            boardTaskId !== null ? (
-              <FeatureFocusView
-                key={boardTaskId}
-                featureId={boardTaskId}
-                inSessionPanel
-                renderLayout={(content) => (
-                  <aside
-                    aria-label={t("session.task.details")}
-                    data-testid="board-page-task"
-                    className="flex h-full w-[28rem] max-w-[45%] shrink-0 flex-col border-l border-[var(--kern-color-border)] bg-[var(--kern-color-bg)]"
-                  >
-                    <header className="flex h-11 shrink-0 items-center justify-between gap-[var(--kern-space-2)] border-b border-[var(--kern-color-border)] px-[var(--kern-space-4)]">
-                      <h2 className="text-[length:var(--kern-font-size-sm)] font-medium">
-                        {t("session.task.details")}
-                      </h2>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={t("session.task.hide")}
-                        onClick={() => setBoardTaskId(null)}
-                      >
-                        <X aria-hidden size={16} strokeWidth={1.75} />
-                      </Button>
-                    </header>
-                    <div className="min-h-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">
-                      {content}
-                    </div>
-                  </aside>
-                )}
-              />
-            ) : null
-          }
-        >
-          <BoardPage
-            threadId={threadId}
-            openTaskId={boardTaskId}
-            repositories={workspace.data?.repositories ?? []}
-            onOpenFeature={(featureId) => {
-              setBoardTaskId(featureId);
-              // The diff and files of the right panel follow the open task.
-              onOpenFeature(featureId);
-            }}
-          />
-        </SessionSubpage>
-      ) : null}
-    </>
-  );
+  return chatView;
 }

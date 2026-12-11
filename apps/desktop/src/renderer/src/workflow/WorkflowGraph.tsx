@@ -82,24 +82,41 @@ function tint(tone: string, percent: number): string {
 
 const AVATAR_SIZES = {
   sm: { box: "size-8", icon: 15 },
-  md: { box: "size-11", icon: 20 },
+  md: { box: "size-9", icon: 18 },
   lg: { box: "size-16", icon: 28 },
+  xl: { box: "size-24", icon: 40 },
 } as const;
+
+/** One silhouette per role, so agents are told apart before their name is read. */
+const SOLID_SHAPES: Record<WorkflowRole, string> = {
+  analyst: "rounded-[38%_62%_55%_45%/50%_40%_60%_50%]",
+  architect: "rounded-[28%_28%_50%_28%]",
+  developer: "rounded-[50%_50%_28%_50%]",
+  tester: "rounded-[28%_50%_28%_50%]",
+  reviewer: "rounded-[50%_28%_50%_28%]",
+  approval: "rounded-[var(--kern-radius-full)]",
+  kern: "rounded-[30%]",
+  agent: "rounded-[42%]",
+};
 
 /** The glyph of a role on its tone; the same in the graph and the panels. */
 export function RoleAvatar({
   role,
   state,
   size = "md",
+  solid = false,
 }: {
   role: WorkflowRole;
   state?: WorkflowNodeState | undefined;
   size?: keyof typeof AVATAR_SIZES;
+  /** A filled silhouette in the role's colour, for where the agent is the subject. */
+  solid?: boolean;
 }) {
   const Icon = ROLE_ICONS[role];
   const tone = ROLE_TONES[role];
-  const shape =
-    role === "approval"
+  const shape = solid
+    ? SOLID_SHAPES[role]
+    : role === "approval"
       ? "rounded-[var(--kern-radius-full)]"
       : "rounded-[var(--kern-radius-lg)]";
   return (
@@ -109,11 +126,15 @@ export function RoleAvatar({
       className={`relative flex shrink-0 items-center justify-center ${shape} ${
         AVATAR_SIZES[size].box
       } ${state === "running" ? "animate-pulse" : ""}`}
-      style={{
-        color: tone,
-        background: tint(tone, 14),
-        boxShadow: `inset 0 0 0 1px ${tint(tone, 34)}`,
-      }}
+      style={
+        solid
+          ? { color: "var(--kern-color-bg)", background: tone }
+          : {
+              color: tone,
+              background: tint(tone, 14),
+              boxShadow: `inset 0 0 0 1px ${tint(tone, 34)}`,
+            }
+      }
     >
       <Icon size={AVATAR_SIZES[size].icon} strokeWidth={1.75} />
       {state === "done" || state === "failed" ? (

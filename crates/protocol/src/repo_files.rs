@@ -38,6 +38,25 @@ pub struct FilesReadParams {
     pub path: String,
 }
 
+/// Params of `repo.icon`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoIconParams {
+    pub workspace_id: String,
+    pub repo_id: String,
+}
+
+/// The icon the repository ships, base64 in `content`. Both are absent when it
+/// has none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoIconResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum FileContentKindInfo {

@@ -112,7 +112,7 @@ export function ModelPicker({
                   }
                 }}
               >
-                <ProviderIcon provider={item.id} />
+                <ProviderIcon provider={item.id} size={16} tile />
                 <span className="min-w-0 truncate">{item.name}</span>
               </button>
             ))}

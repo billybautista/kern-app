@@ -7,7 +7,8 @@ use std::time::{Duration, SystemTime};
 use git::{FileContentKind, FileReadError, GitCli, RepoDiffFile};
 use protocol::{
     DiffFileInfo, DiffFileStatus, DiffSource, FileContentKindInfo, FilesReadParams,
-    FilesReadResult, FilesTreeParams, FilesTreeResult, GitDiffParams, GitDiffResult, RpcError,
+    FilesReadResult, FilesTreeParams, FilesTreeResult, GitDiffParams, GitDiffResult,
+    RepoIconParams, RepoIconResult, RpcError,
 };
 use serde_json::Value;
 use store::WorktreeState;
@@ -101,6 +102,30 @@ pub async fn handle_tree(params: Option<Value>, ctx: &RpcContext) -> Result<Valu
         unchanged: false,
         paths,
         truncated,
+    })
+}
+
+/// The icon a repository ships, if any: it shows beside the project in the app.
+pub async fn handle_icon(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
+    let params: RepoIconParams = parse_params(params)?;
+    let repo = ctx
+        .store
+        .get_repository(&params.workspace_id, &params.repo_id)
+        .await
+        .map_err(|err| map_store_error(err, &ctx.secrets))?;
+    let root = PathBuf::from(repo.path);
+    let icon = tokio::task::spawn_blocking(move || git::find_repo_icon(&root))
+        .await
+        .map_err(|err| RpcError::internal_error(err.to_string()))?;
+    to_value(&match icon {
+        Some(icon) => RepoIconResult {
+            mime: Some(icon.mime.to_owned()),
+            content: Some(git::base64_encode(&icon.bytes)),
+        },
+        None => RepoIconResult {
+            mime: None,
+            content: None,
+        },
     })
 }
 
