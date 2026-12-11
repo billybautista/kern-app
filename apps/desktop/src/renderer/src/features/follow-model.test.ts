@@ -5,6 +5,7 @@ import type {
 } from "protocol-ts";
 import { describe, expect, it } from "vitest";
 import {
+  canRetryWaitingStep,
   deliveryApprovalData,
   deliveryTextsComplete,
   extractTrailingJson,
@@ -400,5 +401,21 @@ describe("progress with tasks", () => {
     expect(stepProgress(repairing, [featureTask("t1", "done")]).percent).toBe(
       50,
     );
+  });
+});
+
+describe("canRetryWaitingStep", () => {
+  const pending = (kind: "permission" | "question") =>
+    task({ kind, status: "pending" });
+
+  it("offers a retry only while a permission request holds the task", () => {
+    expect(
+      canRetryWaitingStep("waiting_for_user", [pending("permission")]),
+    ).toBe(true);
+    expect(canRetryWaitingStep("waiting_for_user", [pending("question")])).toBe(
+      false,
+    );
+    expect(canRetryWaitingStep("running", [pending("permission")])).toBe(false);
+    expect(canRetryWaitingStep("waiting_for_user", [])).toBe(false);
   });
 });

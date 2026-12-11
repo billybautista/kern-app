@@ -1752,3 +1752,139 @@ steps:
         "a pause is not an automatic recovery"
     );
 }
+
+#[tokio::test]
+async fn retrying_a_step_that_waits_on_a_permission_asks_again_instead_of_waiting_on_the_old_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_temp_repo(dir.path(), "app");
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let ws = store
+        .create_workspace(NewWorkspace {
+            name: "Retry".to_owned(),
+            root_path: Some(dir.path().to_string_lossy().into_owned()),
+            repositories: vec![NewRepository {
+                name: "app".to_owned(),
+                path: repo.to_string_lossy().into_owned(),
+                stack: RepoStack::Rust,
+                package_manager: None,
+                commands: RepoCommands::default(),
+                port: None,
+                env_files: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+    let dev = ProgrammableProvider::new(
+        FakeProvider::from_jsonl_str(permission_then_complete_jsonl("done")).with_id("dev_p"),
+    );
+    let engine = EngineHandle::new(EngineConfig::new(
+        store.clone(),
+        ProviderRegistry::new(vec![Arc::new(dev.clone())]),
+        test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
+    ));
+    let feat = engine
+        .create_task_for_tests(
+            &ws.workspace.id,
+            "Retry",
+            "Ask again after a retry",
+            &valid_brief("app"),
+        )
+        .await
+        .unwrap();
+    engine
+        .apply_workflow(FeatureApplyWorkflowParams {
+            feature_id: feat.id.clone(),
+            yaml: Some(SHORT_DEV_WF.to_owned()),
+            template_id: None,
+        })
+        .await
+        .unwrap();
+    engine.start_feature(&feat.id).await.unwrap();
+    wait_until(Duration::from_secs(5), || async {
+        store
+            .find_pending_task(&feat.id, "developer")
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    let first = store
+        .find_pending_task(&feat.id, "developer")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.kind, HumanTaskKind::Permission);
+
+    engine.resume_feature(&feat.id).await.unwrap();
+
+    wait_until(Duration::from_secs(8), || async {
+        store
+            .find_pending_task(&feat.id, "developer")
+            .await
+            .unwrap()
+            .is_some_and(|task| task.id != first.id)
+    })
+    .await;
+    assert_eq!(
+        store.get_human_task(&first.id).await.unwrap().status,
+        kern_core::HumanTaskStatus::Cancelled
+    );
+    assert_eq!(
+        dev.turns_for_role("developer").len(),
+        2,
+        "the step ran again"
+    );
+}
+
+#[tokio::test]
+async fn retrying_a_feature_that_waits_on_something_else_than_a_permission_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_temp_repo(dir.path(), "app");
+    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
+    let ws = store
+        .create_workspace(NewWorkspace {
+            name: "Retry".to_owned(),
+            root_path: Some(dir.path().to_string_lossy().into_owned()),
+            repositories: vec![NewRepository {
+                name: "app".to_owned(),
+                path: repo.to_string_lossy().into_owned(),
+                stack: RepoStack::Rust,
+                package_manager: None,
+                commands: RepoCommands::default(),
+                port: None,
+                env_files: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+    let engine = EngineHandle::new(EngineConfig::new(
+        store.clone(),
+        ProviderRegistry::new(vec![]),
+        test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
+    ));
+    let feat = engine
+        .create_task_for_tests(&ws.workspace.id, "Q", "A question", &valid_brief("app"))
+        .await
+        .unwrap();
+    let receipt = store
+        .create_human_task(
+            store::NewHumanTask {
+                feature_id: feat.id.clone(),
+                step: "developer".to_owned(),
+                kind: HumanTaskKind::Question,
+                title: "¿Sigo?".to_owned(),
+                instructions_md: String::new(),
+                options: vec![],
+                expected_response: "Respuesta".to_owned(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(receipt.feature.status, "waiting_for_user");
+    assert!(engine.resume_feature(&feat.id).await.is_err());
+    assert_eq!(
+        store.get_human_task(&receipt.task.id).await.unwrap().status,
+        kern_core::HumanTaskStatus::Pending
+    );
+}

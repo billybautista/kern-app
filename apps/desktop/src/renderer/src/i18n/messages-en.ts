@@ -463,6 +463,9 @@ export const messagesEn: Record<I18nKey, string> = {
   "feature.controls.more": "More actions",
   "feature.controls.pause": "Pause",
   "feature.controls.resume": "Resume",
+  "feature.controls.retryStep": "Retry step",
+  "feature.controls.retryStepHint":
+    "Drops the pending permission and runs the step again: the agent asks anew.",
   "feature.controls.cancel": "Cancel task",
   "feature.technical.hint":
     "If it fails again, change the model of its subtasks in the work plan, or cancel the task.",
