@@ -577,6 +577,25 @@ impl EngineHandle {
                 Some(branch) => wt_manager.ensure_checkout_from(spec, branch).await?,
                 None => wt_manager.ensure_checkout(spec).await?,
             };
+            if let Some(cover) = cover.as_ref().filter(|cover| cover.per_task()) {
+                // The worktree starts from one dependency; the work of the others
+                // that are not merged yet comes in with a merge.
+                let others =
+                    crate::backlog_run::also_stacked_on(&self.shared, cover, &repo.id).await?;
+                let left_out = crate::backlog_run::merge_dependency_branches(
+                    wt_manager.cli(),
+                    &wt.path,
+                    &others,
+                )
+                .await;
+                for branch in left_out {
+                    tracing::warn!(
+                        feature_id = %feature.id,
+                        branch = %branch,
+                        "a dependency branch did not merge into the worktree"
+                    );
+                }
+            }
             self.shared
                 .store
                 .upsert_feature_worktree(UpsertFeatureWorktree {

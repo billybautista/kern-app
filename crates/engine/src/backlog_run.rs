@@ -174,16 +174,16 @@ pub(crate) async fn covered_step(
     }
 }
 
-/// The branch a task delivered on its own starts from in `repo_id`: the one of
-/// a task it depends on whose pull request is not merged yet. Its pull request
-/// then targets that branch, and moves to the base when that one merges.
-pub(crate) async fn stacked_on(
+/// The branches of the tasks, in `repo_id`, that a task delivered on its own
+/// depends on and whose pull request is not merged yet, in the plan's order.
+async fn unmerged_dependency_branches(
     shared: &EngineShared,
     cover: &Cover,
     repo_id: &str,
-) -> Result<Option<String>, EngineError> {
+) -> Result<Vec<String>, EngineError> {
+    let mut branches = Vec::new();
     if !cover.per_task() {
-        return Ok(None);
+        return Ok(branches);
     }
     for dependency in &cover.dependencies {
         let merged = shared
@@ -203,10 +203,58 @@ pub(crate) async fn stacked_on(
             .into_iter()
             .find(|worktree| worktree.repo_id == repo_id)
         {
-            return Ok(Some(worktree.branch));
+            branches.push(worktree.branch);
         }
     }
-    Ok(None)
+    Ok(branches)
+}
+
+/// The branch a task delivered on its own starts from in `repo_id`: the first
+/// one of the tasks it depends on whose pull request is not merged yet. Its
+/// pull request then targets that branch, and moves to the base when that one
+/// merges.
+pub(crate) async fn stacked_on(
+    shared: &EngineShared,
+    cover: &Cover,
+    repo_id: &str,
+) -> Result<Option<String>, EngineError> {
+    Ok(unmerged_dependency_branches(shared, cover, repo_id)
+        .await?
+        .into_iter()
+        .next())
+}
+
+/// The other unmerged dependencies of the task. A worktree starts from one
+/// branch only, so the work of these is brought in with a merge, or the task
+/// would not find what it was told to build on.
+pub(crate) async fn also_stacked_on(
+    shared: &EngineShared,
+    cover: &Cover,
+    repo_id: &str,
+) -> Result<Vec<String>, EngineError> {
+    Ok(unmerged_dependency_branches(shared, cover, repo_id)
+        .await?
+        .into_iter()
+        .skip(1)
+        .collect())
+}
+
+/// Merges `branches` into the checkout at `worktree`. A branch that does not
+/// merge cleanly is left out (the merge is aborted) and returned, for the dev
+/// to bring in and resolve.
+pub(crate) async fn merge_dependency_branches(
+    cli: &GitCli,
+    worktree: &Path,
+    branches: &[String],
+) -> Vec<String> {
+    let mut left_out = Vec::new();
+    for branch in branches {
+        match git::merge_task(cli, worktree, branch).await {
+            Ok(MergeOutcome::Merged { .. }) => {}
+            Ok(MergeOutcome::Conflict { .. }) | Err(_) => left_out.push(branch.clone()),
+        }
+    }
+    left_out
 }
 
 /// A task of a backlog hands its work over with a commit.
@@ -775,8 +823,68 @@ pub(crate) async fn plan_queue(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    fn git_ok(cwd: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(cwd)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    #[tokio::test]
+    async fn the_work_of_every_dependency_is_brought_into_the_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        git_ok(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("base.txt"), "base\n").unwrap();
+        git_ok(&repo, &["add", "."]);
+        git_ok(&repo, &["commit", "-q", "-m", "base"]);
+        for (branch, file, text) in [("dep-a", "a.txt", "a\n"), ("dep-b", "b.txt", "b\n")] {
+            git_ok(&repo, &["checkout", "-q", "-b", branch, "main"]);
+            std::fs::write(repo.join(file), text).unwrap();
+            git_ok(&repo, &["add", "."]);
+            git_ok(&repo, &["commit", "-q", "-m", branch]);
+        }
+        git_ok(&repo, &["checkout", "-q", "-b", "clash", "main"]);
+        std::fs::write(repo.join("a.txt"), "other\n").unwrap();
+        git_ok(&repo, &["add", "."]);
+        git_ok(&repo, &["commit", "-q", "-m", "clash"]);
+        git_ok(&repo, &["checkout", "-q", "dep-a"]);
+
+        let mut config = git::GitConfig::new(dir.path());
+        config
+            .extra_env
+            .insert("GIT_AUTHOR_NAME".into(), "t".into());
+        config
+            .extra_env
+            .insert("GIT_AUTHOR_EMAIL".into(), "t@t".into());
+        config
+            .extra_env
+            .insert("GIT_COMMITTER_NAME".into(), "t".into());
+        config
+            .extra_env
+            .insert("GIT_COMMITTER_EMAIL".into(), "t@t".into());
+        let cli = GitCli::new(config);
+        let left_out =
+            merge_dependency_branches(&cli, &repo, &["dep-b".to_owned(), "clash".to_owned()]).await;
+        assert!(repo.join("b.txt").exists(), "the other dependency is in");
+        assert_eq!(left_out, ["clash"], "a conflict is left out and aborted");
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "a\n");
+    }
 
     #[test]
     fn only_a_task_of_a_stage_waits_to_be_pushed_with_the_stage() {
