@@ -151,6 +151,10 @@ pub struct BoardCard {
     /// parallel. Empty while it waits or once it is done.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<BoardAgentInfo>,
+    /// Every agent of the task's workflow (Tech Lead, developer, reviewer), in
+    /// order, with how far each one is. Empty for a task without a workflow.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crew: Vec<BoardCrewMember>,
     /// The last thing an agent of the task did, already redacted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
@@ -161,6 +165,31 @@ pub struct BoardCard {
     /// The pull requests of a task delivered on its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pr_urls: Vec<String>,
+}
+
+/// One agent of a task's workflow, shown on its card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardCrewMember {
+    /// The workflow step the agent runs (`architect`, `developer`, `reviewer`).
+    pub step_id: String,
+    /// The agent's name in the team.
+    pub name: String,
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub state: BoardCrewState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardCrewState {
+    /// Its step has not come yet, or the task waits before it.
+    Waiting,
+    Working,
+    Done,
+    /// The task is blocked or failed on its step.
+    Stuck,
 }
 
 /// An agent at work on a task of the board.

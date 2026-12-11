@@ -1841,7 +1841,9 @@ fn f12e_task_models_limit_wait_and_queue_limits_round_trip() {
 
 #[test]
 fn a_board_card_carries_its_column_its_wait_and_the_agents_at_work() {
-    use protocol::{BoardAgentInfo, BoardCard, BoardColumnInfo, BoardWaitInfo};
+    use protocol::{
+        BoardAgentInfo, BoardCard, BoardColumnInfo, BoardCrewMember, BoardCrewState, BoardWaitInfo,
+    };
     let feature = FeatureSummary {
         id: "f1".into(),
         workspace_id: "ws1".into(),
@@ -1874,6 +1876,22 @@ fn a_board_card_carries_its_column_its_wait_and_the_agents_at_work() {
                     task: None,
                 },
             ],
+            crew: vec![
+                BoardCrewMember {
+                    step_id: "architect".into(),
+                    name: "Tech Lead".into(),
+                    provider: "claude".into(),
+                    model: None,
+                    state: BoardCrewState::Done,
+                },
+                BoardCrewMember {
+                    step_id: "developer".into(),
+                    name: "Dev".into(),
+                    provider: "claude".into(),
+                    model: Some("opus".into()),
+                    state: BoardCrewState::Working,
+                },
+            ],
             activity: Some("Bash: pnpm test".into()),
             repo_ids: vec!["r1".into()],
             subtasks_done: 1,
@@ -1888,6 +1906,10 @@ fn a_board_card_carries_its_column_its_wait_and_the_agents_at_work() {
             "agents": [
                 {"role": "Developer", "provider": "claude", "model": "opus", "task": "API"},
                 {"role": "Developer", "provider": "codex"}
+            ],
+            "crew": [
+                {"stepId": "architect", "name": "Tech Lead", "provider": "claude", "state": "done"},
+                {"stepId": "developer", "name": "Dev", "provider": "claude", "model": "opus", "state": "working"}
             ],
             "activity": "Bash: pnpm test",
             "repoIds": ["r1"],
@@ -1904,6 +1926,7 @@ fn a_board_card_carries_its_column_its_wait_and_the_agents_at_work() {
             waiting_for: Some(BoardWaitInfo::Dependencies),
             step_label: None,
             agents: Vec::new(),
+            crew: Vec::new(),
             activity: None,
             repo_ids: Vec::new(),
             subtasks_done: 0,

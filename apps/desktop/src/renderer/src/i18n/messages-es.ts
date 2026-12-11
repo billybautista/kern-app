@@ -922,6 +922,12 @@ export const messagesEs = {
   "board.wait.dependencyBlocked": "Tarea previa bloqueada",
   "board.wait.zone": "Espera otra task en los mismos archivos",
   "board.agents": "Trabajando ahora",
+  "board.crew": "Agentes de la task",
+  "board.crew.member": "{name} · {runner} · {state}",
+  "board.crew.waiting": "espera su turno",
+  "board.crew.working": "trabajando",
+  "board.crew.done": "terminó",
+  "board.crew.stuck": "trabado",
   "chat.activity.using": "Usando {tool}…",
   "chat.activity.summary":
     "Herramientas usadas: {tools} · Archivos tocados: {files}",

@@ -177,6 +177,11 @@ export type BoardCard = {
 	 *  parallel. Empty while it waits or once it is done.
 	 */
 	agents?: BoardAgentInfo[],
+	/**
+	 *  Every agent of the task's workflow (Tech Lead, developer, reviewer), in
+	 *  order, with how far each one is. Empty for a task without a workflow.
+	 */
+	crew?: BoardCrewMember[],
 	/**  The last thing an agent of the task did, already redacted. */
 	activity?: string | null,
 	/**  Repositories with a worktree for the task. Empty until it starts. */
@@ -192,6 +197,23 @@ export type BoardColumnInfo =
 "backlog" | 
 /**  Planned: it waits for a developer. */
 "todo" | "in_progress" | "review" | "done";
+
+/**  One agent of a task's workflow, shown on its card. */
+export type BoardCrewMember = {
+	/**  The workflow step the agent runs (`architect`, `developer`, `reviewer`). */
+	stepId: string,
+	/**  The agent's name in the team. */
+	name: string,
+	provider: string,
+	model?: string | null,
+	state: BoardCrewState,
+};
+
+export type BoardCrewState = 
+/**  Its step has not come yet, or the task waits before it. */
+"waiting" | "working" | "done" | 
+/**  The task is blocked or failed on its step. */
+"stuck";
 
 /**  Cancelled tasks are not on the board. */
 export type BoardResult = {

@@ -3,6 +3,7 @@ import type { BoardCard, BoardColumnInfo, BoardWaitInfo } from "protocol-ts";
 import { Badge, type BadgeTone } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { BoardCardAgents } from "./BoardCardAgents";
+import { BoardCardCrew } from "./BoardCardCrew";
 
 export const BOARD_COLUMNS: ReadonlyArray<{
   id: BoardColumnInfo;
@@ -160,6 +161,7 @@ export function TaskSummary({
           </span>
         ) : null}
       </span>
+      <BoardCardCrew card={card} />
       <BoardCardAgents card={card} />
       {card.waitingFor != null ? (
         <WaitNote waitingFor={card.waitingFor} />

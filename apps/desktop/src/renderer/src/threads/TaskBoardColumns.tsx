@@ -4,6 +4,7 @@ import { Badge } from "ui";
 import { useI18n } from "../i18n";
 import { useBoard } from "../kernd-data";
 import { BoardCardAgents } from "./BoardCardAgents";
+import { BoardCardCrew } from "./BoardCardCrew";
 import { BOARD_COLUMN_TONES, BOARD_COLUMNS, WaitNote } from "./SessionBoard";
 import { StageDeliveryPanel } from "./StageDeliveryPanel";
 
@@ -59,6 +60,7 @@ function TaskBoardCard({
           {card.stepLabel}
         </span>
       ) : null}
+      <BoardCardCrew card={card} />
       <BoardCardAgents card={card} />
       <span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-[var(--kern-space-2)] gap-y-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] text-[var(--kern-color-text-muted)]">
         {repos.length > 0 || subtasks !== null ? (

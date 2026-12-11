@@ -6,7 +6,8 @@ use kern_core::{
     BoardColumn, BoardStage, BoardWait, FeatureStatus, QueueWait, place_delivered, place_task,
 };
 use protocol::{
-    BoardAgentInfo, BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, TaskStatusInfo,
+    BoardAgentInfo, BoardCard, BoardColumnInfo, BoardCrewMember, BoardCrewState, BoardResult,
+    BoardWaitInfo, TaskStatusInfo,
 };
 use serde_json::Value;
 use store::{Feature, FeatureTaskStatus};
@@ -104,6 +105,7 @@ async fn card(
         }
         _ => Vec::new(),
     };
+    let crew = crew_of(workflow.as_ref(), status, current_step, started, working);
     let activity = if agents.is_empty() {
         None
     } else {
@@ -142,6 +144,7 @@ async fn card(
         }),
         step_label,
         agents,
+        crew,
         activity,
         repo_ids: shared
             .store
@@ -154,6 +157,55 @@ async fn card(
         subtasks_total: u32::try_from(tasks.len()).unwrap_or(u32::MAX),
         pr_urls,
     })
+}
+
+/// The agents of the task's workflow in order, each with how far it is: the
+/// steps before the current one are done, the current one works, waits or is
+/// stuck, and the rest wait their turn.
+fn crew_of(
+    workflow: Option<&Workflow>,
+    status: FeatureStatus,
+    current_step: Option<&str>,
+    started: bool,
+    working: bool,
+) -> Vec<BoardCrewMember> {
+    let Some(workflow) = workflow else {
+        return Vec::new();
+    };
+    let current = current_step.and_then(|step| workflow.step_index(step));
+    workflow
+        .steps
+        .iter()
+        .enumerate()
+        .filter_map(|(index, step)| {
+            let StepKind::Agent { agent_id } = &step.kind else {
+                return None;
+            };
+            let agent = workflow.find_agent(agent_id)?;
+            let state = if status == FeatureStatus::Completed {
+                BoardCrewState::Done
+            } else if !started {
+                BoardCrewState::Waiting
+            } else {
+                match current {
+                    Some(at) if index < at => BoardCrewState::Done,
+                    Some(at) if index == at => match status {
+                        FeatureStatus::Blocked | FeatureStatus::Failed => BoardCrewState::Stuck,
+                        _ if working => BoardCrewState::Working,
+                        _ => BoardCrewState::Waiting,
+                    },
+                    _ => BoardCrewState::Waiting,
+                }
+            };
+            Some(BoardCrewMember {
+                step_id: step.id.clone(),
+                name: agent.name.clone(),
+                provider: agent.provider.clone(),
+                model: agent.model.clone(),
+                state,
+            })
+        })
+        .collect()
 }
 
 /// What the task waits for inside Kern: a usage limit, a place in the queue or,
@@ -394,6 +446,88 @@ mod tests {
         assert_eq!(
             stage(Some(&workflow), Some("architect"), false, &[]),
             BoardStage::NotTaken
+        );
+    }
+
+    fn crew_states(
+        workflow: &Workflow,
+        status: FeatureStatus,
+        step: Option<&str>,
+        started: bool,
+        working: bool,
+    ) -> Vec<(String, BoardCrewState)> {
+        crew_of(Some(workflow), status, step, started, working)
+            .into_iter()
+            .map(|member| (member.step_id, member.state))
+            .collect()
+    }
+
+    #[test]
+    fn the_crew_shows_who_works_who_is_done_and_who_comes_next() {
+        use BoardCrewState::{Done, Stuck, Waiting, Working};
+        let workflow = template("completo");
+        let steps = |states: [BoardCrewState; 3]| -> Vec<(String, BoardCrewState)> {
+            ["architect", "developer", "reviewer"]
+                .into_iter()
+                .map(str::to_owned)
+                .zip(states)
+                .collect()
+        };
+        assert_eq!(
+            crew_states(&workflow, FeatureStatus::Running, None, false, false),
+            steps([Waiting, Waiting, Waiting]),
+            "not started"
+        );
+        assert_eq!(
+            crew_states(
+                &workflow,
+                FeatureStatus::Running,
+                Some("architect"),
+                true,
+                true
+            ),
+            steps([Working, Waiting, Waiting])
+        );
+        assert_eq!(
+            crew_states(
+                &workflow,
+                FeatureStatus::Running,
+                Some("developer"),
+                true,
+                true
+            ),
+            steps([Done, Working, Waiting])
+        );
+        // Between agents (an approval) nobody works.
+        assert_eq!(
+            crew_states(
+                &workflow,
+                FeatureStatus::WaitingForUser,
+                Some("plan_approval"),
+                true,
+                false
+            ),
+            steps([Done, Waiting, Waiting])
+        );
+        assert_eq!(
+            crew_states(
+                &workflow,
+                FeatureStatus::Blocked,
+                Some("developer"),
+                true,
+                false
+            ),
+            steps([Done, Stuck, Waiting])
+        );
+        assert_eq!(
+            crew_states(
+                &workflow,
+                FeatureStatus::Completed,
+                Some("reviewer"),
+                true,
+                false
+            ),
+            steps([Done, Done, Done])
         );
     }
 
