@@ -77,7 +77,9 @@ let freed = 0;
 try {
   git(ROOT, "fetch", "--quiet", "origin", "main");
 } catch {
-  console.log("note: could not reach origin; merged worktrees use the last fetch");
+  console.log(
+    "note: could not reach origin; merged worktrees use the last fetch",
+  );
 }
 
 for (const worktree of others) {
@@ -86,8 +88,9 @@ for (const worktree of others) {
   }
   const dirty = git(worktree.dir, "status", "--porcelain")
     .split("\n")
-    .filter((line) => line !== "" && !BUILD_DIRS.some((dir) => line.includes(dir)))
-    .length;
+    .filter(
+      (line) => line !== "" && !BUILD_DIRS.some((dir) => line.includes(dir)),
+    ).length;
   const merged =
     worktree.branch !== null &&
     git(ROOT, "branch", "-r", "--merged", "origin/main")
