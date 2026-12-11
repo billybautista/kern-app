@@ -51,12 +51,12 @@ El equipo vive en el workspace y lo arma el usuario. Los roles son fijos; los ag
 
 | Rol | Qué hace |
 |---|---|
-| **Coordinador** | Es con quien habla el usuario en el chat. Entiende el pedido desde su lado (objetivo, alcance, lo que queda afuera, supuestos) y propone el equipo con su porqué. Sin modelo propio usa el del chat |
+| **Coordinador** | Es con quien habla el usuario en el chat. Entiende el pedido desde su lado (objetivo, alcance, lo que queda afuera, supuestos) y propone el equipo con su porqué. Sin modelo propio usa el del chat. Si el usuario le cambia el provider, la sesión nueva arranca con el estado de la sesión (el plan, en qué está cada task y qué espera al usuario) y la conversación hasta ahí |
 | **Tech Lead** | Divide el pedido en tasks, especifica cada una (el plan técnico que sigue el dev, así la task no se planifica otra vez), se la asigna a un puesto y elige cómo se entrega. Se queda con las tasks delicadas |
 | **Dev** | Hace las tasks que le asignan. Cada dev puede tener una especialidad. Otro puesto revisa su PR: otro dev o, si no hay, el Tech Lead |
 
 Cada agente tiene:
-- **Una cadena de modelos:** un principal y hasta cuatro respaldos en orden. Si el modelo que toca se queda sin tokens o su provider no puede entrar, sigue con el siguiente sin esperar ni gastar un intento. Solo espera cuando están todos bloqueados.
+- **Una cadena de modelos:** un principal y hasta cuatro respaldos en orden. Si el modelo que toca se queda sin tokens o su provider no puede entrar, sigue con el siguiente sin esperar ni gastar un intento. Si la cadena entera está bloqueada, Kern elige un **suplente**: otro provider instalado con un modelo de nivel parecido (fuerte, estándar o rápido; si no hay del mismo nivel, uno más barato). Lo avisa y vuelve al principal cuando se libera. Solo espera cuando no queda ninguno. Un modelo elegido a mano para una task no tiene suplente por límite.
 - **Reglas en capas:** las del agente, las de cada proyecto y las de cada sesión. Las de la sesión mandan si chocan, y las garantías de Kern van siempre al final.
 - **Cambios por sesión:** una sesión puede cambiar los modelos y las reglas de un agente solo para ese pedido.
 

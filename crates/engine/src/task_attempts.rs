@@ -2,7 +2,8 @@
 //! task, or the failure of the step. Also the start of each turn, which waits
 //! for the provider and decides the model.
 
-use agents::{AuthState, ErrorClass};
+use agents::model_tiers::{ModelTier, closest_tiers, tier_in, tier_of};
+use agents::{AuthState, ErrorClass, ProviderModel};
 use protocol::FeatureEventKind;
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -42,13 +43,14 @@ pub(crate) struct UnitModel {
 }
 
 /// The models a turn may run on: the primary, then the agent's fallbacks. A
-/// model the user chose for the task is kept: it has no fallbacks.
+/// model the user chose for the task is kept: it has no fallbacks, and says so
+/// in the second value.
 async fn agent_chain(
     shared: &EngineShared,
     feature_id: &str,
     agent: &AgentDef,
     task: Option<&TaskRef<'_>>,
-) -> Result<Vec<Candidate>, EngineError> {
+) -> Result<(Vec<Candidate>, bool), EngineError> {
     let (primary, chosen) = match task {
         Some(task) => {
             let effective = crate::task_flow::current_model(
@@ -88,41 +90,55 @@ async fn agent_chain(
             }
         }
     }
-    Ok(chain)
+    Ok((chain, chosen))
 }
 
 /// The models the next turn may still try: the agent's chain without the
-/// providers that could not log in or start for this feature. When none of
-/// them is left, the other installed and logged-in providers stand in, so a
-/// broken CLI does not stop the task while another one can do it.
+/// providers that could not log in or start for this feature, then other
+/// installed providers with a model of a similar level. So a model without
+/// fallbacks that reaches its limit, or a broken CLI, does not stop the task
+/// while another one can do it. The chain always goes first; a model the user
+/// chose for the task only gives way when its CLI cannot start.
 async fn untried_chain(
     shared: &EngineShared,
     feature_id: &str,
     agent: &AgentDef,
     task: Option<&TaskRef<'_>>,
 ) -> Result<Vec<Candidate>, EngineError> {
-    let chain = agent_chain(shared, feature_id, agent, task).await?;
+    let (chain, chosen) = agent_chain(shared, feature_id, agent, task).await?;
     let failed = shared.usage_limits.start_failures(feature_id);
-    if failed.is_empty() {
-        return Ok(chain);
-    }
-    let left = untried(&chain, &failed);
-    if !left.is_empty() {
+    let mut left = untried(&chain, &failed);
+    let exhausted = left.is_empty();
+    if chosen && !exhausted {
         return Ok(left);
     }
     let snapshot = shared.providers.list().await;
-    // What the providers say now is what a later change is measured against,
-    // to try again by itself a task this leaves blocked.
-    let _first_look = shared
-        .start_heal
-        .providers_changed(crate::start_heal::fingerprint(&snapshot.providers));
-    let installed: Vec<(String, AuthState)> = snapshot
+    if exhausted {
+        // What the providers say now is what a later change is measured
+        // against, to try again by itself a task this leaves blocked.
+        let _first_look = shared
+            .start_heal
+            .providers_changed(crate::start_heal::fingerprint(&snapshot.providers));
+    }
+    let installed: Vec<Installed> = snapshot
         .providers
         .into_iter()
         .filter(|entry| entry.status.installed)
-        .map(|entry| (entry.id, entry.status.authenticated))
+        .map(|entry| Installed {
+            id: entry.id,
+            auth: entry.status.authenticated,
+            models: entry.models,
+        })
         .collect();
-    Ok(stand_ins(&chain, &failed, &installed))
+    left.extend(stand_ins(&chain, &failed, &installed));
+    Ok(left)
+}
+
+/// An installed provider, as the stand-ins see it.
+struct Installed {
+    id: String,
+    auth: AuthState,
+    models: Vec<ProviderModel>,
 }
 
 /// The candidates of `chain` whose provider did not fail to start.
@@ -135,26 +151,64 @@ fn untried(chain: &[Candidate], failed: &[String]) -> Vec<Candidate> {
 }
 
 /// Installed providers outside `chain` that did not fail, the logged-in ones
-/// first, each with its default model.
-fn stand_ins(
-    chain: &[Candidate],
-    failed: &[String],
-    installed: &[(String, AuthState)],
-) -> Vec<Candidate> {
-    let eligible = |id: &String| {
-        !failed.contains(id) && !chain.iter().any(|candidate| &candidate.provider == id)
+/// first, each with its model closest in level to the chain's primary: the
+/// same level, then a cheaper one, then a stronger one.
+fn stand_ins(chain: &[Candidate], failed: &[String], installed: &[Installed]) -> Vec<Candidate> {
+    let Some(primary) = chain.first() else {
+        return Vec::new();
     };
-    let with = |state: AuthState| {
-        installed
-            .iter()
-            .filter(move |(id, auth)| *auth == state && eligible(id))
-            .map(|(id, _)| Candidate {
-                provider: id.clone(),
-                model: None,
-            })
-    };
-    with(AuthState::Authenticated)
-        .chain(with(AuthState::Unknown))
+    let tier = installed
+        .iter()
+        .find(|entry| entry.id == primary.provider)
+        .map_or_else(
+            || {
+                primary
+                    .model
+                    .as_deref()
+                    .map_or(ModelTier::Standard, |id| tier_of(id, ""))
+            },
+            |entry| tier_in(&entry.models, primary.model.as_deref()),
+        );
+    let order = closest_tiers(tier);
+    let mut picks: Vec<(u8, usize, Candidate)> = installed
+        .iter()
+        .filter(|entry| {
+            !failed.contains(&entry.id) && !chain.iter().any(|c| c.provider == entry.id)
+        })
+        .filter_map(|entry| {
+            let auth = match entry.auth {
+                AuthState::Authenticated => 0,
+                AuthState::Unknown => 1,
+                AuthState::Unauthenticated => return None,
+            };
+            let best = entry
+                .models
+                .iter()
+                .filter_map(|model| {
+                    let rank = order
+                        .iter()
+                        .position(|t| *t == tier_of(&model.id, &model.name))?;
+                    Some((rank, !model.is_default, model))
+                })
+                .min_by_key(|(rank, not_default, _)| (*rank, *not_default));
+            let (rank, model) = match best {
+                Some((rank, _, model)) => (rank, Some(model.id.clone())),
+                None => (order.len(), None),
+            };
+            Some((
+                auth,
+                rank,
+                Candidate {
+                    provider: entry.id.clone(),
+                    model,
+                },
+            ))
+        })
+        .collect();
+    picks.sort_by_key(|(auth, rank, _)| (*auth, *rank));
+    picks
+        .into_iter()
+        .map(|(_, _, candidate)| candidate)
         .collect()
 }
 
@@ -174,7 +228,7 @@ pub(crate) async fn start_unit(
             // Nothing left to try (the feature stopped while it waited, and
             // came back): the whole chain gets another chance.
             shared.usage_limits.clear_start_failures(feature_id);
-            return agent_chain(shared, feature_id, agent, task).await;
+            return Ok(agent_chain(shared, feature_id, agent, task).await?.0);
         }
         Ok(left)
     })
@@ -183,7 +237,7 @@ pub(crate) async fn start_unit(
         Ok((_, chosen)) => chosen,
         Err(halted) => return Ok(Err(halted)),
     };
-    let chain = agent_chain(shared, feature_id, agent, task).await?;
+    let (chain, _) = agent_chain(shared, feature_id, agent, task).await?;
     if chain.first() == Some(&chosen) {
         shared.usage_limits.clear_fallback(feature_id);
     } else {
@@ -228,9 +282,25 @@ async fn note_fallback(
     if !shared.usage_limits.note_fallback(feature_id, info) {
         return Ok(());
     }
+    let start_failed = primary.is_some_and(|primary| {
+        shared
+            .usage_limits
+            .start_failures(feature_id)
+            .contains(&primary.provider)
+    });
     let reason = match &until {
-        _ if outside => format!(
+        _ if outside && start_failed => format!(
             "{} sigue con {}, que no está en su cadena: {from} no pudo arrancar y no le quedaba otro modelo.",
+            agent.name,
+            label(chosen)
+        ),
+        Some(until) if outside => format!(
+            "{} sigue con {}, un modelo de nivel parecido: {from} no puede correr hasta {until} y no tenía respaldo libre.",
+            agent.name,
+            label(chosen)
+        ),
+        None if outside => format!(
+            "{} sigue con {}, un modelo de nivel parecido: {from} no puede correr ahora y no tenía respaldo libre.",
             agent.name,
             label(chosen)
         ),
@@ -412,14 +482,74 @@ mod tests {
         assert!(untried(&chain, &["claude".to_owned()]).is_empty());
     }
 
+    fn installed(id: &str, auth: AuthState, models: &[(&str, bool)]) -> Installed {
+        Installed {
+            id: id.to_owned(),
+            auth,
+            models: models
+                .iter()
+                .map(|(model, is_default)| ProviderModel {
+                    id: (*model).to_owned(),
+                    name: (*model).to_owned(),
+                    is_default: *is_default,
+                    efforts: Vec::new(),
+                })
+                .collect(),
+        }
+    }
+
+    fn picked(candidates: &[Candidate]) -> Vec<(&str, Option<&str>)> {
+        candidates
+            .iter()
+            .map(|c| (c.provider.as_str(), c.model.as_deref()))
+            .collect()
+    }
+
+    #[test]
+    fn a_stand_in_runs_a_model_of_the_same_level_or_the_next_one() {
+        let installed = vec![
+            installed(
+                "claude",
+                AuthState::Authenticated,
+                &[("opus", true), ("haiku", false)],
+            ),
+            installed(
+                "codex",
+                AuthState::Authenticated,
+                &[("gpt-6", true), ("gpt-6-pro", false)],
+            ),
+            installed("cursor", AuthState::Authenticated, &[("grok-mini", true)]),
+        ];
+        // Opus is strong: the stand-ins bring their strong model, or the
+        // closest one they have.
+        assert_eq!(
+            picked(&stand_ins(&[candidate("claude")], &[], &installed)),
+            [("codex", Some("gpt-6-pro")), ("cursor", Some("grok-mini"))]
+        );
+        // Haiku is fast: the provider with a fast model goes first, then the
+        // one whose closest model is standard.
+        let fast = [Candidate {
+            provider: "claude".to_owned(),
+            model: Some("haiku".to_owned()),
+        }];
+        assert_eq!(
+            picked(&stand_ins(&fast, &[], &installed)),
+            [("cursor", Some("grok-mini")), ("codex", Some("gpt-6"))]
+        );
+        assert_eq!(
+            picked(&stand_ins(&fast, &[], &installed[..1])),
+            Vec::<(&str, Option<&str>)>::new()
+        );
+    }
+
     #[test]
     fn stand_ins_are_installed_providers_outside_the_chain_logged_in_first() {
         let chain = [candidate("claude")];
         let installed = vec![
-            ("claude".to_owned(), AuthState::Authenticated),
-            ("cursor".to_owned(), AuthState::Unknown),
-            ("antigravity".to_owned(), AuthState::Unauthenticated),
-            ("codex".to_owned(), AuthState::Authenticated),
+            installed("claude", AuthState::Authenticated, &[]),
+            installed("cursor", AuthState::Unknown, &[]),
+            installed("antigravity", AuthState::Unauthenticated, &[]),
+            installed("codex", AuthState::Authenticated, &[]),
         ];
         let failed = vec!["claude".to_owned()];
         assert_eq!(
