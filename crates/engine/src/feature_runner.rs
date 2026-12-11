@@ -3034,7 +3034,8 @@ async fn execute_kern_step(
 ) -> Result<InternalStepOutcome, EngineError> {
     match kern {
         KernStepKind::Commit => {
-            // The work of a confirmed backlog is pushed once, with the whole stage.
+            // The work of a stage is pushed once, with the whole stage; a task with
+            // its own pull request is pushed here, or the pull request has no branch.
             let cover = crate::backlog_run::cover_of(shared, feature_id).await?;
             let committed = execute_commit_step(
                 shared,
@@ -3042,7 +3043,9 @@ async fn execute_kern_step(
                 step,
                 cycle,
                 execution_key,
-                cover.is_none(),
+                crate::backlog_run::commit_pushes_task_branch(
+                    cover.as_ref().map(|cover| cover.delivery),
+                ),
             )
             .await?;
             match cover {
@@ -3305,6 +3308,22 @@ async fn execute_pr_step(
                     ),
                 });
             }
+        }
+        // The commit step does not push a task of a stage, and a task retried after
+        // a block may never have been pushed: the pull request needs its branch.
+        let wt_info = WorktreeInfo {
+            repo_path: PathBuf::from(&repo.path),
+            path: wt_path.clone(),
+            branch: wt_rec.branch.clone(),
+            base_branch: wt_rec.base_branch.clone(),
+            base_sha: wt_rec.base_sha.clone(),
+            manifest_fingerprint: wt_rec.manifest_fingerprint.clone(),
+            installed: true,
+        };
+        if let Err(err) = delivery.push_ff_only(&wt_info, &wt_info.branch).await {
+            return Ok(InternalStepOutcome::Blocked {
+                reason: format!("No se pudo subir la rama de '{}': {err}", repo.name),
+            });
         }
         let pr = match delivery
             .ensure_pr(
