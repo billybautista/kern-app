@@ -27,6 +27,10 @@ import { TaskModelControl } from "./TaskModelControl";
 import { formatLimitReset, providerName, taskRetryNote } from "./task-models";
 import type { FeatureActions } from "./use-feature-actions";
 
+/** A status as a tinted pill, in the colour of its tone. */
+const CHIP =
+  "rounded-[var(--kern-radius-full)] bg-[color-mix(in_srgb,currentColor_14%,transparent)] px-[var(--kern-space-3)] py-1";
+
 const TASK_STATUS_KEYS: Record<TaskStatusInfo, I18nKey> = {
   pending: "feature.task.pending",
   running: "feature.task.running",
@@ -432,26 +436,30 @@ export function FeatureFollowPanel({
     <section
       data-testid="feature-follow"
       aria-label={t("feature.follow.heading")}
-      className="flex flex-col gap-[var(--kern-space-5)]"
+      className="flex flex-col gap-[var(--kern-space-6)]"
     >
-      <div className="flex flex-wrap items-center gap-[var(--kern-space-4)]">
+      <div className="flex flex-wrap items-center gap-[var(--kern-space-3)]">
         {feature.status === "waiting_for_user" && waiting.length > 0 ? null : (
-          <Badge tone={featureStatusTone(feature.status)}>
+          <Badge tone={featureStatusTone(feature.status)} className={CHIP}>
             {t(featureStatusKey(feature.status))}
           </Badge>
         )}
         {limit !== null ? (
-          <Badge tone="info" data-testid="feature-limit-badge">
+          <Badge tone="info" data-testid="feature-limit-badge" className={CHIP}>
             {t("feature.limit.badge")}
           </Badge>
         ) : null}
         {queued !== null ? (
-          <Badge tone="info" data-testid="feature-queued">
+          <Badge tone="info" data-testid="feature-queued" className={CHIP}>
             {t("feature.queue.badge")}
           </Badge>
         ) : null}
         {waiting.length > 0 ? (
-          <Badge tone="warning" data-testid="feature-waits-for-you">
+          <Badge
+            tone="warning"
+            data-testid="feature-waits-for-you"
+            className={CHIP}
+          >
             {t("feature.waitsForYou")}
           </Badge>
         ) : null}
@@ -492,20 +500,7 @@ export function FeatureFollowPanel({
         </p>
       ) : null}
       {compact ? null : (
-        <div className="flex flex-col gap-[var(--kern-space-2)]">
-          <div className="flex flex-wrap items-baseline justify-between gap-[var(--kern-space-2)]">
-            <p
-              data-testid="feature-progress"
-              className="text-[length:var(--kern-font-size-sm)] tabular-nums"
-            >
-              {t("feature.progress.label", {
-                done: progress.done,
-                total: progress.total,
-                percent: progress.percent,
-              })}
-            </p>
-            <ExecutionClock feature={feature} syncedAt={syncedAt} />
-          </div>
+        <div className="flex flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-lg)] bg-[var(--kern-color-surface)] p-[var(--kern-space-4)]">
           {activeStep !== undefined ? (
             <p data-testid="feature-current-step" className="font-medium">
               {activeStep.label}
@@ -520,13 +515,26 @@ export function FeatureFollowPanel({
               ) : null}
             </p>
           ) : null}
+          <div className="flex flex-wrap items-baseline justify-between gap-[var(--kern-space-2)]">
+            <p
+              data-testid="feature-progress"
+              className="text-[length:var(--kern-font-size-sm)] tabular-nums"
+            >
+              {t("feature.progress.label", {
+                done: progress.done,
+                total: progress.total,
+                percent: progress.percent,
+              })}
+            </p>
+            <ExecutionClock feature={feature} syncedAt={syncedAt} />
+          </div>
           <div
             role="progressbar"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={progress.percent}
             aria-label={t("feature.progress.aria")}
-            className="h-1 w-full overflow-hidden rounded-[var(--kern-radius-full)] bg-[var(--kern-color-border)]"
+            className="h-1.5 w-full overflow-hidden rounded-[var(--kern-radius-full)] bg-[var(--kern-color-bg)]"
           >
             <div
               className="h-full bg-[var(--kern-color-accent-text)]"

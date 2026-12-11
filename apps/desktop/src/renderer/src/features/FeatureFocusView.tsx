@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Badge } from "ui";
 import { useI18n } from "../i18n";
@@ -31,14 +32,18 @@ function CollapsibleBrief({
       data-testid="feature-brief-section"
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      className={`flex flex-col gap-[var(--kern-space-4)] ${
-        initiallyOpen ? "" : " pt-[var(--kern-space-4)]"
-      }`}
+      className="group flex flex-col gap-[var(--kern-space-4)]"
     >
-      <summary className="kern-focus-ring cursor-pointer text-[length:var(--kern-font-size-md)] font-medium">
+      <summary className="kern-focus-ring flex cursor-pointer list-none items-center gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-3)] text-[length:var(--kern-font-size-md)] font-medium transition-colors hover:bg-[var(--kern-color-border)] [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          aria-hidden
+          size={16}
+          strokeWidth={1.75}
+          className="shrink-0 text-[var(--kern-color-text-muted)] transition-transform group-open:rotate-90"
+        />
         {t("feature.brief.title")}
       </summary>
-      <div className="mt-[var(--kern-space-4)] flex flex-col gap-[var(--kern-space-6)]">
+      <div className="flex flex-col gap-[var(--kern-space-6)] px-[var(--kern-space-1)] pt-[var(--kern-space-2)]">
         {children}
       </div>
     </details>
@@ -105,11 +110,11 @@ export function FeatureFocusView({
       className={
         compact
           ? "mx-auto my-[var(--kern-space-2)] flex w-full max-w-3xl flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border)] p-[var(--kern-space-4)] [overflow-wrap:anywhere]"
-          : "mx-auto flex w-full max-w-4xl flex-col gap-[var(--kern-space-5)] p-[var(--kern-space-5)]"
+          : "mx-auto flex w-full max-w-4xl flex-col gap-[var(--kern-space-6)] p-[var(--kern-space-6)]"
       }
     >
       <header className="flex items-start justify-between gap-[var(--kern-space-4)]">
-        <h2 className="min-w-0 break-words text-[length:var(--kern-font-size-lg)] font-medium">
+        <h2 className="min-w-0 break-words text-[length:var(--kern-font-size-xl)] font-semibold leading-snug tracking-tight">
           {feature.title}
         </h2>
         {started ? null : planQueue !== null ? (

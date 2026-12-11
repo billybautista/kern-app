@@ -119,7 +119,9 @@ function TechnicalBlockBody({
   const { t } = useI18n();
   return (
     <>
-      <MarkdownMessage text={task.instructionsMd} />
+      <div className="rounded-[var(--kern-radius-md)] bg-[var(--kern-color-bg)] p-[var(--kern-space-4)]">
+        <MarkdownMessage text={task.instructionsMd} />
+      </div>
       <div>
         <Button
           size="sm"
@@ -149,7 +151,7 @@ export function TaskCard({
       data-testid="task-card"
       data-task-id={task.id}
       data-task-kind={task.kind}
-      className="flex flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-md)] border border-[var(--kern-color-border-strong)] p-[var(--kern-space-4)]"
+      className="flex flex-col gap-[var(--kern-space-4)] rounded-[var(--kern-radius-lg)] bg-[var(--kern-color-surface)] p-[var(--kern-space-5)]"
     >
       <header className="flex flex-wrap items-center justify-between gap-[var(--kern-space-2)]">
         <div className="flex min-w-0 flex-col">
