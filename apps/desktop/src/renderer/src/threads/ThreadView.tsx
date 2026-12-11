@@ -187,6 +187,7 @@ export function ThreadView({
       loadOlder={session.loadOlder}
       finishedTurn={live.clock?.state === "finished" ? live : null}
       changes={changes}
+      onOpenFeature={onOpenFeature}
       onChoose={
         running || archived
           ? null

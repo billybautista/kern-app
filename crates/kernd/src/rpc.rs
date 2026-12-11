@@ -126,13 +126,15 @@ impl RpcContext {
         let mut engine_cfg =
             engine::EngineConfig::new(store.clone(), providers.clone(), git_config.clone());
         let (solo_tx, mut solo_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (progress_tx, progress_rx) = tokio::sync::mpsc::unbounded_channel();
         engine_cfg.events = std::sync::Arc::new(
             BusEngineEvents::new(
                 events.clone(),
                 secrets.clone(),
                 std::sync::Arc::clone(&energy),
             )
-            .with_solo_tasks(solo_tx),
+            .with_solo_tasks(solo_tx)
+            .with_progress(progress_tx),
         );
         engine_cfg.redactor = secrets.redactor();
         engine_cfg.agent_turns = energy.clone();
@@ -152,6 +154,13 @@ impl RpcContext {
                 solo_chats.hand_solo_task(&chat_id, task).await;
             }
         });
+
+        tokio::spawn(crate::coordinator_notices::run(
+            progress_rx,
+            store.clone(),
+            engine.clone(),
+            chats.clone(),
+        ));
 
         Self {
             info,

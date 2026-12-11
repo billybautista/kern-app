@@ -1185,6 +1185,15 @@ impl EngineHandle {
         crate::thread_board::thread_board(&self.shared, thread_id).await
     }
 
+    /// What the Coordinator can tell the user about a thread now. Each notice
+    /// has a key: whoever posts them skips the keys it already told.
+    pub async fn thread_notices(
+        &self,
+        thread_id: &str,
+    ) -> Result<Vec<protocol::CoordinatorNoticeItem>, EngineError> {
+        crate::coordinator_notices::thread_notices(&self.shared, thread_id).await
+    }
+
     pub async fn thread_backlog(
         &self,
         thread_id: &str,

@@ -283,6 +283,18 @@ export const messagesEs = {
   "chat.role.user": "Vos",
   "chat.role.assistant": "Agente",
   "chat.role.system": "Sistema",
+  "chat.notice.pullRequestOpen": "«{task}» tiene su PR listo para mergear:",
+  "chat.notice.pullRequest": "ver PR",
+  "chat.notice.pullRequestN": "PR {n}",
+  "chat.notice.halfway":
+    "Vamos por la mitad: {finished} de {total} tasks terminaron su trabajo.",
+  "chat.notice.readyToMerge": "Todo listo: quedan {count} PRs para mergear.",
+  "chat.notice.blocked": "«{task}» se bloqueó. Abrila para ver qué necesita.",
+  "chat.notice.failed": "«{task}» falló. Abrila para ver qué pasó.",
+  "chat.notice.needsYou": "«{task}» necesita una respuesta tuya: {ask}",
+  "chat.notice.modelChanged":
+    "{agent} sigue «{task}» con {to}: {from} no puede correr ahora.",
+  "chat.notice.allDone": "Listo: las {total} tasks están hechas.",
   "chat.message.copy": "Copiar respuesta",
   "chat.message.copied": "Copiado",
   "chat.message.queued": "En cola",

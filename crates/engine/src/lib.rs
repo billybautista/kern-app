@@ -4,6 +4,7 @@
 mod backlog_run;
 pub mod builtin_templates;
 mod checkout_guard;
+pub mod coordinator_notices;
 pub(crate) mod delegated;
 pub mod engine_handle;
 mod env_preflight;

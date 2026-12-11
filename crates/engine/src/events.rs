@@ -28,6 +28,10 @@ pub enum FeatureNotification {
         chat_id: String,
         task: String,
     },
+    /// A pull request of the task was merged or closed on GitHub.
+    DeliveryChanged {
+        feature_id: String,
+    },
 }
 
 /// Sink implemented by `kernd` over `EventBus` (and by test spies).
