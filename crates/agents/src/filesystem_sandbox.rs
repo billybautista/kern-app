@@ -174,6 +174,10 @@ fn is_strictly_inside(path: &Path, root: &Path) -> bool {
     path != root && path.starts_with(root)
 }
 
+const ANTIGRAVITY_LOCAL_SERVER: &str = r#"(allow network-bind network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))
+"#;
+
 /// The CLI whose own login and state a session needs, besides the shared rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CliState {
@@ -219,6 +223,11 @@ pub fn with_cli_state(profile: &str, cli: CliState) -> io::Result<String> {
             "subpath",
             &home.join(".gemini"),
         )?;
+        // `agy` talks to a language server of its own on a free localhost
+        // port, so it must listen there and connect to it. The port is not
+        // known in advance, so localhost opens for these sessions only; kernd
+        // still asks for a token the agents never get.
+        policy.push_str(ANTIGRAVITY_LOCAL_SERVER);
     }
     for (directory, name) in state {
         let directory = path_filter("subpath", &directory)?;
@@ -714,5 +723,50 @@ mod tests {
         assert!(write(&worktree), "the worktree must stay writable");
         assert!(!write(&checkout), "the checkout must not be writable");
         assert!(!checkout.join("f.txt").exists());
+    }
+
+    /// Antigravity starts a language server on a free localhost port and
+    /// connects to it; other CLIs keep localhost closed.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_antigravity_may_listen_on_localhost() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let worktree = root.path().join("worktrees/ws/F-1/app");
+        for dir in [&data, &worktree] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let profile = provider_profile(
+            &data,
+            &[],
+            &[root.path().join("worktrees")],
+            &[],
+            std::slice::from_ref(&worktree),
+            std::slice::from_ref(&worktree),
+        )
+        .unwrap();
+        let serves = |policy: &str| {
+            std::process::Command::new(SANDBOX_EXEC)
+                .arg("-p")
+                .arg(policy)
+                .arg("/usr/bin/perl")
+                .arg("-MIO::Socket::INET")
+                .arg("-e")
+                .arg(
+                    "$s = IO::Socket::INET->new(Listen => 1, LocalAddr => '127.0.0.1', LocalPort => 0) or exit 1; \
+                     IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $s->sockport) or exit 2; exit 0",
+                )
+                .current_dir(&worktree)
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(!serves(&profile), "localhost stays closed by default");
+        assert!(!serves(
+            &with_cli_state(&profile, CliState::Claude).unwrap()
+        ));
+        assert!(serves(
+            &with_cli_state(&profile, CliState::Antigravity).unwrap()
+        ));
     }
 }

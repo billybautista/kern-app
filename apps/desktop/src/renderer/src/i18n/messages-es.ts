@@ -439,6 +439,8 @@ export const messagesEs = {
   "feature.controls.pause": "Pausar",
   "feature.controls.resume": "Reanudar",
   "feature.controls.cancel": "Cancelar task",
+  "feature.technical.hint":
+    "Si vuelve a fallar, cambiá el modelo de sus subtasks en el plan de trabajo, o cancelá la task.",
   "feature.cancel.title": "¿Cancelar la task?",
   "feature.cancel.description":
     "Kern detiene el trabajo y la task no se puede retomar.",

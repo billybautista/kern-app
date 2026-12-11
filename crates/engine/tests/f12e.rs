@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
@@ -239,6 +239,8 @@ struct ScriptInner {
     overlapped: AtomicUsize,
     gate: Semaphore,
     interrupted: Notify,
+    /// Its CLI cannot start, as when the sandbox refuses what it needs.
+    broken: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -261,7 +263,12 @@ impl ScriptProvider {
             overlapped: AtomicUsize::new(0),
             gate: Semaphore::new(0),
             interrupted: Notify::new(),
+            broken: AtomicBool::new(false),
         }))
+    }
+
+    fn break_start(&self) {
+        self.0.broken.store(true, Ordering::SeqCst);
     }
 
     fn let_through(&self, turns: usize) {
@@ -367,6 +374,16 @@ impl AgentProvider for ScriptProvider {
         &self,
         request: SessionRequest,
     ) -> BoxFuture<'_, Result<SessionHandle, AgentError>> {
+        if self.0.broken.load(Ordering::SeqCst) {
+            return Box::pin(async {
+                Err(AgentError::JsonRpc {
+                    code: -32603,
+                    message: "language server failed to start: bind: operation not permitted"
+                        .to_owned(),
+                    data: None,
+                })
+            });
+        }
         let id = format!("{}-{}", self.0.id, self.0.sessions.lock().unwrap().len());
         self.remember(&request, &id, false);
         let provider = self.0.id.clone();
@@ -1956,4 +1973,49 @@ async fn a_provider_that_cannot_log_in_is_skipped_for_the_next_model() {
     assert_eq!(env.cheap.turn_count(), 1);
     assert_eq!(env.top.tasks(), ["t1"]);
     assert_eq!(task_info(&env, &id, "t1").await.attempts, 0);
+}
+
+#[tokio::test]
+async fn a_provider_that_cannot_start_is_skipped_for_the_next_model() {
+    let scripts = Scripts {
+        dev: Box::new(reply),
+        cheap: Box::new(reply),
+        top: Box::new(reply),
+    };
+    let env = environment(WorkLimits::new(2, 1), scripts).await;
+    env.cheap.break_start();
+    let id = small_feature_with_fallback(&env, "No arranca").await;
+    env.engine.start_feature(&id).await.unwrap();
+    until_status(&env, &id, FeatureStatus::Completed).await;
+    assert_eq!(env.cheap.turn_count(), 0);
+    assert_eq!(env.top.tasks(), ["t1"]);
+    assert_eq!(task_info(&env, &id, "t1").await.attempts, 0);
+}
+
+#[tokio::test]
+async fn a_provider_that_cannot_start_without_a_fallback_says_how_to_go_on() {
+    let scripts = Scripts {
+        dev: Box::new(reply),
+        cheap: Box::new(reply),
+        top: Box::new(reply),
+    };
+    let env = environment(WorkLimits::new(2, 1), scripts).await;
+    env.cheap.break_start();
+    let id = small_feature(&env, "Sin respaldo").await;
+    env.engine.start_feature(&id).await.unwrap();
+    until_status(&env, &id, FeatureStatus::Blocked).await;
+    let blocks = env
+        .store
+        .list_pending_tasks_by_kind(&id, kern_core::HumanTaskKind::TechnicalBlock)
+        .await
+        .unwrap();
+    assert_eq!(blocks.len(), 1, "{blocks:?}");
+    let text = &blocks[0].instructions_md;
+    assert!(text.contains("no pudo arrancar con cheap_p"), "{text}");
+    assert!(text.contains("bind: operation not permitted"), "{text}");
+    assert!(text.contains("Cambiar modelo"), "{text}");
+    assert!(
+        !text.contains("Error interno del ejecutor"),
+        "a provider that cannot start is no engine error: {text}"
+    );
 }

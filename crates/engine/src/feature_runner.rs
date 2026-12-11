@@ -1328,7 +1328,7 @@ pub(crate) async fn execute_agent_step(
                     .get_agent_session(feature_id, &agent_def.id, &session_key)
                     .await?
             };
-            let session = match existing {
+            let opened = match existing {
                 Some(existing)
                     if existing.provider == unit_model.provider && provider.capabilities().resume =>
                 {
@@ -1336,11 +1336,50 @@ pub(crate) async fn execute_agent_step(
                         .resume_session(existing.session_id.clone(), session_req.clone())
                         .await
                     {
-                        Ok(h) => h,
-                        Err(_) => provider.open_session(session_req.clone()).await?,
+                        Ok(h) => Ok(h),
+                        Err(_) => provider.open_session(session_req.clone()).await,
                     }
                 }
-                _ => provider.open_session(session_req.clone()).await?,
+                _ => provider.open_session(session_req.clone()).await,
+            };
+            let session = match opened {
+                Ok(session) => session,
+                Err(err) => {
+                    // A CLI that cannot even start is a problem of its environment,
+                    // whatever it answered: the agent goes on with its next model,
+                    // or the step stops where it is with what to do about it.
+                    let message = shared.redactor.redact(&err.to_string());
+                    match crate::task_attempts::judge_failure(
+                        shared,
+                        feature_id,
+                        task_ref.as_ref(),
+                        agent_def,
+                        &unit_model.provider,
+                        agents::ErrorClass::Environment,
+                        None,
+                    )
+                    .await?
+                    {
+                        crate::task_attempts::FailureVerdict::Wait => {
+                            unit_retry = Some(crate::task_attempts::UnitRetry::Limit);
+                            return Ok(None);
+                        }
+                        crate::task_attempts::FailureVerdict::Retry => {
+                            unit_retry =
+                                Some(crate::task_attempts::UnitRetry::Failed { message });
+                            return Ok(None);
+                        }
+                        crate::task_attempts::FailureVerdict::Fail => {
+                            return Ok(Some(InternalStepOutcome::Blocked {
+                                reason: crate::task_attempts::start_failure_reason(
+                                    &agent_def.name,
+                                    &unit_model.provider,
+                                    &message,
+                                ),
+                            }));
+                        }
+                    }
+                }
             };
 
             task_session = Some(session.clone());
