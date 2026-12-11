@@ -1097,6 +1097,60 @@ async fn ensure_chat_session(
     Ok((handle, fresh))
 }
 
+/// What a session that starts without memory of the chat needs to go on as the
+/// same Coordinator: where the work of the session stands, then what was said.
+async fn earlier_context(shared: &ChatShared, chat_id: &str, skip: &[String]) -> Option<String> {
+    let state = session_state(shared, chat_id).await;
+    let conversation = earlier_conversation(shared, chat_id, skip).await;
+    match (state, conversation) {
+        (None, None) => None,
+        (state, conversation) => Some(format!(
+            "{}{}",
+            state.unwrap_or_default(),
+            conversation.unwrap_or_default()
+        )),
+    }
+}
+
+/// The plan and the board of the chat's session, with what waits for the user.
+async fn session_state(shared: &ChatShared, chat_id: &str) -> Option<String> {
+    let engine = shared.engine.as_ref()?;
+    let thread = shared.store.thread_of_chat(chat_id).await.ok()?;
+    let backlog = engine
+        .thread_backlog(&thread.id)
+        .await
+        .ok()
+        .and_then(|result| result.backlog);
+    let board = engine
+        .thread_board(&thread.id)
+        .await
+        .unwrap_or(protocol::BoardResult { cards: Vec::new() });
+    let mut asks = Vec::new();
+    for card in &board.cards {
+        if card.waiting_for != Some(protocol::BoardWaitInfo::User) {
+            continue;
+        }
+        let waiting = shared
+            .store
+            .list_inbox(store::InboxFilter {
+                workspace_id: None,
+                feature_id: Some(card.feature.id.clone()),
+            })
+            .await
+            .unwrap_or_default();
+        asks.extend(
+            waiting
+                .into_iter()
+                .map(|task| crate::chat_session_state::WaitingAsk {
+                    task: card.feature.title.clone(),
+                    ask: task.title,
+                }),
+        );
+    }
+    crate::chat_session_state::session_state_block(backlog.as_ref(), &board, &asks)
+        .map(|text| shared.secrets.redact(&text))
+}
+
 /// Messages of the earlier conversation handed to a new session.
 const EARLIER_MESSAGES: u32 = 40;
 /// The earlier conversation keeps at most this many characters, the latest.
@@ -1376,7 +1430,7 @@ async fn handle_send(
     let (handle, fresh) = ensure_chat_session(shared, &chat, &provider, session_slot).await?;
     // Read before this message is stored, so it is not told twice.
     let earlier = if fresh {
-        earlier_conversation(shared, chat_id, &[]).await
+        earlier_context(shared, chat_id, &[]).await
     } else {
         None
     };
@@ -1926,7 +1980,7 @@ async fn finish_turn_or_start_queued(
     {
         let ids: Vec<String> = queued.iter().map(|m| m.id.clone()).collect();
         let earlier = if fresh {
-            earlier_conversation(shared, chat_id, &ids).await
+            earlier_context(shared, chat_id, &ids).await
         } else {
             None
         };

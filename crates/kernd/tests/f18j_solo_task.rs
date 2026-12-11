@@ -608,6 +608,84 @@ async fn what_a_turn_changes_goes_to_the_branch_of_the_chat_and_the_checkout_sta
     );
 }
 
+#[tokio::test]
+async fn a_new_model_of_the_coordinator_gets_where_the_session_stands() {
+    let harness = harness().await;
+    let first = MarkerProvider::new("fake_marker", &["Armo el plan."]);
+    let second = MarkerProvider::new("fake_other", &["Sigo yo."]);
+    let ctx = RpcContext::new(
+        ServerInfo {
+            data_dir: harness.dir.path().to_path_buf(),
+            logs_dir: harness.dir.path().join("logs"),
+        },
+        harness.store.clone(),
+        EventBus::new(),
+        SecretRegistry::new(),
+        ProviderRegistry::new(vec![Arc::new(first.clone()), Arc::new(second.clone())]),
+        git::GitConfig::new(harness.dir.path().join("worktrees")),
+    );
+    let mut conn = connect(&ctx).await;
+    let chat_id = create_writing_chat(&mut conn, &ctx, &harness.repo_id).await;
+    send(&mut conn, &ctx, &chat_id, "Quiero un reporte de horas").await;
+    until("the first model answers", || async {
+        message_texts(&harness.store, &chat_id)
+            .await
+            .iter()
+            .any(|text| text == "Armo el plan.")
+    })
+    .await;
+    let thread = harness.store.thread_of_chat(&chat_id).await.unwrap();
+    ctx.engine
+        .save_thread_backlog(protocol::ThreadBacklogSaveParams {
+            thread_id: thread.id.clone(),
+            items: vec![protocol::BacklogItem {
+                key: "report".to_owned(),
+                title: "Reporte de horas".to_owned(),
+                summary: String::new(),
+                criteria: Vec::new(),
+                zones: vec![protocol::BacklogZone {
+                    repo: "app".to_owned(),
+                    paths: vec!["src".to_owned()],
+                }],
+                depends_on: Vec::new(),
+                size: protocol::TaskSizeInfo::Normal,
+                stage: None,
+                feature_id: None,
+                developer_plan: Vec::new(),
+                assignee: None,
+            }],
+        })
+        .await
+        .unwrap();
+
+    // The user moves the Coordinator to another model.
+    let switched = call(
+        &mut conn,
+        &ctx,
+        3,
+        "chat.send",
+        json!({ "chatId": chat_id, "text": "¿Cómo va?", "provider": "fake_other" }),
+    )
+    .await;
+    assert!(switched["error"].is_null(), "chat.send failed: {switched}");
+    until("the new model is asked", || async {
+        !second.prompts().is_empty()
+    })
+    .await;
+    let prompt = second.prompts()[0].clone();
+    let state = prompt.find("[kern:session-state]").expect(&prompt);
+    let earlier = prompt.find("[kern:earlier]").expect(&prompt);
+    assert!(state < earlier, "{prompt}");
+    assert!(prompt.contains("- Reporte de horas"), "{prompt}");
+    assert!(
+        prompt.contains("waiting for the user's approval"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Quiero un reporte de horas"), "{prompt}");
+    let asked = prompt.find("¿Cómo va?").expect(&prompt);
+    assert!(earlier < asked, "{prompt}");
+}
+
 fn notice(key: &str, notice: protocol::CoordinatorNotice) -> protocol::CoordinatorNoticeItem {
     protocol::CoordinatorNoticeItem {
         key: key.to_owned(),

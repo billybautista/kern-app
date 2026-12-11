@@ -9,6 +9,7 @@ pub(crate) mod chat_delivery;
 pub mod chat_intake;
 pub(crate) mod chat_repo_state;
 pub mod chat_rpc;
+mod chat_session_state;
 pub mod cli;
 pub mod config;
 pub mod coordinator_notices;

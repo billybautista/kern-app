@@ -241,6 +241,8 @@ struct ScriptInner {
     interrupted: Notify,
     /// Its CLI cannot start, as when the sandbox refuses what it needs.
     broken: AtomicBool,
+    /// It says it is not installed, so Kern never picks it as a stand-in.
+    missing: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -264,7 +266,13 @@ impl ScriptProvider {
             gate: Semaphore::new(0),
             interrupted: Notify::new(),
             broken: AtomicBool::new(false),
+            missing: AtomicBool::new(false),
         }))
+    }
+
+    /// Takes it out of the stand-ins: a task can still run on it by name.
+    fn not_installed(&self) {
+        self.0.missing.store(true, Ordering::SeqCst);
     }
 
     fn break_start(&self) {
@@ -352,9 +360,10 @@ impl AgentProvider for ScriptProvider {
         }]
     }
     fn status(&self) -> BoxFuture<'_, Result<ProviderStatus, AgentError>> {
-        Box::pin(async {
+        let installed = !self.0.missing.load(Ordering::SeqCst);
+        Box::pin(async move {
             Ok(ProviderStatus {
-                installed: true,
+                installed,
                 version: Some("1.0.0".to_owned()),
                 authenticated: AuthState::Authenticated,
                 binary_path: None,
@@ -1391,6 +1400,9 @@ async fn waiting_env(limited: usize, at: Option<i64>, limits: WorkLimits) -> (En
         top: Box::new(reply),
     };
     let env = environment_at(limits, clock, scripts).await;
+    // With nothing else installed the task waits for its model.
+    env.dev.not_installed();
+    env.top.not_installed();
     let id = small_feature(&env, "Límite").await;
     env.engine.start_feature(&id).await.unwrap();
     (env, id)
@@ -1524,6 +1536,8 @@ async fn ac_4_a_limit_in_a_turn_without_tasks_waits_and_runs_the_turn_again() {
         top: Box::new(reply),
     };
     let env = environment_at(WorkLimits::new(2, 1), clock, scripts).await;
+    env.cheap.not_installed();
+    env.top.not_installed();
     let id = approved_feature(&env, "Sin tasks", &json!({"repos": [{"repo": "app"}]})).await;
     env.engine.start_feature(&id).await.unwrap();
     let wait = until_limit_wait(&env, &id).await;
@@ -1577,6 +1591,8 @@ async fn ac_4_a_limit_in_a_read_only_turn_waits_and_repeats_it() {
         top: Box::new(reply),
     };
     let env = environment_at(WorkLimits::new(2, 1), clock, scripts).await;
+    env.cheap.not_installed();
+    env.top.not_installed();
     let id = approved_feature_without_plan(&env, "Arquitecto", &workflow_with_architect()).await;
     env.engine.start_feature(&id).await.unwrap();
     until_limit_wait(&env, &id).await;
@@ -1943,6 +1959,38 @@ async fn a_limit_goes_on_with_the_next_model_without_waiting_or_spending_an_atte
 }
 
 #[tokio::test]
+async fn a_limited_model_without_fallbacks_goes_on_with_an_installed_stand_in() {
+    let clock = new_clock();
+    let scripts = Scripts {
+        dev: Box::new(reply),
+        cheap: limited_cheap(&clock, 1, Some(3600)),
+        top: Box::new(reply),
+    };
+    let env = environment_at(WorkLimits::new(2, 1), clock, scripts).await;
+    let id = small_feature(&env, "Suplente").await;
+    env.engine.start_feature(&id).await.unwrap();
+    until_status(&env, &id, FeatureStatus::Completed).await;
+
+    // It did not wait for the reset: another installed provider did the task,
+    // with the model of its catalog closest in level.
+    assert_eq!(env.cheap.turn_count(), 1);
+    assert_eq!(env.dev.tasks(), ["t1"]);
+    let info = task_info(&env, &id, "t1").await;
+    assert_eq!((info.attempts, info.escalated), (0, false));
+    let told = fallback_events(&env, &id).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["from"], "cheap_p (mini)");
+    assert_eq!(told[0]["to"], "dev_p (script)");
+    assert!(
+        told[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("nivel parecido"),
+        "{told:?}"
+    );
+}
+
+#[tokio::test]
 async fn with_every_model_limited_the_task_waits_for_the_first_one_back() {
     let clock = new_clock();
     let top_clock = Arc::clone(&clock);
@@ -1959,6 +2007,7 @@ async fn with_every_model_limited_the_task_waits_for_the_first_one_back() {
         }),
     };
     let env = environment_at(WorkLimits::new(2, 1), clock, scripts).await;
+    env.dev.not_installed();
     let id = small_feature_with_fallback(&env, "Todos").await;
     env.engine.start_feature(&id).await.unwrap();
 
