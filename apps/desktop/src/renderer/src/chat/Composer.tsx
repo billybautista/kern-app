@@ -15,14 +15,12 @@ import {
   memo,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  useEffect,
   useId,
   useRef,
   useState,
 } from "react";
 import { Button, Select, Textarea } from "ui";
 import { useCommands } from "../commands/command-registry";
-import type { I18nKey } from "../i18n";
 import { useI18n } from "../i18n";
 import { useDraftSeed } from "../state/composer-draft-seed";
 import { modelChoiceStore } from "../state/model-choice-store";
@@ -34,18 +32,10 @@ import {
   filesFromList,
   hasBlockingAttachment,
   isOversizedTextPaste,
-  mentionedReferences,
-  toFeatureAttachments,
 } from "./attachments";
 import { BranchPicker } from "./BranchPicker";
-import type {
-  TaskCreateInput,
-  TaskCreateOutcome,
-  UncertainTaskMatch,
-} from "./create-task";
 import { ModelPicker } from "./ModelPicker";
 import { currentChoice, type ModelChoice } from "./model-choice";
-import { titleFromText } from "./thread-title";
 
 /** Selects of the line below the box. */
 export const CONTEXT_SELECT =
@@ -87,22 +77,6 @@ export interface ComposerProps {
   disabled: boolean;
   sending: boolean;
   onSubmit: (payload: ComposerSubmit) => Promise<boolean>;
-  onCreateTask: (
-    input: TaskCreateInput,
-    signal?: AbortSignal,
-  ) => Promise<TaskCreateOutcome>;
-  onResolveUncertainTask?: (
-    title: string,
-    onResolved: (matches: UncertainTaskMatch[]) => void,
-  ) => () => void;
-  onOpenFeature: (featureId: string) => void;
-  onTaskCreated: (featureId: string) => void;
-  /** False in a session without a conversation: it only takes tasks. */
-  canChat: boolean;
-  /** False until the open conversation knows its thread. */
-  taskReady: boolean;
-  /** Names the task when it comes from the conversation alone. */
-  conversationTitle: string | null;
   /** Goes first in the line below the box of a new thread. */
   projectPicker?: ReactNode;
 }
@@ -149,13 +123,6 @@ export const Composer = memo(function Composer({
   disabled,
   sending,
   onSubmit,
-  onCreateTask,
-  onResolveUncertainTask,
-  onOpenFeature,
-  onTaskCreated,
-  canChat,
-  taskReady,
-  conversationTitle,
   projectPicker,
 }: ComposerProps) {
   const { t } = useI18n();
@@ -170,34 +137,6 @@ export const Composer = memo(function Composer({
     setTakenSeed(draftSeed.id);
     setDraft(draftSeed.text);
   }
-  const [creating, setCreating] = useState(false);
-  const [taskError, setTaskError] = useState<I18nKey | null>(null);
-  const [uncertainMatches, setUncertainMatches] = useState<
-    UncertainTaskMatch[] | null
-  >(null);
-  const [uncertainPendingTitle, setUncertainPendingTitle] = useState<
-    string | null
-  >(null);
-  const creatingRef = useRef(false);
-  const createAbortRef = useRef<AbortController | null>(null);
-  useEffect(() => {
-    return () => {
-      createAbortRef.current?.abort();
-      createAbortRef.current = null;
-    };
-  }, []);
-  useEffect(() => {
-    if (
-      uncertainPendingTitle === null ||
-      onResolveUncertainTask === undefined
-    ) {
-      return;
-    }
-    return onResolveUncertainTask(uncertainPendingTitle, (matches) => {
-      setUncertainMatches(matches);
-      setUncertainPendingTitle(null);
-    });
-  }, [onResolveUncertainTask, uncertainPendingTitle]);
   const [repoId, setRepoId] = useState(NO_REPO);
   const [permission, setPermission] = useState<ChatPermission>("read_only");
   const [menuIndex, setMenuIndex] = useState(0);
@@ -274,13 +213,6 @@ export const Composer = memo(function Composer({
     !blocking &&
     outgoing.length > 0 &&
     (lockedConfig !== null || modelChoice !== null);
-  const canCreateTask =
-    !disabled &&
-    taskReady &&
-    !creating &&
-    !blocking &&
-    (draft.trim().length > 0 || conversationTitle !== null);
-
   async function addFiles(list: FileList | readonly File[]): Promise<void> {
     const files = filesFromList(list);
     const next: DraftAttachment[] = [];
@@ -333,57 +265,6 @@ export const Composer = memo(function Composer({
       setAttachments([]);
       setDismissedFor(null);
       setSwitched(null);
-    }
-  }
-
-  async function submitTask(): Promise<void> {
-    if (creatingRef.current || !canCreateTask) {
-      return;
-    }
-    const description = draft.trim();
-    const title = titleFromText(description) || (conversationTitle ?? "");
-    creatingRef.current = true;
-    setCreating(true);
-    setTaskError(null);
-    setUncertainMatches(null);
-    setUncertainPendingTitle(null);
-    createAbortRef.current?.abort();
-    const controller = new AbortController();
-    createAbortRef.current = controller;
-    try {
-      const outcome = await onCreateTask(
-        {
-          title,
-          description,
-          attachments: [
-            ...toFeatureAttachments(attachments),
-            ...mentionedReferences(description),
-          ],
-        },
-        controller.signal,
-      );
-      if (controller.signal.aborted) {
-        return;
-      }
-      if (outcome.status === "created") {
-        setDraft("");
-        setAttachments([]);
-        setDismissedFor(null);
-        onTaskCreated(outcome.featureId);
-        return;
-      }
-      if (outcome.status === "uncertain") {
-        setUncertainMatches(outcome.matches);
-        setUncertainPendingTitle(outcome.pendingReconnect ? title : null);
-        return;
-      }
-      setTaskError(outcome.messageKey);
-    } finally {
-      if (createAbortRef.current === controller) {
-        createAbortRef.current = null;
-      }
-      creatingRef.current = false;
-      setCreating(false);
     }
   }
 
@@ -445,10 +326,6 @@ export const Composer = memo(function Composer({
     }
     if (trigger?.kind === "mention") {
       confirmMention();
-      return;
-    }
-    if (event.metaKey || event.ctrlKey || !canChat) {
-      void submitTask();
       return;
     }
     void submitChat();
@@ -560,16 +437,11 @@ export const Composer = memo(function Composer({
             value={draft}
             disabled={disabled}
             placeholder={
-              !canChat
-                ? t("composer.task.placeholder")
-                : running
-                  ? t("composer.chat.steerPlaceholder")
-                  : t("composer.chat.placeholder")
+              running
+                ? t("composer.chat.steerPlaceholder")
+                : t("composer.chat.placeholder")
             }
-            onChange={(event) => {
-              setDraft(event.target.value);
-              setTaskError(null);
-            }}
+            onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
           />
@@ -679,150 +551,87 @@ export const Composer = memo(function Composer({
             </Button>
           </div>
           <div className="flex min-w-0 items-center justify-end gap-[var(--kern-space-1)]">
-            {canChat ? (
-              <ModelPicker
-                providers={providers}
-                value={lockedConfig === null ? modelChoice : activeChoice}
-                onChange={
-                  lockedConfig === null ? modelChoiceStore.set : setSwitched
-                }
-              />
-            ) : null}
-            {/* With a chat, the agent decides what is a task; the button is the way out when there is none. */}
-            {!canChat ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                data-testid="composer-create-task"
-                className="mx-[var(--kern-space-1)]"
-                title={t("composer.task.hint")}
-                disabled={!canCreateTask}
-                onClick={() => void submitTask()}
-              >
-                {creating
-                  ? t("composer.task.submitting")
-                  : t("composer.task.submit")}
-              </Button>
-            ) : null}
-            {canChat ? (
-              <Button
-                variant="primary"
-                className="w-8 rounded-[var(--kern-radius-full)]! px-0!"
-                aria-label={sendLabel}
-                title={sendLabel}
-                disabled={!canSend}
-                onClick={() => void submitChat()}
-              >
-                <ArrowUp aria-hidden size={16} strokeWidth={2} />
-              </Button>
-            ) : null}
+            <ModelPicker
+              providers={providers}
+              value={lockedConfig === null ? modelChoice : activeChoice}
+              onChange={
+                lockedConfig === null ? modelChoiceStore.set : setSwitched
+              }
+            />
+            <Button
+              variant="primary"
+              className="w-8 rounded-[var(--kern-radius-full)]! px-0!"
+              aria-label={sendLabel}
+              title={sendLabel}
+              disabled={!canSend}
+              onClick={() => void submitChat()}
+            >
+              <ArrowUp aria-hidden size={16} strokeWidth={2} />
+            </Button>
           </div>
         </div>
       </div>
 
-      {canChat ? (
-        <div className="flex min-h-7 flex-wrap items-center justify-between gap-[var(--kern-space-1)] px-[var(--kern-space-2)] pt-[var(--kern-space-1)]">
-          {lockedConfig === null ? (
-            <>
-              <div className="flex min-w-0 flex-wrap items-center">
-                {projectPicker}
-                <Select
-                  className={CONTEXT_SELECT}
-                  icon={<Folder size={14} strokeWidth={1.75} />}
-                  aria-label={t("composer.repo.label")}
-                  value={repoId}
-                  options={[
-                    { value: NO_REPO, label: t("composer.repo.none") },
-                    ...repositories.map((repo) => ({
-                      value: repo.id,
-                      label: repo.name,
-                    })),
-                  ]}
-                  onValueChange={(value) => {
-                    setRepoId(value);
-                    // Being in a project is write permission: a repository
-                    // is worked on in the checkout unless a worktree is asked.
-                    setPermission(
-                      value === NO_REPO
-                        ? "read_only"
-                        : permission === "read_only"
-                          ? "write_checkout"
-                          : permission,
-                    );
-                  }}
-                />
-              </div>
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-[var(--kern-space-1)] px-[var(--kern-space-2)] pt-[var(--kern-space-1)]">
+        {lockedConfig === null ? (
+          <>
+            <div className="flex min-w-0 flex-wrap items-center">
+              {projectPicker}
               <Select
                 className={CONTEXT_SELECT}
-                icon={<PermissionIcon size={14} strokeWidth={1.75} />}
-                title={
-                  repoSelected
-                    ? undefined
-                    : t("composer.permission.readOnlyHint")
-                }
-                aria-label={t("composer.permission.label")}
-                value={permission}
-                options={permissionOptions}
+                icon={<Folder size={14} strokeWidth={1.75} />}
+                aria-label={t("composer.repo.label")}
+                value={repoId}
+                options={[
+                  { value: NO_REPO, label: t("composer.repo.none") },
+                  ...repositories.map((repo) => ({
+                    value: repo.id,
+                    label: repo.name,
+                  })),
+                ]}
                 onValueChange={(value) => {
-                  if (
-                    value === "read_only" ||
-                    value === "write_worktree" ||
-                    value === "write_checkout"
-                  ) {
-                    setPermission(value);
-                  }
+                  setRepoId(value);
+                  // Being in a project is write permission: a repository
+                  // is worked on in the checkout unless a worktree is asked.
+                  setPermission(
+                    value === NO_REPO
+                      ? "read_only"
+                      : permission === "read_only"
+                        ? "write_checkout"
+                        : permission,
+                  );
                 }}
               />
-              {repoSelected && permission === "write_checkout" ? (
-                <BranchPicker
-                  key={repoId}
-                  repoId={repoId}
-                  selectClassName={CONTEXT_SELECT}
-                />
-              ) : null}
-            </>
-          ) : null}
-        </div>
-      ) : null}
-      {taskError !== null ? (
-        <p
-          role="alert"
-          data-testid="composer-task-error"
-          className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-danger)]"
-        >
-          {t(taskError)}
-        </p>
-      ) : null}
-      {uncertainMatches !== null ? (
-        <div
-          data-testid="composer-task-uncertain"
-          className="flex flex-col gap-[var(--kern-space-2)]"
-        >
-          <p className="text-[length:var(--kern-font-size-sm)]">
-            {t("composer.task.uncertain")}
-          </p>
-          {uncertainPendingTitle !== null ? (
-            <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-              {t("composer.task.uncertainPending")}
-            </p>
-          ) : uncertainMatches.length === 0 ? (
-            <p className="text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
-              {t("composer.task.uncertainEmpty")}
-            </p>
-          ) : (
-            uncertainMatches.map((match) => (
-              <Button
-                key={match.id}
-                size="sm"
-                variant="secondary"
-                onClick={() => onOpenFeature(match.id)}
-              >
-                {t("composer.task.uncertainMatch", { title: match.title })}
-              </Button>
-            ))
-          )}
-        </div>
-      ) : null}
+            </div>
+            <Select
+              className={CONTEXT_SELECT}
+              icon={<PermissionIcon size={14} strokeWidth={1.75} />}
+              title={
+                repoSelected ? undefined : t("composer.permission.readOnlyHint")
+              }
+              aria-label={t("composer.permission.label")}
+              value={permission}
+              options={permissionOptions}
+              onValueChange={(value) => {
+                if (
+                  value === "read_only" ||
+                  value === "write_worktree" ||
+                  value === "write_checkout"
+                ) {
+                  setPermission(value);
+                }
+              }}
+            />
+            {repoSelected && permission === "write_checkout" ? (
+              <BranchPicker
+                key={repoId}
+                repoId={repoId}
+                selectClassName={CONTEXT_SELECT}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </div>
     </div>
   );
 });

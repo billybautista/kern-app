@@ -8,17 +8,16 @@ use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use agents::{AgentEvent, FakeProvider, ProviderRegistry};
+use agents::ProviderRegistry;
 use engine::{EngineConfig, EngineHandle};
 use futures::{Sink, SinkExt, Stream, StreamExt};
 use git::GitConfig;
 use nix::sys::signal::{Signal, kill, killpg};
 use nix::unistd::Pid;
-use protocol::{FeatureApplyWorkflowParams, FeatureCreateParams};
+use protocol::FeatureApplyWorkflowParams;
 use serde_json::{Value, json};
 use store::{NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
 use tokio_tungstenite::tungstenite::Message;
@@ -32,12 +31,6 @@ name: Recovery
 description: Architect and developer.
 repos: setter
 agents:
-  - id: setter
-    name: setter
-    provider: claude
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: architect
     name: architect
     provider: claude
@@ -51,10 +44,6 @@ agents:
     responsibility: Code
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: architect
     agent: architect
   - id: developer
@@ -145,8 +134,8 @@ fn install_fake_claude(bin_dir: &Path, state_dir: &Path) {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn brief_turn() -> String {
-    let brief = json!({
+fn brief() -> String {
+    json!({
         "affectedRepos": [{"repo": "app", "reason": "Cambia app", "changes": ["Algo"]}],
         "summary": "Implementa el cambio pedido.",
         "useCases": [
@@ -155,13 +144,8 @@ fn brief_turn() -> String {
         ],
         "acceptanceCriteria": [{"id": "AC-1", "statement": "Uno", "verification": "manual"}],
         "questions": []
-    });
-    serde_json::to_string(&AgentEvent::TurnCompleted {
-        session_id: "s".to_owned(),
-        final_text: brief.to_string(),
-        structured_output: Some(brief),
     })
-    .unwrap()
+    .to_string()
 }
 
 /// A workspace whose feature has an approved brief, an applied workflow and a
@@ -185,36 +169,22 @@ async fn seed(data_dir: &Path, root: &Path) -> String {
         })
         .await
         .unwrap();
-    let setter = FakeProvider::from_jsonl_turns(vec![brief_turn()]).with_id("claude");
-    setter.share_turns_across_sessions();
     let mut config = EngineConfig::new(
         store.clone(),
-        ProviderRegistry::new(vec![Arc::new(setter)]),
+        ProviderRegistry::new(vec![]),
         GitConfig::new(root.join("seed-worktrees")),
     );
-    config.setter_provider = Some("claude".to_owned());
     config.data_dir = data_dir.to_path_buf();
     let engine = EngineHandle::new(config);
     let feature = engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: workspace.workspace.id,
-            title: "Recuperación".to_owned(),
-            description: "Feature de prueba.".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(
+            &workspace.workspace.id,
+            "Recuperación",
+            "Feature de prueba.",
+            &brief(),
+        )
         .await
         .unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    while store
-        .find_pending_task(&feature.id, "brief")
-        .await
-        .unwrap()
-        .is_none()
-    {
-        assert!(Instant::now() < deadline, "the brief never came");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    engine.brief_approve(&feature.id, 1).await.unwrap();
     engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feature.id.clone(),

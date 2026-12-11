@@ -1,8 +1,7 @@
 //! Workflow YAML parsing/validation, step planning, feature execution engine
-//! and built-in read-only Setter.
+//! and the team that runs each task.
 
 mod backlog_run;
-pub mod brief_schema;
 pub mod builtin_templates;
 mod checkout_guard;
 pub(crate) mod delegated;
@@ -11,8 +10,8 @@ pub mod error;
 pub mod events;
 pub mod evidence;
 pub mod feature_runner;
+mod feature_summary;
 mod orchestrator;
-mod plan_gate;
 pub mod plan_schema;
 pub(crate) mod plan_tasks;
 mod pr_text;
@@ -22,8 +21,6 @@ mod review_evidence;
 mod review_fix;
 pub mod review_flow;
 pub mod review_model;
-pub mod role_assignments;
-pub mod setter;
 pub mod setup_flow;
 mod stage_delivery;
 pub mod step_planner;
@@ -48,9 +45,8 @@ mod worktree_cleanup;
 mod worktree_paths;
 pub mod yaml_parser;
 
-pub use brief_schema::{brief_json_schema, validate_brief_output};
 pub use builtin_templates::{
-    PROMPT_ARCHITECT_MD, PROMPT_DEFAULT_MD, PROMPT_DEVELOPER_MD, PROMPT_SETTER_MD, builtin_prompt,
+    PROMPT_ARCHITECT_MD, PROMPT_DEFAULT_MD, PROMPT_DEVELOPER_MD, builtin_prompt,
     builtin_prompt_for, builtin_templates, find_builtin_template,
 };
 pub use engine_handle::{CrashHook, EngineConfig, EngineHandle};
@@ -60,7 +56,7 @@ pub use events::{CrashPoint, EngineEvents, FeatureNotification, NoopEngineEvents
 pub use step_planner::{ExecutionCursorView, plan_execution_cursor};
 pub use step_planner::{
     PlannerDecision, RepoTurnDisposition, plan_after_failure, plan_next_step,
-    post_brief_start_index, repo_turn_disposition, required_cycle_for_step,
+    repo_turn_disposition, required_cycle_for_step,
 };
 pub use turn_watch::{TurnOwner, turn_activity_params, turn_idle_params};
 pub use workflow_model::{

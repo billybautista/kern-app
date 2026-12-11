@@ -542,39 +542,14 @@ export type FeatureAttachmentInput = {
 	location: string,
 };
 
-export type FeatureBriefApproveParams = {
-	featureId: string,
-	version: number,
-};
-
-export type FeatureBriefMessageParams = {
-	featureId: string,
-	text: string,
-};
-
-export type FeatureBriefMessageResult = {
-	accepted: boolean,
-};
-
 export type FeatureBriefParams = {
 	featureId: string,
 	version?: number | null,
 };
 
-export type FeatureBriefVersionsResult = {
-	versions: BriefVersion[],
-};
-
 export type FeatureCancelParams = {
 	featureId: string,
 	reason?: string | null,
-};
-
-export type FeatureCreateParams = {
-	workspaceId: string,
-	title: string,
-	description: string,
-	attachments?: FeatureAttachmentInput[] | null,
 };
 
 export type FeatureDeliveryInfo = {
@@ -1839,24 +1814,6 @@ export type ThreadCreateParams = {
 };
 
 /**
- *  Exactly one of `threadId` and `projectId`. With a thread, the task goes after
- *  the others and takes the conversation so far. With a project, it gets a new thread.
- */
-export type ThreadCreateTaskParams = {
-	threadId?: string | null,
-	projectId?: string | null,
-	title: string,
-	description: string,
-	attachments?: FeatureAttachmentInput[] | null,
-};
-
-export type ThreadCreateTaskResult = {
-	thread: ThreadInfo,
-	/**  The new task, among those of the thread. */
-	featureId: string,
-};
-
-/**
  *  With `force`, what the session still runs is stopped and its worktrees are
  *  removed, uncommitted work included. Without it, a session with running tasks
  *  is not deleted.
@@ -2242,7 +2199,6 @@ export const METHODS = {
 	"workflow.templates": "workflow.templates",
 	"workflow.validate": "workflow.validate",
 	"workflow.save_template": "workflow.save_template",
-	"feature.create": "feature.create",
 	"feature.apply_workflow": "feature.apply_workflow",
 	"feature.start": "feature.start",
 	"feature.set_size": "feature.set_size",
@@ -2252,9 +2208,6 @@ export const METHODS = {
 	"feature.get": "feature.get",
 	"feature.list": "feature.list",
 	"feature.brief": "feature.brief",
-	"feature.brief_versions": "feature.brief_versions",
-	"feature.brief_message": "feature.brief_message",
-	"feature.brief_approve": "feature.brief_approve",
 	"feature.findings": "feature.findings",
 	"feature.report": "feature.report",
 	"feature.reopen": "feature.reopen",
@@ -2306,7 +2259,6 @@ export const METHODS = {
 	"thread.plan_assign": "thread.plan_assign",
 	"thread.plan_delivery": "thread.plan_delivery",
 	"thread.move": "thread.move",
-	"thread.create_task": "thread.create_task",
 	"worktrees.list": "worktrees.list",
 	"worktrees.cleanup": "worktrees.cleanup",
 	"git.diff": "git.diff",
@@ -2348,7 +2300,6 @@ export type MethodMap = {
 	"workflow.templates": { params: WorkflowTemplatesParams; result: WorkflowTemplatesResult };
 	"workflow.validate": { params: WorkflowValidateParams; result: WorkflowValidateResult };
 	"workflow.save_template": { params: WorkflowSaveTemplateParams; result: WorkflowTemplateInfo };
-	"feature.create": { params: FeatureCreateParams; result: FeatureDetail };
 	"feature.apply_workflow": { params: FeatureApplyWorkflowParams; result: FeatureDetail };
 	"feature.start": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.set_size": { params: FeatureSetSizeParams; result: FeatureDetail };
@@ -2358,9 +2309,6 @@ export type MethodMap = {
 	"feature.get": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.list": { params: FeatureListParams; result: FeatureListResult };
 	"feature.brief": { params: FeatureBriefParams; result: BriefVersion };
-	"feature.brief_versions": { params: FeatureIdParams; result: FeatureBriefVersionsResult };
-	"feature.brief_message": { params: FeatureBriefMessageParams; result: FeatureBriefMessageResult };
-	"feature.brief_approve": { params: FeatureBriefApproveParams; result: BriefVersion };
 	"feature.findings": { params: FeatureFindingsParams; result: FeatureFindingsResult };
 	"feature.report": { params: FeatureReportParams; result: FeatureReport };
 	"feature.reopen": { params: FeatureReasonParams; result: FeatureDetail };
@@ -2412,7 +2360,6 @@ export type MethodMap = {
 	"thread.plan_assign": { params: ThreadPlanAssignParams; result: Backlog };
 	"thread.plan_delivery": { params: ThreadPlanDeliveryParams; result: Backlog };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
-	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };
 	"worktrees.list": { params: WorktreesParams; result: WorktreesResult };
 	"worktrees.cleanup": { params: WorktreesParams; result: WorktreesResult };
 	"git.diff": { params: GitDiffParams; result: GitDiffResult };

@@ -28,7 +28,6 @@ import {
   type RepositoryConfig,
   type TeamAgent,
   type TeamSaveAgentParams,
-  type ThreadCreateTaskParams,
   type ThreadInfo,
   type Topic,
   type WorkflowTemplateInfo,
@@ -86,7 +85,6 @@ export interface FakeKerndClient extends KerndClient {
   setValidateHandler(
     handler: ((yaml: string) => WorkflowValidateResult) | null,
   ): void;
-  setBriefMessageAccepted(accepted: boolean): void;
   seedFeature(
     detail: FeatureDetail,
     versions?: BriefVersion[],
@@ -237,10 +235,8 @@ export function createFakeKerndClient(
     customized: false,
     max: { agents: 8, heavy: 4 },
   };
-  let featureCounter = 0;
   let templates: WorkflowTemplateInfo[] = [];
   let validateHandler: ((yaml: string) => WorkflowValidateResult) | null = null;
-  let briefMessageAccepted = true;
   const methodErrors = new Map<MethodName, Error>();
 
   function requireFeature(featureId: string): {
@@ -275,38 +271,6 @@ export function createFakeKerndClient(
   }
 
   const now = "2026-01-01T00:00:00Z";
-  const chatOfFeature = new Map<string, string>();
-
-  function addFeature(body: {
-    workspaceId: string;
-    title: string;
-    description: string;
-    attachments?: FeatureDetail["attachments"];
-  }): FeatureDetail {
-    featureCounter += 1;
-    const detail: FeatureDetail = {
-      id: `feat-${featureCounter}`,
-      workspaceId: body.workspaceId,
-      readableId: `F-${featureCounter}`,
-      title: body.title,
-      status: "running",
-      currentStep: "setter",
-      createdAt: now,
-      updatedAt: now,
-      description: body.description,
-      attachments: body.attachments ?? [],
-      workflow: null,
-      steps: [],
-      worktrees: [],
-      deliveries: [],
-      durations: { executionMs: 0, elapsedMs: 0, totalMs: 0 },
-      briefVersion: null,
-      briefApprovedVersion: null,
-    };
-    features.set(detail.id, { detail, versions: [], tasks: [] });
-    return detail;
-  }
-
   function generalProject(workspaceId: string): ProjectInfo {
     return {
       id: `general-${workspaceId}`,
@@ -325,13 +289,12 @@ export function createFakeKerndClient(
   function threadsOf(projectId: string): ThreadInfo[] {
     const threads: ThreadInfo[] = [];
     for (const { detail } of features.values()) {
-      const chatId = chatOfFeature.get(detail.id) ?? null;
       threads.push({
-        id: `thread-${chatId ?? detail.id}`,
+        id: `thread-${detail.id}`,
         projectId: `general-${detail.workspaceId}`,
         workspaceId: detail.workspaceId,
         title: detail.title,
-        chatId,
+        chatId: null,
         features: [
           {
             id: detail.id,
@@ -349,9 +312,8 @@ export function createFakeKerndClient(
         updatedAt: detail.updatedAt,
       });
     }
-    const taken = new Set(chatOfFeature.values());
     for (const chat of chats.values()) {
-      if (chat.workspaceId == null || taken.has(chat.id)) {
+      if (chat.workspaceId == null) {
         continue;
       }
       threads.push({
@@ -508,10 +470,6 @@ export function createFakeKerndClient(
 
     setValidateHandler(handler) {
       validateHandler = handler;
-    },
-
-    setBriefMessageAccepted(accepted) {
-      briefMessageAccepted = accepted;
     },
 
     seedFeature(detail, versions = [], tasks = []) {
@@ -1326,40 +1284,6 @@ export function createFakeKerndClient(
           }) as MethodMap[M]["result"];
         }
 
-        case "thread.create_task": {
-          const body = params as ThreadCreateTaskParams;
-          const chatId = (body.threadId ?? "").replace(/^thread-/, "");
-          const chat = chats.get(chatId);
-          if (chat?.workspaceId == null) {
-            throw new RpcRequestError(ErrorCode.NotFound, "Thread not found");
-          }
-          const detail = addFeature({
-            workspaceId: chat.workspaceId,
-            title: body.title,
-            description: body.description,
-            attachments: body.attachments ?? [],
-          });
-          chatOfFeature.set(detail.id, chat.id);
-          const thread = threadsOf(`general-${chat.workspaceId}`).find((item) =>
-            item.features.some((feature) => feature.id === detail.id),
-          );
-          return finish({
-            thread: clone(thread),
-            featureId: detail.id,
-          }) as MethodMap[M]["result"];
-        }
-
-        case "feature.create": {
-          const body = params as {
-            workspaceId: string;
-            title: string;
-            description: string;
-            attachments?: FeatureDetail["attachments"];
-          };
-          const detail = addFeature(body);
-          return finish(clone(detail)) as MethodMap[M]["result"];
-        }
-
         case "feature.brief": {
           const body = params as { featureId: string; version?: number | null };
           const found = requireFeature(body.featureId);
@@ -1371,46 +1295,6 @@ export function createFakeKerndClient(
             throw new RpcRequestError(ErrorCode.NotFound, "missing brief");
           }
           return finish(clone(version)) as MethodMap[M]["result"];
-        }
-
-        case "feature.brief_versions": {
-          const featureId = (params as { featureId: string }).featureId;
-          return finish({
-            versions: clone(requireFeature(featureId).versions),
-          }) as MethodMap[M]["result"];
-        }
-
-        case "feature.brief_message": {
-          requireFeature((params as { featureId: string }).featureId);
-          return finish({
-            accepted: briefMessageAccepted,
-          }) as MethodMap[M]["result"];
-        }
-
-        case "feature.brief_approve": {
-          const body = params as { featureId: string; version: number };
-          const found = requireFeature(body.featureId);
-          const latest = found.versions.at(-1);
-          if (latest === undefined || latest.version !== body.version) {
-            throw new RpcRequestError(
-              ErrorCode.BriefVersionStale,
-              "stale brief",
-            );
-          }
-          const approved: BriefVersion = {
-            ...latest,
-            approvedAt: now,
-          };
-          found.versions = found.versions.map((item) =>
-            item.version === approved.version ? approved : item,
-          );
-          found.detail = {
-            ...found.detail,
-            briefVersion: approved.version,
-            briefApprovedVersion: approved.version,
-            status: "waiting_for_user",
-          };
-          return finish(clone(approved)) as MethodMap[M]["result"];
         }
 
         case "inbox.list": {

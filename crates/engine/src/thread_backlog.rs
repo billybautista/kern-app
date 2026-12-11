@@ -16,8 +16,7 @@ use store::{BacklogRecord, TaskTarget};
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::events::FeatureNotification;
-use crate::role_assignments::snapshot_setter_assignment;
-use crate::setter::{SETTER_STEP, approve_brief_version, feature_to_summary};
+use crate::feature_summary::feature_to_summary;
 
 /// What a version says besides its tasks.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -212,9 +211,6 @@ async fn fill_steps(shared: &EngineShared, plan: &mut Backlog) {
         crate::workflow_proposal::runnable_steps(shared, &thread.project_id, route)
             .await
             .into_iter()
-            // A task of a plan starts with its brief written from the plan:
-            // the Setter never runs for it, so the plan does not show it.
-            .filter(|step| step.id != SETTER_STEP)
             .map(|step| {
                 let exception = advice
                     .iter()
@@ -686,12 +682,18 @@ pub(crate) async fn approve(
         }
     }
     let features_plan = current.understanding.clone();
+    // Not started, a task shows the step it will start with.
+    let first_step = current
+        .workflow_steps
+        .first()
+        .map_or_else(|| FIRST_STEP.to_owned(), |step| step.id.clone());
     for position in 0..current.items.len() {
         let item = &current.items[position];
         if item.feature_id.is_some() || !in_stage(item, &current.stages, stage.as_deref()) {
             continue;
         }
-        let feature_id = create_task(shared, thread_id, item, features_plan.as_ref()).await?;
+        let feature_id =
+            create_task(shared, thread_id, item, features_plan.as_ref(), &first_step).await?;
         current.items[position].feature_id = Some(feature_id);
         // Recorded one by one: a retry after a failure does not create them twice.
         record(shared, &current, false).await?;
@@ -777,32 +779,50 @@ fn in_stage(item: &BacklogItem, stages: &[BacklogStage], stage: Option<&str>) ->
     }
 }
 
+/// The step a task shows before it starts when the plan lists none.
+pub(crate) const FIRST_STEP: &str = "architect";
+
+/// The step the tasks of a plan on `route` start with in the project of `thread_id`.
+pub(crate) async fn first_step(
+    shared: &EngineShared,
+    thread_id: &str,
+    route: Option<protocol::WorkflowRoute>,
+) -> String {
+    let Ok(thread) = shared.store.get_thread(thread_id).await else {
+        return FIRST_STEP.to_owned();
+    };
+    crate::workflow_proposal::runnable_steps(
+        shared,
+        &thread.project_id,
+        route.unwrap_or(protocol::WorkflowRoute::Full),
+    )
+    .await
+    .first()
+    .map_or_else(|| FIRST_STEP.to_owned(), |step| step.id.clone())
+}
+
 /// A task of the session with its brief already approved: confirming the backlog
-/// approved it. It waits in "Por hacer" for someone to start it.
+/// approved it. It waits in "Por hacer" for someone to start it, at the first
+/// step of its workflow.
 pub(crate) async fn create_task(
     shared: &EngineShared,
     thread_id: &str,
     item: &BacklogItem,
     features_plan: Option<&Understanding>,
+    first_step: &str,
 ) -> Result<String, EngineError> {
+    let brief = serde_json::to_string(&brief_of(item, features_plan))?;
     let (feature, _) = shared
         .store
-        .create_running_feature_in(
+        .create_planned_feature_in(
             TaskTarget::Thread(thread_id),
             &item.title,
             &item.summary,
-            SETTER_STEP,
+            first_step,
             crate::engine_handle::now_epoch_ms(),
+            &shared.redactor.redact(&brief),
         )
         .await?;
-    snapshot_setter_assignment(shared, &feature).await?;
-    let brief = serde_json::to_string(&brief_of(item, features_plan))?;
-    shared
-        .store
-        .publish_brief_version(&feature.id, &shared.redactor.redact(&brief), None)
-        .await?;
-    approve_brief_version(shared, &feature.id, 1).await?;
-    let feature = shared.store.get_feature(&feature.id).await?;
     shared
         .events
         .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
@@ -811,8 +831,8 @@ pub(crate) async fn create_task(
     Ok(feature.id)
 }
 
-/// The brief of a task of a plan, written from the plan the user confirmed:
-/// no Setter runs for it. It carries the Features Plan and the steps for the
+/// The brief of a task of a plan, written from the plan the user confirmed.
+/// It carries the Features Plan and the steps for the
 /// developer, so the agents of the task work on what was confirmed.
 fn brief_of(item: &BacklogItem, features_plan: Option<&Understanding>) -> Brief {
     let criteria = if item.criteria.is_empty() {

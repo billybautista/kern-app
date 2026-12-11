@@ -183,7 +183,7 @@ pub(crate) async fn set_task_status(
         .await?;
     let feature = shared.store.get_feature(feature_id).await?;
     shared.events.publish(FeatureNotification::FeatureUpdated(
-        crate::setter::feature_to_summary(&feature),
+        crate::feature_summary::feature_to_summary(&feature),
     ));
     Ok(record)
 }
@@ -511,7 +511,7 @@ async fn set_fix_task_model(
 async fn publish_feature(shared: &EngineShared, feature_id: &str) -> Result<(), EngineError> {
     let updated = shared.store.get_feature(feature_id).await?;
     shared.events.publish(FeatureNotification::FeatureUpdated(
-        crate::setter::feature_to_summary(&updated),
+        crate::feature_summary::feature_to_summary(&updated),
     ));
     Ok(())
 }

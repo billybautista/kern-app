@@ -16,16 +16,16 @@ use std::time::Duration;
 
 use agents::{
     AgentError, AgentEvent, AgentProvider, AgentRequestResponse, AuthState, BoxFuture, ErrorClass,
-    FakeProvider, ProviderCapabilities, ProviderModel, ProviderRegistry, ProviderStatus,
-    RedactedEventSender, SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
+    ProviderCapabilities, ProviderModel, ProviderRegistry, ProviderStatus, RedactedEventSender,
+    SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
 use engine::work_queue::WorkLimits;
 use engine::{EngineConfig, EngineEvents, EngineHandle, FeatureNotification};
 use git::GitConfig;
 use kern_core::{Clock, EnvPolicy, FakeClock, format_rfc3339_ms};
 use protocol::{
-    FeatureApplyWorkflowParams, FeatureCreateParams, FeatureDetail, FeatureSetTaskModelParams,
-    FeatureStatus, QueueLimitsSetParams, TaskStatusInfo, WorkSlotInfo,
+    FeatureApplyWorkflowParams, FeatureDetail, FeatureSetTaskModelParams, FeatureStatus,
+    QueueLimitsSetParams, TaskStatusInfo, WorkSlotInfo,
 };
 use serde_json::{Value, json};
 use store::{FeaturePlanRecord, NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
@@ -81,12 +81,6 @@ name: Tasks
 description: Feature por tasks.
 repos: setter
 agents:
-  - id: setter
-    name: setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: developer
     provider: dev_p
@@ -100,10 +94,6 @@ agents:
     responsibility: Code
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
 ";
@@ -143,8 +133,8 @@ fn single_task_plan(size: &str) -> Value {
     }]})
 }
 
-fn brief_turn() -> String {
-    let brief = json!({
+fn brief() -> String {
+    json!({
         "affectedRepos": [{"repo": "app", "reason": "Cambia app", "changes": ["Algo"]}],
         "summary": "Implementa el cambio pedido.",
         "useCases": [
@@ -157,13 +147,8 @@ fn brief_turn() -> String {
             {"id": "AC-3", "statement": "Tres", "verification": "manual"}
         ],
         "questions": []
-    });
-    serde_json::to_string(&AgentEvent::TurnCompleted {
-        session_id: "s".to_owned(),
-        final_text: brief.to_string(),
-        structured_output: Some(brief),
     })
-    .unwrap()
+    .to_string()
 }
 
 // --- the hub that wakes the tests ---
@@ -550,7 +535,6 @@ const START_MS: i64 = 1_800_000_000_000;
 
 fn engine_config(env_root: &Path, store: &Store, providers: ProviderRegistry) -> EngineConfig {
     let mut cfg = EngineConfig::new(store.clone(), providers, git_config(env_root));
-    cfg.setter_provider = Some("setter_p".to_owned());
     cfg.data_dir = env_root.join("kern-data");
     cfg
 }
@@ -588,9 +572,7 @@ async fn environment_at(limits: WorkLimits, clock: Arc<FakeClock>, scripts: Scri
     let dev = ScriptProvider::new("dev_p", &hub, scripts.dev);
     let cheap = ScriptProvider::new("cheap_p", &hub, scripts.cheap);
     let top = ScriptProvider::new("top_p", &hub, scripts.top);
-    let setter = FakeProvider::from_jsonl_turns([brief_turn()]).with_id("setter_p");
     let providers = ProviderRegistry::new(vec![
-        Arc::new(setter),
         Arc::new(dev.clone()),
         Arc::new(cheap.clone()),
         Arc::new(top.clone()),
@@ -640,23 +622,9 @@ async fn approved_feature_with(env: &Env, title: &str, plan: &Value, workflow: &
 async fn approved_feature_without_plan(env: &Env, title: &str, workflow: &str) -> String {
     let feature = env
         .engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: env.workspace_id.clone(),
-            title: title.to_owned(),
-            description: "Feature de prueba.".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(&env.workspace_id, title, "Feature de prueba.", &brief())
         .await
         .unwrap();
-    until(&env.hub, || async {
-        env.store
-            .find_pending_task(&feature.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    env.engine.brief_approve(&feature.id, 1).await.unwrap();
     env.engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feature.id.clone(),
@@ -812,11 +780,7 @@ async fn escalations(env: &Env, feature_id: &str) -> Vec<Value> {
 
 fn known_providers() -> engine::WorkflowValidationContext {
     engine::WorkflowValidationContext {
-        known_providers: Some(
-            ["setter_p", "dev_p", "cheap_p", "top_p"]
-                .map(str::to_owned)
-                .into(),
-        ),
+        known_providers: Some(["dev_p", "cheap_p", "top_p"].map(str::to_owned).into()),
         ..Default::default()
     }
 }
@@ -829,7 +793,7 @@ fn line_of(yaml: &str, needle: &str) -> u32 {
 #[test]
 fn ac_1_models_parse_and_the_wrong_ones_fail_with_their_line_and_field() {
     let workflow = engine::parse_and_validate_workflow(WORKFLOW, Some(&known_providers())).unwrap();
-    let models = workflow.agents[1].models.as_ref().unwrap();
+    let models = workflow.agents[0].models.as_ref().unwrap();
     let small = models.small.as_ref().unwrap();
     assert_eq!(
         (small.provider.as_str(), small.model.as_deref()),
@@ -845,7 +809,7 @@ fn ac_1_models_parse_and_the_wrong_ones_fail_with_their_line_and_field() {
         .iter()
         .find(|issue| issue.code == "unknown_provider")
         .unwrap();
-    assert_eq!(issue.field, "agents[1].models.small.provider");
+    assert_eq!(issue.field, "agents[0].models.small.provider");
     assert_eq!(issue.line, line_of(&unknown, "provider: nada"));
     assert!(issue.message.contains("nada"));
 
@@ -855,12 +819,12 @@ fn ac_1_models_parse_and_the_wrong_ones_fail_with_their_line_and_field() {
         .iter()
         .find(|issue| issue.code == "unknown_size")
         .unwrap();
-    assert_eq!(issue.field, "agents[1].models.tiny");
+    assert_eq!(issue.field, "agents[0].models.tiny");
     assert_eq!(issue.line, line_of(&size, "tiny:"));
 
-    let read_only = WORKFLOW.replace(
-        "    provider: setter_p\n",
-        "    provider: setter_p\n    models:\n      small:\n        provider: cheap_p\n",
+    let read_only = workflow_with_architect().replace(
+        "    provider: dev_p\n    permissions: read\n",
+        "    provider: dev_p\n    models:\n      small:\n        provider: cheap_p\n    permissions: read\n",
     );
     let issues = engine::parse_and_validate_workflow(&read_only, None).unwrap_err();
     let issue = issues
@@ -875,7 +839,7 @@ fn ac_1_models_parse_and_the_wrong_ones_fail_with_their_line_and_field() {
     assert!(
         issues
             .iter()
-            .any(|issue| issue.field == "agents[1].models.small.provider"
+            .any(|issue| issue.field == "agents[0].models.small.provider"
                 && issue.code == "missing_field")
     );
 }
@@ -1855,78 +1819,6 @@ async fn f10b_a_silent_turn_is_interrupted_and_retried_once_it_left_nothing_runn
             .iter()
             .any(|payload| payload.contains("turn_completed"))
     );
-}
-
-async fn setter_at_its_limit(reset_in: Option<i64>) {
-    let clock = new_clock();
-    let limited = Arc::clone(&clock);
-    let calls = Arc::new(AtomicUsize::new(0));
-    let scripts = Scripts {
-        dev: Box::new(move |call| {
-            assert_eq!(call.role, "setter");
-            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-                match reset_in {
-                    Some(seconds) => limit_in(&limited, seconds),
-                    None => limit_without_time(),
-                }
-            } else {
-                let brief: AgentEvent = serde_json::from_str(&brief_turn()).unwrap();
-                match brief {
-                    AgentEvent::TurnCompleted { final_text, .. } => Behavior::Reply(final_text),
-                    _ => unreachable!(),
-                }
-            }
-        }),
-        cheap: Box::new(reply),
-        top: Box::new(reply),
-    };
-    let mut env = environment_at(WorkLimits::new(2, 1), clock, scripts).await;
-    let mut cfg = engine_config(&env.root, &env.store, env.providers.clone());
-    cfg.setter_provider = Some("dev_p".to_owned());
-    cfg.events = Arc::new(HubEvents(Arc::clone(&env.hub)));
-    cfg.clock = env.clock.clone();
-    env.engine = EngineHandle::new(cfg);
-
-    let feature = env
-        .engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: env.workspace_id.clone(),
-            title: "Setter limitado".to_owned(),
-            description: "Feature de prueba.".to_owned(),
-            attachments: None,
-        })
-        .await
-        .unwrap();
-    let wait = until_limit_wait(&env, &feature.id).await;
-    assert_eq!(wait.provider, "dev_p");
-    // Without a reset time Kern waits five minutes.
-    let expected = reset_in.unwrap_or(300);
-    assert_eq!(
-        wait.reset_at,
-        format_rfc3339_ms(START_MS + expected * 1_000).unwrap()
-    );
-    assert_eq!(env.dev.turn_count(), 1, "no immediate retry");
-
-    advance(&env, expected + 1);
-    until(&env.hub, || async {
-        env.store
-            .find_pending_task(&feature.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    assert_eq!(env.dev.turn_count(), 2);
-}
-
-#[tokio::test]
-async fn f10b_a_limit_of_the_setter_waits_until_the_reset_time() {
-    setter_at_its_limit(Some(1_800)).await;
-}
-
-#[tokio::test]
-async fn f10b_a_limit_of_the_setter_without_a_time_waits_too() {
-    setter_at_its_limit(None).await;
 }
 
 // --- model fallbacks ---

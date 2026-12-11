@@ -26,16 +26,6 @@ pub struct FeatureAttachmentInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct FeatureCreateParams {
-    pub workspace_id: String,
-    pub title: String,
-    pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attachments: Option<Vec<FeatureAttachmentInput>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
 pub struct FeatureApplyWorkflowParams {
     pub feature_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -449,32 +439,6 @@ pub struct FeatureBriefParams {
     pub feature_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureBriefVersionsResult {
-    pub versions: Vec<BriefVersion>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureBriefMessageParams {
-    pub feature_id: String,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureBriefMessageResult {
-    pub accepted: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureBriefApproveParams {
-    pub feature_id: String,
-    pub version: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

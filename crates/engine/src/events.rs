@@ -43,7 +43,7 @@ impl EngineEvents for NoopEngineEvents {
     fn publish(&self, _notification: FeatureNotification) {}
 }
 
-/// Signals the start and end of a Setter or executor agent turn.
+/// Signals the start and end of an executor agent turn.
 ///
 /// `kernd` combines these with the feature status to decide whether sleep
 /// assertion should stay on. The observer must return quickly; process
@@ -104,8 +104,6 @@ pub enum CrashPoint {
         step_id: String,
         cycle: u32,
     },
-    /// A Setter adjustment is durable and the follow-up provider call has not started.
-    BeforeSetterFollowupTurn,
     /// A repair attempt cursor is durable and its keyed step has been checkpointed.
     AfterRepairAttemptCheckpoint {
         execution_key: String,

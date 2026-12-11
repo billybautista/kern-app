@@ -1,9 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import {
-  controlPost,
-  controlRequests,
-  createTaskFromComposer,
-} from "./double-control.ts";
+import { controlPost, controlRequests } from "./double-control.ts";
 
 const PROVIDER = {
   id: "codex",
@@ -54,10 +50,12 @@ async function startSession(page: Page, message: string): Promise<void> {
   await expect(composer).toHaveValue("");
 }
 
-async function createTask(page: Page, text: string): Promise<void> {
-  await page.getByTestId("composer-chat-textarea").fill(text);
-  await createTaskFromComposer(page);
-  await expect(page.getByTestId("composer-chat-textarea")).toHaveValue("");
+/** Adds a task to the open session, as confirming a plan in its chat does. */
+async function createTask(page: Page, title: string): Promise<void> {
+  await controlPost("/__control/thread-task", { title });
+  await expect(
+    page.getByTestId("board-card").filter({ hasText: title }),
+  ).toBeVisible();
 }
 
 test.beforeEach(async () => {
@@ -199,8 +197,6 @@ test("the board is there from the first task, also with only one @AC-2", async (
 }) => {
   await startSession(page, "Borrar documentos");
   await createTask(page, "Quitar la página");
-  await expect(page.getByTestId("session-board")).toHaveCount(0);
-  await page.getByRole("button", { name: "Cerrar detalle" }).click();
   await expect(page.getByTestId("session-board")).toBeVisible();
   await expect(page.getByTestId("board-card")).toHaveCount(1);
   await expect(column(page, "backlog").getByTestId("board-card")).toContainText(
@@ -208,16 +204,11 @@ test("the board is there from the first task, also with only one @AC-2", async (
   );
 });
 
-test("the board shows up beside the chat with the second task and follows kernd @AC-2", async ({
+test("the board stays beside the chat and follows kernd @AC-2", async ({
   page,
 }) => {
   await startSession(page, "Agregar mails");
   await createTask(page, "Servicio de envío");
-  await expect(page.getByTestId("feature-focus")).toContainText(
-    "Servicio de envío",
-  );
-  await expect(page.getByTestId("session-board")).toHaveCount(0);
-
   await createTask(page, "Plantillas de mail");
   await expect(page.getByTestId("session-board")).toBeVisible();
   await expect(page.getByTestId("chat-message-row")).toContainText(
@@ -272,7 +263,6 @@ test("answers a decision of a task opened from the board and goes back to the sa
 }) => {
   await startSession(page, "Agregar mails");
   await createTask(page, "Servicio de envío");
-  await expect(page.getByTestId("feature-focus")).toBeVisible();
   await createTask(page, "Plantillas de mail");
   await expect(page.getByTestId("session-board")).toBeVisible();
   await controlPost("/__control/created", {
@@ -310,21 +300,4 @@ test("answers a decision of a task opened from the board and goes back to the sa
   await expect(composer).toBeVisible();
   await expect(composer).toHaveValue("Y también un mail de bienvenida");
   await expect(page.getByTestId("chat-message-row")).toBeVisible();
-});
-
-test("one task opens beside the existing chat @AC-2", async ({ page }) => {
-  await startSession(page, "Cambiar el color del mail");
-  // The draft is empty: the task comes from the conversation.
-  await createTaskFromComposer(page, () =>
-    expect(page.getByTestId("feature-focus")).toBeVisible({ timeout: 800 }),
-  );
-  const panel = page.getByRole("complementary", { name: "Detalle de la task" });
-  await expect(panel.getByTestId("feature-focus")).toBeVisible();
-  await expect(page.getByTestId("chat-message-row")).toHaveCount(1);
-
-  const composer = page.getByTestId("composer-chat-textarea");
-  await composer.fill("Que sea verde");
-  await composer.press("Enter");
-  await expect(page.getByTestId("chat-message-row")).toHaveCount(2);
-  await expect(page.getByTestId("feature-focus")).toBeVisible();
 });

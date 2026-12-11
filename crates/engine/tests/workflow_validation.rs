@@ -260,7 +260,7 @@ fn workflow_docs_example_extracts_and_validates_cleanly() {
     let wf = parse_and_validate_workflow(yaml, None)
         .unwrap_or_else(|errs| panic!("docs/workflows.md example failed validation: {errs:?}"));
     assert_eq!(wf.name, "Feature estándar");
-    assert_eq!(wf.steps.len(), 7);
+    assert_eq!(wf.steps.len(), 5);
 }
 
 fn review_yaml(repos_block: &str, escalate_to: &str, extra_agent: &str) -> String {
@@ -453,5 +453,46 @@ fn review_repair_target_must_be_a_developer_covering_the_review_scope() {
             .unwrap_err()
             .iter()
             .any(|issue| issue.code == "invalid_review_repair")
+    );
+}
+
+#[test]
+fn a_stored_workflow_loses_its_setter_steps_and_keeps_the_rest() {
+    let yaml = "\
+name: Old
+description: Saved before the Setter left.
+repos: setter
+agents:
+  - id: setter
+    name: Setter
+    provider: fake
+    permissions: read
+    responsibility: Brief.
+    deliverable: brief
+  - id: developer
+    name: Developer
+    provider: fake
+    permissions: write
+    responsibility: Write.
+    deliverable: code
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: developer
+    agent: developer
+  - id: delivery_approval
+    approval: delivery
+";
+    let mut workflow = parse_and_validate_workflow(yaml, None).unwrap();
+    assert!(workflow.drop_setter_steps());
+    let steps: Vec<&str> = workflow.steps.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(steps, ["developer", "delivery_approval"]);
+    let agents: Vec<&str> = workflow.agents.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(agents, ["developer"]);
+    assert!(
+        !workflow.drop_setter_steps(),
+        "a second pass changes nothing"
     );
 }

@@ -25,7 +25,7 @@ use crate::VERSION;
 use crate::chat::ChatService;
 use crate::energy::EnergySupervisor;
 use crate::events::EventBus;
-use crate::feature_rpc::{BusEngineEvents, map_engine_error};
+use crate::feature_rpc::BusEngineEvents;
 use crate::secrets::{SecretRegistry, redact_rpc_error, redact_task_item};
 use crate::terminal::TerminalService;
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
@@ -782,71 +782,35 @@ impl Connection {
             }
             methods::TASK_RESPOND => {
                 let params: TaskRespondParams = parse_params(params)?;
-                let existing = ctx
+                let redactor = ctx.secrets.redactor();
+                let receipt = ctx
                     .store
-                    .get_human_task(&params.id)
+                    .respond_human_task(
+                        &params.id,
+                        kern_core::HumanTaskResponse {
+                            selected_option: params.selected_option,
+                            text: params.text,
+                            data: params.data,
+                        },
+                        Some(&redactor),
+                    )
                     .await
                     .map_err(|err| map_store_error(err, &ctx.secrets))?;
-                if existing.step == "brief"
-                    && existing.status == kern_core::HumanTaskStatus::Pending
-                    && params.selected_option.as_deref() == Some("start")
-                    && existing.options.iter().any(|option| option.id == "start")
-                {
-                    // Starting answers the question, in the same transaction.
-                    let detail = ctx
-                        .engine
-                        .start_feature(&existing.feature_id)
-                        .await
-                        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
-                    let task = ctx
-                        .store
-                        .get_human_task(&params.id)
-                        .await
-                        .map_err(|err| map_store_error(err, &ctx.secrets))?;
-                    let remaining_pending_tasks = ctx
-                        .store
-                        .count_pending_human_tasks(&existing.feature_id)
-                        .await
-                        .map_err(|err| map_store_error(err, &ctx.secrets))?;
-                    let task_item = redact_task_item(task_item_from_store(task), &ctx.secrets);
-                    ctx.events.publish_activity_changed();
-                    to_value(&TaskRespondResult {
-                        task: task_item,
-                        feature_status: detail.status,
-                        remaining_pending_tasks,
-                    })?
-                } else {
-                    let redactor = ctx.secrets.redactor();
-                    let receipt = ctx
-                        .store
-                        .respond_human_task(
-                            &params.id,
-                            kern_core::HumanTaskResponse {
-                                selected_option: params.selected_option,
-                                text: params.text,
-                                data: params.data,
-                            },
-                            Some(&redactor),
-                        )
-                        .await
-                        .map_err(|err| map_store_error(err, &ctx.secrets))?;
-                    let task_item =
-                        redact_task_item(task_item_from_store(receipt.task), &ctx.secrets);
-                    let feature_status = feature_status_from_core(receipt.feature_status);
-                    ctx.events.publish_task_resolved(
-                        task_item.clone(),
-                        feature_status,
-                        receipt.remaining_pending_tasks,
-                    );
-                    ctx.events.publish_activity_changed();
-                    ctx.engine
-                        .notify_task_resolved(&task_item.feature_id, &task_item.id);
-                    to_value(&TaskRespondResult {
-                        task: task_item,
-                        feature_status,
-                        remaining_pending_tasks: receipt.remaining_pending_tasks,
-                    })?
-                }
+                let task_item = redact_task_item(task_item_from_store(receipt.task), &ctx.secrets);
+                let feature_status = feature_status_from_core(receipt.feature_status);
+                ctx.events.publish_task_resolved(
+                    task_item.clone(),
+                    feature_status,
+                    receipt.remaining_pending_tasks,
+                );
+                ctx.events.publish_activity_changed();
+                ctx.engine
+                    .notify_task_resolved(&task_item.feature_id, &task_item.id);
+                to_value(&TaskRespondResult {
+                    task: task_item,
+                    feature_status,
+                    remaining_pending_tasks: receipt.remaining_pending_tasks,
+                })?
             }
             methods::PROVIDERS_LIST => {
                 parse_params::<<methods::ProvidersList as Method>::Params>(params)?;
@@ -957,9 +921,6 @@ impl Connection {
                 project_rpc::handle_thread_backlog_approve(params, ctx).await?
             }
             methods::THREAD_MOVE => project_rpc::handle_thread_move(params, ctx).await?,
-            methods::THREAD_CREATE_TASK => {
-                project_rpc::handle_thread_create_task(params, ctx).await?
-            }
             methods::CHAT_CREATE => chat_rpc::handle_create(params, ctx).await?,
             methods::CHAT_SEND => chat_rpc::handle_send(params, ctx).await?,
             methods::CHAT_STEER => chat_rpc::handle_steer(params, ctx).await?,
@@ -974,7 +935,6 @@ impl Connection {
             methods::WORKFLOW_SAVE_TEMPLATE => {
                 workflow_rpc::handle_save_template(params, ctx).await?
             }
-            methods::FEATURE_CREATE => feature_rpc::handle_create(params, ctx).await?,
             methods::FEATURE_APPLY_WORKFLOW => {
                 feature_rpc::handle_apply_workflow(params, ctx).await?
             }
@@ -986,15 +946,6 @@ impl Connection {
             methods::FEATURE_GET => feature_rpc::handle_get(params, ctx).await?,
             methods::FEATURE_LIST => feature_rpc::handle_list(params, ctx).await?,
             methods::FEATURE_BRIEF => feature_rpc::handle_brief(params, ctx).await?,
-            methods::FEATURE_BRIEF_VERSIONS => {
-                feature_rpc::handle_brief_versions(params, ctx).await?
-            }
-            methods::FEATURE_BRIEF_MESSAGE => {
-                feature_rpc::handle_brief_message(params, ctx).await?
-            }
-            methods::FEATURE_BRIEF_APPROVE => {
-                feature_rpc::handle_brief_approve(params, ctx).await?
-            }
             methods::FEATURE_FINDINGS => feature_rpc::handle_findings(params, ctx).await?,
             methods::FEATURE_REPORT => feature_rpc::handle_report(params, ctx).await?,
             methods::FEATURE_REOPEN => feature_rpc::handle_reopen(params, ctx).await?,

@@ -23,10 +23,10 @@ use crate::events::FeatureNotification;
 use crate::feature_runner::{
     RunnerCommand, TaskWaitOutcome, emit_feature_event, wait_for_task_resolution,
 };
-use crate::plan_schema::{LocalAction, LocalSetup, TechnicalPlan, validate_plan_output};
-use crate::setter::{
+use crate::feature_summary::{
     block_feature_with_keyed_technical_task, feature_to_summary, task_record_to_protocol,
 };
+use crate::plan_schema::{LocalAction, LocalSetup, TechnicalPlan, validate_plan_output};
 use crate::work_queue::{Halt, acquire_heavy};
 use crate::workflow_model::Deliverable;
 

@@ -10,7 +10,6 @@ pub const TEMPLATE_COMPLETO_YAML: &str = include_str!("../../../templates/comple
 pub const TEMPLATE_CORTO_YAML: &str = include_str!("../../../templates/corto.yaml");
 
 pub const PROMPT_ORCHESTRATOR_MD: &str = include_str!("../../../prompts/orchestrator.md");
-pub const PROMPT_SETTER_MD: &str = include_str!("../../../prompts/setter.md");
 pub const PROMPT_DEFAULT_MD: &str = include_str!("../../../prompts/default.md");
 pub const PROMPT_ARCHITECT_MD: &str = include_str!("../../../prompts/architect.md");
 pub const PROMPT_DEVELOPER_MD: &str = include_str!("../../../prompts/developer.md");
@@ -48,7 +47,6 @@ pub fn find_builtin_template(id: &str) -> Option<WorkflowTemplateInfo> {
 /// Returns the embedded base prompt for `agent_id`, falling back to `prompts/default.md`.
 pub fn builtin_prompt(agent_id: &str) -> &'static str {
     match agent_id {
-        "setter" => PROMPT_SETTER_MD,
         "architect" => PROMPT_ARCHITECT_MD,
         "developer" | "backend" | "frontend" => PROMPT_DEVELOPER_MD,
         "reviewer" => PROMPT_REVIEWER_MD,
@@ -60,10 +58,9 @@ pub fn builtin_prompt(agent_id: &str) -> &'static str {
 /// get the Architect, Developer or Reviewer instructions.
 pub fn builtin_prompt_for(agent_id: &str, deliverable: Deliverable) -> &'static str {
     match deliverable {
-        Deliverable::Brief => PROMPT_SETTER_MD,
         Deliverable::Plan => PROMPT_ARCHITECT_MD,
         Deliverable::Code => PROMPT_DEVELOPER_MD,
         Deliverable::Review => PROMPT_REVIEWER_MD,
-        Deliverable::Answer => builtin_prompt(agent_id),
+        Deliverable::Brief | Deliverable::Answer => builtin_prompt(agent_id),
     }
 }

@@ -9,17 +9,14 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
-use futures::{SinkExt, StreamExt};
 use kern_core::{HumanTaskKind, HumanTaskOption};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use protocol::{ENDPOINT_FILE_NAME, EndpointFile};
 use serde_json::{Value, json};
 use store::{NewHumanTask, NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
-use tokio_tungstenite::tungstenite::Message;
 
 const KERND: &str = env!("CARGO_BIN_EXE_kernd");
-const TIMEOUT: Duration = Duration::from_secs(30);
 
 fn kern_binary() -> PathBuf {
     static BUILD: Once = Once::new();
@@ -191,87 +188,6 @@ fn stdout_json(output: &Output) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
-}
-
-async fn rpc_feature_list(endpoint: &EndpointFile, workspace_id: &str) -> Value {
-    let url = format!(
-        "ws://127.0.0.1:{}/ws?token={}",
-        endpoint.port, endpoint.token
-    );
-    let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
-    let mut call = async |id: i64, method: &str, params: Value| {
-        let payload = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        socket
-            .send(Message::text(payload.to_string()))
-            .await
-            .unwrap();
-        loop {
-            let Message::Text(text) = tokio::time::timeout(TIMEOUT, socket.next())
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap()
-            else {
-                continue;
-            };
-            let value: Value = serde_json::from_str(text.as_str()).unwrap();
-            if value["id"] == json!(id) {
-                return value;
-            }
-        }
-    };
-    call(
-        0,
-        "handshake",
-        json!({"protocolVersion": protocol::PROTOCOL_VERSION}),
-    )
-    .await;
-    call(1, "feature.list", json!({"workspaceId": workspace_id})).await
-}
-
-#[tokio::test]
-async fn feature_new_creates_a_feature_that_feature_list_returns() {
-    let env = Environment::new();
-    env.seed(vec![]).await;
-
-    let created = stdout_json(&env.run(&[
-        "feature",
-        "new",
-        "Agregar login con Google\ncon detalle",
-        "--json",
-    ]));
-    assert_eq!(created["title"], json!("Agregar login con Google"));
-    let id = created["id"].as_str().unwrap().to_owned();
-
-    // The kernd that `kern` launched is the one running now.
-    let endpoint = env.endpoint();
-    let listed = rpc_feature_list(&endpoint, created["workspaceId"].as_str().unwrap()).await;
-    let features = listed["result"]["features"].as_array().unwrap();
-    assert!(
-        features.iter().any(|feature| feature["id"] == json!(id)),
-        "{listed}"
-    );
-
-    let by_cli = stdout_json(&env.run(&["feature", "list", "--json"]));
-    let readable = created["readableId"].as_str().unwrap();
-    assert!(
-        by_cli["features"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|feature| feature["readableId"] == json!(readable))
-    );
-
-    let text = env.run(&["feature", "list"]);
-    let text = String::from_utf8(text.stdout).unwrap();
-    assert!(
-        text.contains(readable) && text.contains("Agregar login con Google"),
-        "{text}"
-    );
-    assert!(!text.contains('\u{1b}'));
-
-    let status = stdout_json(&env.run(&["status", "--json"]));
-    assert_eq!(status["kernd"]["pid"], json!(endpoint.pid));
 }
 
 #[tokio::test]

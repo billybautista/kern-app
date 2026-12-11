@@ -1,15 +1,13 @@
-//! JSON-RPC handlers for `feature.*` and `feature.brief*` methods, plus the
+//! JSON-RPC handlers for `feature.*` methods, plus the
 //! `EngineEvents` adapter over `EventBus`.
 
 use std::path::Path;
 
 use engine::{EngineError, EngineEvents, FeatureNotification};
 use protocol::{
-    FeatureApplyWorkflowParams, FeatureBriefApproveParams, FeatureBriefMessageParams,
-    FeatureBriefMessageResult, FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams,
-    FeatureCreateParams, FeatureFindingsParams, FeatureIdParams, FeatureListParams,
-    FeatureListResult, FeatureReasonParams, FeatureReportParams, FeatureUpdatedParams, RpcError,
-    ServerNotification, Topic,
+    FeatureApplyWorkflowParams, FeatureBriefParams, FeatureCancelParams, FeatureFindingsParams,
+    FeatureIdParams, FeatureListParams, FeatureListResult, FeatureReasonParams,
+    FeatureReportParams, FeatureUpdatedParams, RpcError, ServerNotification, Topic,
 };
 use serde_json::{Value, json};
 
@@ -134,16 +132,6 @@ pub fn map_engine_error(err: EngineError, secrets: &SecretRegistry) -> RpcError 
         EngineError::Store(e) => map_store_error(e, secrets),
         other => RpcError::internal_error(secrets.redact(&other.to_string())),
     }
-}
-
-pub async fn handle_create(params: Option<Value>, ctx: &RpcContext) -> Result<Value, RpcError> {
-    let params: FeatureCreateParams = parse_params(params)?;
-    let detail = ctx
-        .engine
-        .create_feature(params)
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&detail)
 }
 
 pub async fn handle_apply_workflow(
@@ -297,44 +285,6 @@ pub async fn handle_brief(params: Option<Value>, ctx: &RpcContext) -> Result<Val
     let brief = ctx
         .engine
         .get_brief(&params.feature_id, params.version)
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&brief)
-}
-
-pub async fn handle_brief_versions(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: FeatureIdParams = parse_params(params)?;
-    let versions = ctx
-        .engine
-        .list_brief_versions(&params.feature_id)
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&FeatureBriefVersionsResult { versions })
-}
-
-pub async fn handle_brief_message(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: FeatureBriefMessageParams = parse_params(params)?;
-    ctx.engine
-        .brief_message(&params.feature_id, params.text)
-        .await
-        .map_err(|e| map_engine_error(e, &ctx.secrets))?;
-    to_value(&FeatureBriefMessageResult { accepted: true })
-}
-
-pub async fn handle_brief_approve(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: FeatureBriefApproveParams = parse_params(params)?;
-    let brief = ctx
-        .engine
-        .brief_approve(&params.feature_id, params.version)
         .await
         .map_err(|e| map_engine_error(e, &ctx.secrets))?;
     to_value(&brief)

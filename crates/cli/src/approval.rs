@@ -1,18 +1,16 @@
 //! What `kern feature approve` is allowed to answer.
 //!
-//! It approves the brief, a pending plan approval or a pending delivery
-//! approval and nothing else. Permission requests, questions, missing setup,
+//! It approves a pending plan approval or a pending delivery approval and
+//! nothing else. Permission requests, questions, missing setup,
 //! manual verification and technical blocks are for the person in the app.
 
 use protocol::{HumanTaskItem, HumanTaskKind, HumanTaskStatus};
 
 /// Id of the option that approves, in plan and delivery approval tasks.
 pub const APPROVE_OPTION: &str = "approve";
-const BRIEF_STEP: &str = "brief";
 
 #[derive(Debug)]
 pub enum Approvable<'a> {
-    Brief(&'a HumanTaskItem),
     Plan(&'a HumanTaskItem),
     Delivery(&'a HumanTaskItem),
 }
@@ -32,7 +30,6 @@ fn offers_approve(task: &HumanTaskItem) -> bool {
 
 pub fn classify(tasks: &[HumanTaskItem]) -> Pending<'_> {
     let mut pending = Pending::default();
-    let mut brief = None;
     let mut plan = None;
     let mut delivery = None;
     for task in tasks
@@ -40,9 +37,6 @@ pub fn classify(tasks: &[HumanTaskItem]) -> Pending<'_> {
         .filter(|task| task.status == HumanTaskStatus::Pending)
     {
         match task.kind {
-            HumanTaskKind::Approval if task.step == BRIEF_STEP => {
-                brief.get_or_insert(task);
-            }
             HumanTaskKind::Approval if offers_approve(task) => {
                 plan.get_or_insert(task);
             }
@@ -52,9 +46,8 @@ pub fn classify(tasks: &[HumanTaskItem]) -> Pending<'_> {
             _ => pending.for_the_app.push(task),
         }
     }
-    pending.approvable = brief
-        .map(Approvable::Brief)
-        .or_else(|| plan.map(Approvable::Plan))
+    pending.approvable = plan
+        .map(Approvable::Plan)
         .or_else(|| delivery.map(Approvable::Delivery));
     pending
 }
@@ -106,12 +99,7 @@ mod tests {
     }
 
     #[test]
-    fn brief_plan_and_delivery_are_recognized() {
-        let tasks = vec![task("b", HumanTaskKind::Approval, "brief", &["approve"])];
-        assert!(matches!(
-            classify(&tasks).approvable,
-            Some(Approvable::Brief(_))
-        ));
+    fn plan_and_delivery_are_recognized() {
         let tasks = vec![task(
             "p",
             HumanTaskKind::Approval,

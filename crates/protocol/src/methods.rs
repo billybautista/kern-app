@@ -18,17 +18,16 @@ use crate::chat::{
 };
 use crate::diagnostics::{DiagnosticsExportResult, DiagnosticsParams, DiagnosticsReport};
 use crate::features::{
-    BriefVersion, FeatureApplyWorkflowParams, FeatureBriefApproveParams, FeatureBriefMessageParams,
-    FeatureBriefMessageResult, FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams,
-    FeatureCreateParams, FeatureDetail, FeatureFindingsParams, FeatureFindingsResult,
-    FeatureIdParams, FeatureListParams, FeatureListResult, FeatureReasonParams, FeatureReport,
-    FeatureReportParams, FeatureSetSizeParams,
+    BriefVersion, FeatureApplyWorkflowParams, FeatureBriefParams, FeatureCancelParams,
+    FeatureDetail, FeatureFindingsParams, FeatureFindingsResult, FeatureIdParams,
+    FeatureListParams, FeatureListResult, FeatureReasonParams, FeatureReport, FeatureReportParams,
+    FeatureSetSizeParams,
 };
 use crate::projects::{
     BoardResult, ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo,
     ProjectListParams, ProjectListResult, ProjectUpdateParams, ThreadCreateParams,
-    ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadDeleteParams, ThreadDeleteResult,
-    ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
+    ThreadDeleteParams, ThreadDeleteResult, ThreadIdParams, ThreadInfo, ThreadListParams,
+    ThreadListResult, ThreadMoveParams,
 };
 use crate::providers::{ProvidersListResult, ProvidersRefreshResult};
 use crate::tasks::{
@@ -78,7 +77,6 @@ pub const CHAT_CHANGES: &str = "chat.changes";
 pub const WORKFLOW_TEMPLATES: &str = "workflow.templates";
 pub const WORKFLOW_VALIDATE: &str = "workflow.validate";
 pub const WORKFLOW_SAVE_TEMPLATE: &str = "workflow.save_template";
-pub const FEATURE_CREATE: &str = "feature.create";
 pub const FEATURE_APPLY_WORKFLOW: &str = "feature.apply_workflow";
 pub const FEATURE_START: &str = "feature.start";
 pub const FEATURE_SET_SIZE: &str = "feature.set_size";
@@ -88,9 +86,6 @@ pub const FEATURE_CANCEL: &str = "feature.cancel";
 pub const FEATURE_GET: &str = "feature.get";
 pub const FEATURE_LIST: &str = "feature.list";
 pub const FEATURE_BRIEF: &str = "feature.brief";
-pub const FEATURE_BRIEF_VERSIONS: &str = "feature.brief_versions";
-pub const FEATURE_BRIEF_MESSAGE: &str = "feature.brief_message";
-pub const FEATURE_BRIEF_APPROVE: &str = "feature.brief_approve";
 pub const FEATURE_FINDINGS: &str = "feature.findings";
 pub const FEATURE_REPORT: &str = "feature.report";
 pub const FEATURE_REOPEN: &str = "feature.reopen";
@@ -142,7 +137,6 @@ pub const THREAD_PLAN_AGENT: &str = "thread.plan_agent";
 pub const THREAD_PLAN_ASSIGN: &str = "thread.plan_assign";
 pub const THREAD_PLAN_DELIVERY: &str = "thread.plan_delivery";
 pub const THREAD_MOVE: &str = "thread.move";
-pub const THREAD_CREATE_TASK: &str = "thread.create_task";
 pub const WORKTREES_LIST: &str = "worktrees.list";
 pub const WORKTREES_CLEANUP: &str = "worktrees.cleanup";
 pub const GIT_DIFF: &str = "git.diff";
@@ -150,7 +144,7 @@ pub const FILES_TREE: &str = "files.tree";
 pub const FILES_READ: &str = "files.read";
 
 /// Every request method name.
-pub const ALL: [&str; 102] = [
+pub const ALL: [&str; 97] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -183,7 +177,6 @@ pub const ALL: [&str; 102] = [
     WORKFLOW_TEMPLATES,
     WORKFLOW_VALIDATE,
     WORKFLOW_SAVE_TEMPLATE,
-    FEATURE_CREATE,
     FEATURE_APPLY_WORKFLOW,
     FEATURE_START,
     FEATURE_SET_SIZE,
@@ -193,9 +186,6 @@ pub const ALL: [&str; 102] = [
     FEATURE_GET,
     FEATURE_LIST,
     FEATURE_BRIEF,
-    FEATURE_BRIEF_VERSIONS,
-    FEATURE_BRIEF_MESSAGE,
-    FEATURE_BRIEF_APPROVE,
     FEATURE_FINDINGS,
     FEATURE_REPORT,
     FEATURE_REOPEN,
@@ -247,7 +237,6 @@ pub const ALL: [&str; 102] = [
     THREAD_PLAN_ASSIGN,
     THREAD_PLAN_DELIVERY,
     THREAD_MOVE,
-    THREAD_CREATE_TASK,
     WORKTREES_LIST,
     WORKTREES_CLEANUP,
     GIT_DIFF,
@@ -294,7 +283,6 @@ pub struct ChatChanges;
 pub struct WorkflowTemplates;
 pub struct WorkflowValidate;
 pub struct WorkflowSaveTemplate;
-pub struct FeatureCreate;
 pub struct FeatureApplyWorkflow;
 pub struct FeatureStart;
 pub struct FeatureSetSize;
@@ -304,9 +292,6 @@ pub struct FeatureCancel;
 pub struct FeatureGet;
 pub struct FeatureList;
 pub struct FeatureBrief;
-pub struct FeatureBriefVersions;
-pub struct FeatureBriefMessage;
-pub struct FeatureBriefApprove;
 pub struct FeatureFindings;
 pub struct FeatureReportMethod;
 pub struct FeatureReopen;
@@ -358,7 +343,6 @@ pub struct ThreadPlanAgent;
 pub struct ThreadPlanAssign;
 pub struct ThreadPlanDelivery;
 pub struct ThreadMove;
-pub struct ThreadCreateTask;
 pub struct WorktreesList;
 pub struct WorktreesCleanup;
 pub struct GitDiff;
@@ -557,12 +541,6 @@ impl Method for WorkflowSaveTemplate {
     type Result = WorkflowTemplateInfo;
 }
 
-impl Method for FeatureCreate {
-    const NAME: &'static str = FEATURE_CREATE;
-    type Params = FeatureCreateParams;
-    type Result = FeatureDetail;
-}
-
 impl Method for FeatureApplyWorkflow {
     const NAME: &'static str = FEATURE_APPLY_WORKFLOW;
     type Params = FeatureApplyWorkflowParams;
@@ -614,24 +592,6 @@ impl Method for FeatureList {
 impl Method for FeatureBrief {
     const NAME: &'static str = FEATURE_BRIEF;
     type Params = FeatureBriefParams;
-    type Result = BriefVersion;
-}
-
-impl Method for FeatureBriefVersions {
-    const NAME: &'static str = FEATURE_BRIEF_VERSIONS;
-    type Params = FeatureIdParams;
-    type Result = FeatureBriefVersionsResult;
-}
-
-impl Method for FeatureBriefMessage {
-    const NAME: &'static str = FEATURE_BRIEF_MESSAGE;
-    type Params = FeatureBriefMessageParams;
-    type Result = FeatureBriefMessageResult;
-}
-
-impl Method for FeatureBriefApprove {
-    const NAME: &'static str = FEATURE_BRIEF_APPROVE;
-    type Params = FeatureBriefApproveParams;
     type Result = BriefVersion;
 }
 
@@ -969,12 +929,6 @@ impl Method for ThreadMove {
     const NAME: &'static str = THREAD_MOVE;
     type Params = ThreadMoveParams;
     type Result = ThreadInfo;
-}
-
-impl Method for ThreadCreateTask {
-    const NAME: &'static str = THREAD_CREATE_TASK;
-    type Params = ThreadCreateTaskParams;
-    type Result = ThreadCreateTaskResult;
 }
 
 /// Optional identification of the client.

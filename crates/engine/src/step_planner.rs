@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use store::{FeatureStepRecord, RepoTurnStatus, StepStatus};
 
-use crate::workflow_model::{ApprovalKind, StepKind, Workflow};
+use crate::workflow_model::{StepKind, Workflow};
 
 /// Result of a step execution fed into [`plan_after_failure`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,31 +47,6 @@ pub fn required_cycle_for_step(
     1u32.saturating_add(jumps)
 }
 
-/// Determines the index where post-brief execution starts.
-///
-/// Per Kern's guarantee, every Builder workflow begins with `agent: setter` and
-/// `approval: brief`, which are satisfied once the brief is approved.
-pub fn post_brief_start_index(workflow: &Workflow) -> usize {
-    let mut start = 0;
-    if let Some(first) = workflow.steps.first()
-        && matches!(&first.kind, StepKind::Agent { agent_id } if agent_id == "setter")
-    {
-        start = 1;
-        if let Some(second) = workflow.steps.get(1)
-            && matches!(
-                second.kind,
-                StepKind::Approval {
-                    approval: ApprovalKind::Brief,
-                    ..
-                }
-            )
-        {
-            start = 2;
-        }
-    }
-    start
-}
-
 /// Purely selects the next step to execute given the persisted step checkpoints
 /// and failure cycle counts.
 ///
@@ -81,8 +56,7 @@ pub fn plan_next_step(
     steps_state: &[FeatureStepRecord],
     failure_cycles: &BTreeMap<String, u32>,
 ) -> PlannerDecision {
-    let start_idx = post_brief_start_index(workflow);
-    for (idx, step) in workflow.steps.iter().enumerate().skip(start_idx) {
+    for (idx, step) in workflow.steps.iter().enumerate() {
         let req_cycle = required_cycle_for_step(workflow, failure_cycles, idx);
         let is_done = steps_state.iter().any(|rec| {
             rec.execution_key.is_empty()
@@ -358,26 +332,26 @@ mod tests {
     #[test]
     fn step_planner_advances_loops_on_failure_and_blocks_after_max_cycles() {
         let mut wf = parse_and_validate_workflow(TEMPLATE_CORTO_YAML, None).unwrap();
-        // Corto steps: 0=setter, 1=brief_approval, 2=developer, 3=reviewer(max=2), 4=delivery, 5=commit, 6=pr
-        wf.steps[3].on_failure.as_mut().unwrap().max_cycles = 2;
+        // Corto steps: 0=developer, 1=reviewer(max=2), 2=delivery, 3=commit, 4=pr
+        wf.steps[1].on_failure.as_mut().unwrap().max_cycles = 2;
         let mut records = Vec::new();
         let mut cycles = BTreeMap::new();
 
-        // Starts after setter + brief_approval -> developer cycle 1.
+        // Starts at the developer, cycle 1.
         assert_eq!(
             plan_next_step(&wf, &records, &cycles),
             PlannerDecision::RunStep {
-                step_index: 2,
+                step_index: 0,
                 step_id: "developer".to_owned(),
                 cycle: 1,
             }
         );
 
-        records.push(done_rec(2, "developer", 1));
+        records.push(done_rec(0, "developer", 1));
         assert_eq!(
             plan_next_step(&wf, &records, &cycles),
             PlannerDecision::RunStep {
-                step_index: 3,
+                step_index: 1,
                 step_id: "reviewer".to_owned(),
                 cycle: 1,
             }
@@ -385,9 +359,9 @@ mod tests {
 
         // Failure 1 on reviewer -> jumps to developer cycle 2.
         assert_eq!(
-            plan_after_failure(&wf, 3, &cycles, &["lint error".to_owned()]),
+            plan_after_failure(&wf, 1, &cycles, &["lint error".to_owned()]),
             PlannerDecision::RunStep {
-                step_index: 2,
+                step_index: 0,
                 step_id: "developer".to_owned(),
                 cycle: 2,
             }
@@ -396,17 +370,17 @@ mod tests {
         assert_eq!(
             plan_next_step(&wf, &records, &cycles),
             PlannerDecision::RunStep {
-                step_index: 2,
+                step_index: 0,
                 step_id: "developer".to_owned(),
                 cycle: 2,
             }
         );
 
-        records.push(done_rec(2, "developer", 2));
+        records.push(done_rec(0, "developer", 2));
         assert_eq!(
             plan_next_step(&wf, &records, &cycles),
             PlannerDecision::RunStep {
-                step_index: 3,
+                step_index: 1,
                 step_id: "reviewer".to_owned(),
                 cycle: 2,
             }
@@ -414,9 +388,9 @@ mod tests {
 
         // Failure 2 on reviewer -> jumps to developer cycle 3 (max_cycles = 2).
         assert_eq!(
-            plan_after_failure(&wf, 3, &cycles, &["still failing".to_owned()]),
+            plan_after_failure(&wf, 1, &cycles, &["still failing".to_owned()]),
             PlannerDecision::RunStep {
-                step_index: 2,
+                step_index: 0,
                 step_id: "developer".to_owned(),
                 cycle: 3,
             }
@@ -425,16 +399,16 @@ mod tests {
 
         // Failure 3 on reviewer -> exceeds max_cycles (2) -> Block!
         assert!(matches!(
-            plan_after_failure(&wf, 3, &cycles, &["third failure".to_owned()]),
+            plan_after_failure(&wf, 1, &cycles, &["third failure".to_owned()]),
             PlannerDecision::Block { ref step_id, .. } if step_id == "reviewer"
         ));
 
         // If developer+reviewer succeed in cycle 3 and remaining steps succeed -> Complete!
-        records.push(done_rec(2, "developer", 3));
-        records.push(done_rec(3, "reviewer", 3));
-        records.push(done_rec(4, "delivery_approval", 1));
-        records.push(done_rec(5, "commit", 1));
-        records.push(done_rec(6, "pull_request", 1));
+        records.push(done_rec(0, "developer", 3));
+        records.push(done_rec(1, "reviewer", 3));
+        records.push(done_rec(2, "delivery_approval", 1));
+        records.push(done_rec(3, "commit", 1));
+        records.push(done_rec(4, "pull_request", 1));
         assert_eq!(
             plan_next_step(&wf, &records, &cycles),
             PlannerDecision::Complete

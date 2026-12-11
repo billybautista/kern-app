@@ -308,8 +308,7 @@ where
                 Some(RunnerCommand::Pause) => break Err(Halted::Paused),
                 Some(
                     RunnerCommand::Resume
-                    | RunnerCommand::TaskResolved { .. }
-                    | RunnerCommand::BriefMessage { .. },
+                    | RunnerCommand::TaskResolved { .. },
                 ) => {}
             },
         }

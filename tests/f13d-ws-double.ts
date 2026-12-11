@@ -476,6 +476,33 @@ export async function startFollowDouble(
   }
 
   /** A task the app created. Its brief is not ready until it leaves the Setter. */
+  /** Adds a task to a thread, as confirming a plan in its chat does. */
+  function addThreadTask(threadId: string | undefined, title: string): void {
+    const source =
+      threadId === undefined
+        ? created.at(-1)
+        : created.find((thread) => thread.id === threadId);
+    if (source === undefined) {
+      throw new Error("missing thread");
+    }
+    const thread: ThreadInfo = {
+      ...source,
+      features: [
+        ...source.features,
+        {
+          ...summary(),
+          id: `feat-${source.id}-${source.features.length + 1}`,
+          readableId: "F-2",
+          title,
+          status: "running",
+          currentStep: "setter",
+        },
+      ],
+    };
+    created = created.map((item) => (item === source ? thread : item));
+    announceFeature();
+  }
+
   function createdDetail(id: string): FeatureDetail {
     const feature = created
       .flatMap((item) => item.features)
@@ -1098,32 +1125,6 @@ export async function startFollowDouble(
         }
         return { messageId: message.id };
       }
-      case "thread.create_task": {
-        const source = created.find((thread) => thread.id === params.threadId);
-        if (source === undefined) {
-          throw { code: ErrorCode.NotFound, message: "missing thread" };
-        }
-        const thread: ThreadInfo = {
-          ...source,
-          features: [
-            ...source.features,
-            {
-              ...summary(),
-              id: `feat-${source.id}-${source.features.length + 1}`,
-              readableId: "F-2",
-              title: String(params.title),
-              status: "running",
-              currentStep: "setter",
-            },
-          ],
-        };
-        created = created.map((item) => (item === source ? thread : item));
-        announceFeature();
-        return {
-          thread,
-          featureId: thread.features.at(-1)?.id ?? "",
-        };
-      }
       case "git.diff": {
         const files = repoView?.diffs[String(params.repoId)] ?? [];
         return {
@@ -1168,14 +1169,14 @@ export async function startFollowDouble(
         return params.featureId === FEATURE_ID
           ? detail()
           : createdDetail(String(params.featureId));
-      case "feature.brief_versions":
+      case "feature.brief":
         if (
           params.featureId !== FEATURE_ID &&
           createdDetail(String(params.featureId)).briefVersion === null
         ) {
-          return { versions: [] };
+          throw { code: ErrorCode.NotFound, message: "missing brief" };
         }
-        return { versions: [BRIEF_VERSION] };
+        return BRIEF_VERSION;
       case "workflow.templates":
         return { templates };
       case "workflow.validate": {
@@ -1280,6 +1281,15 @@ export async function startFollowDouble(
       const body = (await readJsonBody(req)) as { status: FeatureStatus };
       setStatus(body.status);
       announceFeature();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__control/thread-task") {
+      const body = (await readJsonBody(req)) as {
+        threadId?: string;
+        title: string;
+      };
+      addThreadTask(body.threadId, body.title);
       sendJson(res, 200, { ok: true });
       return;
     }

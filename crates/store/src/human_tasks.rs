@@ -647,44 +647,6 @@ pub(crate) async fn respond_human_task_tx(
     .execute(&mut **tx)
     .await?;
 
-    // If this task answered Setter brief questions (or requested a brief revision via Inbox),
-    // persist the pending user revision atomically in the same transaction so daemon restarts
-    // before the Setter turn begins never drop the user's answer (AC-6).
-    let is_brief_question = record.step == "brief_questions";
-    let is_brief_revise = matches!(
-        (record.step.as_str(), response.selected_option.as_deref()),
-        ("brief", Some("revise")) | ("brief_plan", Some("revise_brief"))
-    );
-    if is_brief_question || is_brief_revise {
-        let feedback_text = response
-            .text
-            .clone()
-            .or_else(|| response.selected_option.clone())
-            .unwrap_or_default();
-        if !feedback_text.trim().is_empty() {
-            let latest_ver: i64 = sqlx::query_scalar(
-                "SELECT COALESCE(MAX(version), 0) FROM feature_briefs WHERE feature_id = ?",
-            )
-            .bind(&record.feature_id)
-            .fetch_one(&mut **tx)
-            .await?;
-            let msg_id = new_ulid();
-            sqlx::query(
-                "INSERT OR IGNORE INTO feature_brief_messages (
-                    id, feature_id, version, role, text, created_at, source_task_id, consumed_by_version
-                 ) VALUES (?, ?, ?, 'user', ?, ?, ?, NULL)",
-            )
-            .bind(&msg_id)
-            .bind(&record.feature_id)
-            .bind(latest_ver)
-            .bind(&feedback_text)
-            .bind(now_str)
-            .bind(task_id)
-            .execute(&mut **tx)
-            .await?;
-        }
-    }
-
     let domain_receipt = apply_domain_outcome_tx(
         tx,
         &record.feature_id,

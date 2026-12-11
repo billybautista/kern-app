@@ -11,7 +11,8 @@ use crate::plan_schema::TaskSize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkflowRepos {
-    /// Let the Setter select affected repositories during brief intake.
+    /// The repositories the brief of the task names. Written `repos: setter`
+    /// in YAML, from when an agent wrote the brief.
     Setter,
     /// Fixed list of repository names in the workspace.
     Explicit(Vec<String>),
@@ -319,6 +320,14 @@ impl Step {
 /// Why a feature whose stored workflow no longer reads cannot go on.
 pub const LEGACY_WORKFLOW_REASON: &str = "Esta tarea usa un workflow anterior con pasos que Kern ya no ejecuta (checks, tests, QA o verificación manual). Cancelala y creala de nuevo para seguir.";
 
+/// Whether a task was left on one of the steps the Setter ran before its workflow.
+pub(crate) fn is_setter_step(step: Option<&str>) -> bool {
+    matches!(step, Some("setter" | "brief" | "brief_questions"))
+}
+
+/// Why a task created by the Setter, which Kern no longer runs, cannot go on.
+pub const LEGACY_SETTER_REASON: &str = "Esta tarea se creó con el Setter, que Kern ya no ejecuta, y su brief nunca se aprobó. Cancelala y pedila de nuevo en el chat.";
+
 /// Reads the workflow snapshot stored with a feature. Snapshots saved before
 /// Kern stopped verifying can name step kinds or deliverables that no longer
 /// exist: those return `None`, and the caller skips the workflow or blocks the
@@ -341,6 +350,26 @@ pub struct Workflow {
 impl Workflow {
     pub fn find_agent(&self, id: &str) -> Option<&AgentDef> {
         self.agents.iter().find(|a| a.id == id)
+    }
+
+    /// Workflows written while the Setter existed start with an agent that writes
+    /// the brief and the user's approval of it. Kern runs neither: the brief of a
+    /// task comes from the plan the user confirmed. Returns whether any went.
+    pub fn drop_setter_steps(&mut self) -> bool {
+        let writers: Vec<String> = self
+            .agents
+            .iter()
+            .filter(|agent| agent.deliverable == Deliverable::Brief)
+            .map(|agent| agent.id.clone())
+            .collect();
+        let before = self.steps.len();
+        self.steps.retain(|step| match &step.kind {
+            StepKind::Agent { agent_id } => !writers.contains(agent_id),
+            StepKind::Approval { approval, .. } => *approval != ApprovalKind::Brief,
+            StepKind::Kern { .. } => true,
+        });
+        self.agents.retain(|agent| !writers.contains(&agent.id));
+        self.steps.len() != before || !writers.is_empty()
     }
 
     pub fn step_index(&self, step_id: &str) -> Option<usize> {
@@ -584,7 +613,7 @@ pub fn agent_covers_repo_names(agent: &AgentDef, required: &BTreeSet<String>) ->
 pub struct WorkflowValidationContext {
     pub known_repos: Option<BTreeSet<String>>,
     pub known_providers: Option<BTreeSet<String>>,
-    /// Repositories the Setter resolved for this feature. Used to re-check
+    /// Repositories the brief of this feature names. Used to re-check
     /// `escalate_to` once the effective scope is known.
     pub resolved_repos: Option<BTreeSet<String>>,
 }

@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use agents::{
     AgentError, AgentEvent, AgentProvider, AgentRequestKind, AgentRequestResponse, AuthState,
-    BoxFuture, FakeProvider, ProviderCapabilities, ProviderModel, ProviderRegistry, ProviderStatus,
+    BoxFuture, ProviderCapabilities, ProviderModel, ProviderRegistry, ProviderStatus,
     RedactedEventSender, SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
 use engine::work_queue::WorkLimits;
@@ -22,8 +22,7 @@ use engine::{CrashPoint, EngineConfig, EngineEvents, EngineHandle, FeatureNotifi
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskResponse};
 use protocol::{
-    FeatureApplyWorkflowParams, FeatureCreateParams, FeatureDetail, FeatureStatus, TaskStatusInfo,
-    WorkSlotInfo,
+    FeatureApplyWorkflowParams, FeatureDetail, FeatureStatus, TaskStatusInfo, WorkSlotInfo,
 };
 use serde_json::{Value, json};
 use store::{FeaturePlanRecord, NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
@@ -79,12 +78,6 @@ name: Tasks
 description: Feature por tasks.
 repos: setter
 agents:
-  - id: setter
-    name: setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: developer
     provider: dev_p
@@ -92,10 +85,6 @@ agents:
     responsibility: Code
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
 ";
@@ -112,8 +101,8 @@ fn workflow_with_architect() -> String {
         )
 }
 
-fn brief_turn() -> String {
-    let brief = json!({
+fn brief() -> String {
+    json!({
         "affectedRepos": [{"repo": "app", "reason": "Cambia app", "changes": ["Algo"]}],
         "summary": "Implementa el cambio pedido.",
         "useCases": [
@@ -126,13 +115,8 @@ fn brief_turn() -> String {
             {"id": "AC-3", "statement": "Tres", "verification": "manual"}
         ],
         "questions": []
-    });
-    serde_json::to_string(&AgentEvent::TurnCompleted {
-        session_id: "s".to_owned(),
-        final_text: brief.to_string(),
-        structured_output: Some(brief),
     })
-    .unwrap()
+    .to_string()
 }
 
 /// Three tasks, listed out of order: `t3` needs `t2`, which needs `t1`.
@@ -492,7 +476,6 @@ impl Options {
 
 fn engine_config(env_root: &Path, store: &Store, providers: ProviderRegistry) -> EngineConfig {
     let mut cfg = EngineConfig::new(store.clone(), providers, git_config(env_root));
-    cfg.setter_provider = Some("setter_p".to_owned());
     cfg.data_dir = env_root.join("kern-data");
     cfg
 }
@@ -526,8 +509,7 @@ async fn environment(
         .unwrap();
     let hub = Arc::new(Hub::default());
     let dev = ScriptProvider::new("dev_p", options.resume, &hub, dev_behavior);
-    let setter = FakeProvider::from_jsonl_turns([brief_turn()]).with_id("setter_p");
-    let providers = ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]);
+    let providers = ProviderRegistry::new(vec![Arc::new(dev.clone())]);
     let mut cfg = engine_config(&root, &store, providers.clone());
     cfg.work_limits = options.limits;
     cfg.events = Arc::new(HubEvents(Arc::clone(&hub)));
@@ -559,23 +541,9 @@ async fn approved_feature_with(
 ) -> String {
     let feature = env
         .engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: env.workspace_id.clone(),
-            title: title.to_owned(),
-            description: "Feature de prueba.".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(&env.workspace_id, title, "Feature de prueba.", &brief())
         .await
         .unwrap();
-    until(&env.hub, || async {
-        env.store
-            .find_pending_task(&feature.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    env.engine.brief_approve(&feature.id, 1).await.unwrap();
     env.engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feature.id.clone(),

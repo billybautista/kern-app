@@ -251,12 +251,12 @@ pub async fn ask_question(
             shared
                 .events
                 .publish(crate::events::FeatureNotification::TaskCreated(
-                    crate::setter::task_record_to_protocol(created.task.clone()),
+                    crate::feature_summary::task_record_to_protocol(created.task.clone()),
                 ));
             shared
                 .events
                 .publish(crate::events::FeatureNotification::FeatureUpdated(
-                    crate::setter::feature_to_summary(&created.feature),
+                    crate::feature_summary::feature_to_summary(&created.feature),
                 ));
             created.task.id
         }
@@ -852,12 +852,12 @@ async fn ensure_permission_task(
     shared
         .events
         .publish(crate::events::FeatureNotification::TaskCreated(
-            crate::setter::task_record_to_protocol(created.task.clone()),
+            crate::feature_summary::task_record_to_protocol(created.task.clone()),
         ));
     shared
         .events
         .publish(crate::events::FeatureNotification::FeatureUpdated(
-            crate::setter::feature_to_summary(&created.feature),
+            crate::feature_summary::feature_to_summary(&created.feature),
         ));
     Ok(created.task.id)
 }

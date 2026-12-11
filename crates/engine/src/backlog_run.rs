@@ -21,7 +21,7 @@ use crate::events::FeatureNotification;
 use crate::feature_runner::{
     InternalStepOutcome, RunnerCommand, TaskWaitOutcome, wait_for_task_resolution,
 };
-use crate::setter::{feature_to_summary, task_record_to_protocol};
+use crate::feature_summary::{feature_to_summary, task_record_to_protocol};
 use crate::workflow_model::{ApprovalKind, KernStepKind, Step, StepKind, Workflow};
 use crate::{stage_delivery, thread_backlog};
 

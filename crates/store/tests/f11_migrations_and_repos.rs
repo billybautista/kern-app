@@ -399,183 +399,29 @@ async fn engine_state_steps_cycles_sessions_briefs_and_attachments() {
 }
 
 #[tokio::test]
-async fn brief_review_task_is_not_opened_once_the_version_is_settled() {
-    let (_dir, store, _ws, _repo, feature_id) = setup_store_with_feature().await;
-    let review = |version: u32| {
-        let store = store.clone();
-        let feature_id = feature_id.clone();
-        async move {
-            store
-                .create_brief_review_task(
-                    NewHumanTask {
-                        feature_id,
-                        step: "brief".to_owned(),
-                        kind: HumanTaskKind::Approval,
-                        title: format!("Aprobar brief (v{version})"),
-                        instructions_md: "Resumen".to_owned(),
-                        options: vec![],
-                        expected_response: "Aprobar".to_owned(),
-                    },
-                    &format!("approval:brief:{version}"),
-                    version,
-                    None,
-                )
-                .await
-                .unwrap()
-        }
-    };
-    store
-        .create_feature_brief(&feature_id, r#"{"summary":"v1"}"#)
-        .await
-        .unwrap();
-    assert!(review(1).await.is_some());
-
-    let adjustment = store
-        .accept_brief_adjustment(&feature_id, "make it smaller", None, None)
-        .await
-        .unwrap();
-    assert!(review(1).await.is_none(), "an adjustment is pending");
-    store
-        .publish_brief_version(
-            &feature_id,
-            r#"{"summary":"v2"}"#,
-            Some(&adjustment.message.id),
-        )
-        .await
-        .unwrap();
-    assert!(review(1).await.is_none(), "version 1 was replaced");
-
-    store
-        .approve_brief_for_start(&feature_id, 2, None)
-        .await
-        .unwrap();
-    assert!(review(2).await.is_none(), "version 2 is already approved");
-    assert!(
-        store
-            .find_pending_task(&feature_id, "brief")
-            .await
-            .unwrap()
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn brief_adjustment_start_gate_and_logical_task_are_idempotent() {
+async fn workflow_start_and_logical_task_are_idempotent() {
     let (_dir, store, _ws, _repo, feature_id) = setup_store_with_feature().await;
     store
         .create_feature_brief(&feature_id, r#"{"summary":"v1"}"#)
         .await
         .unwrap();
-    let adjustment = store
-        .accept_brief_adjustment(&feature_id, "make it smaller", None, None)
-        .await
-        .unwrap();
-    assert!(!adjustment.already_recorded);
-    let pending = store
-        .pending_brief_adjustment(&feature_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(pending.id, adjustment.message.id);
+    store.approve_feature_brief(&feature_id, 1).await.unwrap();
 
-    let stale = store
-        .approve_brief_for_start(&feature_id, 1, None)
-        .await
-        .unwrap_err();
-    assert!(matches!(stale, StoreError::BriefVersionStale(_)));
-
-    let published = store
-        .publish_brief_version(&feature_id, r#"{"summary":"v2"}"#, Some(&pending.id))
-        .await
-        .unwrap();
-    assert!(published.created);
-    assert_eq!(published.brief.version, 2);
-    let replay = store
-        .publish_brief_version(&feature_id, r#"{"summary":"ignored"}"#, Some(&pending.id))
-        .await
-        .unwrap();
-    assert!(!replay.created);
-    assert_eq!(replay.brief.version, 2);
-    assert!(
-        store
-            .pending_brief_adjustment(&feature_id)
-            .await
-            .unwrap()
-            .is_none()
-    );
-
-    let approved = store
-        .approve_brief_for_start(&feature_id, 2, None)
-        .await
-        .unwrap();
-    let again = store
-        .approve_brief_for_start(&feature_id, 2, None)
-        .await
-        .unwrap();
-    assert_eq!(approved.brief.approved_at, again.brief.approved_at);
-    assert!(approved.opened_workflow_task.is_some());
-    assert!(again.opened_workflow_task.is_none());
-    assert_eq!(
-        store
-            .find_pending_task(&feature_id, "workflow")
-            .await
-            .unwrap()
-            .map(|task| task.id),
-        approved.opened_workflow_task.map(|task| task.id)
-    );
-
-    let prelude = UpsertFeatureStep {
-        feature_id: feature_id.clone(),
-        step_index: 0,
-        step_id: "setter".to_owned(),
-        cycle: 1,
-        execution_key: String::new(),
-        status: StepStatus::Done,
-        output_json: Some(r#"{"first":true}"#.to_owned()),
-        findings_json: None,
-    };
     let started = store
-        .enable_workflow_execution(
-            &feature_id,
-            &store::StartWorkflow {
-                prelude_steps: vec![prelude],
-                ..store::StartWorkflow::default()
-            },
-            None,
-        )
+        .enable_workflow_execution(&feature_id, &store::StartWorkflow::default(), None)
         .await
         .unwrap();
     assert!(started.newly_started);
     assert!(started.feature.workflow_started_at.is_some());
-    assert!(started.resolved_task.is_some());
     let repeated = store
-        .enable_workflow_execution(
-            &feature_id,
-            &store::StartWorkflow {
-                prelude_steps: vec![UpsertFeatureStep {
-                    feature_id: feature_id.clone(),
-                    step_index: 0,
-                    step_id: "setter".to_owned(),
-                    cycle: 1,
-                    execution_key: String::new(),
-                    status: StepStatus::Done,
-                    output_json: Some(r#"{"second":true}"#.to_owned()),
-                    findings_json: None,
-                }],
-                ..store::StartWorkflow::default()
-            },
-            None,
-        )
+        .enable_workflow_execution(&feature_id, &store::StartWorkflow::default(), None)
         .await
         .unwrap();
     assert!(!repeated.newly_started);
-    assert!(repeated.resolved_task.is_none());
-    let saved = store
-        .get_feature_step(&feature_id, "setter", 1)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(saved.output_json.as_deref(), Some(r#"{"first":true}"#));
+    assert_eq!(
+        repeated.feature.workflow_started_at,
+        started.feature.workflow_started_at
+    );
 
     let task = || NewHumanTask {
         feature_id: feature_id.clone(),
@@ -684,14 +530,6 @@ async fn migration_0006_backfills_start_adjustments_and_keeps_completed_steps() 
         done.workflow_started_at.as_deref(),
         Some("2020-01-04T00:00:00.000Z")
     );
-    let messages = store
-        .list_feature_brief_messages("feat-step")
-        .await
-        .unwrap();
-    let first = messages.iter().find(|message| message.id == "m1").unwrap();
-    let second = messages.iter().find(|message| message.id == "m2").unwrap();
-    assert_eq!(first.consumed_by_version, Some(2));
-    assert_eq!(second.consumed_by_version, None);
     let step = store
         .get_feature_step("feat-step", "developer", 1)
         .await

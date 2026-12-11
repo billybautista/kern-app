@@ -13,7 +13,7 @@ use store::{Feature, FeatureTaskStatus};
 
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
-use crate::setter::feature_to_summary;
+use crate::feature_summary::feature_to_summary;
 use crate::work_queue::WorkKind;
 use crate::workflow_model::{Deliverable, StepKind, Workflow};
 
@@ -371,7 +371,6 @@ mod tests {
     fn ac_2_each_step_of_completo_has_its_column() {
         let workflow = template("completo");
         for (step, sessions, expected) in [
-            ("setter", &[][..], BoardColumn::Backlog),
             ("architect", &[][..], BoardColumn::Backlog),
             ("plan_approval", &["architect"][..], BoardColumn::Backlog),
             ("developer", &["architect"][..], BoardColumn::Todo),
@@ -418,12 +417,6 @@ mod tests {
 description: Solo lectura.
 repos: setter
 agents:
-  - id: setter
-    name: Setter
-    provider: claude
-    permissions: read
-    responsibility: Delimitar la pregunta.
-    deliverable: brief
   - id: researcher
     name: Investigador
     provider: claude
@@ -431,10 +424,6 @@ agents:
     responsibility: Responder la pregunta leyendo el código.
     deliverable: answer
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: researcher
     agent: researcher
 ";

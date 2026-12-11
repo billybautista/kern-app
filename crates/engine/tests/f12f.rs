@@ -18,7 +18,7 @@ use agents::{
 use engine::{EngineConfig, EngineHandle};
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskResponse};
-use protocol::{FeatureApplyWorkflowParams, FeatureCreateParams, FeatureStatus, TaskStatusInfo};
+use protocol::{FeatureApplyWorkflowParams, FeatureStatus, TaskStatusInfo};
 use serde_json::{Value, json};
 use store::{NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
 
@@ -385,16 +385,9 @@ async fn environment(provider: &str, script: Script) -> Env {
 async fn start(env: &Env, yaml: &str) -> String {
     let feature = env
         .engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: env.workspace_id.clone(),
-            title: "Cambio".to_owned(),
-            description: "Feature de prueba.".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(&env.workspace_id, "Cambio", "Feature de prueba.", &brief())
         .await
         .unwrap();
-    pending(env, &feature.id, "brief").await;
-    env.engine.brief_approve(&feature.id, 1).await.unwrap();
     env.engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feature.id.clone(),
@@ -474,12 +467,6 @@ name: Corrige
 description: Review que corrige.
 repos: setter
 agents:
-  - id: setter
-    name: setter
-    provider: agent
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: developer
     provider: agent
@@ -493,10 +480,6 @@ agents:
     responsibility: Review
     deliverable: review
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
   - id: reviewer
@@ -516,7 +499,6 @@ const FIX_PROMPT: &str = "# Fix your small findings";
 /// A Developer that writes `src/a.rs` and a Reviewer with one small finding on it.
 fn one_small_finding(also_touches: Option<&'static str>) -> Script {
     Arc::new(move |call| match call.role.as_str() {
-        "setter" => brief(),
         "developer" if call.prompt.contains("# Repair blocking findings") => {
             write(&call.working_dir, "src/a.rs", "fn a() { 2 }\n");
             answer_finding(call)
@@ -599,7 +581,6 @@ async fn ac_1_a_correction_outside_the_findings_is_discarded() {
 #[tokio::test]
 async fn ac_2_each_large_blocking_finding_becomes_a_task_with_only_that_finding() {
     let script: Script = Arc::new(|call| match call.role.as_str() {
-        "setter" => brief(),
         "developer" if call.prompt.contains("# Repair blocking findings") => {
             let name = if call.prompt.contains("primero") {
                 "src/first.rs"
@@ -661,7 +642,6 @@ async fn ac_3_ac_4_a_workflow_with_models_by_size_reaches_the_pull_requests_with
     ]}]})
     .to_string();
     let script: Script = Arc::new(move |call| match call.role.as_str() {
-        "setter" => brief(),
         "architect" => plan.clone(),
         "developer" => {
             let file = if call.prompt.contains("Segunda") {

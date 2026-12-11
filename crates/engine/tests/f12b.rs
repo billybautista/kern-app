@@ -19,7 +19,7 @@ use engine::{
 };
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskKind, HumanTaskResponse, REDACTED};
-use protocol::{FeatureApplyWorkflowParams, FeatureCreateParams, FeatureStatus};
+use protocol::{FeatureApplyWorkflowParams, FeatureStatus};
 use serde_json::{Value, json};
 use store::{
     DelegatedCommandRecord, InboxFilter, NewRepository, NewWorkspace, RepoCommands, RepoStack,
@@ -109,16 +109,11 @@ fn brief_json(repos: &[(&str, &str)], statement: &str) -> Value {
     })
 }
 
-fn brief_turn(repos: &[(&str, &str)], statement: &str) -> String {
-    let brief = brief_json(repos, statement);
-    done(&brief.to_string(), Some(brief))
-}
-
 /// A brief whose only criterion the user approved as a manual test.
-fn manual_brief_turn(repos: &[(&str, &str)], statement: &str) -> String {
+fn manual_brief(repos: &[(&str, &str)], statement: &str) -> Value {
     let mut brief = brief_json(repos, statement);
     brief["acceptanceCriteria"][0]["verification"] = json!("manual");
-    done(&brief.to_string(), Some(brief))
+    brief
 }
 
 fn request(id: &str, kind: AgentRequestKind, title: &str, payload: Value) -> String {
@@ -402,7 +397,7 @@ async fn launch(
     specs: Vec<RepoSpec>,
     providers: ProviderRegistry,
     yaml: &str,
-    setter_id: &str,
+    brief: &str,
     prepare: impl FnOnce(&[(String, PathBuf)]),
     configure: impl FnOnce(&mut EngineConfig),
 ) -> Started {
@@ -456,35 +451,15 @@ async fn launch(
         providers,
         test_git_config(&dir.path().join("worktrees"), &dir.path().join("gh-state")),
     );
-    cfg.setter_provider = Some(setter_id.to_owned());
     cfg.data_dir = data_dir.clone();
     cfg.browser_install_command = "true".to_owned();
     cfg.rustup_program = "echo fake-rustup".to_owned();
     configure(&mut cfg);
     let engine = EngineHandle::new(cfg);
     let feature = engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id,
-            title: "F12b".to_owned(),
-            description: "Feature de prueba.".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(&ws.workspace.id, "F12b", "Feature de prueba.", brief)
         .await
         .unwrap();
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .get_feature_brief(&feature.id, Some(1))
-            .await
-            .unwrap()
-            .is_some()
-            && store
-                .find_pending_task(&feature.id, "brief")
-                .await
-                .unwrap()
-                .is_some()
-    })
-    .await;
-    engine.brief_approve(&feature.id, 1).await.unwrap();
     engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feature.id.clone(),
@@ -518,8 +493,7 @@ fn agent(
 
 fn dev_workflow(extra_agents: &str) -> String {
     format!(
-        "name: Dev\ndescription: Feature de prueba.\nrepos: setter\nagents:\n{setter}{extra}{dev}steps:\n  - id: setter\n    agent: setter\n  - id: brief_approval\n    approval: brief\n  - id: developer\n    agent: developer\n",
-        setter = agent("setter", "setter_p", "read", "brief", "Escribe el brief."),
+        "name: Dev\ndescription: Feature de prueba.\nrepos: setter\nagents:\n{extra}{dev}steps:\n  - id: developer\n    agent: developer\n",
         extra = extra_agents,
         dev = agent("developer", "dev_p", "write", "code", "Implementa el plan."),
     )
@@ -551,12 +525,6 @@ name: Con QA
 description: QA explícito después del Developer y antes de los checks.
 repos: setter
 agents:
-  - id: setter
-    name: Setter
-    provider: fake
-    permissions: read
-    responsibility: Brief.
-    deliverable: brief
   - id: developer
     name: Developer
     provider: fake
@@ -564,10 +532,6 @@ agents:
     responsibility: Implementa.
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
 ";
@@ -608,19 +572,13 @@ async fn delegated_command_redacts_output_and_printenv_still_asks() {
             done("listo", None)
         )],
     ));
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![brief_turn(
-            &[("app", "backend")],
-            "Feature passes `stub-test`",
-        )],
-    );
+    let brief = brief_json(&[("app", "backend")], "Feature passes `stub-test`").to_string();
     let yaml = dev_workflow("");
     let started = launch(
         one_repo(RepoCommands::default(), vec![".env".to_owned()]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]),
+        ProviderRegistry::new(vec![Arc::new(dev.clone())]),
         &yaml,
-        "setter_p",
+        &brief,
         |repos| {
             std::fs::write(
                 repos[0].1.join(".env"),
@@ -764,12 +722,12 @@ async fn reused_request_id_with_changed_variables_requires_a_new_decision() {
             done("listo", None),
         ],
     );
-    let setter = authenticated_fake("setter_p", vec![brief_turn(&[("app", "backend")], "Ok")]);
+    let brief = brief_json(&[("app", "backend")], "Ok").to_string();
     let started = launch(
         one_repo(RepoCommands::default(), vec![]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
+        ProviderRegistry::new(vec![Arc::new(dev)]),
         &dev_workflow(""),
-        "setter_p",
+        &brief,
         |_| {},
         |_| {},
     )
@@ -829,19 +787,13 @@ async fn sandbox_rerun_has_no_task_and_env_test_is_deferred() {
             )
         )],
     ));
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![manual_brief_turn(
-            &[("app", "backend")],
-            "Pasa `cargo test`",
-        )],
-    );
+    let brief = manual_brief(&[("app", "backend")], "Pasa `cargo test`").to_string();
     let yaml = dev_workflow("");
     let started = launch(
         one_repo(RepoCommands::default(), vec![".env".to_owned()]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
+        ProviderRegistry::new(vec![Arc::new(dev)]),
         &yaml,
-        "setter_p",
+        &brief,
         |repos| {
             std::fs::write(
                 repos[0].1.join(".env"),
@@ -1037,26 +989,19 @@ async fn approve_plan(started: &Started) {
 }
 
 async fn plan_awaiting_approval(plan: Value) -> Started {
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![brief_turn(
-            &[("app", "backend")],
-            "Feature passes `stub-test`",
-        )],
-    );
+    let brief = brief_json(&[("app", "backend")], "Feature passes `stub-test`").to_string();
     let architect = authenticated_fake("arch_p", vec![done(&plan.to_string(), Some(plan))]);
     let dev = authenticated_fake("dev_p", vec![done("hecho", None)]);
     let yaml = format!(
-        "name: Plan\ndescription: Plan de prueba.\nrepos: setter\nagents:\n{}{}{}steps:\n  - id: setter\n    agent: setter\n  - id: brief_approval\n    approval: brief\n  - id: architect\n    agent: architect\n  - id: plan_approval\n    approval: plan\n  - id: developer\n    agent: developer\n",
-        agent("setter", "setter_p", "read", "brief", "Brief."),
+        "name: Plan\ndescription: Plan de prueba.\nrepos: setter\nagents:\n{}{}steps:\n  - id: architect\n    agent: architect\n  - id: plan_approval\n    approval: plan\n  - id: developer\n    agent: developer\n",
         agent("architect", "arch_p", "read", "plan", "Plan."),
         agent("developer", "dev_p", "write", "code", "Implementa."),
     );
     let started = launch(
         one_repo(RepoCommands::default(), vec![]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(architect), Arc::new(dev)]),
+        ProviderRegistry::new(vec![Arc::new(architect), Arc::new(dev)]),
         &yaml,
-        "setter_p",
+        &brief,
         |_| {},
         |_| {},
     )
@@ -1115,24 +1060,20 @@ async fn an_architect_without_a_plan_for_its_repo_does_not_finish_the_step() {
         r#"{"repos":[{"repo":"otro","steps":["x"]}]}"#,
         r#"{"repos":[{"repo":"app"}],"localSetup":[{"action":"browser.install","target":"chromium","consumerStep":"developer"}]}"#,
     ] {
-        let setter = authenticated_fake(
-            "setter_p",
-            vec![brief_turn(&[("app", "backend")], "Pasa `cargo test`")],
-        );
+        let brief = brief_json(&[("app", "backend")], "Pasa `cargo test`").to_string();
         let architect = RecordingProvider::new(authenticated_fake(
             "arch_p",
             vec![done(answer_text, None), done(answer_text, None)],
         ));
         let yaml = format!(
-            "name: Plan\ndescription: Plan de prueba.\nrepos: setter\nagents:\n{}{}steps:\n  - id: setter\n    agent: setter\n  - id: brief_approval\n    approval: brief\n  - id: architect\n    agent: architect\n  - id: plan_approval\n    approval: plan\n",
-            agent("setter", "setter_p", "read", "brief", "Brief."),
+            "name: Plan\ndescription: Plan de prueba.\nrepos: setter\nagents:\n{}steps:\n  - id: architect\n    agent: architect\n  - id: plan_approval\n    approval: plan\n",
             agent("architect", "arch_p", "read", "plan", "Plan."),
         );
         let started = launch(
             one_repo(RepoCommands::default(), vec![]),
-            ProviderRegistry::new(vec![Arc::new(setter), Arc::new(architect.clone())]),
+            ProviderRegistry::new(vec![Arc::new(architect.clone())]),
             &yaml,
-            "setter_p",
+            &brief,
             |_| {},
             |_| {},
         )
@@ -1175,10 +1116,7 @@ async fn dependencies_are_installed_once_before_the_developer_starts() {
                     .push(std::fs::read_to_string(dir.join("installed.log")).unwrap_or_default());
             }
         });
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![manual_brief_turn(&[("app", "backend")], "Pasa `stub-test`")],
-    );
+    let brief = manual_brief(&[("app", "backend")], "Pasa `stub-test`").to_string();
     let yaml = dev_workflow("");
     let commands = RepoCommands {
         install: Some("echo installed >> installed.log".to_owned()),
@@ -1186,9 +1124,9 @@ async fn dependencies_are_installed_once_before_the_developer_starts() {
     };
     let started = launch(
         one_repo(commands, vec![]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
+        ProviderRegistry::new(vec![Arc::new(dev)]),
         &yaml,
-        "setter_p",
+        &brief,
         |_| {},
         |_| {},
     )
@@ -1262,24 +1200,19 @@ async fn non_developer_agents_cannot_run_delegated_commands_or_sandbox_retries()
             }))
         )
     );
-    let setter = authenticated_fake("setter_p", vec![brief_turn(&[("app", "backend")], "Ok")]);
+    let brief = brief_json(&[("app", "backend")], "Ok").to_string();
     let architect = RecordingProvider::new(authenticated_fake("arch_p", vec![architect_turn]));
     let dev = authenticated_fake("dev_p", vec![done("dev", None)]);
     let yaml = format!(
-        "name: Guard\ndescription: Solo developer delega.\nrepos: setter\nagents:\n{}{}{}steps:\n  - id: setter\n    agent: setter\n  - id: brief_approval\n    approval: brief\n  - id: architect\n    agent: architect\n  - id: plan_approval\n    approval: plan\n  - id: developer\n    agent: developer\n",
-        agent("setter", "setter_p", "read", "brief", "Brief."),
+        "name: Guard\ndescription: Solo developer delega.\nrepos: setter\nagents:\n{}{}steps:\n  - id: architect\n    agent: architect\n  - id: plan_approval\n    approval: plan\n  - id: developer\n    agent: developer\n",
         agent("architect", "arch_p", "read", "plan", "Plan."),
         agent("developer", "dev_p", "write", "code", "Implementa."),
     );
     let started = launch(
         one_repo(RepoCommands::default(), vec![]),
-        ProviderRegistry::new(vec![
-            Arc::new(setter),
-            Arc::new(architect.clone()),
-            Arc::new(dev),
-        ]),
+        ProviderRegistry::new(vec![Arc::new(architect.clone()), Arc::new(dev)]),
         &yaml,
-        "setter_p",
+        &brief,
         |_| {},
         |_| {},
     )
@@ -1369,15 +1302,12 @@ async fn sandbox_blocked_tool_is_rerun_once_and_the_developer_reads_the_output()
         "dev_p",
         vec![first_turn, second_turn, done("listo", None)],
     ));
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![brief_turn(&[("app", "backend")], "Feature passes")],
-    );
+    let brief = brief_json(&[("app", "backend")], "Feature passes").to_string();
     let started = launch(
         one_repo(RepoCommands::default(), vec![]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]),
+        ProviderRegistry::new(vec![Arc::new(dev.clone())]),
         &dev_workflow(""),
-        "setter_p",
+        &brief,
         |_| {},
         |_| {},
     )
@@ -1492,15 +1422,12 @@ fn opens_a_pty_and_a_port() {
         )
         .unwrap();
     });
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![manual_brief_turn(&[("app", "backend")], "Ok")],
-    );
+    let brief = manual_brief(&[("app", "backend")], "Ok").to_string();
     let started = launch(
         one_repo(RepoCommands::default(), vec![]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
+        ProviderRegistry::new(vec![Arc::new(dev)]),
         &dev_workflow(""),
-        "setter_p",
+        &brief,
         |_| {},
         |_| {},
     )
@@ -1534,15 +1461,12 @@ async fn structured_questions_wait_for_the_user_and_resume_the_session() {
             done("listo", None),
         ],
     ));
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![manual_brief_turn(&[("app", "backend")], "Ok")],
-    );
+    let brief = manual_brief(&[("app", "backend")], "Ok").to_string();
     let started = launch(
         one_repo(RepoCommands::default(), vec![]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]),
+        ProviderRegistry::new(vec![Arc::new(dev.clone())]),
         &dev_workflow(""),
-        "setter_p",
+        &brief,
         |_| {},
         |_| {},
     )
@@ -1589,15 +1513,12 @@ async fn a_feature_grant_skips_later_asks_except_for_commands_that_could_leak() 
             done("listo", None)
         )],
     );
-    let setter = authenticated_fake(
-        "setter_p",
-        vec![manual_brief_turn(&[("app", "backend")], "Ok")],
-    );
+    let brief = manual_brief(&[("app", "backend")], "Ok").to_string();
     let started = launch(
         one_repo(RepoCommands::default(), vec![]),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev)]),
+        ProviderRegistry::new(vec![Arc::new(dev)]),
         &dev_workflow(""),
-        "setter_p",
+        &brief,
         |_| {},
         |_| {},
     )

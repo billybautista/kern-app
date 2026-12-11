@@ -15,7 +15,7 @@ use agents::{
 use engine::{CrashPoint, EngineConfig, EngineEvents, EngineHandle, FeatureNotification};
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskKind, HumanTaskResponse};
-use protocol::{FeatureApplyWorkflowParams, FeatureCreateParams, FeatureEventKind, FeatureStatus};
+use protocol::{FeatureApplyWorkflowParams, FeatureEventKind, FeatureStatus};
 use serde_json::{Value, json};
 use store::{NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
 
@@ -73,12 +73,12 @@ fn test_git_config(worktrees_root: &Path, gh_state: &Path) -> GitConfig {
         .with_extra_env("FAKE_GH_STRICT", "1")
 }
 
-fn brief_jsonl(repos: &[&str], criteria: Value, usage: Option<(u64, u64, f64)>) -> String {
+fn brief_of(repos: &[&str], criteria: Value) -> String {
     let affected: Vec<Value> = repos
         .iter()
         .map(|name| json!({"repo": name, "reason": "Feature scope", "changes": ["Implement change"]}))
         .collect();
-    let brief = json!({
+    json!({
         "affectedRepos": affected,
         "summary": "Brief summary for review flow.",
         "useCases": [
@@ -87,29 +87,8 @@ fn brief_jsonl(repos: &[&str], criteria: Value, usage: Option<(u64, u64, f64)>) 
         ],
         "acceptanceCriteria": criteria,
         "questions": []
-    });
-    let mut lines = Vec::new();
-    if let Some((input, output, cost)) = usage {
-        lines.push(
-            serde_json::to_string(&AgentEvent::Usage {
-                input_tokens: Some(input),
-                output_tokens: Some(output),
-                cache_read_tokens: Some(0),
-                cache_write_tokens: Some(0),
-                cost_usd: Some(cost),
-            })
-            .unwrap(),
-        );
-    }
-    lines.push(
-        serde_json::to_string(&AgentEvent::TurnCompleted {
-            session_id: "s-setter".to_owned(),
-            final_text: brief.to_string(),
-            structured_output: Some(brief),
-        })
-        .unwrap(),
-    );
-    lines.join("\n")
+    })
+    .to_string()
 }
 
 fn json_turn_jsonl(value: Value, usage: Option<(Option<u64>, Option<u64>, Option<f64>)>) -> String {
@@ -390,29 +369,15 @@ async fn setup_workspace(
 
 async fn start_with_workflow(
     engine: &EngineHandle,
-    store: &Store,
+    brief: &str,
     ws_id: &str,
     title: &str,
     yaml: &str,
 ) -> String {
     let feat = engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws_id.to_owned(),
-            title: title.to_owned(),
-            description: "Review & delivery integration test".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(ws_id, title, "Review & delivery integration test", brief)
         .await
         .unwrap();
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .find_pending_task(&feat.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    engine.brief_approve(&feat.id, 1).await.unwrap();
     engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feat.id.clone(),
@@ -461,12 +426,6 @@ async fn ac1_ac7_reviewer_fresh_readonly_sessions_context_diff_and_invalid_outpu
 description: Tests fresh read-only review sessions, diff, context and invalid output.
 repos: [app]
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: Developer
     provider: dev_p
@@ -480,10 +439,6 @@ agents:
     responsibility: Review
     deliverable: review
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
   - id: reviewer
@@ -493,16 +448,12 @@ steps:
       max_cycles: 3
 "#;
 
-    let setter = SpyProvider::new(
-        FakeProvider::from_jsonl_str(brief_jsonl(
-            &["app"],
-            json!([
-                {"id": "AC-1", "statement": "Automated test stays strict", "verification": "unit"},
-                {"id": "AC-2", "statement": "Manual UI smoke", "verification": "manual"}
-            ]),
-            Some((100, 40, 0.10)),
-        ))
-        .with_id("setter_p"),
+    let brief = brief_of(
+        &["app"],
+        json!([
+            {"id": "AC-1", "statement": "Automated test stays strict", "verification": "unit"},
+            {"id": "AC-2", "statement": "Manual UI smoke", "verification": "manual"}
+        ]),
     );
 
     let dev = SpyProvider::new(
@@ -588,20 +539,15 @@ steps:
         .with_id("rev_p"),
     );
 
-    let providers = ProviderRegistry::new(vec![
-        Arc::new(setter),
-        Arc::new(dev.clone()),
-        Arc::new(reviewer.clone()),
-    ]);
-    let mut cfg = EngineConfig::new(
+    let providers = ProviderRegistry::new(vec![Arc::new(dev.clone()), Arc::new(reviewer.clone())]);
+    let cfg = EngineConfig::new(
         store.clone(),
         providers,
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
-    cfg.setter_provider = Some("setter_p".to_owned());
     let engine = EngineHandle::new(cfg);
 
-    let feat_id = start_with_workflow(&engine, &store, &ws_id, "Review AC1", wf).await;
+    let feat_id = start_with_workflow(&engine, &brief, &ws_id, "Review AC1", wf).await;
     wait_until(Duration::from_secs(10), || async {
         engine.get_feature(&feat_id).await.unwrap().status == FeatureStatus::Completed
     })
@@ -644,9 +590,9 @@ steps:
     );
     assert!(cached.is_empty(), "diff_for_review must not stage files");
 
-    // AC-4: Performance rows exist per closed agent execution (setter + 2 dev + 2 reviewer = 5).
+    // AC-4: Performance rows exist per closed agent execution (2 dev + 2 reviewer = 4).
     let perf = store.list_performance(&feat_id).await.unwrap();
-    assert_eq!(perf.len(), 5, "expected 5 performance rows: {perf:?}");
+    assert_eq!(perf.len(), 4, "expected 4 performance rows: {perf:?}");
     let dev_rows: Vec<_> = perf.iter().filter(|r| r.role == "developer").collect();
     assert_eq!(dev_rows.len(), 2);
     assert_eq!(dev_rows[0].review_first_attempt, Some(0));
@@ -677,13 +623,9 @@ steps:
         ])
         .with_id("bad_rev_p"),
     );
-    let setter2 = SpyProvider::new(
-        FakeProvider::from_jsonl_str(brief_jsonl(
-            &["app"],
-            json!([{"id": "AC-1", "statement": "Strict review", "verification": "unit"}]),
-            None,
-        ))
-        .with_id("setter2"),
+    let brief2 = brief_of(
+        &["app"],
+        json!([{"id": "AC-1", "statement": "Strict review", "verification": "unit"}]),
     );
     let dev2 = SpyProvider::new(
         FakeProvider::from_jsonl_turns([
@@ -696,12 +638,6 @@ steps:
 description: Invalid reviewer JSON must never pass.
 repos: [app]
 agents:
-  - id: setter
-    name: Setter
-    provider: setter2
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: Developer
     provider: dev2
@@ -715,10 +651,6 @@ agents:
     responsibility: Review
     deliverable: review
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
   - id: reviewer
@@ -727,14 +659,13 @@ steps:
       go_to: developer
       max_cycles: 1
 "#;
-    let mut cfg2 = EngineConfig::new(
+    let cfg2 = EngineConfig::new(
         store.clone(),
-        ProviderRegistry::new(vec![Arc::new(setter2), Arc::new(dev2), Arc::new(bad_rev)]),
+        ProviderRegistry::new(vec![Arc::new(dev2), Arc::new(bad_rev)]),
         test_git_config(&dir.path().join("wt2"), &dir.path().join("gh2")),
     );
-    cfg2.setter_provider = Some("setter2".to_owned());
     let engine2 = EngineHandle::new(cfg2);
-    let feat2 = start_with_workflow(&engine2, &store, &ws_id, "Invalid review", wf_invalid).await;
+    let feat2 = start_with_workflow(&engine2, &brief2, &ws_id, "Invalid review", wf_invalid).await;
     wait_until(Duration::from_secs(10), || async {
         engine2.get_feature(&feat2).await.unwrap().status == FeatureStatus::Blocked
     })
@@ -762,12 +693,6 @@ async fn ac5_focused_and_rescue_escalation_succeeds_and_blocks_without_adding_cy
 description: Focused attempt then rescue agent.
 repos: [app]
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: Developer
     provider: dev_p
@@ -787,10 +712,6 @@ agents:
     responsibility: Review
     deliverable: review
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
   - id: reviewer
@@ -828,13 +749,9 @@ steps:
     };
 
     // Part A: 2 normal repair cycles fail -> focused fails -> rescue succeeds -> PR opens!
-    let setter_a = SpyProvider::new(
-        FakeProvider::from_jsonl_str(brief_jsonl(
-            &["app"],
-            json!([{"id": "AC-1", "statement": "Auth validates expiry", "verification": "unit"}]),
-            None,
-        ))
-        .with_id("setter_p"),
+    let brief_a = brief_of(
+        &["app"],
+        json!([{"id": "AC-1", "statement": "Auth validates expiry", "verification": "unit"}]),
     );
     let dev_a = SpyProvider::new(
         FakeProvider::from_jsonl_turns([
@@ -909,18 +826,17 @@ steps:
     let mut cfg_a = EngineConfig::new(
         store.clone(),
         ProviderRegistry::new(vec![
-            Arc::new(setter_a),
             Arc::new(dev_a.clone()),
             Arc::new(rescue_a.clone()),
             Arc::new(rev_a.clone()),
         ]),
         test_git_config(&dir.path().join("wt_a"), &dir.path().join("gh_a")),
     );
-    cfg_a.setter_provider = Some("setter_p".to_owned());
     cfg_a.events = events_a.clone();
     let engine_a = EngineHandle::new(cfg_a);
 
-    let feat_a = start_with_workflow(&engine_a, &store, &ws_id, "Rescue succeeds", wf_rescue).await;
+    let feat_a =
+        start_with_workflow(&engine_a, &brief_a, &ws_id, "Rescue succeeds", wf_rescue).await;
     wait_until(Duration::from_secs(10), || async {
         store
             .find_pending_task(&feat_a, "delivery_approval")
@@ -989,13 +905,9 @@ steps:
 
     // Part B: max_cycles=1 triggers escalation early, rescue also fails -> technical_block with diagnostic!
     let wf_block = wf_rescue.replace("max_cycles: 3", "max_cycles: 1");
-    let setter_b = SpyProvider::new(
-        FakeProvider::from_jsonl_str(brief_jsonl(
-            &["app"],
-            json!([{"id": "AC-1", "statement": "Auth validates expiry", "verification": "unit"}]),
-            None,
-        ))
-        .with_id("setter_p"),
+    let brief_b = brief_of(
+        &["app"],
+        json!([{"id": "AC-1", "statement": "Auth validates expiry", "verification": "unit"}]),
     );
     let dev_b = SpyProvider::new(
         FakeProvider::from_jsonl_turns([
@@ -1033,20 +945,14 @@ steps:
         ])
         .with_id("rev_p"),
     );
-    let mut cfg_b = EngineConfig::new(
+    let cfg_b = EngineConfig::new(
         store.clone(),
-        ProviderRegistry::new(vec![
-            Arc::new(setter_b),
-            Arc::new(dev_b),
-            Arc::new(rescue_b),
-            Arc::new(rev_b),
-        ]),
+        ProviderRegistry::new(vec![Arc::new(dev_b), Arc::new(rescue_b), Arc::new(rev_b)]),
         test_git_config(&dir.path().join("wt_b"), &dir.path().join("gh_b")),
     );
-    cfg_b.setter_provider = Some("setter_p".to_owned());
     let engine_b = EngineHandle::new(cfg_b);
 
-    let feat_b = start_with_workflow(&engine_b, &store, &ws_id, "Rescue blocks", &wf_block).await;
+    let feat_b = start_with_workflow(&engine_b, &brief_b, &ws_id, "Rescue blocks", &wf_block).await;
     wait_until(Duration::from_secs(10), || async {
         engine_b.get_feature(&feat_b).await.unwrap().status == FeatureStatus::Blocked
     })
@@ -1091,12 +997,6 @@ async fn ac6_disputes_create_one_question_task_and_medium_never_escalates() {
 description: Tests dispute escalation to Human Task and non-blocking MEDIUM findings.
 repos: [app]
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: Developer
     provider: dev_p
@@ -1110,10 +1010,6 @@ agents:
     responsibility: Review
     deliverable: review
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
   - id: reviewer
@@ -1123,13 +1019,9 @@ steps:
       max_cycles: 3
 "#;
 
-    let setter = SpyProvider::new(
-        FakeProvider::from_jsonl_str(brief_jsonl(
-            &["app"],
-            json!([{"id": "AC-1", "statement": "Dispute resolved", "verification": "unit"}]),
-            None,
-        ))
-        .with_id("setter_p"),
+    let brief = brief_of(
+        &["app"],
+        json!([{"id": "AC-1", "statement": "Dispute resolved", "verification": "unit"}]),
     );
     let dev = SpyProvider::new(
         FakeProvider::from_jsonl_turns([
@@ -1183,15 +1075,14 @@ steps:
         .with_id("rev_p"),
     );
 
-    let mut cfg = EngineConfig::new(
+    let cfg = EngineConfig::new(
         store.clone(),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev), Arc::new(reviewer)]),
+        ProviderRegistry::new(vec![Arc::new(dev), Arc::new(reviewer)]),
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
-    cfg.setter_provider = Some("setter_p".to_owned());
     let engine = EngineHandle::new(cfg);
 
-    let feat_id = start_with_workflow(&engine, &store, &ws_id, "Disputes AC6", wf).await;
+    let feat_id = start_with_workflow(&engine, &brief, &ws_id, "Disputes AC6", wf).await;
     wait_until(Duration::from_secs(10), || async {
         store
             .find_task_by_logical_key(&feat_id, &format!("dispute:{high_id}"))
@@ -1269,12 +1160,6 @@ async fn ac9_crash_recovery_reuses_finished_attempt() {
 description: Restart after finished escalation attempt checkpoint.
 repos: [api]
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: Developer
     provider: dev_p
@@ -1288,10 +1173,6 @@ agents:
     responsibility: Review
     deliverable: review
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
   - id: reviewer
@@ -1309,13 +1190,9 @@ steps:
         "detail": "Fails edge case",
         "recommendation": "Fix it"
     });
-    let setter_a = SpyProvider::new(
-        FakeProvider::from_jsonl_str(brief_jsonl(
-            &["api"],
-            json!([{"id": "AC-1", "statement": "Recovers cleanly", "verification": "unit"}]),
-            None,
-        ))
-        .with_id("setter_p"),
+    let brief_a = brief_of(
+        &["api"],
+        json!([{"id": "AC-1", "statement": "Recovers cleanly", "verification": "unit"}]),
     );
     let dev_a = SpyProvider::new(
         FakeProvider::from_jsonl_turns([
@@ -1357,11 +1234,7 @@ steps:
         ])
         .with_id("rev_p"),
     );
-    let providers_a = ProviderRegistry::new(vec![
-        Arc::new(setter_a),
-        Arc::new(dev_a.clone()),
-        Arc::new(rev_a.clone()),
-    ]);
+    let providers_a = ProviderRegistry::new(vec![Arc::new(dev_a.clone()), Arc::new(rev_a.clone())]);
     let crashed_attempt = Arc::new(AtomicBool::new(false));
     let flag_a = Arc::clone(&crashed_attempt);
     let mut cfg_a = EngineConfig::new(
@@ -1369,14 +1242,14 @@ steps:
         providers_a.clone(),
         test_git_config(&dir.path().join("wt_c1"), &dir.path().join("gh_c1")),
     );
-    cfg_a.setter_provider = Some("setter_p".to_owned());
     cfg_a.crash_hook = Some(Arc::new(move |point| {
         matches!(point, CrashPoint::AfterRepairAttemptCheckpoint { .. })
             && !flag_a.swap(true, Ordering::SeqCst)
     }));
     let engine_a = EngineHandle::new(cfg_a);
 
-    let feat_a = start_with_workflow(&engine_a, &store, &ws_id, "Crash attempt", wf_attempt).await;
+    let feat_a =
+        start_with_workflow(&engine_a, &brief_a, &ws_id, "Crash attempt", wf_attempt).await;
     wait_until(Duration::from_secs(10), || async {
         crashed_attempt.load(Ordering::SeqCst)
     })
@@ -1384,12 +1257,11 @@ steps:
     drop(engine_a);
 
     // Restart: must reuse finished focused attempt without running dev or reviewer again!
-    let mut cfg_a2 = EngineConfig::new(
+    let cfg_a2 = EngineConfig::new(
         store.clone(),
         providers_a,
         test_git_config(&dir.path().join("wt_c1"), &dir.path().join("gh_c1")),
     );
-    cfg_a2.setter_provider = Some("setter_p".to_owned());
     let engine_a2 = EngineHandle::new(cfg_a2);
     engine_a2.resume_all_on_startup().await.unwrap();
     wait_until(Duration::from_secs(10), || async {
@@ -1424,12 +1296,6 @@ const REVISION_WORKFLOW: &str = r#"name: Delivery Revision Failures
 description: Failures inside a delivery revision follow the step rule.
 repos: [app]
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: Developer
     provider: dev_p
@@ -1449,10 +1315,6 @@ agents:
     responsibility: Review
     deliverable: review
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
   - id: reviewer
@@ -1514,9 +1376,7 @@ impl RevisionScenario {
         rescue_turns: Vec<String>,
         review_turns: Vec<String>,
     ) -> Self {
-        let setter = SpyProvider::new(
-            FakeProvider::from_jsonl_str(brief_jsonl(&["app"], criteria, None)).with_id("setter_p"),
-        );
+        let brief = brief_of(&["app"], criteria);
         let dev = SpyProvider::new(FakeProvider::from_jsonl_turns(dev_turns).with_id("dev_p"))
             .with_on_turn(|_role, wt_dir, count, _prompt| {
                 std::fs::write(wt_dir.join(format!("dev_{count}.txt")), "x\n").unwrap();
@@ -1525,20 +1385,18 @@ impl RevisionScenario {
             SpyProvider::new(FakeProvider::from_jsonl_turns(rescue_turns).with_id("rescue_p"));
         let reviewer =
             SpyProvider::new(FakeProvider::from_jsonl_turns(review_turns).with_id("rev_p"));
-        let mut cfg = EngineConfig::new(
+        let cfg = EngineConfig::new(
             store.clone(),
             ProviderRegistry::new(vec![
-                Arc::new(setter),
                 Arc::new(dev.clone()),
                 Arc::new(rescue),
                 Arc::new(reviewer.clone()),
             ]),
             test_git_config(&dir.join("wt"), &dir.join("gh")),
         );
-        cfg.setter_provider = Some("setter_p".to_owned());
         let engine = EngineHandle::new(cfg);
         let feature_id =
-            start_with_workflow(&engine, &store, ws_id, "Revision", REVISION_WORKFLOW).await;
+            start_with_workflow(&engine, &brief, ws_id, "Revision", REVISION_WORKFLOW).await;
         let scenario = Self {
             store,
             engine,
@@ -1724,12 +1582,6 @@ async fn each_developer_repairs_only_the_findings_of_its_repository() {
 description: One Developer per repository.
 repos: [api, web]
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer-api
     name: Developer API
     provider: api_p
@@ -1751,10 +1603,6 @@ agents:
     responsibility: Review
     deliverable: review
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer-api
     agent: developer-api
   - id: developer-web
@@ -1796,25 +1644,21 @@ steps:
         json_turn_jsonl(closed, None),
     ])
     .with_id("rev_p");
-    let setter = FakeProvider::from_jsonl_str(brief_jsonl(
+    let brief = brief_of(
         &["api", "web"],
         json!([{"id": "AC-1", "statement": "Works", "verification": "unit"}]),
-        None,
-    ))
-    .with_id("setter_p");
-    let mut config = EngineConfig::new(
+    );
+    let config = EngineConfig::new(
         store.clone(),
         ProviderRegistry::new(vec![
-            Arc::new(setter),
             Arc::new(api.clone()),
             Arc::new(web.clone()),
             Arc::new(SpyProvider::new(reviewer)),
         ]),
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
-    config.setter_provider = Some("setter_p".to_owned());
     let engine = EngineHandle::new(config);
-    let feature = start_with_workflow(&engine, &store, &ws_id, "Two developers", workflow).await;
+    let feature = start_with_workflow(&engine, &brief, &ws_id, "Two developers", workflow).await;
     wait_until(Duration::from_secs(10), || async {
         engine.get_feature(&feature).await.unwrap().status == FeatureStatus::Completed
     })
@@ -1965,12 +1809,10 @@ async fn contradictory_reviewer_output_does_not_close_a_blocking_finding() {
     );
     let mut contradictory = decision(&id, "closed");
     contradictory["findings"] = json!([high]);
-    let setter = FakeProvider::from_jsonl_str(brief_jsonl(
+    let brief = brief_of(
         &["app"],
         json!([{"id": "AC-1", "statement": "Reject empty input", "verification": "unit"}]),
-        None,
-    ))
-    .with_id("setter_p");
+    );
     let developer = FakeProvider::from_jsonl_turns([
         summary_turn(),
         json_turn_jsonl(fixed_response(&id, "restore validation"), None),
@@ -1984,20 +1826,15 @@ async fn contradictory_reviewer_output_does_not_close_a_blocking_finding() {
         ])
         .with_id("rev_p"),
     );
-    let mut config = EngineConfig::new(
+    let config = EngineConfig::new(
         store.clone(),
-        ProviderRegistry::new(vec![
-            Arc::new(setter),
-            Arc::new(developer),
-            Arc::new(reviewer.clone()),
-        ]),
+        ProviderRegistry::new(vec![Arc::new(developer), Arc::new(reviewer.clone())]),
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
-    config.setter_provider = Some("setter_p".to_owned());
     let engine = EngineHandle::new(config);
     let feature = start_with_workflow(
         &engine,
-        &store,
+        &brief,
         &ws_id,
         "Contradictory review",
         REVISION_WORKFLOW,
@@ -2142,8 +1979,7 @@ async fn reopening_merged_repositories_delivers_only_the_ones_that_changed() {
     let app = repos.iter().find(|repo| repo.name == "app").unwrap();
     let api = repos.iter().find(|repo| repo.name == "api").unwrap();
     let criteria = json!([{"id": "AC-1", "statement": "Works", "verification": "integration"}]);
-    let setter = FakeProvider::from_jsonl_str(brief_jsonl(&["app", "api"], criteria, None))
-        .with_id("setter_p");
+    let brief = brief_of(&["app", "api"], criteria);
     let changing = Arc::new(Mutex::new(vec!["app", "api"]));
     let changing_in_turn = Arc::clone(&changing);
     // One turn per repository in each of the three deliveries.
@@ -2160,20 +1996,14 @@ async fn reopening_merged_repositories_delivers_only_the_ones_that_changed() {
         FakeProvider::from_jsonl_turns(std::iter::repeat_n(clean_review(), 6)).with_id("rev_p"),
     );
     let rescue = FakeProvider::from_jsonl_str(summary_turn()).with_id("rescue_p");
-    let mut config = EngineConfig::new(
+    let config = EngineConfig::new(
         store.clone(),
-        ProviderRegistry::new(vec![
-            Arc::new(setter),
-            Arc::new(dev),
-            Arc::new(rescue),
-            Arc::new(reviewer),
-        ]),
+        ProviderRegistry::new(vec![Arc::new(dev), Arc::new(rescue), Arc::new(reviewer)]),
         test_git_config(&dir.path().join("wt"), &gh),
     );
-    config.setter_provider = Some("setter_p".to_owned());
     let engine = EngineHandle::new(config);
     let workflow = REVISION_WORKFLOW.replace("repos: [app]", "repos: [app, api]");
-    let feature_id = start_with_workflow(&engine, &store, &ws_id, "Two repos", &workflow).await;
+    let feature_id = start_with_workflow(&engine, &brief, &ws_id, "Two repos", &workflow).await;
     let completed = || async {
         wait_until(Duration::from_secs(10), || async {
             engine.get_feature(&feature_id).await.unwrap().status == FeatureStatus::Completed

@@ -3,15 +3,6 @@ description: Recorrido de una task chica. Desarrollo, review y aprobación de la
 repos: setter
 
 agents:
-  - id: setter
-    name: Setter
-    provider: claude
-    permissions: read
-    responsibility: Analizar los repositorios afectados y redactar un brief estructurado.
-    rules:
-      - Solo leer el código, nunca modificar archivos.
-    deliverable: brief
-
   - id: developer
     name: Developer
     provider: claude
@@ -32,10 +23,6 @@ agents:
     deliverable: review
 
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
   - id: reviewer

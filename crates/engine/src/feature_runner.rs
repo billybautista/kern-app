@@ -20,19 +20,19 @@ use tokio::sync::mpsc;
 use crate::builtin_templates::builtin_prompt_for;
 use crate::checkout_guard::{
     clear_persisted_baselines, ensure_persisted_baselines, format_outside_writes_reason,
-    verify_against_baselines, verify_persisted_baselines,
+    verify_against_baselines,
 };
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::events::{CrashPoint, FeatureNotification};
+use crate::feature_summary::{
+    block_feature_with_technical_task, delivery_proposal_json, feature_to_summary,
+    task_record_to_protocol,
+};
 use crate::review_flow::DeliveryFailure;
 use crate::review_model::{
     UsageAccumulator, finding_responses_correction, finding_responses_schema,
     read_finding_responses,
-};
-use crate::setter::{
-    SETTER_STEP, block_feature_with_technical_task, delivery_proposal_json,
-    ensure_brief_review_task, feature_to_summary, run_setter_turn, task_record_to_protocol,
 };
 use crate::step_planner::{
     ExecutionCursorView, PlannerDecision, RepoTurnDisposition, delivery_revision_of,
@@ -55,11 +55,6 @@ pub(crate) enum RunnerCommand {
     TaskResolved {
         #[allow(dead_code)]
         task_id: String,
-    },
-    /// Wakes a Setter revision. The accepted text is already stored.
-    BriefMessage {
-        #[allow(dead_code)]
-        text: String,
     },
     Pause,
     Resume,
@@ -130,88 +125,37 @@ async fn run_feature_loop_inner(
             _ => {}
         }
 
-        // Check if we are still in the pre-workflow / Setter phase.
-        // Post-brief steps wait until `feature.start` has been recorded.
-        let wf_record = shared.store.get_feature_workflow(feature_id).await?;
-        let latest_brief = shared.store.get_feature_brief(feature_id, None).await?;
-        let brief_approved = latest_brief
-            .as_ref()
-            .is_some_and(|b| b.approved_at.is_some());
-        let workflow_started = feature.workflow_started_at.is_some();
-
-        // A started task whose brief is not approved yet is being planned: only
-        // agents that read run until the user approves both.
-        if wf_record.is_none() || !workflow_started {
-            if feature.status == "running" {
-                // A durable adjustment is the source of truth, including after a restart
-                // that lost the in-memory command.
-                if let Some(pending) = shared.store.pending_brief_adjustment(feature_id).await? {
-                    run_setter_turn(shared, feature_id, Some(pending.text), cmd_rx).await?;
-                    continue;
-                }
-                if latest_brief.is_none() {
-                    run_setter_turn(shared, feature_id, None, cmd_rx).await?;
-                    continue;
-                }
-                // If a Setter adjustment turn crashed mid-flight, verify its persisted checkout baseline.
-                if let Some(ref brief) = latest_brief {
-                    let outside = verify_persisted_baselines(
-                        shared,
-                        feature_id,
-                        SETTER_STEP,
-                        brief.version + 1,
-                    )
-                    .await?;
-                    if !outside.is_empty() {
-                        let reason = format_outside_writes_reason(&outside);
-                        block_feature_with_technical_task(shared, feature_id, SETTER_STEP, &reason)
-                            .await?;
-                        return Ok(());
-                    }
-                }
-            }
-            if latest_brief
-                .as_ref()
-                .is_some_and(|brief| brief.approved_at.is_none())
-            {
-                ensure_brief_review_task(shared, feature_id).await?;
-            }
-            // Wait for brief adjustments, question answers, or workflow start signal.
-            let Some(cmd) = cmd_rx.recv().await else {
-                return Ok(());
-            };
-            match cmd {
-                RunnerCommand::Cancel => return Ok(()),
-                // Only wake-ups: answering `brief_questions` (or `brief` → revise) already
-                // stored the text as a pending adjustment in the same transaction as the
-                // answer (`respond_human_task_tx`), and `brief_message` stored it through
-                // `accept_brief_adjustment`. The next loop turn reads it from SQLite.
-                RunnerCommand::BriefMessage { text: _ }
-                | RunnerCommand::TaskResolved { task_id: _ }
-                | RunnerCommand::Pause
-                | RunnerCommand::Resume => {}
-            }
-            continue;
+        // Every task starts with its brief approved: confirming the plan approved it.
+        // An unapproved brief, or a task still on a Setter step, comes from the
+        // Setter, which Kern no longer runs.
+        let brief = shared.store.get_feature_brief(feature_id, None).await?;
+        let from_setter = match &brief {
+            Some(brief) => brief.approved_at.is_none(),
+            None => crate::workflow_model::is_setter_step(feature.current_step.as_deref()),
+        };
+        if from_setter {
+            block_feature_with_technical_task(
+                shared,
+                feature_id,
+                "engine",
+                crate::workflow_model::LEGACY_SETTER_REASON,
+            )
+            .await?;
+            return Ok(());
         }
 
-        // If waiting on the `"workflow"` Human Task (i.e. workflow applied, waiting for `feature.start`),
-        // wait until `feature.start` resolves that task.
-        if shared
-            .store
-            .find_pending_task(feature_id, crate::setter::WORKFLOW_STEP)
-            .await?
-            .is_some()
-        {
+        // A task of a plan waits in "Por hacer" until it is started. A task without
+        // a brief is not run by the engine at all.
+        let wf_record = shared.store.get_feature_workflow(feature_id).await?;
+        let Some(wf_rec) =
+            wf_record.filter(|_| brief.is_some() && feature.workflow_started_at.is_some())
+        else {
             let Some(cmd) = cmd_rx.recv().await else {
                 return Ok(());
             };
             if matches!(cmd, RunnerCommand::Cancel) {
                 return Ok(());
             }
-            continue;
-        }
-
-        let Some(wf_rec) = wf_record else {
             continue;
         };
         let Some(workflow) = crate::workflow_model::stored_workflow(&wf_rec.model_json) else {
@@ -224,14 +168,6 @@ async fn run_feature_loop_inner(
             .await?;
             return Ok(());
         };
-
-        if !brief_approved
-            && feature.status == "running"
-            && let Some(pending) = shared.store.pending_brief_adjustment(feature_id).await?
-        {
-            run_setter_turn(shared, feature_id, Some(pending.text), cmd_rx).await?;
-            continue;
-        }
 
         if !crate::review_flow::resume_pr_reconciliations(shared, feature_id, cmd_rx).await? {
             return Ok(());
@@ -277,23 +213,6 @@ async fn run_feature_loop_inner(
         } else {
             plan_next_step(&workflow, &steps_state, &cycles)
         };
-
-        if !brief_approved {
-            let reads = matches!(&decision, PlannerDecision::RunStep { step_index, .. }
-            if workflow.steps.get(*step_index).is_some_and(|step| {
-                crate::plan_gate::runs_before_approval(&workflow, step)
-            }));
-            let gated = matches!(
-                decision,
-                PlannerDecision::RunStep { .. } | PlannerDecision::Complete
-            );
-            if !reads && gated {
-                match crate::plan_gate::advance(shared, feature_id, &workflow, cmd_rx).await? {
-                    crate::plan_gate::Gate::Again => continue,
-                    crate::plan_gate::Gate::Stop => return Ok(()),
-                }
-            }
-        }
 
         match decision {
             PlannerDecision::Complete => {
@@ -1498,7 +1417,7 @@ pub(crate) async fn execute_agent_step(
                                     )
                                     .await.map(Some);
                                 }
-                                Some(RunnerCommand::Resume | RunnerCommand::TaskResolved { .. } | RunnerCommand::BriefMessage { .. }) => {}
+                                Some(RunnerCommand::Resume | RunnerCommand::TaskResolved { .. }) => {}
                             }
                         }
                         maybe_ev = stream.next() => {
@@ -2921,18 +2840,9 @@ async fn build_approval_task(
                 expected_response: "Seleccioná approve o reject.".to_owned(),
             })
         }
-        ApprovalKind::Brief => Ok(NewHumanTask {
-            feature_id: feature_id.to_owned(),
-            step: step.id.clone(),
-            kind: HumanTaskKind::Approval,
-            title: custom_title.unwrap_or("Aprobar brief").to_owned(),
-            instructions_md: custom_instructions
-                .unwrap_or("Revisá y aprobá el brief.")
-                .to_owned(),
-            options,
-            expected_response: "Seleccioná approve o reject.".to_owned(),
-        }),
-        ApprovalKind::Custom => Ok(NewHumanTask {
+        // A brief approval only remains in workflows written while the Setter
+        // existed; a task drops it when it starts, so it asks like any other.
+        ApprovalKind::Brief | ApprovalKind::Custom => Ok(NewHumanTask {
             feature_id: feature_id.to_owned(),
             step: step.id.clone(),
             kind: HumanTaskKind::Approval,
@@ -3424,9 +3334,7 @@ pub(crate) async fn wait_for_task_resolution(
         match cmd {
             RunnerCommand::Cancel => return Ok(TaskWaitOutcome::Cancelled),
             RunnerCommand::Pause => return Ok(TaskWaitOutcome::Paused),
-            RunnerCommand::TaskResolved { .. }
-            | RunnerCommand::Resume
-            | RunnerCommand::BriefMessage { .. } => {}
+            RunnerCommand::TaskResolved { .. } | RunnerCommand::Resume => {}
         }
     }
 }

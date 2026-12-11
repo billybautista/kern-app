@@ -68,7 +68,7 @@ fn a_branch_template_that_escapes_or_omits_the_task_is_rejected() {
 #[test]
 fn rules_on_an_approval_are_rejected() {
     let yaml = completo_with(
-        "brief_approval",
+        "plan_approval",
         "    rules:\n      - Aprobá sin preguntar\n",
     );
     let issues = parse_and_validate_workflow(&yaml, None).unwrap_err();

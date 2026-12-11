@@ -11,23 +11,22 @@ use anyhow::{Context, bail};
 use protocol::methods::{
     ChatArchive, ChatChanges, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond, ChatSend,
     ChatSteer, DiagnosticsExport, DiagnosticsGet, FeatureApplyWorkflow, FeatureBrief,
-    FeatureBriefApprove, FeatureBriefMessage, FeatureBriefVersions, FeatureCancel, FeatureCreate,
-    FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeaturePlannedTasks, FeatureReopen,
-    FeatureReportMethod, FeatureResume, FeatureSetSize, FeatureSetTaskModel, FeatureStart,
-    FilesRead, FilesTree, GitDiff, Handshake, InboxList, Method, Ping, ProjectAgentRulesGet,
-    ProjectAgentRulesSet, ProjectContextSet, ProjectCreate, ProjectDelete, ProjectKnowledge,
-    ProjectList, ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete, ProjectNoteSave,
-    ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd,
-    RepoBranches, RepoClone, RepoRemove, RepoSwitchBranch, SettingsQueueLimitsGet,
+    FeatureCancel, FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeaturePlannedTasks,
+    FeatureReopen, FeatureReportMethod, FeatureResume, FeatureSetSize, FeatureSetTaskModel,
+    FeatureStart, FilesRead, FilesTree, GitDiff, Handshake, InboxList, Method, Ping,
+    ProjectAgentRulesGet, ProjectAgentRulesSet, ProjectContextSet, ProjectCreate, ProjectDelete,
+    ProjectKnowledge, ProjectList, ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete,
+    ProjectNoteSave, ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh,
+    RepoAdd, RepoBranches, RepoClone, RepoRemove, RepoSwitchBranch, SettingsQueueLimitsGet,
     SettingsQueueLimitsSet, Subscribe, SystemActivity, SystemInfo, TaskGet, TaskRespond,
     TeamDeleteAgent, TeamList, TeamSaveAgent, TerminalClose, TerminalList, TerminalOpen,
     TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
     ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
-    ThreadCreateTask, ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
-    ThreadList, ThreadMove, ThreadPlanAdvise, ThreadPlanAgent, ThreadPlanAssign,
-    ThreadPlanClassify, ThreadPlanDelivery, ThreadPlanRules, ThreadWaves, Unsubscribe,
-    WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect,
-    WorkspaceGet, WorkspaceList, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
+    ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject, ThreadList,
+    ThreadMove, ThreadPlanAdvise, ThreadPlanAgent, ThreadPlanAssign, ThreadPlanClassify,
+    ThreadPlanDelivery, ThreadPlanRules, ThreadWaves, Unsubscribe, WorkflowSaveTemplate,
+    WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
+    WorkspaceList, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -140,7 +139,6 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(WorkflowTemplates);
     method!(WorkflowValidate);
     method!(WorkflowSaveTemplate);
-    method!(FeatureCreate);
     method!(FeatureApplyWorkflow);
     method!(FeatureStart);
     method!(FeatureSetSize);
@@ -150,9 +148,6 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(FeatureGet);
     method!(FeatureList);
     method!(FeatureBrief);
-    method!(FeatureBriefVersions);
-    method!(FeatureBriefMessage);
-    method!(FeatureBriefApprove);
     method!(FeatureFindings);
     method!(FeatureReportMethod);
     method!(FeatureReopen);
@@ -204,7 +199,6 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ThreadPlanAssign);
     method!(ThreadPlanDelivery);
     method!(ThreadMove);
-    method!(ThreadCreateTask);
     method!(WorktreesList);
     method!(WorktreesCleanup);
     method!(GitDiff);

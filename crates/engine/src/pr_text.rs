@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 use store::Repository;
 
 use crate::engine_handle::EngineShared;
-use crate::role_assignments::resolve_feature_setter;
 use crate::workflow_model::{Deliverable, KernStepKind, StepKind, Workflow};
 
 const MAX_TITLE_CHARS: usize = 200;
@@ -51,6 +50,33 @@ pub(crate) struct PrTextInput<'a> {
     pub rules: &'a [String],
 }
 
+/// The PM of the team writes the text, with the first of its models whose
+/// provider is installed; without one, the engine's default provider.
+async fn writer(
+    shared: &EngineShared,
+    feature_id: &str,
+    workspace_id: &str,
+) -> Option<(Arc<dyn AgentProvider>, Option<String>)> {
+    let project = shared
+        .store
+        .thread_of_feature(feature_id)
+        .await
+        .ok()
+        .map(|thread| thread.project_id);
+    let team = crate::team_workflow::load(shared, workspace_id, project.as_deref())
+        .await
+        .ok()?;
+    let chosen = team.pm().and_then(|pm| {
+        pm.model_chain
+            .iter()
+            .find_map(|model| Some((shared.providers.get(&model.provider)?, model.model.clone())))
+    });
+    match chosen {
+        Some(found) => Some(found),
+        None => shared.default_provider().ok().map(|p| (p, None)),
+    }
+}
+
 fn schema() -> Value {
     json!({
         "type": "object",
@@ -82,9 +108,7 @@ pub(crate) async fn draft(
     if input.rules.is_empty() {
         return None;
     }
-    let (provider, model) = resolve_feature_setter(shared, input.feature_id)
-        .await
-        .ok()?;
+    let (provider, model) = writer(shared, input.feature_id, input.workspace_id).await?;
     // Without its sandbox profile the session does not run at all.
     let sandbox_profile = shared
         .agent_filesystem_profile(input.repos, input.working_dir, &[])

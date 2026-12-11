@@ -23,7 +23,7 @@ use crate::feature_runner::{RunnerCommand, TaskWaitOutcome, wait_for_task_resolu
 const GIB: u64 = 1024 * 1024 * 1024;
 /// Waiting this long is worth one step less of remaining work.
 pub const WAIT_PER_STEP: Duration = Duration::from_secs(30);
-/// A feature that has no workflow yet (the Setter) counts as this much work.
+/// A feature that has no workflow yet counts as this much work.
 const UNKNOWN_REMAINING: u32 = 10;
 
 pub const PARALLELISM_VARS: [&str; 4] = [
@@ -465,7 +465,7 @@ async fn remaining_work(shared: &EngineShared, feature_id: &str) -> u32 {
 pub(crate) async fn publish_queue_change(shared: &EngineShared, feature_id: &str) {
     if let Ok(feature) = shared.store.get_feature(feature_id).await {
         shared.events.publish(FeatureNotification::FeatureUpdated(
-            crate::setter::feature_to_summary(&feature),
+            crate::feature_summary::feature_to_summary(&feature),
         ));
     }
 }
@@ -509,8 +509,7 @@ async fn wait_in_line(
                     Some(
                         RunnerCommand::Pause
                         | RunnerCommand::Resume
-                        | RunnerCommand::TaskResolved { .. }
-                        | RunnerCommand::BriefMessage { .. },
+                        | RunnerCommand::TaskResolved { .. },
                     ) => {}
                 },
             }

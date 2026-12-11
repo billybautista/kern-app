@@ -14,7 +14,6 @@ pub mod f12d;
 pub mod f12e;
 pub mod f12f;
 pub mod f14c;
-pub mod feature_roles;
 pub mod features;
 pub mod human_tasks;
 pub mod models;
@@ -39,15 +38,13 @@ pub use chats::{
 pub use db::{SUPPORTED_SCHEMA_VERSION, Store};
 pub use deliveries::{FeatureDeliveryRecord, UpsertFeatureDelivery};
 pub use engine_recovery::{
-    BeginRepoTurn, BriefAdjustmentReceipt, BriefApprovalReceipt, CycleCapResumeReceipt,
-    EnableWorkflowReceipt, FeatureStepRepoTurnRecord, PublishedBrief, RepoTurnStatus,
-    RepoTurnUpdate, StartSnapshot, StartWorkflow, StepFailureAction, StepFailureReceipt,
-    TechnicalBlockReceipt,
+    BeginRepoTurn, CycleCapResumeReceipt, EnableWorkflowReceipt, FeatureStepRepoTurnRecord,
+    RepoTurnStatus, RepoTurnUpdate, StartSnapshot, StartWorkflow, StepFailureAction,
+    StepFailureReceipt, TechnicalBlockReceipt,
 };
 pub use engine_state::{
-    AgentSessionRecord, AttachmentKind, FeatureAttachmentRecord, FeatureBriefMessageRecord,
-    FeatureBriefRecord, FeatureStepRecord, FeatureWorkflowRecord, NewFeatureAttachment, StepStatus,
-    UpsertFeatureStep,
+    AgentSessionRecord, AttachmentKind, FeatureAttachmentRecord, FeatureBriefRecord,
+    FeatureStepRecord, FeatureWorkflowRecord, NewFeatureAttachment, StepStatus, UpsertFeatureStep,
 };
 pub use error::StoreError;
 pub use f12b::{
@@ -58,7 +55,6 @@ pub use f12d::{FeatureTaskRecord, FeatureTaskStatus, FeatureTaskUpdate, NewFeatu
 pub use f12e::{TaskModelChoice, TaskModelChoiceRecord};
 pub use f12f::{NewFixTask, ReviewFixRecord, ReviewFixRef, ReviewFixStatus};
 pub use f14c::{BlockedResumePlan, BlockedResumeReceipt, RepoTurnRef, TurnRecovery};
-pub use feature_roles::FeatureRoleAssignment;
 pub use human_tasks::{
     CreateHumanTaskReceipt, HumanTaskRecord, InboxFilter, NewHumanTask, RespondHumanTaskReceipt,
 };

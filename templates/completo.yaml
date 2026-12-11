@@ -1,18 +1,8 @@
 name: Equipo
-description: Flujo completo con Setter, arquitectura, desarrollo, review y entrega por PR.
+description: Flujo completo con arquitectura, desarrollo, review y entrega por PR.
 repos: setter
 
 agents:
-  - id: setter
-    name: Setter
-    provider: claude
-    permissions: read
-    responsibility: Analizar los repositorios afectados y redactar un brief estructurado con casos de uso y criterios de aceptación.
-    rules:
-      - Solo leer el código, nunca modificar archivos.
-      - Hacer como máximo dos preguntas esenciales.
-    deliverable: brief
-
   - id: architect
     name: Arquitecto
     provider: claude
@@ -43,10 +33,6 @@ agents:
     deliverable: review
 
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: architect
     agent: architect
   - id: plan_approval

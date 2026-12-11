@@ -15,9 +15,7 @@ use agents::{
 use engine::{CrashPoint, EngineConfig, EngineEvents, EngineHandle, FeatureNotification};
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskKind, HumanTaskResponse};
-use protocol::{
-    FeatureApplyWorkflowParams, FeatureCreateParams, FeatureStatus, StepExecutionStatus,
-};
+use protocol::{FeatureApplyWorkflowParams, FeatureStatus, StepExecutionStatus};
 use serde_json::{Value, json};
 use store::{NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
 
@@ -71,8 +69,8 @@ fn test_git_config(worktrees_root: &Path, gh_state: &Path) -> GitConfig {
         .with_extra_env("FAKE_GH_STATE_DIR", gh_state.to_string_lossy().into_owned())
 }
 
-fn valid_brief_jsonl(repo_name: &str) -> String {
-    let brief = json!({
+fn valid_brief(repo_name: &str) -> String {
+    json!({
         "affectedRepos": [
             {"repo": repo_name, "reason": "Implements feature", "changes": ["Add feature file"]}
         ],
@@ -85,13 +83,8 @@ fn valid_brief_jsonl(repo_name: &str) -> String {
             {"id": "AC-1", "statement": "Feature passes `stub-test`", "verification": "integration"}
         ],
         "questions": []
-    });
-    serde_json::to_string(&AgentEvent::TurnCompleted {
-        session_id: "s-setter".to_owned(),
-        final_text: brief.to_string(),
-        structured_output: Some(brief),
     })
-    .unwrap()
+    .to_string()
 }
 
 fn simple_turn_jsonl(text: &str) -> String {
@@ -333,12 +326,6 @@ name: E2E Test Flow
 description: Full test workflow with plan approval, write agent, checks, reviewer, delivery, commit and PR.
 repos: setter
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Read repo and write brief.
-    deliverable: brief
   - id: developer
     name: Developer
     provider: dev_p
@@ -352,10 +339,6 @@ agents:
     responsibility: Review changes.
     deliverable: review
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: plan_approval
     approval: plan
   - id: developer
@@ -396,9 +379,6 @@ async fn e2e_workflow_runs_steps_approvals_permissions_delivery_edit_and_complet
         .unwrap();
     let repo_id = ws.repositories[0].id.clone();
 
-    let setter_p = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
-    );
     let dev_p = ProgrammableProvider::new(
         FakeProvider::from_jsonl_str(permission_then_complete_jsonl("Implemented app feature"))
             .with_id("dev_p"),
@@ -416,11 +396,7 @@ async fn e2e_workflow_runs_steps_approvals_permissions_delivery_edit_and_complet
         FakeProvider::from_jsonl_str(simple_turn_jsonl("{\"findings\":[]}")).with_id("rev_p"),
     );
 
-    let providers = ProviderRegistry::new(vec![
-        Arc::new(setter_p),
-        Arc::new(dev_p.clone()),
-        Arc::new(rev_p),
-    ]);
+    let providers = ProviderRegistry::new(vec![Arc::new(dev_p.clone()), Arc::new(rev_p)]);
     let events = Arc::new(RecordingEvents::default());
 
     let mut cfg = EngineConfig::new(
@@ -429,36 +405,18 @@ async fn e2e_workflow_runs_steps_approvals_permissions_delivery_edit_and_complet
         test_git_config(&wt_root, &gh_state),
     );
     cfg.events = events.clone();
-    cfg.setter_provider = Some("setter_p".to_owned());
     let engine = EngineHandle::new(cfg);
 
-    // 1. Create feature -> Setter produces brief v1.
+    // 1. Create a task with its approved brief.
     let feat = engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id.clone(),
-            title: "Build E2E Feature".to_owned(),
-            description: "End to end engine run".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(
+            &ws.workspace.id,
+            "Build E2E Feature",
+            "End to end engine run",
+            &valid_brief("app"),
+        )
         .await
         .unwrap();
-
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .get_feature_brief(&feat.id, Some(1))
-            .await
-            .unwrap()
-            .is_some()
-            && store
-                .find_pending_task(&feat.id, "brief")
-                .await
-                .unwrap()
-                .is_some()
-    })
-    .await;
-
-    // 2. Approve brief, apply workflow, start feature.
-    engine.brief_approve(&feat.id, 1).await.unwrap();
     engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feat.id.clone(),
@@ -655,12 +613,6 @@ name: Restart Flow
 description: Tests restart recovery at 3 crash points.
 repos: setter
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief.
-    deliverable: brief
   - id: developer
     name: Developer
     provider: dev_p
@@ -668,10 +620,6 @@ agents:
     responsibility: Code.
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
   - id: delivery_approval
@@ -682,9 +630,6 @@ steps:
     kern: pull_request
 ";
 
-    let setter_p = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
-    );
     let dev_p = ProgrammableProvider::new(
         FakeProvider::from_jsonl_str(simple_turn_jsonl("Done coding")).with_id("dev_p"),
     )
@@ -694,7 +639,7 @@ steps:
         }
     });
 
-    let providers = ProviderRegistry::new(vec![Arc::new(setter_p), Arc::new(dev_p.clone())]);
+    let providers = ProviderRegistry::new(vec![Arc::new(dev_p.clone())]);
 
     // Crash 1: right after developer turn finishes and BEFORE final checkpoint!
     let crashed_1 = Arc::new(AtomicBool::new(false));
@@ -704,7 +649,6 @@ steps:
         providers.clone(),
         test_git_config(&wt_root, &gh_state),
     );
-    cfg1.setter_provider = Some("setter_p".to_owned());
     cfg1.crash_hook = Some(Arc::new(move |pt| {
         if matches!(pt, CrashPoint::AfterAgentTurnBeforeCheckpoint { step_id, .. } if step_id == "developer")
         {
@@ -717,30 +661,14 @@ steps:
     let engine1 = EngineHandle::new(cfg1);
 
     let feat = engine1
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id.clone(),
-            title: "Crash Recovery".to_owned(),
-            description: "Survives 3 crashes".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(
+            &ws.workspace.id,
+            "Crash Recovery",
+            "Survives 3 crashes",
+            &valid_brief("app"),
+        )
         .await
         .unwrap();
-
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .get_feature_brief(&feat.id, Some(1))
-            .await
-            .unwrap()
-            .is_some()
-            && store
-                .find_pending_task(&feat.id, "brief")
-                .await
-                .unwrap()
-                .is_some()
-    })
-    .await;
-
-    engine1.brief_approve(&feat.id, 1).await.unwrap();
     engine1
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feat.id.clone(),
@@ -768,7 +696,6 @@ steps:
         providers.clone(),
         test_git_config(&wt_root, &gh_state),
     );
-    cfg2.setter_provider = Some("setter_p".to_owned());
     cfg2.crash_hook = Some(Arc::new(move |pt| {
         if matches!(pt, CrashPoint::AfterApprovalTaskCreated { step_id } if step_id == "delivery_approval")
         {
@@ -813,7 +740,6 @@ steps:
         providers.clone(),
         test_git_config(&wt_root, &gh_state),
     );
-    cfg3.setter_provider = Some("setter_p".to_owned());
     cfg3.crash_hook = Some(Arc::new(move |pt| {
         if matches!(pt, CrashPoint::AfterCommitAndPushBeforePr { step_id } if step_id == "commit") {
             c3_flag.store(true, Ordering::SeqCst);
@@ -860,12 +786,11 @@ steps:
     drop(engine3);
 
     // Final boot (no crash hooks): resumes, reconciles commit/push (no duplicates!), opens PR, completes!
-    let mut cfg4 = EngineConfig::new(
+    let cfg4 = EngineConfig::new(
         store.clone(),
         providers,
         test_git_config(&wt_root, &gh_state),
     );
-    cfg4.setter_provider = Some("setter_p".to_owned());
     let engine4 = EngineHandle::new(cfg4);
     engine4.resume_all_on_startup().await.unwrap();
 
@@ -932,12 +857,6 @@ name: Guard Flow
 description: Detects writes outside worktree.
 repos: [app]
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: Developer
     provider: rogue_dev
@@ -945,18 +864,11 @@ agents:
     responsibility: Code
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
 ";
 
     let checkout_for_cb = repo_path.clone();
-    let setter_p = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
-    );
     let rogue_dev = ProgrammableProvider::new(
         FakeProvider::from_jsonl_str(simple_turn_jsonl("I touched outside")).with_id("rogue_dev"),
     )
@@ -967,34 +879,23 @@ steps:
         }
     });
 
-    let providers = ProviderRegistry::new(vec![Arc::new(setter_p), Arc::new(rogue_dev)]);
-    let mut cfg = EngineConfig::new(
+    let providers = ProviderRegistry::new(vec![Arc::new(rogue_dev)]);
+    let cfg = EngineConfig::new(
         store.clone(),
         providers,
         test_git_config(&wt_root, &gh_state),
     );
-    cfg.setter_provider = Some("setter_p".to_owned());
     let engine = EngineHandle::new(cfg);
 
     let feat = engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id.clone(),
-            title: "Rogue Agent Test".to_owned(),
-            description: "Tests checkout guard".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(
+            &ws.workspace.id,
+            "Rogue Agent Test",
+            "Tests checkout guard",
+            &valid_brief("app"),
+        )
         .await
         .unwrap();
-
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .find_pending_task(&feat.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    engine.brief_approve(&feat.id, 1).await.unwrap();
     engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feat.id.clone(),
@@ -1025,173 +926,6 @@ steps:
         block.instructions_md.contains("escaped_file.txt"),
         "technical_block should name affected file: {}",
         block.instructions_md
-    );
-}
-
-#[tokio::test]
-async fn checkout_guard_blocks_feature_when_setter_writes_to_checkout() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo_path = init_temp_repo(dir.path(), "app");
-    let wt_root = dir.path().join("worktrees");
-    let gh_state = dir.path().join("gh-state");
-    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
-
-    let ws = store
-        .create_workspace(NewWorkspace {
-            name: "Setter Guard WS".to_owned(),
-            root_path: Some(dir.path().to_string_lossy().into_owned()),
-            repositories: vec![NewRepository {
-                name: "app".to_owned(),
-                path: repo_path.to_string_lossy().into_owned(),
-                stack: RepoStack::Rust,
-                package_manager: None,
-                commands: RepoCommands::default(),
-                port: None,
-                env_files: vec![],
-            }],
-        })
-        .await
-        .unwrap();
-
-    // --- Part A: Rogue Setter writes to user's checkout during initial brief ---
-    let checkout_a = repo_path.clone();
-    let rogue_setter = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("rogue_setter"),
-    )
-    .with_on_turn(move |role, _dir, _| {
-        if role == "setter" {
-            std::fs::write(checkout_a.join("setter_escape.txt"), "bad setter write\n").unwrap();
-        }
-    });
-    let mut cfg_a = EngineConfig::new(
-        store.clone(),
-        ProviderRegistry::new(vec![Arc::new(rogue_setter)]),
-        test_git_config(&wt_root, &gh_state),
-    );
-    cfg_a.setter_provider = Some("rogue_setter".to_owned());
-    let engine_a = EngineHandle::new(cfg_a);
-
-    let feat_a = engine_a
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id.clone(),
-            title: "Rogue Initial Setter".to_owned(),
-            description: "Setter touches checkout on initial turn".to_owned(),
-            attachments: None,
-        })
-        .await
-        .unwrap();
-
-    wait_until(Duration::from_secs(10), || async {
-        engine_a.get_feature(&feat_a.id).await.unwrap().status == FeatureStatus::Blocked
-    })
-    .await;
-
-    // Brief must NOT have been published when checkout was modified.
-    assert!(
-        store
-            .list_feature_briefs(&feat_a.id)
-            .await
-            .unwrap()
-            .is_empty(),
-        "setter must not publish a brief version when checkout guard triggers"
-    );
-    let inbox_a = store
-        .list_inbox(store::InboxFilter {
-            workspace_id: None,
-            feature_id: Some(feat_a.id.clone()),
-        })
-        .await
-        .unwrap();
-    let block_a = inbox_a
-        .iter()
-        .find(|t| t.kind == HumanTaskKind::TechnicalBlock)
-        .expect("expected technical_block for rogue initial Setter");
-    assert!(
-        block_a.instructions_md.contains("setter_escape.txt"),
-        "technical_block should name setter_escape.txt: {}",
-        block_a.instructions_md
-    );
-
-    // Clean the file from checkout before Part B.
-    std::fs::remove_file(repo_path.join("setter_escape.txt")).unwrap();
-
-    // --- Part B: Clean initial brief v1, then rogue Setter writes during brief_message adjustment ---
-    let checkout_b = repo_path.clone();
-    let adjust_setter = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_turns([valid_brief_jsonl("app"), valid_brief_jsonl("app")])
-            .with_id("adjust_setter"),
-    )
-    .with_on_turn(move |role, _dir, count| {
-        if role == "setter" && count == 2 {
-            std::fs::write(
-                checkout_b.join("setter_adjust_escape.txt"),
-                "bad adjust write\n",
-            )
-            .unwrap();
-        }
-    });
-    let mut cfg_b = EngineConfig::new(
-        store.clone(),
-        ProviderRegistry::new(vec![Arc::new(adjust_setter)]),
-        test_git_config(&wt_root, &gh_state),
-    );
-    cfg_b.setter_provider = Some("adjust_setter".to_owned());
-    let engine_b = EngineHandle::new(cfg_b);
-
-    let feat_b = engine_b
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id.clone(),
-            title: "Rogue Adjustment Setter".to_owned(),
-            description: "Setter touches checkout on brief_message adjustment".to_owned(),
-            attachments: None,
-        })
-        .await
-        .unwrap();
-
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .find_pending_task(&feat_b.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    assert_eq!(
-        store.list_feature_briefs(&feat_b.id).await.unwrap().len(),
-        1
-    );
-
-    engine_b
-        .brief_message(&feat_b.id, "Please refine AC-1".to_owned())
-        .await
-        .unwrap();
-
-    wait_until(Duration::from_secs(10), || async {
-        engine_b.get_feature(&feat_b.id).await.unwrap().status == FeatureStatus::Blocked
-    })
-    .await;
-
-    // Brief v2 must NOT have been published.
-    assert_eq!(
-        store.list_feature_briefs(&feat_b.id).await.unwrap().len(),
-        1,
-        "setter adjustment must not publish v2 after checkout violation"
-    );
-    let inbox_b = store
-        .list_inbox(store::InboxFilter {
-            workspace_id: None,
-            feature_id: Some(feat_b.id.clone()),
-        })
-        .await
-        .unwrap();
-    let block_b = inbox_b
-        .iter()
-        .find(|t| t.kind == HumanTaskKind::TechnicalBlock)
-        .expect("expected technical_block for rogue adjustment Setter");
-    assert!(
-        block_b.instructions_md.contains("setter_adjust_escape.txt"),
-        "technical_block should name setter_adjust_escape.txt: {}",
-        block_b.instructions_md
     );
 }
 
@@ -1351,12 +1085,6 @@ name: Pause Guard Flow
 description: Verifies checkout guard triggers on Pause mid-turn.
 repos: [app]
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: Developer
     provider: hold_rogue
@@ -1364,10 +1092,6 @@ agents:
     responsibility: Code
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
 ";
@@ -1382,36 +1106,22 @@ steps:
         interrupt_notify: Arc::new(tokio::sync::Notify::new()),
         turns: Arc::new(AtomicUsize::new(0)),
     };
-    let setter_p = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
-    );
-    let mut cfg_pause = EngineConfig::new(
+    let cfg_pause = EngineConfig::new(
         store.clone(),
-        ProviderRegistry::new(vec![Arc::new(setter_p), Arc::new(hold_rogue)]),
+        ProviderRegistry::new(vec![Arc::new(hold_rogue)]),
         test_git_config(&wt_root, &gh_state),
     );
-    cfg_pause.setter_provider = Some("setter_p".to_owned());
     let engine_pause = EngineHandle::new(cfg_pause);
 
     let feat_pause = engine_pause
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id.clone(),
-            title: "Pause Mid-Turn Guard".to_owned(),
-            description: "Pausing mid-turn must still block on outside writes".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(
+            &ws.workspace.id,
+            "Pause Mid-Turn Guard",
+            "Pausing mid-turn must still block on outside writes",
+            &valid_brief("app"),
+        )
         .await
         .unwrap();
-
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .find_pending_task(&feat_pause.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    engine_pause.brief_approve(&feat_pause.id, 1).await.unwrap();
     engine_pause
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feat_pause.id.clone(),
@@ -1466,12 +1176,6 @@ name: Crash Guard Flow
 description: Verifies persisted checkout baseline survives kernd restart mid-turn.
 repos: [app]
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_crash
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: Developer
     provider: dev_crash
@@ -1479,18 +1183,11 @@ agents:
     responsibility: Code
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
 ";
 
     let checkout_crash = repo_path.clone();
-    let setter_crash = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_crash"),
-    );
     let dev_crash = ProgrammableProvider::new(
         FakeProvider::from_jsonl_turns([
             simple_turn_jsonl("first turn before crash"),
@@ -1512,13 +1209,9 @@ steps:
     let crashed_flag = Arc::clone(&crashed);
     let mut cfg_crash = EngineConfig::new(
         store.clone(),
-        ProviderRegistry::new(vec![
-            Arc::new(setter_crash.clone()),
-            Arc::new(dev_crash.clone()),
-        ]),
+        ProviderRegistry::new(vec![Arc::new(dev_crash.clone())]),
         test_git_config(&wt_root, &gh_state),
     );
-    cfg_crash.setter_provider = Some("setter_crash".to_owned());
     cfg_crash.crash_hook = Some(Arc::new(move |point| {
         if matches!(
             point,
@@ -1533,25 +1226,14 @@ steps:
     let engine_crash = EngineHandle::new(cfg_crash);
 
     let feat_crash = engine_crash
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id.clone(),
-            title: "Crash Mid-Turn Guard".to_owned(),
-            description: "Restart after crash must detect writes against persisted snapshot"
-                .to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(
+            &ws.workspace.id,
+            "Crash Mid-Turn Guard",
+            "Restart after crash must detect writes against persisted snapshot",
+            &valid_brief("app"),
+        )
         .await
         .unwrap();
-
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .find_pending_task(&feat_crash.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    engine_crash.brief_approve(&feat_crash.id, 1).await.unwrap();
     engine_crash
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feat_crash.id.clone(),
@@ -1575,12 +1257,11 @@ steps:
     assert!(step_rec.output_json.is_none());
 
     // Simulate kernd restart: fresh EngineHandle over the same SQLite DB.
-    let mut cfg_restarted = EngineConfig::new(
+    let cfg_restarted = EngineConfig::new(
         store.clone(),
-        ProviderRegistry::new(vec![Arc::new(setter_crash), Arc::new(dev_crash.clone())]),
+        ProviderRegistry::new(vec![Arc::new(dev_crash.clone())]),
         test_git_config(&wt_root, &gh_state),
     );
-    cfg_restarted.setter_provider = Some("setter_crash".to_owned());
     let engine_restarted = EngineHandle::new(cfg_restarted);
     engine_restarted.resume_all_on_startup().await.unwrap();
 
@@ -1620,7 +1301,7 @@ steps:
     );
 }
 
-fn brief_turn_for_repos(repos: &[&str]) -> String {
+fn brief_for_repos(repos: &[&str]) -> String {
     let affected: Vec<Value> = repos
         .iter()
         .map(|name| {
@@ -1631,7 +1312,7 @@ fn brief_turn_for_repos(repos: &[&str]) -> String {
             })
         })
         .collect();
-    let brief = json!({
+    json!({
         "affectedRepos": affected,
         "summary": "Implements requested feature cleanly.",
         "useCases": [
@@ -1642,26 +1323,15 @@ fn brief_turn_for_repos(repos: &[&str]) -> String {
             {"id": "AC-1", "statement": "Feature passes `stub-test`", "verification": "integration"}
         ],
         "questions": []
-    });
-    serde_json::to_string(&AgentEvent::TurnCompleted {
-        session_id: "s-setter".to_owned(),
-        final_text: brief.to_string(),
-        structured_output: Some(brief),
     })
-    .unwrap()
+    .to_string()
 }
 
 const SHORT_DEV_WF: &str = "\
 name: Short Dev
-description: Setter, brief and one developer step.
+description: One developer step.
 repos: setter
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief.
-    deliverable: brief
   - id: developer
     name: Developer
     provider: dev_p
@@ -1669,10 +1339,6 @@ agents:
     responsibility: Implement the feature.
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
 ";
@@ -1710,14 +1376,11 @@ async fn repo_turn_crash_reuses_first_repo_and_runs_only_the_second() {
         })
         .await
         .unwrap();
-    let setter = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(brief_turn_for_repos(&["api", "web"])).with_id("setter_p"),
-    );
     let dev_turn = simple_turn_jsonl("implemented");
     let dev = ProgrammableProvider::new(
         FakeProvider::from_jsonl_turns([dev_turn.clone(), dev_turn]).with_id("dev_p"),
     );
-    let providers = ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]);
+    let providers = ProviderRegistry::new(vec![Arc::new(dev.clone())]);
     let crashed = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&crashed);
     let mut cfg = EngineConfig::new(
@@ -1725,30 +1388,20 @@ async fn repo_turn_crash_reuses_first_repo_and_runs_only_the_second() {
         providers.clone(),
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
-    cfg.setter_provider = Some("setter_p".to_owned());
     cfg.crash_hook = Some(Arc::new(move |point| {
         matches!(point, CrashPoint::AfterRepoTurnPersisted { step_id, .. } if step_id == "developer")
             && !flag.swap(true, Ordering::SeqCst)
     }));
     let engine = EngineHandle::new(cfg);
     let feat = engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id,
-            title: "Two repo recovery".to_owned(),
-            description: "Resume between repositories".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(
+            &ws.workspace.id,
+            "Two repo recovery",
+            "Resume between repositories",
+            &brief_for_repos(&["api", "web"]),
+        )
         .await
         .unwrap();
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .find_pending_task(&feat.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    engine.brief_approve(&feat.id, 1).await.unwrap();
     engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feat.id.clone(),
@@ -1765,12 +1418,11 @@ async fn repo_turn_crash_reuses_first_repo_and_runs_only_the_second() {
     assert_eq!(dev.turns_for_role("developer").len(), 1);
     drop(engine);
 
-    let mut cfg2 = EngineConfig::new(
+    let cfg2 = EngineConfig::new(
         store.clone(),
         providers,
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
-    cfg2.setter_provider = Some("setter_p".to_owned());
     let engine2 = EngineHandle::new(cfg2);
     engine2.resume_all_on_startup().await.unwrap();
     wait_until(Duration::from_secs(8), || async {
@@ -1817,9 +1469,6 @@ async fn assert_interrupted_write_turn_runs_again(with_pending_question: bool) {
         })
         .await
         .unwrap();
-    let setter = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
-    );
     let dev = ProgrammableProvider::new(
         FakeProvider::from_jsonl_str(simple_turn_jsonl("wrote inside")).with_id("dev_p"),
     )
@@ -1828,7 +1477,7 @@ async fn assert_interrupted_write_turn_runs_again(with_pending_question: bool) {
             std::fs::write(working_dir.join("inside.txt"), "unconfirmed\n").unwrap();
         }
     });
-    let providers = ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]);
+    let providers = ProviderRegistry::new(vec![Arc::new(dev.clone())]);
     let crashed = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&crashed);
     let mut cfg = EngineConfig::new(
@@ -1836,7 +1485,6 @@ async fn assert_interrupted_write_turn_runs_again(with_pending_question: bool) {
         providers.clone(),
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
-    cfg.setter_provider = Some("setter_p".to_owned());
     cfg.crash_hook = Some(Arc::new(move |point| {
         if matches!(point, CrashPoint::MidAgentTurnBeforeCheckoutGuard { step_id, .. } if step_id == "developer")
         {
@@ -1848,23 +1496,14 @@ async fn assert_interrupted_write_turn_runs_again(with_pending_question: bool) {
     }));
     let engine = EngineHandle::new(cfg);
     let feat = engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id,
-            title: "Uncertain write".to_owned(),
-            description: "Do not resend an unconfirmed write".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(
+            &ws.workspace.id,
+            "Uncertain write",
+            "Do not resend an unconfirmed write",
+            &valid_brief("app"),
+        )
         .await
         .unwrap();
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .find_pending_task(&feat.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    engine.brief_approve(&feat.id, 1).await.unwrap();
     engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feat.id.clone(),
@@ -1901,12 +1540,11 @@ async fn assert_interrupted_write_turn_runs_again(with_pending_question: bool) {
         assert_eq!(receipt.feature.status, "waiting_for_user");
     }
 
-    let mut cfg2 = EngineConfig::new(
+    let cfg2 = EngineConfig::new(
         store.clone(),
         providers,
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
-    cfg2.setter_provider = Some("setter_p".to_owned());
     let engine2 = EngineHandle::new(cfg2);
     engine2.resume_all_on_startup().await.unwrap();
     wait_until(Duration::from_secs(8), || async {
@@ -1967,38 +1605,25 @@ async fn repeated_start_runs_one_developer() {
         })
         .await
         .unwrap();
-    let setter2 = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
-    );
     let dev2 = ProgrammableProvider::new(
         FakeProvider::from_jsonl_str(simple_turn_jsonl("once")).with_id("dev_p"),
     );
-    let providers2 = ProviderRegistry::new(vec![Arc::new(setter2), Arc::new(dev2.clone())]);
-    let mut cfg3 = EngineConfig::new(
+    let providers2 = ProviderRegistry::new(vec![Arc::new(dev2.clone())]);
+    let cfg3 = EngineConfig::new(
         store.clone(),
         providers2,
         test_git_config(&dir.path().join("wt2"), &dir.path().join("gh2")),
     );
-    cfg3.setter_provider = Some("setter_p".to_owned());
     let engine3 = EngineHandle::new(cfg3);
     let feat2 = engine3
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id,
-            title: "Single start".to_owned(),
-            description: "Two starts share one runner".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(
+            &ws.workspace.id,
+            "Single start",
+            "Two starts share one runner",
+            &valid_brief("app"),
+        )
         .await
         .unwrap();
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .find_pending_task(&feat2.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    engine3.brief_approve(&feat2.id, 1).await.unwrap();
     engine3
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feat2.id.clone(),
@@ -2046,12 +1671,6 @@ name: Pause Write Flow
 description: A paused write turn must not be resent.
 repos: [app]
 agents:
-  - id: setter
-    name: Setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: Developer
     provider: hold_writer
@@ -2059,10 +1678,6 @@ agents:
     responsibility: Code
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
 ";
@@ -2080,34 +1695,21 @@ steps:
         interrupt_notify: Arc::new(tokio::sync::Notify::new()),
         turns: Arc::clone(&turns),
     };
-    let setter = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(valid_brief_jsonl("app")).with_id("setter_p"),
-    );
-    let mut cfg = EngineConfig::new(
+    let cfg = EngineConfig::new(
         store.clone(),
-        ProviderRegistry::new(vec![Arc::new(setter), Arc::new(writer)]),
+        ProviderRegistry::new(vec![Arc::new(writer)]),
         test_git_config(&dir.path().join("wt"), &dir.path().join("gh")),
     );
-    cfg.setter_provider = Some("setter_p".to_owned());
     let engine = EngineHandle::new(cfg);
     let feat = engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: ws.workspace.id,
-            title: "Pause write".to_owned(),
-            description: "Pause during a write turn".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(
+            &ws.workspace.id,
+            "Pause write",
+            "Pause during a write turn",
+            &valid_brief("app"),
+        )
         .await
         .unwrap();
-    wait_until(Duration::from_secs(5), || async {
-        store
-            .find_pending_task(&feat.id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    engine.brief_approve(&feat.id, 1).await.unwrap();
     engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feat.id.clone(),

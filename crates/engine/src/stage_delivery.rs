@@ -469,12 +469,23 @@ pub(crate) async fn reject(
     fix.depends_on = vec![source.key.clone()];
     // The fix follows the note, not the steps planned for the original task.
     fix.developer_plan = Vec::new();
-    let features_plan = thread_backlog::latest_confirmed(shared, &params.thread_id)
-        .await?
-        .and_then(|backlog| backlog.understanding);
+    let plan = thread_backlog::latest_confirmed(shared, &params.thread_id).await?;
+    let first_step = thread_backlog::first_step(
+        shared,
+        &params.thread_id,
+        plan.as_ref().and_then(|p| p.route),
+    )
+    .await;
+    let features_plan = plan.and_then(|backlog| backlog.understanding);
     fix.feature_id = Some(
-        thread_backlog::create_task(shared, &params.thread_id, &fix, features_plan.as_ref())
-            .await?,
+        thread_backlog::create_task(
+            shared,
+            &params.thread_id,
+            &fix,
+            features_plan.as_ref(),
+            &first_step,
+        )
+        .await?,
     );
     items.push(fix.clone());
     draft_items.push(fix);

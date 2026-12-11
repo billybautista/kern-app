@@ -253,6 +253,7 @@ pub(crate) async fn project_routes(
         return (custom, Vec::new(), Vec::new());
     };
     let mut full = parsed.workflow;
+    full.drop_setter_steps();
     let mut short = parse_workflow_yaml(TEMPLATE_CORTO_YAML)
         .map(|parsed| parsed.workflow)
         .ok();

@@ -52,21 +52,13 @@ pub enum Command {
 
 #[derive(Debug, Subcommand)]
 pub enum FeatureCommand {
-    /// Crea una feature con el texto dado.
-    New {
-        /// Qué querés construir.
-        text: String,
-        /// Workspace por nombre o id (obligatorio si hay más de uno).
-        #[arg(long)]
-        workspace: Option<String>,
-    },
     /// Lista las features.
     List {
         /// Solo las de este workspace (nombre o id).
         #[arg(long)]
         workspace: Option<String>,
     },
-    /// Aprueba el brief, el plan o la entrega que esperan.
+    /// Aprueba el plan o la entrega que esperan.
     Approve {
         /// Id legible (FEAT-001) o interno.
         id: String,

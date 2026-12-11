@@ -31,15 +31,15 @@ use crate::feature_runner::{
     InternalStepOutcome, RunScope, RunnerCommand, TaskWaitOutcome, execute_agent_step,
     wait_for_task_resolution,
 };
+use crate::feature_summary::{
+    block_feature_with_keyed_technical_task, core_status_to_protocol, feature_to_summary,
+    task_record_to_protocol,
+};
 use crate::review_model::{
     DisputeEvent, ObservationMark, OpenBlocking, PromptFinding, ReportParts, ReportStepSpan,
     ReportTask, ReportUsageRow, ReviewPromptParts, assemble_report, build_review_prompt, cap_diff,
     dispute_pairs, extract_json_object, finding_identity, open_review_streak, parse_review_output,
     read_finding_responses, review_output_schema, should_escalate,
-};
-use crate::setter::{
-    block_feature_with_keyed_technical_task, core_status_to_protocol, feature_to_summary,
-    task_record_to_protocol,
 };
 use crate::step_planner::{
     PlannerDecision, delivery_failures, delivery_revision_of, newest_records, next_delivery_key,
