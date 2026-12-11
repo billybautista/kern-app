@@ -79,6 +79,8 @@ export interface ComposerProps {
   onSubmit: (payload: ComposerSubmit) => Promise<boolean>;
   /** Goes first in the line below the box of a new thread. */
   projectPicker?: ReactNode;
+  /** A plan in the chat waits for the user: the box is where it is changed. */
+  planWaiting?: boolean;
 }
 
 interface MenuTrigger {
@@ -124,6 +126,7 @@ export const Composer = memo(function Composer({
   sending,
   onSubmit,
   projectPicker,
+  planWaiting = false,
 }: ComposerProps) {
   const { t } = useI18n();
   const commands = useCommands();
@@ -439,7 +442,9 @@ export const Composer = memo(function Composer({
             placeholder={
               running
                 ? t("composer.chat.steerPlaceholder")
-                : t("composer.chat.placeholder")
+                : planWaiting
+                  ? t("composer.chat.planPlaceholder")
+                  : t("composer.chat.placeholder")
             }
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}

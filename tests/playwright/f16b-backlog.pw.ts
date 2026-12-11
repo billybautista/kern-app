@@ -51,30 +51,32 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
   const summary = page.getByTestId("backlog-card");
   await expect(summary).toContainText("5 tasks");
   await expect(summary.getByTestId("backlog-item")).toHaveCount(0);
-  await expect(page.getByTestId("plan-panel")).toHaveCount(0);
+  await expect(page.getByTestId("session-panel")).toHaveCount(0);
 
-  await summary.getByTestId("plan-open").click();
-  const plan = page.getByTestId("plan-panel").getByTestId("plan-view");
+  await summary.getByTestId("backlog-card-open").click();
+  const plan = page.getByTestId("session-panel").getByTestId("plan-view");
   await expect(plan.getByTestId("backlog-item")).toHaveCount(5);
   await expect(plan).toContainText("después de API de reportes");
   await expect(plan.getByTestId("plan-criteria").first()).toBeVisible();
 
-  // The change is asked for in the plan's own chat box.
-  await plan.getByTestId("plan-change-input").fill("Exportar a CSV");
-  await plan.getByTestId("plan-change-input").press("Enter");
+  // The change is asked for in the plan's own chat box, under the plan.
+  const changeInput = page
+    .getByTestId("session-panel")
+    .getByTestId("plan-change-input");
+  await changeInput.fill("Exportar a CSV");
+  await changeInput.press("Enter");
   await expect(plan).toHaveAttribute("data-version", "2");
   await expect(plan.getByTestId("backlog-item")).toHaveCount(6);
-  await expect(plan.getByTestId("backlog-item").nth(2)).toContainText("Nueva");
+  await expect(plan.getByTestId("backlog-item").nth(2)).toContainText(
+    "Exportar a CSV",
+  );
 
-  // The same plan opens as a subpage of the session, and the session crumb
-  // goes back to the chat.
-  await summary.getByTestId("plan-open-large").click();
-  const large = page.getByTestId("session-subpage").getByTestId("plan-view");
-  await expect(large.getByTestId("backlog-item")).toHaveCount(6);
-  await page.getByTestId("subpage-back").click();
-  await expect(page.getByTestId("session-subpage")).toHaveCount(0);
+  // The panel's own button takes the same plan over the window, and back.
+  await page.getByTestId("session-panel-fullscreen").click();
+  await expect(plan.getByTestId("backlog-item")).toHaveCount(6);
+  await page.getByTestId("session-panel-exit-fullscreen").click();
 
-  // Opening the large plan closed the one beside the chat: the card confirms.
+  // The card in the chat confirms the plan too.
   await summary.getByTestId("backlog-card-approve").click();
   // The approved plan lists its tasks with where each one is.
   await expect(summary.getByTestId("backlog-task")).toHaveCount(6);
@@ -102,11 +104,13 @@ test("changes the classification and the advice of a step before confirming @AC-
 
   const summary = page.getByTestId("backlog-card");
   await expect(summary).toContainText("5 tasks");
-  await summary.getByTestId("plan-open").click();
-  const plan = page.getByTestId("plan-panel").getByTestId("plan-view");
+  await summary.getByTestId("backlog-card-open").click();
+  const plan = page.getByTestId("session-panel").getByTestId("plan-view");
   await expect(plan.getByTestId("backlog-item")).toHaveCount(5);
 
   // Turning the set into one task merges it, and the change is recorded.
+  // How the request is classified stays folded until it is opened.
+  await plan.getByTestId("plan-options").locator("summary").click();
   await plan
     .getByRole("combobox", { name: "Clasificación del pedido" })
     .click();

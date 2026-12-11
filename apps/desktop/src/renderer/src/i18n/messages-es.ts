@@ -230,8 +230,8 @@ export const messagesEs = {
   "composer.existingConfig.label": "Configuración de la sesión",
   "composer.existingConfig.startNew": "Nueva sesión con otra configuración",
   "composer.chat.inputAria": "Mensaje",
-  "composer.chat.placeholder":
-    "Contá qué necesitás. @ para rutas, / para comandos",
+  "composer.chat.placeholder": "Contá qué necesitás · @ archivos · / comandos",
+  "composer.chat.planPlaceholder": "Pedí un cambio al plan o escribí otra cosa",
   "composer.chat.steerPlaceholder":
     "Enviá una indicación mientras el agente trabaja…",
   "composer.chat.send": "Enviar",
@@ -728,10 +728,8 @@ export const messagesEs = {
   "delivery.problem": "Marcar un problema",
   "delivery.problem.label": "Qué está mal",
   "delivery.problem.send": "Crear la corrección",
-  "plan.openFull": "Ver plan completo",
   "plan.open": "Ver plan",
   "plan.close": "Cerrar plan",
-  "plan.large": "Pantalla grande",
   "plan.page": "Plan",
   "plan.openPage": "Ver el plan",
   "plan.kind.task": "Una task",
@@ -809,7 +807,6 @@ export const messagesEs = {
   "plan.sideChat.title": "Cambios al plan",
   "plan.sideChat.empty":
     "Pedí acá lo que quieras cambiar del plan y miralo cambiar al lado. El resto de la conversación sigue en el chat de la sesión.",
-  "plan.chat.hint": "o escribí en el chat qué querés cambiar.",
   "plan.card.more": "y {count} más",
   "plan.step.understanding": "Entender",
   "plan.step.workflow": "Workflow",
