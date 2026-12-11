@@ -294,6 +294,19 @@ pub struct FeatureDetail {
     /// `zone`, `concurrency`, `pending_decisions`) or `starting`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_queue: Option<String>,
+    /// For a task of a confirmed plan that has not started: the blocked tasks
+    /// it waits for. `feature.skip_blocked_dependencies` starts it without them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_dependencies: Vec<PlanDependencyInfo>,
+}
+
+/// A task of the same plan that another task waits for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanDependencyInfo {
+    pub feature_id: String,
+    pub readable_id: String,
+    pub title: String,
 }
 
 // --- Task size ---

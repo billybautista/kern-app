@@ -563,3 +563,87 @@ fn sqlite3(db: &std::path::Path, sql: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[tokio::test]
+async fn a_side_task_leaves_the_feature_its_count_and_its_clock_alone() {
+    let (_dir, store, _ws, _repo, feature_id) = setup_store_with_feature().await;
+    let intervals = store.list_time_intervals(&feature_id).await.unwrap();
+    let question = || NewHumanTask {
+        feature_id: feature_id.clone(),
+        step: "develop".to_owned(),
+        kind: HumanTaskKind::Question,
+        title: "¿Qué texto lleva el botón?".to_owned(),
+        instructions_md: "Se sigue con «Guardar».".to_owned(),
+        options: vec![],
+        expected_response: "Responder cuando puedas".to_owned(),
+    };
+
+    let side = store
+        .create_side_task_with_key(question(), "side-question:1", None)
+        .await
+        .unwrap();
+    assert!(!side.task.blocking);
+    assert_eq!(side.feature.status, "running");
+    assert_eq!(side.pending_count, 0);
+    assert_eq!(
+        store.count_pending_human_tasks(&feature_id).await.unwrap(),
+        0
+    );
+    assert_eq!(
+        store.list_time_intervals(&feature_id).await.unwrap(),
+        intervals
+    );
+    assert_eq!(
+        store
+            .list_pending_side_tasks(&feature_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        store
+            .find_pending_task(&feature_id, "develop")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // A block cancels what would drive the step, not what waits on the side.
+    store
+        .block_feature_with_technical_task(&feature_id, "develop", "technical:x", "Falló", None)
+        .await
+        .unwrap();
+    let still = store.get_human_task(&side.task.id).await.unwrap();
+    assert_eq!(still.status, HumanTaskStatus::Pending);
+
+    // Answering it changes only the task.
+    let answered = store
+        .respond_human_task(
+            &side.task.id,
+            kern_core::HumanTaskResponse {
+                selected_option: None,
+                text: Some("Enviar".to_owned()),
+                data: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(answered.task.status, HumanTaskStatus::Resolved);
+    assert_eq!(answered.feature_status, FeatureStatus::Blocked);
+    assert!(
+        store
+            .list_pending_side_tasks(&feature_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // A side task needs a feature that is going on.
+    let err = store
+        .create_side_task_with_key(question(), "side-question:2", None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StoreError::InvalidState(_)), "{err:?}");
+}

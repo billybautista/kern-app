@@ -381,15 +381,29 @@ export function taskPresentation(task: HumanTaskItem): TaskPresentation {
   return "generic";
 }
 
-export function pendingTasks(tasks: readonly HumanTaskItem[]): HumanTaskItem[] {
-  return tasks.filter((task) => task.status === "pending");
+/** A task that stops its feature until the user answers it. */
+export function stopsTheTask(task: HumanTaskItem): boolean {
+  return task.blocking !== false;
 }
 
+/** What is pending, with what stops the task first. */
+export function pendingTasks(tasks: readonly HumanTaskItem[]): HumanTaskItem[] {
+  const pending = tasks.filter((task) => task.status === "pending");
+  return [
+    ...pending.filter(stopsTheTask),
+    ...pending.filter((task) => !stopsTheTask(task)),
+  ];
+}
+
+/** Only what stops the task waits for the user: the rest goes on meanwhile. */
 export function featureWaitsForUser(
   featureId: string,
   tasks: readonly HumanTaskItem[],
 ): boolean {
   return tasks.some(
-    (task) => task.featureId === featureId && task.status === "pending",
+    (task) =>
+      task.featureId === featureId &&
+      task.status === "pending" &&
+      stopsTheTask(task),
   );
 }

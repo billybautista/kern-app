@@ -48,7 +48,10 @@ pub use model_catalog::{
 };
 pub use plan_approval::is_plan_approval;
 pub use quota::{DEFAULT_WINDOW_MS, ProviderQuota, QuotaStatus};
-pub use scheduler::{MAX_PENDING_DECISIONS, QueueReason, Schedule, ScheduledTask, schedule};
+pub use scheduler::{
+    MAX_PENDING_DECISIONS, QueueReason, Schedule, ScheduledTask, blocked_dependencies, schedule,
+    without_skipped,
+};
 pub use task_traits::{TaskKind, TaskRisk, TaskTraitError};
 pub use waves::{WavePlan, plan_waves};
 

@@ -178,7 +178,23 @@ pub struct DeveloperQuestion {
     pub id: String,
     pub question: String,
     pub why: String,
+    /// What the agent proposed: `false` when it can go on without the answer.
+    pub blocking: bool,
+    /// What the agent does meanwhile, when it can go on.
+    pub assumption: String,
 }
+
+impl DeveloperQuestion {
+    /// Kern decides: a question waits for the answer unless the agent can go
+    /// on and said what it assumes meanwhile. Without an assumption there is
+    /// nothing to go on with.
+    pub fn waits_for_answer(&self) -> bool {
+        self.blocking || self.assumption.is_empty()
+    }
+}
+
+/// Starts the line of a side question that says what Kern goes on with.
+pub(crate) const ASSUMPTION_MARK: &str = "**Mientras tanto, se sigue con:** ";
 
 pub fn parse_questions(value: &Value) -> Vec<DeveloperQuestion> {
     let text = |item: &Value, key: &str| {
@@ -200,9 +216,87 @@ pub fn parse_questions(value: &Value) -> Vec<DeveloperQuestion> {
                 .map(|question| question.trim().to_owned())
                 .unwrap_or_else(|| text(item, "question")),
             why: text(item, "why"),
+            blocking: item
+                .get("blocking")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            assumption: text(item, "assumption"),
         })
         .filter(|item| !item.question.is_empty())
         .collect()
+}
+
+/// Leaves `question` to the user without stopping the feature. Asking the
+/// same question again, in this turn or a later one, leaves no second task.
+pub async fn leave_side_question(
+    shared: &EngineShared,
+    feature_id: &str,
+    step_id: &str,
+    question: &DeveloperQuestion,
+) -> Result<(), EngineError> {
+    let identity = serde_json::to_vec(&(step_id, &question.question))?;
+    let logical_key = format!("side-question:{}", hex::encode(Sha256::digest(identity)));
+    if shared
+        .store
+        .find_task_by_logical_key(feature_id, &logical_key)
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let instructions = if question.why.is_empty() {
+        format!("{ASSUMPTION_MARK}{}", question.assumption)
+    } else {
+        format!(
+            "{}\n\n{ASSUMPTION_MARK}{}",
+            question.why, question.assumption
+        )
+    };
+    let created = shared
+        .store
+        .create_side_task_with_key(
+            store::NewHumanTask {
+                feature_id: feature_id.to_owned(),
+                step: step_id.to_owned(),
+                kind: HumanTaskKind::Question,
+                title: question.question.clone(),
+                instructions_md: instructions,
+                options: Vec::new(),
+                expected_response: "Responder cuando puedas: la task no espera.".to_owned(),
+            },
+            &logical_key,
+            Some(&shared.redactor),
+        )
+        .await?;
+    shared
+        .events
+        .publish(crate::events::FeatureNotification::TaskCreated(
+            crate::feature_summary::task_record_to_protocol(created.task),
+        ));
+    Ok(())
+}
+
+/// `body` with the questions still waiting on the side, so whoever merges
+/// sees what was assumed.
+pub(crate) fn with_side_questions(body: &str, questions: &[store::HumanTaskRecord]) -> String {
+    if questions.is_empty() {
+        return body.to_owned();
+    }
+    let mut text = format!(
+        "{}\n\n## Preguntas sin responder\n\nNo frenaron la task: se siguió con el supuesto de cada una.\n",
+        body.trim_end()
+    );
+    for question in questions {
+        text.push_str(&format!("\n- {}", question.title));
+        if let Some(assumption) = question
+            .instructions_md
+            .lines()
+            .find_map(|line| line.strip_prefix(ASSUMPTION_MARK))
+        {
+            text.push_str(&format!(" Supuesto: {assumption}"));
+        }
+    }
+    text
 }
 
 pub enum QuestionAnswer {
@@ -1145,6 +1239,58 @@ fn rfc3339_now() -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_question_goes_on_the_side_only_with_an_assumption() {
+        let questions = parse_questions(&json!({"questions": [
+            {"id": "q1", "question": "¿Qué texto lleva el botón?", "blocking": false, "assumption": "Guardar"},
+            {"id": "q2", "question": "¿Borramos la tabla vieja?", "blocking": false},
+            {"id": "q3", "question": "¿Usamos OAuth?", "why": "cambia el alcance"},
+            "¿Y esto?"
+        ]}));
+        let waits: Vec<bool> = questions
+            .iter()
+            .map(DeveloperQuestion::waits_for_answer)
+            .collect();
+        assert_eq!(waits, [false, true, true, true]);
+        assert_eq!(questions[0].assumption, "Guardar");
+    }
+
+    #[test]
+    fn the_pull_request_lists_the_questions_left_on_the_side() {
+        let task = |title: &str, instructions: &str| store::HumanTaskRecord {
+            id: "t".to_owned(),
+            feature_id: "f".to_owned(),
+            step: "develop".to_owned(),
+            logical_key: None,
+            kind: HumanTaskKind::Question,
+            title: title.to_owned(),
+            instructions_md: instructions.to_owned(),
+            options: Vec::new(),
+            expected_response: String::new(),
+            status: HumanTaskStatus::Pending,
+            response: None,
+            created_at: String::new(),
+            resolved_at: None,
+            blocking: false,
+        };
+        assert_eq!(with_side_questions("Body", &[]), "Body");
+        let body = with_side_questions(
+            "Body\n",
+            &[task(
+                "¿Qué texto lleva el botón?",
+                &format!("Para el alta.\n\n{ASSUMPTION_MARK}Guardar"),
+            )],
+        );
+        assert!(
+            body.starts_with("Body\n\n## Preguntas sin responder"),
+            "{body}"
+        );
+        assert!(
+            body.ends_with("- ¿Qué texto lleva el botón? Supuesto: Guardar"),
+            "{body}"
+        );
+    }
 
     #[test]
     fn classifies_by_purpose_and_never_implicitly_grants_an_environment() {

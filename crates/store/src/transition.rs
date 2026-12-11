@@ -379,7 +379,7 @@ pub(crate) async fn count_pending_human_tasks_tx(
     feature_id: &str,
 ) -> Result<u32, StoreError> {
     let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM human_tasks WHERE feature_id = ? AND status = 'pending'",
+        "SELECT COUNT(*) FROM human_tasks WHERE feature_id = ? AND status = 'pending' AND blocking = 1",
     )
     .bind(feature_id)
     .fetch_one(&mut **tx)

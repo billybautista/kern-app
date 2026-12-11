@@ -1495,6 +1495,50 @@ async fn structured_questions_wait_for_the_user_and_resume_the_session() {
 }
 
 #[tokio::test]
+async fn a_question_with_an_assumption_waits_on_the_side_and_the_task_goes_on() {
+    let dev = RecordingProvider::new(authenticated_fake(
+        "dev_p",
+        vec![done(
+            "listo, con el texto «Guardar»",
+            Some(json!({
+                "questions": [{
+                    "id": "q1",
+                    "question": "¿Qué texto lleva el botón?",
+                    "why": "No está en el plan",
+                    "blocking": false,
+                    "assumption": "Guardar"
+                }]
+            })),
+        )],
+    ));
+    let brief = manual_brief(&[("app", "backend")], "Ok").to_string();
+    let started = launch(
+        one_repo(RepoCommands::default(), vec![]),
+        ProviderRegistry::new(vec![Arc::new(dev.clone())]),
+        &dev_workflow(""),
+        &brief,
+        |_| {},
+        |_| {},
+    )
+    .await;
+    wait_status(&started, FeatureStatus::Completed, 8).await;
+    assert_eq!(
+        dev.prompts("developer").len(),
+        1,
+        "nobody waited for the answer"
+    );
+    let side = started
+        .store
+        .list_pending_side_tasks(&started.feature_id)
+        .await
+        .unwrap();
+    assert_eq!(side.len(), 1, "{side:?}");
+    assert_eq!(side[0].title, "¿Qué texto lleva el botón?");
+    assert!(!side[0].blocking);
+    assert!(side[0].instructions_md.contains("Guardar"), "{side:?}");
+}
+
+#[tokio::test]
 async fn a_feature_grant_skips_later_asks_except_for_commands_that_could_leak() {
     let dev = authenticated_fake(
         "dev_p",

@@ -13,14 +13,15 @@ use protocol::methods::{
     ChatSteer, DiagnosticsExport, DiagnosticsGet, FeatureApplyWorkflow, FeatureBrief,
     FeatureCancel, FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeaturePlannedTasks,
     FeatureReopen, FeatureReportMethod, FeatureResume, FeatureSetSize, FeatureSetTaskModel,
-    FeatureStart, FilesRead, FilesTree, GitDiff, Handshake, InboxList, Method, Ping,
-    ProjectAgentRulesGet, ProjectAgentRulesSet, ProjectContextSet, ProjectCreate, ProjectDelete,
-    ProjectKnowledge, ProjectList, ProjectMemoryAdd, ProjectMemoryDecide, ProjectNoteDelete,
-    ProjectNoteSave, ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh,
-    RepoAdd, RepoBranches, RepoClone, RepoIcon, RepoPublishLocalWork, RepoRemove, RepoSwitchBranch,
-    SettingsQueueLimitsGet, SettingsQueueLimitsSet, Subscribe, SystemActivity, SystemInfo, TaskGet,
-    TaskRespond, TeamDeleteAgent, TeamList, TeamSaveAgent, TerminalClose, TerminalList,
-    TerminalOpen, TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
+    FeatureSkipBlockedDependencies, FeatureStart, FilesRead, FilesTree, GitDiff, Handshake,
+    InboxList, Method, Ping, ProjectAgentRulesGet, ProjectAgentRulesSet, ProjectContextSet,
+    ProjectCreate, ProjectDelete, ProjectKnowledge, ProjectList, ProjectMemoryAdd,
+    ProjectMemoryDecide, ProjectNoteDelete, ProjectNoteSave, ProjectUpdate,
+    ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd, RepoBranches, RepoClone,
+    RepoIcon, RepoPublishLocalWork, RepoRemove, RepoSwitchBranch, SettingsQueueLimitsGet,
+    SettingsQueueLimitsSet, Subscribe, SystemActivity, SystemInfo, TaskGet, TaskRespond,
+    TeamDeleteAgent, TeamList, TeamSaveAgent, TerminalClose, TerminalList, TerminalOpen,
+    TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
     ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
     ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
     ThreadEnvironment, ThreadList, ThreadLocalWork, ThreadMove, ThreadPlanAdvise, ThreadPlanAgent,
@@ -147,6 +148,7 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(FeaturePause);
     method!(FeatureResume);
     method!(FeatureCancel);
+    method!(FeatureSkipBlockedDependencies);
     method!(FeatureGet);
     method!(FeatureList);
     method!(FeatureBrief);

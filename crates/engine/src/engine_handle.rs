@@ -1056,6 +1056,18 @@ impl EngineHandle {
             plan_queue: crate::backlog_run::plan_queue(&self.shared, feature_id)
                 .await?
                 .map(str::to_owned),
+            blocked_dependencies: crate::backlog_run::blocked_dependencies(
+                &self.shared,
+                feature_id,
+            )
+            .await?
+            .into_iter()
+            .map(|dependency| protocol::PlanDependencyInfo {
+                feature_id: dependency.feature_id,
+                readable_id: dependency.readable_id,
+                title: dependency.title,
+            })
+            .collect(),
         })
     }
 
@@ -1437,6 +1449,38 @@ impl EngineHandle {
             }
         }
         Ok(())
+    }
+
+    /// The user chose to start `feature_id` without the blocked tasks it
+    /// waits for. Kern starts it on the next pass of the plan, if nothing
+    /// else holds it.
+    pub async fn skip_blocked_dependencies(
+        &self,
+        feature_id: &str,
+    ) -> Result<protocol::FeatureDetail, EngineError> {
+        let blocked = crate::backlog_run::blocked_dependencies(&self.shared, feature_id).await?;
+        if blocked.is_empty() {
+            return Err(EngineError::FeatureNotReady(
+                "no espera a ninguna task bloqueada".to_owned(),
+            ));
+        }
+        let keys: Vec<String> = blocked
+            .iter()
+            .map(|dependency| dependency.key.clone())
+            .collect();
+        self.shared
+            .store
+            .skip_plan_dependencies(feature_id, &keys)
+            .await?;
+        let thread = self.shared.store.thread_of_feature(feature_id).await?;
+        self.run_backlog(&thread.id).await?;
+        let detail = self.get_feature(feature_id).await?;
+        self.shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &self.shared.store.get_feature(feature_id).await?,
+            )));
+        Ok(detail)
     }
 
     async fn run_backlog(&self, thread_id: &str) -> Result<(), EngineError> {

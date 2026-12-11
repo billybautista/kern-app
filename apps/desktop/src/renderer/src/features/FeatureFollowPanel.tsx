@@ -20,6 +20,7 @@ import {
   liveExecutionMs,
   pendingTasks,
   stepProgress,
+  stopsTheTask,
   taskCount,
 } from "./follow-model";
 import { PendingDecisions } from "./PendingDecisions";
@@ -356,6 +357,8 @@ export function FeatureFollowPanel({
   const progress = stepProgress(feature.steps, feature.tasks ?? []);
   const allowed = featureActions(feature.status);
   const waiting = pendingTasks(tasks);
+  const stopping = waiting.filter(stopsTheTask);
+  const aside = waiting.length - stopping.length;
   const limit =
     feature.status === "running" && feature.limitWait != null
       ? feature.limitWait
@@ -397,7 +400,7 @@ export function FeatureFollowPanel({
       className="flex flex-col gap-[var(--kern-space-5)]"
     >
       <div className="flex flex-wrap items-center gap-[var(--kern-space-4)]">
-        {feature.status === "waiting_for_user" && waiting.length > 0 ? null : (
+        {feature.status === "waiting_for_user" && stopping.length > 0 ? null : (
           <Badge tone={featureStatusTone(feature.status)}>
             {t(featureStatusKey(feature.status))}
           </Badge>
@@ -412,9 +415,14 @@ export function FeatureFollowPanel({
             {t("feature.queue.badge")}
           </Badge>
         ) : null}
-        {waiting.length > 0 ? (
+        {stopping.length > 0 ? (
           <Badge tone="warning" data-testid="feature-waits-for-you">
             {t("feature.waitsForYou")}
+          </Badge>
+        ) : null}
+        {aside > 0 ? (
+          <Badge tone="info" data-testid="feature-side-tasks">
+            {t("task.side.badge")}
           </Badge>
         ) : null}
         <div className="ml-auto flex gap-[var(--kern-space-2)]">

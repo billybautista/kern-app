@@ -84,6 +84,7 @@ pub const FEATURE_SET_SIZE: &str = "feature.set_size";
 pub const FEATURE_PAUSE: &str = "feature.pause";
 pub const FEATURE_RESUME: &str = "feature.resume";
 pub const FEATURE_CANCEL: &str = "feature.cancel";
+pub const FEATURE_SKIP_BLOCKED_DEPENDENCIES: &str = "feature.skip_blocked_dependencies";
 pub const FEATURE_GET: &str = "feature.get";
 pub const FEATURE_LIST: &str = "feature.list";
 pub const FEATURE_BRIEF: &str = "feature.brief";
@@ -149,7 +150,7 @@ pub const FILES_READ: &str = "files.read";
 pub const REPO_ICON: &str = "repo.icon";
 
 /// Every request method name.
-pub const ALL: [&str; 102] = [
+pub const ALL: [&str; 103] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -189,6 +190,7 @@ pub const ALL: [&str; 102] = [
     FEATURE_PAUSE,
     FEATURE_RESUME,
     FEATURE_CANCEL,
+    FEATURE_SKIP_BLOCKED_DEPENDENCIES,
     FEATURE_GET,
     FEATURE_LIST,
     FEATURE_BRIEF,
@@ -300,6 +302,7 @@ pub struct FeatureSetSize;
 pub struct FeaturePause;
 pub struct FeatureResume;
 pub struct FeatureCancel;
+pub struct FeatureSkipBlockedDependencies;
 pub struct FeatureGet;
 pub struct FeatureList;
 pub struct FeatureBrief;
@@ -582,6 +585,12 @@ impl Method for FeatureApplyWorkflow {
 
 impl Method for FeatureStart {
     const NAME: &'static str = FEATURE_START;
+    type Params = FeatureIdParams;
+    type Result = FeatureDetail;
+}
+
+impl Method for FeatureSkipBlockedDependencies {
+    const NAME: &'static str = FEATURE_SKIP_BLOCKED_DEPENDENCIES;
     type Params = FeatureIdParams;
     type Result = FeatureDetail;
 }

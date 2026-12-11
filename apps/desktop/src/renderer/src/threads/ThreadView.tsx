@@ -331,6 +331,7 @@ export function ThreadView({
     <FeatureFocusView
       key={taskId}
       featureId={taskId}
+      onOpenFeature={onOpenFeature}
       renderLayout={renderTask}
       inSessionPanel={hasChat}
       onSplit={
