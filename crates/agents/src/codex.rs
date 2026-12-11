@@ -58,6 +58,10 @@ pub struct CodexThreadConfig {
 
 /// Builds the Codex thread sandbox, `sandboxPolicy`, and `shell_environment_policy`
 /// from `request` according to [`PermissionMode`] and [`kern_core::EnvPolicy`].
+///
+/// `project_doc_max_bytes: 0` keeps Codex from reading `AGENTS.md` on its own:
+/// Kern writes the rules of every repository into the instructions
+/// (`repo_context`), the same for every provider, and they would come twice.
 pub fn build_codex_thread_config(request: &SessionRequest) -> CodexThreadConfig {
     let mut allowed_names: BTreeSet<String> = BTreeSet::new();
     for var in &request.env_policy.minimal_vars {
@@ -89,7 +93,10 @@ pub fn build_codex_thread_config(request: &SessionRequest) -> CodexThreadConfig 
             approval_policy: "on-request".to_owned(),
             writable_roots: request.writable_roots.clone(),
             sandbox_policy: json!({ "type": "externalSandbox", "networkAccess": "enabled" }),
-            config: json!({ "shell_environment_policy": shell_environment_policy }),
+            config: json!({
+                "shell_environment_policy": shell_environment_policy,
+                "project_doc_max_bytes": 0,
+            }),
             shell_environment_policy,
         };
     }
@@ -101,6 +108,7 @@ pub fn build_codex_thread_config(request: &SessionRequest) -> CodexThreadConfig 
             });
             let config = json!({
                 "shell_environment_policy": shell_environment_policy,
+                "project_doc_max_bytes": 0,
             });
             CodexThreadConfig {
                 sandbox: "read-only".to_owned(),
@@ -128,6 +136,7 @@ pub fn build_codex_thread_config(request: &SessionRequest) -> CodexThreadConfig 
             });
             let config = json!({
                 "shell_environment_policy": shell_environment_policy,
+                "project_doc_max_bytes": 0,
                 "sandbox_workspace_write": {
                     "writable_roots": root_strings,
                     "network_access": true,

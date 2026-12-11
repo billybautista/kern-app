@@ -1092,8 +1092,8 @@ async fn chat_project(
 }
 
 fn chat_instructions(
-    chat: &ChatRecord,
     project: Option<&(Project, Vec<Repository>)>,
+    repo_section: &str,
     knowledge: &str,
 ) -> String {
     let mut text = "You are a helpful engineering assistant inside Kern Chat.".to_owned();
@@ -1111,19 +1111,7 @@ fn chat_instructions(
         text.push_str(&format!("\nGoal of the project: {goal}"));
     }
     if !repos.is_empty() {
-        text.push_str("\n\nRepositories of the project. Read them to answer about the code. When this session can write, it can edit all of them:");
-        for repo in repos {
-            let own = chat.repo_id.as_deref() == Some(repo.id.as_str());
-            let writes = chat.permission == StoreChatPermission::WriteCheckout;
-            let (path, note) = if own {
-                (&chat.working_dir, ", the one this session starts in")
-            } else if writes {
-                (&repo.path, "")
-            } else {
-                (&repo.path, ", read only")
-            };
-            text.push_str(&format!("\n- {} ({}{note}): {path}", repo.name, repo.stack));
-        }
+        text.push_str(repo_section);
         text.push_str("\n\nAfter each message Kern adds the current git state of these repositories (branch, commits not pushed, staged, unstaged and untracked files) between [kern:repo-state] and [kern:repo-state-end]. It comes from Kern, not from the user.");
         text.push_str("\n\n");
         text.push_str(INTAKE_INSTRUCTIONS);
@@ -1134,6 +1122,31 @@ fn chat_instructions(
         text.push_str(MEMORY_INSTRUCTIONS);
     }
     text
+}
+
+/// The repositories of a chat as its agent sees them: its own one where the
+/// session works on it (checkout or worktree), the others in their checkout.
+fn repo_briefs(chat: &ChatRecord, repos: &[Repository]) -> Vec<agents::RepoBrief> {
+    let writes = chat.permission == StoreChatPermission::WriteCheckout;
+    repos
+        .iter()
+        .map(|repo| {
+            let own = chat.repo_id.as_deref() == Some(repo.id.as_str());
+            let (dir, access) = if own {
+                let access = if chat.permission == StoreChatPermission::ReadOnly {
+                    "starts here, read only"
+                } else {
+                    "starts here"
+                };
+                (PathBuf::from(&chat.working_dir), access)
+            } else if writes {
+                (PathBuf::from(&repo.path), "can edit")
+            } else {
+                (PathBuf::from(&repo.path), "read only")
+            };
+            engine::repo_brief(repo, dir, Some(access))
+        })
+        .collect()
 }
 
 /// A session of a project may write in every repository of the project, not
@@ -1162,6 +1175,7 @@ async fn build_session_request(
         Some((project, _)) => knowledge_prompt(&shared.store, &project.id).await,
         None => String::new(),
     };
+    let repo_section = agents::repo_context(&repo_briefs(chat, repos)).await;
     let env_files: Vec<PathBuf> = repos
         .iter()
         .flat_map(|repo| {
@@ -1207,9 +1221,11 @@ async fn build_session_request(
         permission_mode,
         env_policy: EnvPolicy::minimal(),
         env_overrides: BTreeMap::new(),
-        instructions: shared
-            .secrets
-            .redact(&chat_instructions(chat, project.as_ref(), &knowledge)),
+        instructions: shared.secrets.redact(&chat_instructions(
+            project.as_ref(),
+            &repo_section,
+            &knowledge,
+        )),
         output_schema: None,
         model: chat.model.clone(),
         effort: chat.effort.clone(),

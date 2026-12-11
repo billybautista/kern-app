@@ -892,7 +892,19 @@ pub(crate) async fn execute_agent_step(
             (dir, Vec::new(), PermissionMode::ReadOnly)
         };
 
-        let instructions = build_agent_instructions(agent_def, &step.rules);
+        let access = if write { "you work here" } else { "read only" };
+        let instructions = format!(
+            "{}{}",
+            build_agent_instructions(agent_def, &step.rules),
+            shared.redactor.redact(
+                &agents::repo_context(&[crate::repo_brief(
+                    &repo,
+                    working_dir.clone(),
+                    Some(access),
+                )])
+                .await
+            )
+        );
         let plan_for_prompt = if agent_def.deliverable == Deliverable::Code {
             repo_plan_text(shared, feature_id, &repo).await?
         } else {

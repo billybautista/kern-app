@@ -17,6 +17,7 @@ pub(crate) mod plan_tasks;
 mod pr_text;
 mod pr_watch;
 mod queue_settings;
+mod repo_briefs;
 mod repo_readiness;
 mod review_evidence;
 mod review_fix;
@@ -54,6 +55,7 @@ pub use engine_handle::{CrashHook, EngineConfig, EngineHandle};
 pub use error::EngineError;
 pub use events::{AgentTurnObserver, NoopAgentTurnObserver};
 pub use events::{CrashPoint, EngineEvents, FeatureNotification, NoopEngineEvents};
+pub use repo_briefs::repo_brief;
 pub use step_planner::{ExecutionCursorView, plan_execution_cursor};
 pub use step_planner::{
     PlannerDecision, RepoTurnDisposition, plan_after_failure, plan_next_step,

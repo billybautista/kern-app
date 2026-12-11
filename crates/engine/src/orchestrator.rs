@@ -242,6 +242,12 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         }
     }
 
+    let briefs: Vec<agents::RepoBrief> = job
+        .repos
+        .iter()
+        .map(|repo| crate::repo_brief(repo, PathBuf::from(&repo.path), Some("read only")))
+        .collect();
+    let repo_section = agents::repo_context(&briefs).await;
     let working_dir = PathBuf::from(&job.repos[0].path);
     let base_request = SessionRequest {
         role: "orchestrator".to_owned(),
@@ -252,7 +258,11 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         permission_mode: PermissionMode::ReadOnly,
         env_policy: EnvPolicy::minimal(),
         env_overrides: Default::default(),
-        instructions: format!("{PROMPT_ORCHESTRATOR_MD}{}", job.planner),
+        instructions: format!(
+            "{PROMPT_ORCHESTRATOR_MD}{}{}",
+            job.planner,
+            shared.redactor.redact(&repo_section)
+        ),
         output_schema: Some(proposal_schema(phase)),
         model: None,
         effort: None,

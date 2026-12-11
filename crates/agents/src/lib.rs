@@ -15,6 +15,7 @@ mod model_discovery;
 pub mod process_ledger;
 pub mod provider_status_check;
 pub mod registry;
+pub mod repo_context;
 pub mod schema;
 pub mod supervisor;
 pub mod transport;
@@ -51,6 +52,7 @@ pub use registry::{
     DEFAULT_PROVIDER_CACHE_TTL, ProviderEntry, ProviderListSnapshot, ProviderRefreshSnapshot,
     ProviderRegistry, SystemClock,
 };
+pub use repo_context::{RepoBrief, repo_context};
 pub use schema::{
     drop_optional_nulls, extract_and_validate, extract_json_value, extract_strict_and_validate,
     strict_output_schema, validate_json_schema,

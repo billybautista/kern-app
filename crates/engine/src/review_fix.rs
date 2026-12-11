@@ -304,6 +304,17 @@ pub(crate) async fn fix_small_findings(
         };
         shared.store.put_review_fix(key, &record).await?;
 
+        let repo_section = match ws.repositories.iter().find(|repo| repo.id == run.repo_id) {
+            Some(repo) => {
+                agents::repo_context(&[crate::repo_brief(
+                    repo,
+                    path.clone(),
+                    Some("you work here"),
+                )])
+                .await
+            }
+            None => String::new(),
+        };
         let writable = vec![path.clone()];
         let request = SessionRequest {
             role: run.agent.id.clone(),
@@ -322,7 +333,11 @@ pub(crate) async fn fix_small_findings(
                 overrides.extend(shared.agent_parallelism());
                 overrides
             },
-            instructions: build_agent_instructions(run.agent, &run.step.rules),
+            instructions: format!(
+                "{}{}",
+                build_agent_instructions(run.agent, &run.step.rules),
+                shared.redactor.redact(&repo_section)
+            ),
             output_schema: Some(fixed_schema()),
             model: model.model.clone(),
             effort: None,
