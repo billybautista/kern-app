@@ -56,6 +56,47 @@ pub struct AgentAdvice {
     pub rules: Vec<String>,
 }
 
+/// A place in the team of one plan: who works there, and with which models
+/// when they differ from the agent's. Two seats can hold the same agent, each
+/// in sessions of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSeat {
+    /// Stable inside the plan; tasks are given to it.
+    pub id: String,
+    /// The team agent that works in this seat.
+    pub agent_id: String,
+    pub role: TeamRole,
+    /// How the plan and the board name it, like "Dev 2".
+    pub label: String,
+    /// Empty means the agent's own models, with the session's changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_chain: Vec<ModelRef>,
+}
+
+/// A change to the seats of a plan before it is approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SeatChange {
+    /// One more dev, working as this agent of the team.
+    Add {
+        #[serde(rename = "agentId")]
+        agent_id: String,
+    },
+    /// The seat goes; its tasks go to the other devs.
+    Remove {
+        #[serde(rename = "seatId")]
+        seat_id: String,
+    },
+    /// Other models for this seat only. Empty goes back to the agent's.
+    Models {
+        #[serde(rename = "seatId")]
+        seat_id: String,
+        #[serde(rename = "modelChain")]
+        model_chain: Vec<ModelRef>,
+    },
+}
+
 /// One agent of the team as this plan runs it, with its rules by layer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -238,6 +279,10 @@ pub struct Backlog {
     /// Why this team, in words for the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_reason: Option<String>,
+    /// Who works on this plan. Empty in plans made before seats: those give
+    /// each task to an agent of the team.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seats: Vec<PlanSeat>,
 }
 
 /// A change the user made to the plan itself, recorded in the version it creates.
@@ -266,6 +311,12 @@ pub enum PlanEdit {
     Delivery { delivery: DeliveryMode },
     /// The plan was made again for another level.
     Level { level: PlanLevel },
+    /// A dev joined the plan.
+    SeatAdded { label: String },
+    /// A seat left the plan and its tasks went to the others.
+    SeatRemoved { label: String },
+    /// A seat works with other models.
+    SeatModels { label: String },
 }
 
 /// How the tasks of a plan reach the user.
@@ -352,6 +403,15 @@ pub struct ThreadPlanClassifyParams {
     /// The version the user was looking at; it must still be the latest.
     pub version: u32,
     pub kind: BacklogKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPlanSeatParams {
+    pub thread_id: String,
+    /// The version the user was looking at; it must still be the latest.
+    pub version: u32,
+    pub change: SeatChange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

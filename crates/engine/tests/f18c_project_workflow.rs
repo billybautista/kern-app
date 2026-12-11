@@ -797,6 +797,7 @@ fn coordinator_answer() -> Value {
     json!({
         "summary": "Hours report", "stages": [], "tasks": [],
         "teamReason": "Web and backend can be built at the same time.",
+        "devSeats": 3,
         "understanding": { "goal": "Report hours", "scope": ["a screen"],
                            "outOfScope": ["export"], "assumptions": [] }
     })
@@ -881,11 +882,148 @@ async fn a_large_request_has_the_coordinator_then_the_tech_lead_and_one_approval
     let asked = world.roles.turns_of("orchestrator");
     assert_eq!(asked.len(), 2);
     assert!(asked[0].contains("as the Coordinator of a large request"));
-    assert!(!asked[0].contains("Devs of the team"));
-    // The Tech Lead writes the tasks for what the Coordinator understood.
+    assert!(!asked[0].contains("Seats of this plan"));
+    // The Tech Lead writes the tasks for what the Coordinator understood,
+    // for the seats the Coordinator asked for: itself and three devs.
     assert!(asked[1].contains("Phase: tasks"));
     assert!(asked[1].contains("Report hours"));
-    assert!(asked[1].contains("Devs of the team"));
+    assert!(asked[1].contains("Seats of this plan"));
+    let seats: Vec<(&str, &str)> = plan
+        .seats
+        .iter()
+        .map(|seat| (seat.id.as_str(), seat.label.as_str()))
+        .collect();
+    assert_eq!(
+        seats,
+        [
+            ("tech-lead", "Tech Lead"),
+            ("dev-1", "Dev 1"),
+            ("dev-2", "Dev 2"),
+            ("dev-3", "Dev 3")
+        ]
+    );
+    // The tasks the Tech Lead left without a seat go to devs that work at
+    // the same time.
+    let assignees: Vec<_> = plan
+        .items
+        .iter()
+        .map(|item| item.assignee.clone().unwrap())
+        .collect();
+    assert_eq!(assignees, ["dev-1", "dev-2"]);
+
+    // The full route does not plan a task twice: the approved plan already
+    // says what the developer does.
+    let approved = world
+        .engine
+        .approve_thread_backlog(&world.thread_id, plan.version, false)
+        .await
+        .unwrap();
+    let feature_id = approved.items[0].feature_id.clone().unwrap();
+    let workflow = started_workflow(&world, &feature_id).await;
+    let steps: Vec<&str> = workflow["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step["id"].as_str().unwrap())
+        .collect();
+    assert!(!steps.contains(&"architect"), "{steps:?}");
+    assert!(!steps.contains(&"plan_approval"), "{steps:?}");
+    assert!(steps.contains(&"developer"));
+    let agent = |id: &str| {
+        workflow["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(agent("developer")["name"], "Dev 1");
+    // Another seat reviews it.
+    assert_eq!(agent("reviewer")["name"], "Dev 2");
+    world.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn removing_a_dev_gives_its_tasks_to_the_others() {
+    let world = world(
+        Roles::with_orchestrator(vec![], Some(vec![coordinator_answer(), two_tasks(None)])),
+        None,
+    )
+    .await;
+    world
+        .engine
+        .propose_plan(&world.thread_id, Some(protocol::PlanLevel::Large))
+        .await
+        .unwrap();
+    wait_for_version(&world, 1).await;
+
+    let seat = |version: u32, change: protocol::SeatChange| {
+        world
+            .engine
+            .set_thread_plan_seat(protocol::ThreadPlanSeatParams {
+                thread_id: world.thread_id.clone(),
+                version,
+                change,
+            })
+    };
+    let removed = seat(
+        1,
+        protocol::SeatChange::Remove {
+            seat_id: "dev-2".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+    let ids: Vec<&str> = removed.seats.iter().map(|seat| seat.id.as_str()).collect();
+    assert_eq!(ids, ["tech-lead", "dev-1", "dev-3"]);
+    // The seats are named again: two seats of the same dev are left.
+    assert_eq!(removed.seats[2].label, "Dev 2");
+    let assignees: Vec<_> = removed
+        .items
+        .iter()
+        .map(|item| item.assignee.clone().unwrap())
+        .collect();
+    assert_eq!(assignees, ["dev-1", "dev-3"]);
+
+    // The Tech Lead stays, and so does the last dev.
+    assert!(
+        seat(
+            removed.version,
+            protocol::SeatChange::Remove {
+                seat_id: "tech-lead".to_owned(),
+            },
+        )
+        .await
+        .is_err()
+    );
+    let models = seat(
+        removed.version,
+        protocol::SeatChange::Models {
+            seat_id: "dev-3".to_owned(),
+            model_chain: vec![protocol::ModelRef {
+                provider_id: "claude".to_owned(),
+                model_id: Some("fast".to_owned()),
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        models.seats[2].model_chain[0].model_id.as_deref(),
+        Some("fast")
+    );
+}
+
+async fn started_workflow(world: &World, feature_id: &str) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(snapshot) = world.store.get_feature_workflow(feature_id).await.unwrap() {
+            return serde_json::from_str(&snapshot.model_json).unwrap();
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test]
@@ -1050,13 +1188,13 @@ async fn the_team_plans_assigns_and_plays_each_task_with_its_rule_layers() {
         .await
         .unwrap();
     let record = wait_for_version(&world, 1).await;
-    // A small clear request skips to the tasks; the devs were offered to it.
+    // A medium request has the Tech Lead and one dev, offered as seats.
     assert!(
         world
             .roles
             .turns_of("orchestrator")
             .iter()
-            .any(|prompt| prompt.contains("Devs of the team") && prompt.contains("Bruno"))
+            .any(|prompt| prompt.contains("Seats of this plan") && prompt.contains("id dev-1"))
     );
     let plan = world
         .engine
@@ -1065,14 +1203,50 @@ async fn the_team_plans_assigns_and_plays_each_task_with_its_rule_layers() {
         .unwrap()
         .backlog
         .unwrap();
-    // Kern balanced the tasks the planner left without a dev.
+    // Kern gave the tasks the planner left without a seat to the dev.
     let assignees: Vec<_> = plan
         .items
         .iter()
         .map(|item| item.assignee.clone().unwrap())
         .collect();
-    assert_eq!(assignees, [first_dev.id.clone(), bruno.id.clone()]);
+    assert_eq!(assignees, ["dev-1", "dev-1"]);
     assert_eq!(plan.team.len(), 4);
+    assert_eq!(plan.seats.len(), 2);
+
+    // The user adds Bruno to this plan: a seat of its own.
+    let seated = world
+        .engine
+        .set_thread_plan_seat(protocol::ThreadPlanSeatParams {
+            thread_id: world.thread_id.clone(),
+            version: u32::try_from(record.version).unwrap(),
+            change: protocol::SeatChange::Add {
+                agent_id: bruno.id.clone(),
+            },
+        })
+        .await
+        .unwrap();
+    let bruno_seat = seated.seats.last().unwrap().clone();
+    assert_eq!(bruno_seat.id, "dev-2");
+    assert_eq!(bruno_seat.label, "Bruno");
+    assert_eq!(
+        seated.edit,
+        Some(protocol::PlanEdit::SeatAdded {
+            label: "Bruno".to_owned()
+        })
+    );
+    // An agent that is not a seat of the plan takes no task.
+    assert!(
+        world
+            .engine
+            .assign_thread_plan_task(protocol::ThreadPlanAssignParams {
+                thread_id: world.thread_id.clone(),
+                version: seated.version,
+                key: "one".to_owned(),
+                assignee: bruno.id.clone(),
+            })
+            .await
+            .is_err()
+    );
     assert_eq!(
         plan.delivery,
         protocol::DeliveryMode::PerTask,
@@ -1083,9 +1257,9 @@ async fn the_team_plans_assigns_and_plays_each_task_with_its_rule_layers() {
         .engine
         .assign_thread_plan_task(protocol::ThreadPlanAssignParams {
             thread_id: world.thread_id.clone(),
-            version: u32::try_from(record.version).unwrap(),
+            version: seated.version,
             key: "one".to_owned(),
-            assignee: bruno.id.clone(),
+            assignee: bruno_seat.id.clone(),
         })
         .await
         .unwrap();
@@ -1145,7 +1319,7 @@ async fn the_team_plans_assigns_and_plays_each_task_with_its_rule_layers() {
     assert_eq!(developer["rules"], json!(["Bruno's own rule"]));
     assert_eq!(developer["projectRules"], json!(["Project rule"]));
     assert_eq!(developer["sessionRules"], json!(["Session rule"]));
-    // Another dev reviews it.
+    // The other seat reviews it.
     assert_eq!(agent("reviewer")["teamAgentId"], json!(first_dev.id));
     world.engine.shutdown().await;
 }

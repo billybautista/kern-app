@@ -7,6 +7,7 @@ import { getKerndClient } from "../kernd-connection";
 import { backlogChanged } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { PlanWorkflow } from "../workflow/PlanWorkflow";
+import { PlanSeats } from "./PlanSeats";
 
 const LEVEL_KEYS = {
   medium: "plan.level.medium",
@@ -80,10 +81,19 @@ export function PlanLevelSection({
           ) : null}
         </span>
       </p>
-      <PlanWorkflow
-        backlog={backlog}
-        threadId={editable ? threadId : undefined}
-      />
+      {(backlog.seats ?? []).length > 0 ? (
+        <PlanSeats
+          backlog={backlog}
+          threadId={threadId}
+          editable={editable}
+          onChanged={onChanged}
+        />
+      ) : (
+        <PlanWorkflow
+          backlog={backlog}
+          threadId={editable ? threadId : undefined}
+        />
+      )}
       {editable ? (
         <div>
           <Button

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use protocol::{AgentAdvice, ModelRef, PlanAgentInfo, TeamRole};
+use protocol::{AgentAdvice, ModelRef, PlanAgentInfo, PlanSeat, TeamRole};
 use store::TeamAgentRecord;
 use store::team::{ROLE_DEV, ROLE_PM, ROLE_TECH_LEAD};
 
@@ -64,6 +64,102 @@ pub(crate) fn write_rule_layers(out: &mut String, layers: &[(&str, &[String])]) 
 }
 
 pub(crate) const PROJECT_RULES_TITLE: &str = "Rules of this project";
+
+/// The seat of the Tech Lead: the one that keeps the delicate tasks.
+pub(crate) const TECH_LEAD_SEAT: &str = "tech-lead";
+
+/// How many devs a plan may ask for at once.
+pub(crate) const MAX_DEV_SEATS: usize = 4;
+
+/// Who plays a part of a task's workflow: an agent of the team, how this plan
+/// names it and the models it runs with.
+#[derive(Debug, Clone)]
+pub(crate) struct Player<'a> {
+    pub agent: &'a TeamAgentRecord,
+    pub label: String,
+    pub chain: Vec<ModelRef>,
+}
+
+/// Who writes a task's code and who reviews it.
+#[derive(Debug, Clone)]
+pub(crate) struct Cast<'a> {
+    pub code: Player<'a>,
+    pub review: Player<'a>,
+}
+
+fn is_dev_seat(seat: &PlanSeat) -> bool {
+    seat.role == TeamRole::Dev
+}
+
+/// Names each seat after its agent, numbering the agents that sit twice.
+pub(crate) fn label_seats(seats: &mut [PlanSeat], team: &Team) {
+    let name = |id: &str| {
+        team.agents
+            .iter()
+            .find(|agent| agent.id == id)
+            .map_or_else(|| id.to_owned(), |agent| agent.name.clone())
+    };
+    let ids: Vec<String> = seats.iter().map(|seat| seat.agent_id.clone()).collect();
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for seat in seats.iter_mut() {
+        let total = ids.iter().filter(|id| **id == seat.agent_id).count();
+        let number = seen.entry(seat.agent_id.clone()).or_insert(0);
+        *number += 1;
+        seat.label = if total > 1 {
+            format!("{} {number}", name(&seat.agent_id))
+        } else {
+            name(&seat.agent_id)
+        };
+    }
+}
+
+/// A seat id no other seat of the plan has.
+pub(crate) fn next_dev_seat_id(seats: &[PlanSeat]) -> String {
+    let taken = seats
+        .iter()
+        .filter_map(|seat| seat.id.strip_prefix("dev-")?.parse::<usize>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("dev-{}", taken + 1)
+}
+
+/// Gives every task without a seat of the plan to the dev seat with the
+/// fewest tasks. A task given to an agent goes to a seat of that agent.
+pub(crate) fn assign_seats(items: &mut [protocol::BacklogItem], seats: &[PlanSeat]) {
+    let devs: Vec<&PlanSeat> = seats.iter().filter(|seat| is_dev_seat(seat)).collect();
+    if devs.is_empty() {
+        return;
+    }
+    let load = |items: &[protocol::BacklogItem], id: &str| {
+        items
+            .iter()
+            .filter(|item| item.assignee.as_deref() == Some(id))
+            .count()
+    };
+    for index in 0..items.len() {
+        let current = items[index].assignee.clone();
+        if current
+            .as_deref()
+            .is_some_and(|id| seats.iter().any(|seat| seat.id == id))
+        {
+            continue;
+        }
+        let of_agent: Vec<&&PlanSeat> = devs
+            .iter()
+            .filter(|seat| Some(seat.agent_id.as_str()) == current.as_deref())
+            .collect();
+        let pool: Vec<&PlanSeat> = if of_agent.is_empty() {
+            devs.clone()
+        } else {
+            of_agent.into_iter().copied().collect()
+        };
+        let lightest = pool
+            .iter()
+            .min_by_key(|seat| load(items, &seat.id))
+            .map(|seat| seat.id.clone());
+        items[index].assignee = lightest;
+    }
+}
 pub(crate) const SESSION_RULES_TITLE: &str = "Rules of this session (they win over the ones above)";
 
 fn model_ref(model: &store::ModelRefRecord) -> ModelRef {
@@ -178,6 +274,128 @@ impl Team {
         out
     }
 
+    /// The seats of a new plan: the Tech Lead, then this many devs taken from
+    /// the devs of the team in turn, so two seats may hold the same dev.
+    pub fn seats_for(&self, dev_seats: usize) -> Vec<PlanSeat> {
+        let mut seats = Vec::new();
+        if let Some(lead) = self.tech_lead() {
+            seats.push(PlanSeat {
+                id: TECH_LEAD_SEAT.to_owned(),
+                agent_id: lead.id.clone(),
+                role: TeamRole::TechLead,
+                label: String::new(),
+                model_chain: Vec::new(),
+            });
+        }
+        let devs: Vec<&TeamAgentRecord> = self.devs().collect();
+        if !devs.is_empty() {
+            for index in 0..dev_seats.clamp(1, MAX_DEV_SEATS) {
+                seats.push(PlanSeat {
+                    id: format!("dev-{}", index + 1),
+                    agent_id: devs[index % devs.len()].id.clone(),
+                    role: TeamRole::Dev,
+                    label: String::new(),
+                    model_chain: Vec::new(),
+                });
+            }
+        }
+        label_seats(&mut seats, self);
+        seats
+    }
+
+    /// The seats of a plan, as the Tech Lead is told about them.
+    pub fn seats_text(&self, seats: &[PlanSeat]) -> String {
+        let mut out = String::from(
+            "\n\nSeats of this plan. Give each task to one of them with `assignee` (its id). Keep the `delicate` tasks for your own seat; give the rest to the devs by specialty and so that they can work at the same time:",
+        );
+        for seat in seats {
+            let specialty = self
+                .agents
+                .iter()
+                .find(|agent| agent.id == seat.agent_id)
+                .map(|agent| agent.specialty.as_str())
+                .filter(|specialty| !specialty.is_empty())
+                .unwrap_or("any");
+            let who = if seat.role == TeamRole::TechLead {
+                "you, the Tech Lead"
+            } else {
+                "dev"
+            };
+            out.push_str(&format!(
+                "\n- id {}: {} ({who}; specialty: {specialty})",
+                seat.id, seat.label
+            ));
+        }
+        out
+    }
+
+    fn agent(&self, id: &str) -> Option<&TeamAgentRecord> {
+        self.agents.iter().find(|agent| agent.id == id)
+    }
+
+    fn seat_player<'a>(&'a self, seat: &PlanSeat, session: &[AgentAdvice]) -> Option<Player<'a>> {
+        let agent = self.agent(&seat.agent_id)?;
+        let chain = if seat.model_chain.is_empty() {
+            self.chain(agent, session)
+        } else {
+            seat.model_chain.clone()
+        };
+        Some(Player {
+            agent,
+            label: seat.label.clone(),
+            chain,
+        })
+    }
+
+    /// Who writes the code of a task given to `assignee` and who reviews it.
+    /// The reviewer sits in another seat: a dev of the same specialty first,
+    /// then any other dev, then the Tech Lead. Without seats, the dev the task
+    /// was given to and another dev of the team.
+    pub fn cast<'a>(
+        &'a self,
+        seats: &[PlanSeat],
+        assignee: Option<&str>,
+        session: &[AgentAdvice],
+    ) -> Option<Cast<'a>> {
+        let agent_player = |agent: &'a TeamAgentRecord| Player {
+            agent,
+            label: agent.name.clone(),
+            chain: self.chain(agent, session),
+        };
+        if seats.is_empty() {
+            let author = self.dev(assignee)?;
+            return Some(Cast {
+                code: agent_player(author),
+                review: agent_player(self.reviewer_for(author)),
+            });
+        }
+        let author_seat = assignee
+            .and_then(|id| seats.iter().find(|seat| seat.id == id))
+            .or_else(|| seats.iter().find(|seat| is_dev_seat(seat)))?;
+        let code = self.seat_player(author_seat, session)?;
+        let specialty = code.agent.specialty.to_lowercase();
+        let others: Vec<&PlanSeat> = seats
+            .iter()
+            .filter(|seat| seat.id != author_seat.id && is_dev_seat(seat))
+            .collect();
+        let same = others.iter().find(|seat| {
+            !specialty.is_empty()
+                && self
+                    .agent(&seat.agent_id)
+                    .is_some_and(|agent| agent.specialty.to_lowercase() == specialty)
+        });
+        let lead = seats
+            .iter()
+            .find(|seat| seat.role == TeamRole::TechLead && seat.id != author_seat.id);
+        let review = same
+            .copied()
+            .or_else(|| others.first().copied())
+            .or(lead)
+            .and_then(|seat| self.seat_player(seat, session))
+            .unwrap_or_else(|| code.clone());
+        Some(Cast { code, review })
+    }
+
     /// The devs of the team, as the Tech Lead is told about them.
     pub fn devs_text(&self) -> String {
         let mut out = String::from(
@@ -235,15 +453,41 @@ impl Team {
     /// the rules of each layer. A role with nobody in the team keeps the
     /// workflow's agent as it is.
     pub fn apply(&self, workflow: &mut Workflow, assignee: Option<&str>, session: &[AgentAdvice]) {
+        self.apply_seats(workflow, &[], assignee, session);
+    }
+
+    /// Like `apply`, with the seats of the plan: the code and the review are
+    /// played by the seats `cast` chooses, under the seats' names and models.
+    pub fn apply_seats(
+        &self,
+        workflow: &mut Workflow,
+        seats: &[PlanSeat],
+        assignee: Option<&str>,
+        session: &[AgentAdvice],
+    ) {
+        let cast = self.cast(seats, assignee, session);
         for agent in &mut workflow.agents {
-            let Some(member) = self.player(agent.deliverable, assignee) else {
+            let played = match (agent.deliverable, &cast) {
+                (Deliverable::Code, Some(cast)) => Some(cast.code.clone()),
+                (Deliverable::Review, Some(cast)) => Some(cast.review.clone()),
+                (deliverable, _) => self.player(deliverable, assignee).map(|member| Player {
+                    agent: member,
+                    label: member.name.clone(),
+                    chain: self.chain(member, session),
+                }),
+            };
+            let Some(Player {
+                agent: member,
+                label,
+                chain,
+            }) = played
+            else {
                 continue;
             };
-            let chain = self.chain(member, session);
             let Some(primary) = chain.first() else {
                 continue;
             };
-            agent.name.clone_from(&member.name);
+            agent.name = label;
             agent.provider.clone_from(&primary.provider_id);
             agent.model.clone_from(&primary.model_id);
             // The team picks the model, not the size of the task.
@@ -368,6 +612,115 @@ mod tests {
             .map(|item| item.assignee.as_deref().unwrap())
             .collect();
         assert_eq!(assignees, ["ana", "bruno", "carla", "ana"]);
+    }
+
+    fn seat_item(key: &str, assignee: Option<&str>) -> protocol::BacklogItem {
+        protocol::BacklogItem {
+            key: key.to_owned(),
+            title: key.to_owned(),
+            summary: String::new(),
+            criteria: Vec::new(),
+            zones: Vec::new(),
+            depends_on: Vec::new(),
+            size: protocol::TaskSizeInfo::Normal,
+            stage: None,
+            feature_id: None,
+            developer_plan: Vec::new(),
+            assignee: assignee.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_plan_seats_the_tech_lead_and_takes_devs_in_turn() {
+        let one_dev = Team {
+            agents: vec![
+                agent("lead", ROLE_TECH_LEAD, "", "codex"),
+                agent("dev", ROLE_DEV, "", "claude"),
+            ],
+            ..Team::default()
+        };
+        let seats = one_dev.seats_for(3);
+        let shown: Vec<(&str, &str, &str)> = seats
+            .iter()
+            .map(|seat| {
+                (
+                    seat.id.as_str(),
+                    seat.agent_id.as_str(),
+                    seat.label.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("tech-lead", "lead", "LEAD"),
+                ("dev-1", "dev", "DEV 1"),
+                ("dev-2", "dev", "DEV 2"),
+                ("dev-3", "dev", "DEV 3"),
+            ]
+        );
+        // Never more than the cap, never fewer than one dev.
+        assert_eq!(one_dev.seats_for(9).len(), 1 + MAX_DEV_SEATS);
+        assert_eq!(one_dev.seats_for(0).len(), 2);
+        // Different devs keep their own names.
+        let labels: Vec<String> = team()
+            .seats_for(2)
+            .into_iter()
+            .map(|seat| seat.label)
+            .collect();
+        assert_eq!(labels, ["LEAD", "ANA", "BRUNO"]);
+    }
+
+    #[test]
+    fn tasks_go_to_seats_of_the_plan_and_to_the_lightest_dev() {
+        let seats = team().seats_for(3);
+        let mut items = vec![
+            seat_item("a", Some("tech-lead")),
+            seat_item("b", Some("bruno")),
+            seat_item("c", None),
+            seat_item("d", Some("nobody")),
+        ];
+        assign_seats(&mut items, &seats);
+        let assignees: Vec<_> = items
+            .iter()
+            .map(|item| item.assignee.as_deref().unwrap())
+            .collect();
+        // The Tech Lead keeps its task; an agent's task goes to its seat.
+        assert_eq!(assignees, ["tech-lead", "dev-2", "dev-1", "dev-3"]);
+        assert_eq!(next_dev_seat_id(&seats), "dev-4");
+    }
+
+    #[test]
+    fn the_tech_lead_codes_its_own_tasks_and_another_seat_reviews() {
+        let team = team();
+        let mut seats = team.seats_for(2);
+        seats[0].model_chain = vec![ModelRef {
+            provider_id: "claude".to_owned(),
+            model_id: Some("strong".to_owned()),
+        }];
+        let cast = team.cast(&seats, Some("tech-lead"), &[]).unwrap();
+        assert_eq!(cast.code.agent.id, "lead");
+        assert_eq!(cast.code.chain[0].model_id.as_deref(), Some("strong"));
+        assert_eq!(cast.review.agent.id, "ana");
+
+        // A dev alone is reviewed by the Tech Lead, in its seat.
+        let alone = team.seats_for(1);
+        let cast = team.cast(&alone, Some("dev-1"), &[]).unwrap();
+        assert_eq!(cast.code.label, "ANA");
+        assert_eq!(cast.review.agent.id, "lead");
+
+        // Two seats of the same dev review each other.
+        let twins = Team {
+            agents: vec![
+                agent("lead", ROLE_TECH_LEAD, "", "codex"),
+                agent("dev", ROLE_DEV, "", "claude"),
+            ],
+            ..Team::default()
+        };
+        let seats = twins.seats_for(2);
+        let cast = twins.cast(&seats, Some("dev-2"), &[]).unwrap();
+        assert_eq!(cast.code.label, "DEV 2");
+        assert_eq!(cast.review.label, "DEV 1");
     }
 
     #[test]

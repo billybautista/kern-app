@@ -64,6 +64,15 @@ function describeEdit(
   edit: PlanEdit,
   t: ReturnType<typeof useI18n>["t"],
 ): string | null {
+  if (edit.type === "seat_added") {
+    return t("plan.edit.seatAdded", { seat: edit.label });
+  }
+  if (edit.type === "seat_removed") {
+    return t("plan.edit.seatRemoved", { seat: edit.label });
+  }
+  if (edit.type === "seat_models") {
+    return t("plan.edit.seatModels", { seat: edit.label });
+  }
   if (edit.type === "level") {
     return t(
       edit.level === "large" ? "plan.edit.levelLarge" : "plan.edit.levelMedium",
@@ -424,7 +433,18 @@ export function PlanView({
         delivery,
       }),
     );
-  const devs = (backlog.team ?? []).filter((agent) => agent.role === "dev");
+  // A plan with seats gives its tasks to a seat; an older one, to a dev.
+  const seats = backlog.seats ?? [];
+  const devs: { id: string; name: string; specialty: string }[] =
+    seats.length > 0
+      ? seats.map((seat) => ({
+          id: seat.id,
+          name: seat.label,
+          specialty:
+            (backlog.team ?? []).find((agent) => agent.id === seat.agentId)
+              ?.specialty ?? "",
+        }))
+      : (backlog.team ?? []).filter((agent) => agent.role === "dev");
   const devName = (id: string | null | undefined) =>
     devs.find((agent) => agent.id === id)?.name ?? devs[0]?.name ?? "";
   const classify = (kind: BacklogKind) =>
