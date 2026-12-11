@@ -18,14 +18,11 @@ use protocol::envelope::{
 };
 use protocol::error::{ErrorCode, RpcError};
 use protocol::features::{
-    AttachmentKindInfo, Brief, BriefAcceptanceCriterion, BriefAffectedRepo, BriefQuestion,
-    BriefUseCase, BriefVersion, FeatureApplyWorkflowParams, FeatureAttachmentInput,
-    FeatureBriefApproveParams, FeatureBriefMessageParams, FeatureBriefMessageResult,
-    FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams, FeatureCreateParams,
-    FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo, FeatureEventKind, FeatureEventParams,
-    FeatureIdParams, FeatureListParams, FeatureListResult, FeatureStepInfo, FeatureSummary,
-    FeatureUpdatedParams, FeatureWorktreeInfo, StepExecutionStatus, VerificationMethod,
-    WorktreeStateInfo,
+    Brief, BriefAcceptanceCriterion, BriefAffectedRepo, BriefQuestion, BriefUseCase, BriefVersion,
+    FeatureApplyWorkflowParams, FeatureBriefParams, FeatureCancelParams, FeatureDeliveryInfo,
+    FeatureDetail, FeatureDurationsInfo, FeatureEventKind, FeatureEventParams, FeatureIdParams,
+    FeatureListParams, FeatureListResult, FeatureStepInfo, FeatureSummary, FeatureUpdatedParams,
+    FeatureWorktreeInfo, StepExecutionStatus, VerificationMethod, WorktreeStateInfo,
 };
 use protocol::methods::{
     ClientInfo, EmptyParams, HandshakeParams, HandshakeResult, Method, Pong,
@@ -496,7 +493,6 @@ fn method_names_are_lowercase_with_dots() {
         methods::WorkflowSaveTemplate::NAME,
         "workflow.save_template"
     );
-    assert_eq!(methods::FeatureCreate::NAME, "feature.create");
     assert_eq!(
         methods::FeatureApplyWorkflow::NAME,
         "feature.apply_workflow"
@@ -508,12 +504,6 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::FeatureGet::NAME, "feature.get");
     assert_eq!(methods::FeatureList::NAME, "feature.list");
     assert_eq!(methods::FeatureBrief::NAME, "feature.brief");
-    assert_eq!(
-        methods::FeatureBriefVersions::NAME,
-        "feature.brief_versions"
-    );
-    assert_eq!(methods::FeatureBriefMessage::NAME, "feature.brief_message");
-    assert_eq!(methods::FeatureBriefApprove::NAME, "feature.brief_approve");
     assert_eq!(methods::TerminalOpen::NAME, "terminal.open");
     assert_eq!(methods::TerminalList::NAME, "terminal.list");
     assert_eq!(methods::TerminalRead::NAME, "terminal.read");
@@ -524,9 +514,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::FilesTree::NAME, "files.tree");
     assert_eq!(methods::FilesRead::NAME, "files.read");
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
-    assert_eq!(methods::SettingsGet::NAME, "settings.get");
-    assert_eq!(methods::SettingsUpdate::NAME, "settings.update");
-    assert_eq!(methods::ALL.len(), 115);
+    assert_eq!(methods::ALL.len(), 97);
     assert_eq!(methods::FeatureSetSize::NAME, "feature.set_size");
     assert_eq!(methods::ProjectCreate::NAME, "project.create");
     assert_eq!(methods::ProjectList::NAME, "project.list");
@@ -541,16 +529,8 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::ThreadPlanClassify::NAME, "thread.plan_classify");
     assert_eq!(methods::ThreadPlanAdvise::NAME, "thread.plan_advise");
     assert_eq!(methods::ThreadPlanRules::NAME, "thread.plan_rules");
-    assert_eq!(
-        methods::ThreadPlanSaveWorkflow::NAME,
-        "thread.plan_save_workflow"
-    );
     assert_eq!(methods::ThreadWaves::NAME, "thread.waves");
     assert_eq!(methods::ThreadDeliveryGet::NAME, "thread.delivery_get");
-    assert_eq!(
-        methods::ThreadDeliveryVerify::NAME,
-        "thread.delivery_verify"
-    );
     assert_eq!(
         methods::ThreadDeliveryApprove::NAME,
         "thread.delivery_approve"
@@ -572,7 +552,6 @@ fn method_names_are_lowercase_with_dots() {
         "thread.backlog_approve"
     );
     assert_eq!(methods::ThreadMove::NAME, "thread.move");
-    assert_eq!(methods::ThreadCreateTask::NAME, "thread.create_task");
 
     assert_eq!(methods::DiagnosticsGet::NAME, "diagnostics.get");
     assert_eq!(methods::DiagnosticsExport::NAME, "diagnostics.export");
@@ -1586,29 +1565,10 @@ fn chat_workflow_and_feature_messages_roundtrip() {
 
     // Features & briefs
     roundtrip(
-        &FeatureCreateParams {
-            workspace_id: "ws1".into(),
-            title: "F".into(),
-            description: "Desc".into(),
-            attachments: Some(vec![FeatureAttachmentInput {
-                kind: AttachmentKindInfo::File,
-                name: "a.md".into(),
-                location: "/tmp/a.md".into(),
-            }]),
-        },
-        json!({
-            "workspaceId": "ws1",
-            "title": "F",
-            "description": "Desc",
-            "attachments": [{"kind": "file", "name": "a.md", "location": "/tmp/a.md"}]
-        }),
-    );
-    roundtrip(
         &FeatureApplyWorkflowParams {
             feature_id: "f1".into(),
             yaml: None,
             template_id: Some("completo".into()),
-            draft_revision: None,
         },
         json!({"featureId": "f1", "templateId": "completo"}),
     );
@@ -1690,6 +1650,7 @@ fn chat_workflow_and_feature_messages_roundtrip() {
             tasks: vec![],
             waiting_for: None,
             limit_wait: None,
+            fallback: None,
             size: None,
             plan_queue: None,
         },
@@ -1756,30 +1717,8 @@ fn chat_workflow_and_feature_messages_roundtrip() {
         },
         json!({"featureId": "f1", "version": 1}),
     );
-    roundtrip(
-        &FeatureBriefVersionsResult {
-            versions: vec![brief_ver.clone()],
-        },
-        json!({"versions": [serde_json::to_value(&brief_ver).unwrap()]}),
-    );
-    roundtrip(
-        &FeatureBriefMessageParams {
-            feature_id: "f1".into(),
-            text: "Add edge case".into(),
-        },
-        json!({"featureId": "f1", "text": "Add edge case"}),
-    );
-    roundtrip(
-        &FeatureBriefMessageResult { accepted: true },
-        json!({"accepted": true}),
-    );
-    roundtrip(
-        &FeatureBriefApproveParams {
-            feature_id: "f1".into(),
-            version: 1,
-        },
-        json!({"featureId": "f1", "version": 1}),
-    );
+    let brief_json = serde_json::to_value(&brief_ver).unwrap();
+    roundtrip(&brief_ver, brief_json);
     roundtrip(
         &ServerNotification::FeatureEvent(FeatureEventParams {
             feature_id: "f1".into(),
@@ -1938,6 +1877,7 @@ fn a_board_card_carries_its_column_its_wait_and_the_agents_at_work() {
             repo_ids: vec!["r1".into()],
             subtasks_done: 1,
             subtasks_total: 2,
+            pr_urls: Vec::new(),
         },
         json!({
             "threadId": "t1",
@@ -1967,6 +1907,7 @@ fn a_board_card_carries_its_column_its_wait_and_the_agents_at_work() {
             repo_ids: Vec::new(),
             subtasks_done: 0,
             subtasks_total: 0,
+            pr_urls: Vec::new(),
         },
         json!({
             "threadId": "t1",

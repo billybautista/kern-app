@@ -3,6 +3,7 @@ import type { PlanAgentInfo } from "protocol-ts";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Button } from "ui";
+import { ModelChainEditor } from "../features/ModelChainEditor";
 import { ProviderModelPicker } from "../features/ProviderModelPicker";
 import { useI18n } from "../i18n";
 import { useBacklog } from "../kernd-data";
@@ -50,8 +51,7 @@ function Section({
 
 /**
  * One agent of a plan, as the side panel shows it: who it is and what it runs
- * on, and what this request changes of it (its AI and model, its rules), with
- * "save in the project" to keep that for the next requests.
+ * on, and what this request changes of it (its AI and model, its rules).
  */
 function AgentDetails({
   agent,
@@ -65,7 +65,6 @@ function AgentDetails({
   const { t } = useI18n();
   const providers = useProviders().data ?? [];
   const [draft, setDraft] = useState<string[] | undefined>(undefined);
-  const [saved, setSaved] = useState(false);
   const step = agent.step;
   const ownRules = agent.changed && agent.rules.length > 0;
 
@@ -195,25 +194,9 @@ function AgentDetails({
       </p>
 
       {editable ? (
-        <div className="flex flex-col gap-[var(--kern-space-1)]">
-          <Button
-            variant="secondary"
-            data-testid="plan-save-workflow"
-            disabled={!agent.changed}
-            onClick={() =>
-              void actions.saveToProject().then(() => setSaved(true))
-            }
-          >
-            {t("plan.rules.saveProject")}
-          </Button>
-          {saved ? (
-            <span data-testid="plan-save-workflow-done" className={MUTED}>
-              {t("plan.rules.saved")}
-            </span>
-          ) : (
-            <span className={MUTED}>{t("plan.rules.onlyThis")}</span>
-          )}
-        </div>
+        <p className={`${MUTED} px-[var(--kern-space-1)]`}>
+          {t("plan.rules.onlyThis")}
+        </p>
       ) : null}
     </div>
   );
@@ -250,7 +233,6 @@ function TeamAgentDetails({
   const { t } = useI18n();
   const providers = useProviders().data ?? [];
   const [draft, setDraft] = useState<string[] | undefined>(undefined);
-  const primary = agent.modelChain[0];
   const sessionChain = agent.modelsChanged ? agent.modelChain : [];
 
   return (
@@ -292,30 +274,16 @@ function TeamAgentDetails({
           ) : null
         }
       >
-        <ProviderModelPicker
-          value={{
-            provider: primary?.providerId ?? "",
-            model: primary?.modelId ?? "",
-          }}
+        <ModelChainEditor
+          chain={agent.modelChain}
           providers={providers}
+          label={agent.name}
           disabled={!editable}
-          providerAriaLabel={`${agent.name} ${t("settings.team.provider")}`}
-          modelAriaLabel={`${agent.name} ${t("settings.team.model")}`}
-          onChange={(next) => {
-            if (next === null) {
-              return;
+          onChange={(chain) => {
+            const usable = chain.filter((model) => model.providerId !== "");
+            if (usable.length > 0) {
+              void actions.agent(agent.id, usable, agent.sessionRules);
             }
-            void actions.agent(
-              agent.id,
-              [
-                {
-                  providerId: next.provider,
-                  ...(next.model !== "" ? { modelId: next.model } : {}),
-                },
-                ...agent.modelChain.slice(1),
-              ],
-              agent.sessionRules,
-            );
           }}
         />
       </Section>

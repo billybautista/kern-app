@@ -4,11 +4,11 @@ Reglas para cualquier agente (o persona) que trabaje en este repo. El plan compl
 
 ## Qué es Kern App
 
-App de escritorio para macOS que trata a la IA como un equipo con roles. El usuario describe una feature; Kern la lleva por un **workflow** configurable (Setter → plan → desarrollo → tests → review → PRs) y termina en **pull requests verificados**.
+App de escritorio para macOS que funciona como una **fábrica de software con agentes**. El usuario es el cliente y pide en un chat. El **PM** entiende el pedido (Features Plan); el **PM y el Tech Lead** lo dividen en tasks, y el Tech Lead especifica cada una y se la asigna a un **dev**. Cada dev hace su task, **otro dev** revisa su PR y la task queda **Lista cuando el usuario mergea**. Los agentes del equipo los crea el usuario: cada uno tiene una cadena de modelos (principal y respaldos) y reglas por agente, proyecto y sesión.
 
 Principios que no se negocian:
-1. **El usuario decide en los puntos importantes** (brief, plan, entrega). En una task normal el brief y el plan se aprueban juntos; en una chica, empezarla aprueba el brief y queda solo la entrega. Un pedido que es una sola task la hace directo el agente del chat, sin confirmar nada antes (ver 4). Solo un pedido grande va al tablero: el agente lo decide con la skill `plan-on-board`. Al confirmar un backlog aprueba de una vez los briefs, planes y entregas de sus tasks; Kern solo vuelve a preguntar ante dudas o cuando algo se bloquea, y abre los PRs solo cuando todo queda integrado y verificado.
-2. **Kern verifica, no le cree al agente:** corre checks y tests, y lee los cambios de `git diff` contra la base (también lo que el agente commiteó o subió). No aplica a una task sola hecha desde el chat: no corre checks ni tests.
+1. **El usuario decide en los puntos importantes:** confirma el plan y mergea los PRs. Un pedido que es una sola task la hace directo el agente del chat, sin confirmar nada antes (ver 4). Un pedido más grande va al tablero (el agente lo decide con la skill `plan-on-board`): el PM y el Tech Lead arman el plan y, al confirmarlo, el usuario aprueba de una vez las tasks, su especificación y cómo se entregan. Kern solo vuelve a preguntar ante dudas o cuando algo se bloquea.
+2. **Kern no corre checks ni tests:** los corre el dev en su worktree, otro dev revisa el PR leyendo el `git diff` contra la base (también lo que el agente commiteó o subió), el CI del repo corre la suite y el merge del usuario es el último control. Los avances del tablero los decide Kern con lo que pasó de verdad (PR abierto, review, merge), no porque un agente diga que terminó.
 3. **Los agentes nunca ven los secretos del proyecto** (`.env`, claves). Para git usan el login del usuario (`gh`, el llavero, `~/.ssh`), como un developer.
 4. **El checkout del usuario no se toca:** cada repo trabaja en su propio worktree. La única excepción es una task sola pedida en el chat: el agente escribe en el checkout de los repos del proyecto, sin workflow ni worktree, y al terminar cada respuesta Kern commitea solo los archivos que tocó el agente en una branch de la sesión (sin mover la branch, el índice ni los archivos del usuario), la sube y abre el PR. Estar en una sesión de un proyecto es el permiso de escritura sobre todos sus repos.
 5. **Rápido:** la lógica vive en Rust; la UI solo dibuja.
@@ -40,7 +40,7 @@ crates/store      SQLite (migraciones, repositorios)
 crates/protocol   API app ↔ kernd (genera TS)
 crates/agents     contrato de agentes, transportes, adapters
 crates/git        worktrees, commits, push, PRs
-crates/verify     checks, servicios, Playwright, evidencia
+crates/verify     comandos de shell del setup local
 crates/engine     motor de workflows
 crates/kernd      binario del daemon
 apps/desktop      Electron (main, preload, renderer)

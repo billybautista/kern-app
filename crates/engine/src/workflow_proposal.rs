@@ -10,7 +10,6 @@ use serde::Deserialize;
 
 use crate::builtin_templates::{TEMPLATE_COMPLETO_YAML, TEMPLATE_CORTO_YAML};
 use crate::engine_handle::EngineShared;
-use crate::error::EngineError;
 use crate::workflow_model::{KernStepKind, StepKind, Workflow};
 use crate::workflow_parse::parse_workflow_yaml;
 
@@ -254,6 +253,7 @@ pub(crate) async fn project_routes(
         return (custom, Vec::new(), Vec::new());
     };
     let mut full = parsed.workflow;
+    full.drop_setter_steps();
     let mut short = parse_workflow_yaml(TEMPLATE_CORTO_YAML)
         .map(|parsed| parsed.workflow)
         .ok();
@@ -316,44 +316,6 @@ pub(crate) fn apply_advice(workflow: &mut Workflow, advice: &[StepAdvice]) {
             agent.model.clone_from(&exception.model);
         }
     }
-}
-
-/// The YAML of the workflow of the project with a plan's agents, models and
-/// rules written into it. A project on the default workflow gets that default
-/// (with its role settings applied) as its own: from then on it is custom.
-pub(crate) async fn project_workflow_with(
-    shared: &EngineShared,
-    project_id: &str,
-    advice: &[StepAdvice],
-) -> Result<String, EngineError> {
-    let project = shared.store.get_project(project_id).await?;
-    let custom = project.workflow_yaml.is_some();
-    let yaml = project
-        .workflow_yaml
-        .clone()
-        .unwrap_or_else(|| TEMPLATE_COMPLETO_YAML.to_owned());
-    let mut workflow = parse_workflow_yaml(&yaml)
-        .map_err(|_| EngineError::InvalidState("el workflow del proyecto no es válido".to_owned()))?
-        .workflow;
-    if !custom {
-        let team = crate::team_workflow::load(shared, &project.workspace_id, Some(project_id))
-            .await
-            .unwrap_or_default();
-        team.apply(&mut workflow, None, &[]);
-    }
-    apply_advice(&mut workflow, advice);
-    let rendered = crate::workflow_yaml::render_workflow_yaml(&workflow);
-    crate::workflow_validate::parse_and_validate_workflow(&rendered, None).map_err(|issues| {
-        EngineError::InvalidInput(format!(
-            "el workflow resultante no es válido: {}",
-            issues
-                .iter()
-                .map(|issue| issue.message.clone())
-                .collect::<Vec<_>>()
-                .join("; ")
-        ))
-    })?;
-    Ok(rendered)
 }
 
 #[cfg(test)]

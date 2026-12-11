@@ -132,7 +132,6 @@ describe("task size", () => {
             respond,
           } as unknown as FeatureActions
         }
-        deliveryRevision={null}
       />,
     );
     expect(screen.getByText("Crear el reporte")).toBeTruthy();

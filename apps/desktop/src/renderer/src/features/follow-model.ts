@@ -362,19 +362,8 @@ export type TaskPresentation =
   | "delivery"
   | "plan"
   | "permission"
-  | "manual"
   | "technical"
   | "generic";
-
-const MANUAL_OPTION_IDS = ["confirm", "reject", "change", "waive"];
-
-export function isManualVerificationTask(task: HumanTaskItem): boolean {
-  if (task.kind === "manual_verification") {
-    return true;
-  }
-  const ids = new Set(task.options.map((option) => option.id));
-  return MANUAL_OPTION_IDS.every((id) => ids.has(id));
-}
 
 export function taskPresentation(task: HumanTaskItem): TaskPresentation {
   if (task.kind === "delivery_approval") {
@@ -386,25 +375,10 @@ export function taskPresentation(task: HumanTaskItem): TaskPresentation {
   if (task.kind === "technical_block") {
     return "technical";
   }
-  if (isManualVerificationTask(task)) {
-    return "manual";
-  }
   if (task.kind === "approval" && parsePlanView(task.instructionsMd) !== null) {
     return "plan";
   }
   return "generic";
-}
-
-/** Criterion ids listed by the engine as `- **AC-1**` lines. */
-export function manualCriterionIds(markdown: string): string[] {
-  const ids: string[] = [];
-  for (const match of markdown.matchAll(/^- \*\*(.+?)\*\*/gm)) {
-    const id = match[1];
-    if (id !== undefined && !ids.includes(id)) {
-      ids.push(id);
-    }
-  }
-  return ids;
 }
 
 export function pendingTasks(tasks: readonly HumanTaskItem[]): HumanTaskItem[] {

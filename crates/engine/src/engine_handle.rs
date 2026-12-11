@@ -12,14 +12,13 @@ use kern_core::{
 };
 use protocol::{
     AttachmentKindInfo, Brief, BriefVersion, FeatureApplyWorkflowParams, FeatureAttachmentInput,
-    FeatureCreateParams, FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo,
-    FeatureEventKind, FeatureStepInfo, FeatureSummary, FeatureWorktreeInfo, ScopeSizeInfo,
-    StepExecutionStatus, WorktreeStateInfo,
+    FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo, FeatureEventKind, FeatureStepInfo,
+    FeatureSummary, FeatureWorktreeInfo, ScopeSizeInfo, StepExecutionStatus, WorktreeStateInfo,
 };
 use serde_json::json;
 use store::{
-    AttachmentKind, NewFeatureAttachment, StartWorkflow, StepStatus, Store, TaskTarget,
-    UpsertFeatureStep, UpsertFeatureWorktree, WorktreeState,
+    AttachmentKind, StartWorkflow, StepStatus, Store, TaskTarget, UpsertFeatureWorktree,
+    WorktreeState,
 };
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio::task::JoinHandle;
@@ -27,18 +26,14 @@ use tokio::task::JoinHandle;
 use crate::builtin_templates::find_builtin_template;
 use crate::error::EngineError;
 use crate::events::{
-    AgentTurnObserver, CrashPoint, DefaultKernStepRunner, EngineEvents, FeatureNotification,
-    KernStepRunner, NoopAgentTurnObserver, NoopEngineEvents,
+    AgentTurnObserver, CrashPoint, EngineEvents, FeatureNotification, NoopAgentTurnObserver,
+    NoopEngineEvents,
 };
 use crate::feature_runner::{RunnerCommand, emit_feature_event, run_feature_loop};
-use crate::role_assignments::{
-    overlay_role_settings, persist_workflow_assignments, snapshot_setter_assignment,
+use crate::feature_summary::{
+    core_status_to_protocol, feature_to_summary, task_record_to_protocol,
 };
-use crate::setter::{
-    SETTER_STEP, approve_brief_version, core_status_to_protocol, feature_to_summary,
-    task_record_to_protocol,
-};
-use crate::step_planner::{post_brief_start_index, required_cycle_for_step};
+use crate::step_planner::required_cycle_for_step;
 use crate::workflow_model::{Workflow, WorkflowRepos, WorkflowValidationContext};
 use crate::workflow_validate::parse_and_validate_workflow;
 
@@ -51,8 +46,9 @@ pub struct EngineConfig {
     pub providers: ProviderRegistry,
     pub git_config: GitConfig,
     pub events: Arc<dyn EngineEvents>,
-    pub kern_runner: Arc<dyn KernStepRunner>,
     pub redactor: Redactor,
+    /// Provider that plans when the team has no installed model. `None` takes
+    /// the first registered one.
     pub setter_provider: Option<String>,
     /// Workflow of the tasks of a confirmed backlog whose project has none. `None` is
     /// the "completo" template.
@@ -63,13 +59,10 @@ pub struct EngineConfig {
     pub browser_install_command: String,
     /// Program that adds Rust targets.
     pub rustup_program: String,
-    pub qa_runner: Arc<dyn crate::qa_session::QaRunner>,
     /// Agent and heavy slots. Defaults to what the RAM of the machine allows.
     pub work_limits: crate::work_queue::WorkLimits,
     /// Process groups the previous `kernd` left alive are stopped from it at startup.
     pub process_ledger: Option<agents::ProcessLedger>,
-    /// Time without use after which the services of a feature close.
-    pub test_session_idle: std::time::Duration,
     /// Time source for the usage-limit waits.
     pub clock: Arc<dyn kern_core::Clock>,
     /// Replaces the silence limits of every workspace. Only tests set it.
@@ -79,13 +72,11 @@ pub struct EngineConfig {
 impl EngineConfig {
     pub fn new(store: Store, providers: ProviderRegistry, git_config: GitConfig) -> Self {
         let redactor = Redactor::new();
-        let qa_runner = crate::qa_session::PlaywrightQaRunner::new(store.clone(), redactor.clone());
         Self {
             store,
             providers,
             git_config,
             events: Arc::new(NoopEngineEvents),
-            kern_runner: Arc::new(DefaultKernStepRunner),
             redactor,
             setter_provider: None,
             backlog_workflow: None,
@@ -94,10 +85,8 @@ impl EngineConfig {
             data_dir: std::env::temp_dir().join("kern-engine-data"),
             browser_install_command: crate::setup_flow::BROWSER_INSTALL_COMMAND.to_owned(),
             rustup_program: "rustup".to_owned(),
-            qa_runner,
             work_limits: crate::work_queue::WorkLimits::detect(),
             process_ledger: None,
-            test_session_idle: crate::test_session::DEFAULT_IDLE_TIMEOUT,
             clock: Arc::new(agents::SystemClock),
             idle_policy: None,
         }
@@ -109,10 +98,8 @@ pub(crate) struct EngineShared {
     pub(crate) store: Store,
     pub(crate) providers: ProviderRegistry,
     pub(crate) proposals: crate::orchestrator::SessionJobs,
-    pub(crate) stage_verifications: crate::orchestrator::SessionJobs,
     pub(crate) git_config: GitConfig,
     pub(crate) events: Arc<dyn EngineEvents>,
-    pub(crate) kern_runner: Arc<dyn KernStepRunner>,
     pub(crate) redactor: Redactor,
     pub(crate) setter_provider: Option<String>,
     pub(crate) backlog_workflow: Option<String>,
@@ -122,12 +109,10 @@ pub(crate) struct EngineShared {
     pub(crate) data_dir: PathBuf,
     pub(crate) browser_install_command: String,
     pub(crate) rustup_program: String,
-    pub(crate) qa_runner: Arc<dyn crate::qa_session::QaRunner>,
     pub(crate) work_queue: crate::work_queue::WorkQueue,
     /// Cores of the machine, for the process limits of the tools of an agent session.
     cores: usize,
     pub(crate) process_ledger: Option<agents::ProcessLedger>,
-    pub(crate) test_sessions: crate::test_session::TestSessions,
     pub(crate) usage_limits: crate::usage_limits::UsageLimits,
     pub(crate) clock: Arc<dyn kern_core::Clock>,
     pub(crate) turn_gates: crate::turn_watch::TurnGates,
@@ -215,7 +200,7 @@ impl EngineShared {
         self.crash_hook.as_ref().is_some_and(|hook| hook(point))
     }
 
-    pub(crate) fn resolve_setter_provider(&self) -> Result<Arc<dyn AgentProvider>, EngineError> {
+    pub(crate) fn default_provider(&self) -> Result<Arc<dyn AgentProvider>, EngineError> {
         if let Some(ref preferred) = self.setter_provider
             && let Some(p) = self.providers.get(preferred)
         {
@@ -227,7 +212,7 @@ impl EngineShared {
             }
         }
         Err(EngineError::InvalidState(
-            "no agent provider registered for Setter".to_owned(),
+            "no hay ningún proveedor de agentes registrado".to_owned(),
         ))
     }
 }
@@ -259,73 +244,6 @@ impl fmt::Debug for EngineHandle {
     }
 }
 
-fn test_env_path(data_dir: &std::path::Path, workspace_id: &str) -> Result<PathBuf, EngineError> {
-    if workspace_id.is_empty()
-        || workspace_id.contains('/')
-        || workspace_id.contains('\\')
-        || workspace_id.contains("..")
-    {
-        return Err(EngineError::InvalidInput(
-            "el id del workspace no es un nombre de archivo válido".to_owned(),
-        ));
-    }
-    Ok(data_dir.join(format!("{workspace_id}.test.env")))
-}
-
-fn read_test_env(path: &std::path::Path) -> BTreeMap<String, String> {
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return BTreeMap::new();
-    };
-    kern_core::parse_dotenv_values(&content)
-        .into_iter()
-        .collect()
-}
-
-fn write_test_env(
-    path: &std::path::Path,
-    values: &BTreeMap<String, String>,
-) -> Result<(), EngineError> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|err| EngineError::InvalidState(err.to_string()))?;
-    }
-    let tmp = path.with_extension("tmp");
-    let mut body = String::new();
-    for (name, value) in values {
-        body.push_str(name);
-        body.push('=');
-        body.push_str(&value.replace(['\n', '\r'], ""));
-        body.push('\n');
-    }
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|err| EngineError::InvalidState(err.to_string()))?;
-        file.write_all(body.as_bytes())
-            .map_err(|err| EngineError::InvalidState(err.to_string()))?;
-    }
-    std::fs::rename(&tmp, path).map_err(|err| EngineError::InvalidState(err.to_string()))?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|err| EngineError::InvalidState(err.to_string()))?;
-    Ok(())
-}
-
-fn valid_env_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-}
-
 impl EngineHandle {
     pub fn new(config: EngineConfig) -> Self {
         Self {
@@ -333,10 +251,8 @@ impl EngineHandle {
                 store: config.store,
                 providers: config.providers,
                 proposals: Default::default(),
-                stage_verifications: Default::default(),
                 git_config: config.git_config,
                 events: config.events,
-                kern_runner: config.kern_runner,
                 redactor: config.redactor,
                 setter_provider: config.setter_provider,
                 backlog_workflow: config.backlog_workflow,
@@ -346,13 +262,8 @@ impl EngineHandle {
                 data_dir: config.data_dir,
                 browser_install_command: config.browser_install_command,
                 rustup_program: config.rustup_program,
-                qa_runner: config.qa_runner,
                 work_queue: crate::work_queue::WorkQueue::new(config.work_limits),
                 cores: std::thread::available_parallelism().map_or(1, usize::from),
-                test_sessions: crate::test_session::TestSessions::new(
-                    config.test_session_idle,
-                    config.process_ledger.clone(),
-                ),
                 process_ledger: config.process_ledger,
                 usage_limits: crate::usage_limits::UsageLimits::default(),
                 clock: config.clock,
@@ -367,64 +278,69 @@ impl EngineHandle {
         &self.shared.store
     }
 
-    /// Creates a new feature in `running` status on step `setter`, persists attachments,
-    /// and spawns its per-feature task to run the read-only Setter.
-    pub async fn create_feature(
+    /// Creates a task in a new thread of the workspace's General project with
+    /// `brief_json` as its approved brief, as confirming a plan does. Tests use it
+    /// to reach a task without going through a plan; the runner is not spawned.
+    #[doc(hidden)]
+    pub async fn create_task_for_tests(
         &self,
-        params: FeatureCreateParams,
+        workspace_id: &str,
+        title: &str,
+        description: &str,
+        brief_json: &str,
     ) -> Result<FeatureDetail, EngineError> {
-        let workspace_id = params.workspace_id.clone();
-        self.create_feature_in(TaskTarget::Workspace(&workspace_id), params)
-            .await
+        self.create_approved_task(
+            TaskTarget::Workspace(workspace_id),
+            title,
+            description,
+            brief_json,
+        )
+        .await
     }
 
-    /// Same as [`Self::create_feature`], in the thread or project of `target`, which also
-    /// decides the workspace.
-    pub async fn create_feature_in(
+    /// Like [`Self::create_task_for_tests`], for a task of a session.
+    #[doc(hidden)]
+    pub async fn create_thread_task_for_tests(
+        &self,
+        thread_id: &str,
+        title: &str,
+        description: &str,
+        brief_json: &str,
+    ) -> Result<FeatureDetail, EngineError> {
+        self.create_approved_task(
+            TaskTarget::Thread(thread_id),
+            title,
+            description,
+            brief_json,
+        )
+        .await
+    }
+
+    async fn create_approved_task(
         &self,
         target: TaskTarget<'_>,
-        params: FeatureCreateParams,
+        title: &str,
+        description: &str,
+        brief_json: &str,
     ) -> Result<FeatureDetail, EngineError> {
-        let now_ms = now_epoch_ms();
+        let brief: Brief = serde_json::from_str(brief_json)?;
         let (feature, _) = self
             .shared
             .store
-            .create_running_feature_in(
+            .create_planned_feature_in(
                 target,
-                &params.title,
-                &params.description,
-                SETTER_STEP,
-                now_ms,
+                title,
+                description,
+                crate::thread_backlog::FIRST_STEP,
+                now_epoch_ms(),
+                &self.shared.redactor.redact(&serde_json::to_string(&brief)?),
             )
             .await?;
-
-        if let Some(atts) = params.attachments {
-            let new_atts: Vec<NewFeatureAttachment> = atts
-                .into_iter()
-                .map(|a| NewFeatureAttachment {
-                    kind: match a.kind {
-                        AttachmentKindInfo::Image => AttachmentKind::Image,
-                        AttachmentKindInfo::Link => AttachmentKind::Link,
-                        AttachmentKindInfo::File => AttachmentKind::File,
-                    },
-                    name: a.name,
-                    location: a.location,
-                })
-                .collect();
-            self.shared
-                .store
-                .add_feature_attachments(&feature.id, &new_atts)
-                .await?;
-        }
-
         self.shared
             .events
             .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
                 &feature,
             )));
-
-        snapshot_setter_assignment(&self.shared, &feature).await?;
-        self.ensure_runner_spawned(&feature.id);
         self.get_feature(&feature.id).await
     }
 
@@ -434,29 +350,6 @@ impl EngineHandle {
         &self,
         params: FeatureApplyWorkflowParams,
     ) -> Result<FeatureDetail, EngineError> {
-        let selected = [
-            params.yaml.is_some(),
-            params.template_id.is_some(),
-            params.draft_revision.is_some(),
-        ]
-        .into_iter()
-        .filter(|present| *present)
-        .count();
-        if selected != 1 {
-            return Err(EngineError::InvalidInput(
-                "indicá exactamente uno de yaml, templateId o draftRevision".to_owned(),
-            ));
-        }
-        if let Some(revision) = params.draft_revision {
-            let feature = self.shared.store.get_feature(&params.feature_id).await?;
-            if feature.workflow_started_at.is_some() {
-                return Err(EngineError::InvalidState(
-                    "la task ya empezó: su workflow no se puede cambiar".to_owned(),
-                ));
-            }
-            crate::suggestion::apply_draft(&self.shared, &params.feature_id, revision).await?;
-            return self.get_feature(&params.feature_id).await;
-        }
         let (yaml, source) = match (params.yaml, params.template_id) {
             (Some(y), None) => (y, "custom".to_owned()),
             (None, Some(tid)) => {
@@ -466,7 +359,7 @@ impl EngineHandle {
             }
             _ => {
                 return Err(EngineError::InvalidInput(
-                    "indicá exactamente uno de yaml, templateId o draftRevision".to_owned(),
+                    "indicá exactamente uno de yaml o templateId".to_owned(),
                 ));
             }
         };
@@ -502,15 +395,8 @@ impl EngineHandle {
 
         let mut workflow =
             parse_and_validate_workflow(&yaml, Some(&ctx)).map_err(EngineError::WorkflowInvalid)?;
-        if source == "builtin" {
-            let settings = self
-                .shared
-                .store
-                .list_workspace_role_settings(&feature.workspace_id)
-                .await?;
-            overlay_role_settings(&mut workflow, &settings);
-            persist_workflow_assignments(&self.shared, &params.feature_id, &workflow).await?;
-        }
+        // The task already has its brief: it starts at the first step after it.
+        workflow.drop_setter_steps();
         let model_json = serde_json::to_string(&workflow)?;
 
         self.shared
@@ -527,8 +413,8 @@ impl EngineHandle {
         self.get_feature(&params.feature_id).await
     }
 
-    /// Ensures isolated worktrees for the feature's repositories, resolves the pending
-    /// `workflow` approval task, marks Setter & Brief steps done, and starts execution.
+    /// Ensures isolated worktrees for the feature's repositories, fixes its workflow
+    /// and starts execution from the first step.
     pub async fn start_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
         let _gate = self.shared.lifecycle_gate(feature_id).await;
         let feature = self.shared.store.get_feature(feature_id).await?;
@@ -537,9 +423,7 @@ impl EngineHandle {
             .store
             .get_feature_brief(feature_id, None)
             .await?
-            .ok_or_else(|| {
-                EngineError::FeatureNotReady("el brief todavía no fue generado".to_owned())
-            })?;
+            .ok_or_else(|| EngineError::FeatureNotReady("la task no tiene brief".to_owned()))?;
 
         // A repeated start reuses the snapshot: nothing is resolved or rebuilt again.
         if feature.workflow_started_at.is_some() {
@@ -575,25 +459,11 @@ impl EngineHandle {
         let size = crate::task_size::size_of(&self.shared, feature_id)
             .await?
             .map(|(_, size)| size.effective);
-        let unapproved = brief_rec.approved_at.is_none();
-        if unapproved {
-            if size.is_none() {
-                return Err(EngineError::FeatureNotReady(
-                    "el brief debe estar aprobado antes de iniciar el workflow".to_owned(),
-                ));
-            }
-            if !brief.questions.is_empty()
-                || self
-                    .shared
-                    .store
-                    .pending_brief_adjustment(feature_id)
-                    .await?
-                    .is_some()
-            {
-                return Err(EngineError::FeatureNotReady(
-                    "respondé las preguntas y esperá el brief nuevo antes de iniciar".to_owned(),
-                ));
-            }
+        // Confirming the plan approved the brief; an older task never approved stays put.
+        if brief_rec.approved_at.is_none() {
+            return Err(EngineError::FeatureNotReady(
+                "el brief de esta task no fue aprobado".to_owned(),
+            ));
         }
         let short = size == Some(ScopeSizeInfo::Small);
         let resolved =
@@ -608,7 +478,7 @@ impl EngineHandle {
         }
         let ws = self.shared.store.feature_workspace(&feature.id).await?;
 
-        // Determine target repositories from explicit workflow repos or Setter brief.
+        // Determine target repositories from explicit workflow repos or the brief.
         let target_repo_names: Vec<String> = match &workflow.repos {
             WorkflowRepos::Explicit(list) => list.clone(),
             WorkflowRepos::Setter => brief
@@ -669,8 +539,16 @@ impl EngineHandle {
             if !repo_path.join(".git").exists() {
                 continue;
             }
-            // A task of a backlog starts from what its session already integrated.
+            // A task of a backlog starts from what its session already integrated;
+            // one delivered on its own, from the task it depends on.
+            let stacked = match &cover {
+                Some(cover) => {
+                    crate::backlog_run::stacked_on(&self.shared, cover, &repo.id).await?
+                }
+                None => None,
+            };
             let session_branch = match &cover {
+                Some(cover) if cover.per_task() => stacked.clone(),
                 Some(cover) => {
                     let branch = crate::backlog_run::integration_branch(&cover.thread_id);
                     let head = format!("refs/heads/{branch}");
@@ -704,7 +582,8 @@ impl EngineHandle {
                     repo_id: repo.id.clone(),
                     path: wt.path.to_string_lossy().into_owned(),
                     branch: wt.branch.clone(),
-                    base_branch: wt.base_branch.clone(),
+                    // A stacked task's pull request targets the branch it started from.
+                    base_branch: stacked.clone().unwrap_or_else(|| wt.base_branch.clone()),
                     base_sha: wt.base_sha.clone(),
                     manifest_fingerprint: wt.manifest_fingerprint.clone(),
                     state: WorktreeState::Active,
@@ -725,33 +604,8 @@ impl EngineHandle {
             .await?;
         }
 
-        // Mark setter + approval: brief steps as done only the first time start is accepted.
-        // A normal task still has to approve its brief, with the plan.
-        let start_idx = match post_brief_start_index(&workflow) {
-            start if unapproved && !short => start.min(1),
-            start => start,
-        };
-        let prelude: Vec<UpsertFeatureStep> = workflow
-            .steps
-            .iter()
-            .take(start_idx)
-            .enumerate()
-            .map(|(idx, step)| UpsertFeatureStep {
-                feature_id: feature_id.to_owned(),
-                step_index: i64::try_from(idx).unwrap_or(0),
-                step_id: step.id.clone(),
-                cycle: 1,
-                execution_key: String::new(),
-                status: StepStatus::Done,
-                output_json: None,
-                findings_json: None,
-            })
-            .collect();
         let start = StartWorkflow {
-            prelude_steps: prelude,
             snapshot: resolved.snapshot,
-            approve_brief: (unapproved && short).then_some(brief_rec.version),
-            answer_brief_task: unapproved,
         };
         let receipt = self
             .shared
@@ -767,7 +621,7 @@ impl EngineHandle {
     }
 
     fn publish_workflow_gate_resolution(&self, receipt: store::EnableWorkflowReceipt) {
-        for resolved in receipt.brief_task.into_iter().chain(receipt.resolved_task) {
+        if let Some(resolved) = receipt.resolved_task {
             self.shared
                 .events
                 .publish(FeatureNotification::TaskResolved {
@@ -844,8 +698,6 @@ impl EngineHandle {
             )
             .await?;
         self.send_cmd(feature_id, RunnerCommand::Pause);
-        // The runner may be in an agent turn, with the services waiting for the next test.
-        self.shared.test_sessions.of(feature_id).close().await;
         self.shared
             .events
             .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
@@ -880,7 +732,7 @@ impl EngineHandle {
                 self.shared
                     .events
                     .publish(FeatureNotification::TaskResolved {
-                        task: crate::setter::task_record_to_protocol(task),
+                        task: crate::feature_summary::task_record_to_protocol(task),
                         feature_status: protocol::FeatureStatus::Running,
                         remaining_pending_tasks: 0,
                     });
@@ -900,7 +752,7 @@ impl EngineHandle {
                 self.shared
                     .events
                     .publish(FeatureNotification::TaskResolved {
-                        task: crate::setter::task_record_to_protocol(task),
+                        task: crate::feature_summary::task_record_to_protocol(task),
                         feature_status: protocol::FeatureStatus::Running,
                         remaining_pending_tasks: 0,
                     });
@@ -928,87 +780,6 @@ impl EngineHandle {
         self.get_feature(feature_id).await
     }
 
-    pub async fn suggest_workflow(
-        &self,
-        feature_id: &str,
-    ) -> Result<protocol::FeatureSuggestWorkflowResult, EngineError> {
-        crate::suggestion::suggest_workflow(&self.shared, feature_id).await
-    }
-
-    pub async fn update_workflow_draft(
-        &self,
-        params: protocol::FeatureUpdateWorkflowDraftParams,
-    ) -> Result<protocol::FeatureUpdateWorkflowDraftResult, EngineError> {
-        crate::suggestion::update_workflow_draft(&self.shared, params).await
-    }
-
-    pub async fn install_browser(&self) -> Result<protocol::BrowserInstallResult, EngineError> {
-        let path = self.shared.data_dir.join("browsers");
-        let log = crate::setup_flow::install_browser(
-            &self.shared.data_dir,
-            &self.shared.browser_install_command,
-        )
-        .await
-        .map_err(EngineError::InvalidState)?;
-        let _ = log;
-        Ok(protocol::BrowserInstallResult {
-            status: "installed".to_owned(),
-            path: path.display().to_string(),
-        })
-    }
-
-    pub async fn set_test_users(
-        &self,
-        workspace_id: &str,
-        variables: &[(String, String)],
-    ) -> Result<Vec<String>, EngineError> {
-        self.shared.store.get_workspace(workspace_id).await?;
-        let path = test_env_path(&self.shared.data_dir, workspace_id)?;
-        let mut merged = read_test_env(&path);
-        for (name, value) in variables {
-            if !valid_env_name(name) {
-                return Err(EngineError::InvalidInput(format!(
-                    "nombre de variable inválido: {name}"
-                )));
-            }
-            merged.insert(name.clone(), value.clone());
-        }
-        write_test_env(&path, &merged)?;
-        let names: Vec<String> = merged.keys().cloned().collect();
-        self.shared
-            .store
-            .upsert_test_user_names(workspace_id, &names)
-            .await?;
-        Ok(self.shared.store.list_test_user_names(workspace_id).await?)
-    }
-
-    pub async fn list_test_user_names(
-        &self,
-        workspace_id: &str,
-    ) -> Result<Vec<String>, EngineError> {
-        self.shared.store.get_workspace(workspace_id).await?;
-        Ok(self.shared.store.list_test_user_names(workspace_id).await?)
-    }
-
-    pub async fn remove_test_user_names(
-        &self,
-        workspace_id: &str,
-        names: &[String],
-    ) -> Result<Vec<String>, EngineError> {
-        self.shared.store.get_workspace(workspace_id).await?;
-        let path = test_env_path(&self.shared.data_dir, workspace_id)?;
-        let mut merged = read_test_env(&path);
-        for name in names {
-            merged.remove(name);
-        }
-        write_test_env(&path, &merged)?;
-        self.shared
-            .store
-            .remove_test_user_names(workspace_id, names)
-            .await?;
-        Ok(self.shared.store.list_test_user_names(workspace_id).await?)
-    }
-
     pub async fn cancel_feature(
         &self,
         feature_id: &str,
@@ -1029,7 +800,6 @@ impl EngineHandle {
             // Whatever the runner was using must be gone before its worktrees are.
             let _ = entry.handle.await;
         }
-        self.shared.test_sessions.forget(feature_id).await;
         self.shared.usage_limits.clear_waiting(feature_id);
 
         // Transition feature to `cancelled` (atomically cancels pending Human Tasks too).
@@ -1112,10 +882,15 @@ impl EngineHandle {
             })
             .collect();
 
-        let wf_rec = self.shared.store.get_feature_workflow(feature_id).await?;
-        let (workflow_summary, steps) = match wf_rec {
-            Some(rec) => {
-                let wf: Workflow = serde_json::from_str(&rec.model_json)?;
+        // A legacy snapshot shows the feature without its steps; the runner blocks it.
+        let workflow = self
+            .shared
+            .store
+            .get_feature_workflow(feature_id)
+            .await?
+            .and_then(|record| crate::workflow_model::stored_workflow(&record.model_json));
+        let (workflow_summary, steps) = match workflow {
+            Some(wf) => {
                 let step_records = self.shared.store.list_feature_steps(feature_id).await?;
                 let cycles = self.shared.store.get_step_cycles(feature_id).await?;
 
@@ -1269,6 +1044,7 @@ impl EngineHandle {
                         .map(|reset_at| protocol::LimitWaitInfo { provider, reset_at })
                 },
             ),
+            fallback: self.shared.usage_limits.fallback(feature_id),
             size: crate::task_size::size_of(&self.shared, feature_id)
                 .await?
                 .map(|(_, size)| size),
@@ -1453,11 +1229,17 @@ impl EngineHandle {
         crate::thread_backlog::assign(&self.shared, params).await
     }
 
-    pub async fn save_thread_plan_workflow(
+    /// Looks at GitHub for the pull requests of tasks delivered on their own:
+    /// a merged one makes its task done.
+    pub async fn check_pull_requests(&self) -> Result<usize, EngineError> {
+        crate::pr_watch::check_pull_requests(&self.shared).await
+    }
+
+    pub async fn set_thread_plan_delivery(
         &self,
-        params: protocol::ThreadPlanSaveWorkflowParams,
+        params: protocol::ThreadPlanDeliveryParams,
     ) -> Result<protocol::Backlog, EngineError> {
-        crate::thread_backlog::save_workflow(&self.shared, params).await
+        crate::thread_backlog::set_delivery(&self.shared, params).await
     }
 
     /// Asks the orchestrator for a new version of the backlog, in the background.
@@ -1644,13 +1426,6 @@ impl EngineHandle {
         crate::stage_delivery::get(&self.shared, thread_id).await
     }
 
-    pub async fn verify_thread_delivery(
-        &self,
-        thread_id: &str,
-    ) -> Result<protocol::StageDelivery, EngineError> {
-        crate::stage_delivery::start_verification(&self.shared, thread_id).await
-    }
-
     pub async fn approve_thread_delivery(
         &self,
         params: protocol::ThreadDeliveryApproveParams,
@@ -1680,6 +1455,8 @@ impl EngineHandle {
         Ok(features.iter().map(feature_to_summary).collect())
     }
 
+    /// A brief version of a task, the latest one without `version`. Read-only:
+    /// the brief comes from the plan the user confirmed.
     pub async fn get_brief(
         &self,
         feature_id: &str,
@@ -1698,89 +1475,6 @@ impl EngineHandle {
             created_at: rec.created_at,
             approved_at: rec.approved_at,
         })
-    }
-
-    pub async fn list_brief_versions(
-        &self,
-        feature_id: &str,
-    ) -> Result<Vec<BriefVersion>, EngineError> {
-        let records = self.shared.store.list_feature_briefs(feature_id).await?;
-        let mut out = Vec::with_capacity(records.len());
-        for rec in records {
-            let brief: Brief = serde_json::from_str(&rec.brief_json)?;
-            out.push(BriefVersion {
-                version: rec.version,
-                brief,
-                created_at: rec.created_at,
-                approved_at: rec.approved_at,
-            });
-        }
-        Ok(out)
-    }
-
-    /// Cancels any pending brief approval/question task, records the user message,
-    /// and dispatches a follow-up Setter turn to generate brief version `n+1`.
-    pub async fn brief_message(&self, feature_id: &str, text: String) -> Result<(), EngineError> {
-        let feature = self.shared.store.get_feature(feature_id).await?;
-        if matches!(
-            feature.status.as_str(),
-            "completed" | "failed" | "cancelled"
-        ) {
-            return Err(EngineError::InvalidState(format!(
-                "feature {feature_id} is in terminal status '{}'",
-                feature.status
-            )));
-        }
-
-        let latest = self
-            .shared
-            .store
-            .get_feature_brief(feature_id, None)
-            .await?;
-        if latest.as_ref().is_some_and(|b| b.approved_at.is_some()) {
-            return Err(EngineError::InvalidState(
-                "brief is already approved".to_owned(),
-            ));
-        }
-
-        let receipt = match self
-            .shared
-            .store
-            .accept_brief_adjustment(feature_id, &text, None, Some(&self.shared.redactor))
-            .await
-        {
-            Ok(receipt) => receipt,
-            Err(store::StoreError::InvalidState(msg)) => {
-                return Err(EngineError::InvalidState(msg));
-            }
-            Err(other) => return Err(other.into()),
-        };
-        for cancelled in receipt.cancelled_tasks {
-            self.shared
-                .events
-                .publish(FeatureNotification::TaskResolved {
-                    task: task_record_to_protocol(cancelled.task),
-                    feature_status: core_status_to_protocol(cancelled.feature_status),
-                    remaining_pending_tasks: cancelled.remaining_pending_tasks,
-                });
-        }
-
-        self.ensure_runner_spawned(feature_id);
-        self.send_cmd(
-            feature_id,
-            RunnerCommand::BriefMessage {
-                text: receipt.message.text,
-            },
-        );
-        Ok(())
-    }
-
-    pub async fn brief_approve(
-        &self,
-        feature_id: &str,
-        version: u32,
-    ) -> Result<BriefVersion, EngineError> {
-        approve_brief_version(&self.shared, feature_id, version).await
     }
 
     /// Wakes up a feature runner waiting on a Human Task resolution.
@@ -1810,9 +1504,9 @@ impl EngineHandle {
             }
 
             // Only resume features managed by the workflow engine (those with an
-            // applied workflow, a brief, or actively in the initial `setter` step).
-            // Standalone/legacy orphaned features without any engine checkpoint stay
-            // `interrupted` from `recover_on_startup`.
+            // applied workflow or a brief), and those the Setter left without a
+            // brief, so their runner blocks them. Standalone/legacy orphaned features
+            // without any engine checkpoint stay `interrupted` from `recover_on_startup`.
             let has_workflow = self
                 .shared
                 .store
@@ -1825,8 +1519,9 @@ impl EngineHandle {
                 .get_feature_brief(&feature.id, None)
                 .await?
                 .is_some();
-            let in_setter = feature.current_step.as_deref() == Some(SETTER_STEP);
-            if !has_workflow && !has_brief && !in_setter {
+            let left_by_setter =
+                crate::workflow_model::is_setter_step(feature.current_step.as_deref());
+            if !has_workflow && !has_brief && !left_by_setter {
                 continue;
             }
 
@@ -1871,7 +1566,7 @@ impl EngineHandle {
     }
 
     /// Stops every feature without changing its state, so that the next `kernd`
-    /// resumes it, and closes the services they left running.
+    /// resumes it.
     pub async fn shutdown(&self) {
         let entries: Vec<FeatureTaskEntry> = {
             let mut guard = match self.tasks.lock() {
@@ -1886,7 +1581,6 @@ impl EngineHandle {
         for entry in entries {
             let _ = entry.handle.await;
         }
-        self.shared.test_sessions.close_all().await;
     }
 
     /// Two agents must never write one worktree: whatever the previous `kernd`
@@ -1952,74 +1646,6 @@ impl EngineHandle {
         feature_id: &str,
     ) -> Result<protocol::FeatureReport, EngineError> {
         crate::review_flow::build_report(&self.shared, feature_id).await
-    }
-
-    pub async fn confirm_manual(
-        &self,
-        feature_id: &str,
-        revision: u32,
-    ) -> Result<protocol::FeatureDetail, EngineError> {
-        let gate = self.shared.lifecycle_gate(feature_id).await;
-        if crate::review_flow::confirm_manual(&self.shared, feature_id, revision).await? {
-            self.notify_task_resolved(feature_id, "");
-        }
-        drop(gate);
-        crate::worktree_cleanup::clean_completed(&self.shared, feature_id).await;
-        self.get_feature(feature_id).await
-    }
-
-    pub async fn reject_criterion(
-        &self,
-        feature_id: &str,
-        revision: u32,
-        criterion_id: &str,
-        reason: &str,
-    ) -> Result<protocol::FeatureDetail, EngineError> {
-        let _gate = self.shared.lifecycle_gate(feature_id).await;
-        crate::review_flow::reject_criterion(
-            &self.shared,
-            feature_id,
-            revision,
-            criterion_id,
-            reason,
-        )
-        .await?;
-        self.notify_task_resolved(feature_id, "");
-        self.get_feature(feature_id).await
-    }
-
-    pub async fn request_change(
-        &self,
-        feature_id: &str,
-        revision: u32,
-        description: &str,
-        repo_id: Option<&str>,
-    ) -> Result<protocol::FeatureDetail, EngineError> {
-        let _gate = self.shared.lifecycle_gate(feature_id).await;
-        crate::review_flow::request_change(
-            &self.shared,
-            feature_id,
-            revision,
-            description,
-            repo_id,
-        )
-        .await?;
-        self.notify_task_resolved(feature_id, "");
-        self.get_feature(feature_id).await
-    }
-
-    pub async fn complete_as_is(
-        &self,
-        feature_id: &str,
-        revision: u32,
-        reason: &str,
-    ) -> Result<protocol::FeatureDetail, EngineError> {
-        let gate = self.shared.lifecycle_gate(feature_id).await;
-        crate::review_flow::complete_as_is(&self.shared, feature_id, revision, reason).await?;
-        self.notify_task_resolved(feature_id, "");
-        drop(gate);
-        crate::worktree_cleanup::clean_completed(&self.shared, feature_id).await;
-        self.get_feature(feature_id).await
     }
 
     pub async fn reopen_feature(

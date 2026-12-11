@@ -13,33 +13,23 @@ use agents::{
     ProviderCapabilities, ProviderModel, ProviderRegistry, ProviderStatus, SessionHandle,
     SessionId, SessionRequest, TurnInput, TurnStream,
 };
-use engine::{
-    EngineConfig, EngineError, EngineHandle, KernStepContext, KernStepKind, KernStepRunner,
-    StepResult,
-};
+use engine::{EngineConfig, EngineError, EngineHandle};
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskResponse};
 use protocol::{
-    FeatureApplyWorkflowParams, FeatureCreateParams, FeatureSetSizeParams, FeatureStatus,
-    ScopeRiskInfo, ScopeSizeInfo,
+    FeatureApplyWorkflowParams, FeatureSetSizeParams, FeatureStatus, ScopeRiskInfo, ScopeSizeInfo,
 };
 use serde_json::{Value, json};
 use store::{
     ChatPermission, NewChat, NewRepository, NewWorkspace, ProjectUpdate, RepoCommands, RepoStack,
-    Store, TaskTarget,
+    Store,
 };
 
 const PLANNED: &str = "\
 name: Mi flujo
-description: Plan, development, checks and delivery.
+description: Plan, development and delivery.
 repos: setter
 agents:
-  - id: setter
-    name: Setter
-    provider: claude
-    permissions: read
-    responsibility: Write the brief.
-    deliverable: brief
   - id: architect
     name: Architect
     provider: claude
@@ -54,21 +44,12 @@ agents:
     responsibility: Implement the task in its worktree.
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: architect
     agent: architect
   - id: plan_approval
     approval: plan
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 2
   - id: delivery_approval
     approval: delivery
   - id: commit
@@ -81,6 +62,8 @@ steps:
 #[derive(Clone)]
 struct Roles {
     roles: Arc<HashMap<&'static str, FakeProvider>>,
+    /// The briefs of the next tasks, the last one kept for the rest.
+    briefs: Arc<Mutex<Vec<Value>>>,
     sessions: Arc<Mutex<HashMap<String, String>>>,
     turns: Arc<Mutex<Vec<(String, String)>>>,
 }
@@ -118,7 +101,6 @@ impl Roles {
             }]
         });
         let roles = HashMap::from([
-            ("setter", role(briefs)),
             ("architect", role(vec![plan; 4])),
             ("developer", role(vec![json!({ "summary": "done" }); 4])),
             (
@@ -132,8 +114,18 @@ impl Roles {
         ]);
         Self {
             roles: Arc::new(roles),
+            briefs: Arc::new(Mutex::new(briefs)),
             sessions: Arc::default(),
             turns: Arc::default(),
+        }
+    }
+
+    fn next_brief(&self) -> Value {
+        let mut briefs = self.briefs.lock().unwrap();
+        if briefs.len() > 1 {
+            briefs.remove(0)
+        } else {
+            briefs[0].clone()
         }
     }
 
@@ -243,34 +235,6 @@ impl AgentProvider for Roles {
     }
 }
 
-struct PassingChecks(Store);
-
-impl KernStepRunner for PassingChecks {
-    fn run(&self, ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        Box::pin(async move {
-            let rows: Vec<store::VerificationResultRecord> = ctx
-                .repos
-                .iter()
-                .map(|repo| store::VerificationResultRecord {
-                    id: store::new_row_id(),
-                    feature_id: ctx.feature_id.clone(),
-                    repo_id: repo.repo_id.clone(),
-                    step_id: ctx.step_id.clone(),
-                    cycle: ctx.cycle,
-                    check_name: Some("test".to_owned()),
-                    command: Some("stub-test".to_owned()),
-                    status: "passed".to_owned(),
-                    diagnosis: None,
-                    log_ref: None,
-                    created_at: String::new(),
-                })
-                .collect();
-            self.0.insert_verification_results(&rows).await.unwrap();
-            StepResult::Passed { output: None }
-        })
-    }
-}
-
 fn brief(size: &str, risks: &[&str], questions: Value) -> Value {
     json!({
         "affectedRepos": [{ "repo": "app", "reason": "The change", "changes": ["Add a file"] }],
@@ -327,7 +291,6 @@ fn engine_over(store: &Store, roles: &Roles, dir: &Path) -> EngineHandle {
         ProviderRegistry::new(vec![Arc::new(roles.clone())]),
         git,
     );
-    cfg.kern_runner = Arc::new(PassingChecks(store.clone()));
     cfg.setter_provider = Some("claude".to_owned());
     EngineHandle::new(cfg)
 }
@@ -417,24 +380,14 @@ async fn set_workflow(store: &Store, project_id: &str, yaml: Option<&str>) {
 }
 
 impl World {
-    /// A loose task of the session whose brief is ready.
+    /// A task of the session with its approved brief.
     async fn task(&self) -> String {
-        let created = self
-            .engine
-            .create_feature_in(
-                TaskTarget::Thread(&self.thread_id),
-                FeatureCreateParams {
-                    workspace_id: self.workspace_id.clone(),
-                    title: "Add a file".to_owned(),
-                    description: "One file".to_owned(),
-                    attachments: None,
-                },
-            )
+        let brief = self.roles.next_brief().to_string();
+        self.engine
+            .create_thread_task_for_tests(&self.thread_id, "Add a file", "One file", &brief)
             .await
-            .unwrap();
-        self.pending(&created.id, &["brief", "brief_questions"])
-            .await;
-        created.id
+            .unwrap()
+            .id
     }
 
     /// Waits for a question on one of these steps and returns its id and step.
@@ -609,113 +562,8 @@ async fn ac_3_a_risk_promotes_a_small_task_once_per_brief_revision() {
 
     let started = world.engine.start_feature(&id).await.unwrap();
     assert_eq!(started.workflow.unwrap().name, "Mi flujo");
-    world.pending(&id, &["brief_plan"]).await;
+    world.pending(&id, &["plan_approval"]).await;
     assert!(world.roles.turns_of("developer").is_empty());
-}
-
-#[tokio::test]
-async fn ac_10_a_pending_question_holds_the_start() {
-    let question = json!([{ "id": "q1", "question": "Which?", "why": "It matters" }]);
-    let world = world(Roles::new(vec![brief("small", &[], question)]), None).await;
-    let id = world.task().await;
-    assert!(matches!(
-        world.engine.start_feature(&id).await,
-        Err(EngineError::FeatureNotReady(_))
-    ));
-    assert!(world.roles.turns_of("developer").is_empty());
-}
-
-#[tokio::test]
-async fn ac_4_one_decision_approves_brief_and_plan_and_each_changes_on_its_own() {
-    let normal = brief("normal", &[], json!([]));
-    let mut world = world(Roles::new(vec![normal.clone(), normal]), Some(PLANNED)).await;
-    let id = world.task().await;
-    world.engine.start_feature(&id).await.unwrap();
-    let (first, _) = world.pending(&id, &["brief_plan"]).await;
-    assert!(world.roles.turns_of("developer").is_empty());
-    assert_eq!(world.roles.turns_of("architect").len(), 1);
-
-    // A change to the plan keeps the brief.
-    world
-        .answer(&id, &first, "revise_plan", Some("one module only"))
-        .await;
-    let (second, _) = world.pending(&id, &["brief_plan"]).await;
-    let architect = world.roles.turns_of("architect");
-    assert_eq!(architect.len(), 2);
-    assert!(architect[1].contains("one module only"));
-    assert_eq!(
-        world.engine.get_feature(&id).await.unwrap().brief_version,
-        Some(1)
-    );
-
-    // A change to the brief keeps the plan while its scope is the same.
-    world
-        .answer(&id, &second, "revise_brief", Some("clearer summary"))
-        .await;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    let third = loop {
-        let detail = world.engine.get_feature(&id).await.unwrap();
-        let pending = world
-            .store
-            .find_pending_task(&id, "brief_plan")
-            .await
-            .unwrap();
-        if detail.brief_version == Some(2)
-            && let Some(task) = pending
-        {
-            break task.id;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "{detail:?}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
-    assert_eq!(world.roles.turns_of("architect").len(), 2);
-    assert!(world.roles.turns_of("developer").is_empty());
-
-    // The same question is there after a restart, and answers it once.
-    world.engine.shutdown().await;
-    world.engine = engine_over(&world.store, &world.roles, world.dir.path());
-    world.engine.resume_all_on_startup().await.unwrap();
-    assert_eq!(world.pending(&id, &["brief_plan"]).await.0, third);
-    assert_eq!(world.store.count_pending_human_tasks(&id).await.unwrap(), 1);
-
-    // Neither an answered question nor the brief it showed authorize anything now.
-    for stale in [&first, &second] {
-        let response = HumanTaskResponse {
-            selected_option: Some("approve".to_owned()),
-            text: None,
-            data: None,
-        };
-        assert!(
-            world
-                .store
-                .respond_human_task(stale, response, None)
-                .await
-                .is_err()
-        );
-    }
-    assert!(
-        world
-            .store
-            .approve_brief_with_plan(&id, 1, &[])
-            .await
-            .is_err()
-    );
-    assert!(world.engine.brief_approve(&id, 2).await.is_err());
-    assert!(world.roles.turns_of("developer").is_empty());
-
-    world.answer(&id, &third, "approve", None).await;
-    let (delivery, _) = world.pending(&id, &["delivery_approval"]).await;
-    assert!(
-        world
-            .store
-            .find_pending_task(&id, "plan_approval")
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(world.remote_branches(), "");
-    world.answer(&id, &delivery, "approve", None).await;
-    world.completed(&id).await;
 }
 
 #[tokio::test]
@@ -739,14 +587,12 @@ async fn ac_1_the_workflow_is_fixed_when_the_task_starts() {
     assert!(snapshot.model_json.contains("project-model"));
 
     // A workflow of the task wins over the one of the project.
-    world.engine.brief_approve(&own, 1).await.unwrap();
     world
         .engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: own.clone(),
             yaml: None,
             template_id: Some("completo".to_owned()),
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -764,7 +610,6 @@ async fn ac_1_the_workflow_is_fixed_when_the_task_starts() {
                 feature_id: id.clone(),
                 yaml: Some(renamed),
                 template_id: None,
-                draft_revision: None,
             })
             .await,
         Err(EngineError::InvalidState(_))
@@ -795,9 +640,8 @@ async fn ac_9_an_old_brief_in_an_unconfigured_project_starts_completo() {
     let world = world(Roles::new(vec![old]), None).await;
     let id = world.task().await;
     assert!(world.engine.get_feature(&id).await.unwrap().size.is_none());
-    world.engine.brief_approve(&id, 1).await.unwrap();
     let started = world.engine.start_feature(&id).await.unwrap();
-    assert_eq!(started.workflow.unwrap().name, "Completo");
+    assert_eq!(started.workflow.unwrap().name, "Equipo");
 }
 
 #[tokio::test]
@@ -854,54 +698,7 @@ async fn ac_8_a_large_task_can_go_on_as_a_normal_one() {
     .await;
     let id = world.task().await;
     world.engine.start_feature(&id).await.unwrap();
-    world.pending(&id, &["brief_plan"]).await;
-}
-
-#[tokio::test]
-async fn ac_4_without_a_planner_the_plan_comes_from_the_brief() {
-    let unplanned = PLANNED
-        .replace(
-            "  - id: architect\n    name: Architect\n    provider: claude\n    permissions: read\n    responsibility: Plan the work.\n    deliverable: plan\n",
-            "",
-        )
-        .replace(
-            "  - id: architect\n    agent: architect\n  - id: plan_approval\n    approval: plan\n",
-            "",
-        );
-    assert!(!unplanned.contains("architect"));
-    let world = world(
-        Roles::new(vec![brief("normal", &[], json!([]))]),
-        Some(&unplanned),
-    )
-    .await;
-    let id = world.task().await;
-    world.engine.start_feature(&id).await.unwrap();
-    let (first, _) = world.pending(&id, &["brief_plan"]).await;
-    let plan = world.store.latest_feature_plan(&id).await.unwrap().unwrap();
-    assert!(plan.plan_json.contains("Add a file"));
-    assert!(world.roles.turns_of("developer").is_empty());
-
-    world
-        .answer(&id, &first, "revise_plan", Some("one module only"))
-        .await;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    let second = loop {
-        let pending = world
-            .store
-            .find_pending_task(&id, "brief_plan")
-            .await
-            .unwrap();
-        if let Some(task) = pending.filter(|task| task.id != first) {
-            break task.id;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "no second plan");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
-    let plan = world.store.latest_feature_plan(&id).await.unwrap().unwrap();
-    assert!(plan.plan_json.contains("one module only"));
-    world.answer(&id, &second, "approve", None).await;
-    world.pending(&id, &["delivery_approval"]).await;
-    assert_eq!(world.roles.turns_of("developer").len(), 1);
+    world.pending(&id, &["plan_approval"]).await;
 }
 
 #[tokio::test]
@@ -928,8 +725,7 @@ async fn ac_10_a_criterion_that_needs_the_app_leaves_the_short_route() {
 
     let started = world.engine.start_feature(&id).await.unwrap();
     assert_eq!(started.workflow.unwrap().name, "Mi flujo");
-    assert!(started.brief_approved_version.is_none());
-    world.pending(&id, &["brief_plan"]).await;
+    world.pending(&id, &["plan_approval"]).await;
     assert!(world.roles.turns_of("developer").is_empty());
     let events = world.store.list_feature_events(&id).await.unwrap();
     assert!(events.iter().any(|event| {
@@ -1162,6 +958,11 @@ async fn the_team_plans_assigns_and_plays_each_task_with_its_rule_layers() {
         .collect();
     assert_eq!(assignees, [first_dev.id.clone(), bruno.id.clone()]);
     assert_eq!(plan.team.len(), 4);
+    assert_eq!(
+        plan.delivery,
+        protocol::DeliveryMode::PerTask,
+        "a new plan gives each task its pull request"
+    );
 
     let reassigned = world
         .engine

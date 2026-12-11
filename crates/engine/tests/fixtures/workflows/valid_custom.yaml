@@ -22,9 +22,6 @@ steps:
   - approval: brief
   - id: dev_step
     agent: dev
-  - id: checks_step
-    kern: checks
-    on_failure: { go_to: dev_step, max_cycles: 2 }
   - approval: custom
     title: Revisión de seguridad
     instructions: Revisar endpoints públicos.

@@ -101,7 +101,7 @@ El error común es `{code, message, data?}`. `code` es un entero, `message` es l
 | -32007 | `ChatBusy` | El chat ya tiene un turno en ejecución (usar `chat.steer` en lugar de `chat.send`) |
 | -32008 | `WorkflowInvalid` | El workflow YAML falló la validación de sintaxis, esquema o garantías (`data.errors` detalla cada error) |
 | -32009 | `FeatureNotReady` | La feature todavía no cumple las precondiciones para la transición (p. ej. `feature.start` sin brief, o con preguntas pendientes) |
-| -32010 | `BriefVersionStale` | `feature.brief_approve` apuntó a una versión anterior a la última del brief |
+| -32010 | `BriefVersionStale` | un pedido apuntó a una versión anterior a la última del brief (por ejemplo `feature.set_size`) |
 
 Los códigos propios de Kern van en el rango de servidor `-32000..-32099`.
 
@@ -151,7 +151,6 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `workflow.templates` | `{repoId?}` | `{templates: WorkflowTemplateInfo[]}` |
 | `workflow.validate` | `{yaml, workspaceId?}` | `{valid, errors: WorkflowIssue[], summary?: WorkflowSummary}` |
 | `workflow.save_template` | `{repoId, name, yaml, overwrite?}` | `WorkflowTemplateInfo` |
-| `feature.create` | `{workspaceId, title, description, attachments?}` | `FeatureDetail` |
 | `feature.apply_workflow` | `{featureId, yaml?, templateId?}` (exactamente uno) | `FeatureDetail` |
 | `feature.start` | `{featureId}` | `FeatureDetail` |
 | `feature.set_size` | `{featureId, briefVersion, size: "small"\|"normal"\|"large"}` (solo antes de empezar; `BriefVersionStale` si el brief cambió) | `FeatureDetail` |
@@ -161,9 +160,6 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `feature.get` | `{featureId}` | `FeatureDetail` |
 | `feature.list` | `{workspaceId}` | `{features: FeatureSummary[]}` |
 | `feature.brief` | `{featureId, version?}` | `BriefVersion` |
-| `feature.brief_versions` | `{featureId}` | `{versions: BriefVersion[]}` |
-| `feature.brief_message` | `{featureId, text}` | `{accepted: true}` |
-| `feature.brief_approve` | `{featureId, version}` | `BriefVersion` |
 | `feature.findings` | `{featureId}` | `{featureId, findings}` |
 | `feature.report` | `{featureId}` | reporte de ejecución, con uso por rol (`usageByAgent`) y por task (`usageByTask`) |
 | `feature.confirm_manual` | `{featureId, revision}` | `FeatureDetail` |
@@ -197,13 +193,11 @@ Los nombres están en `crates/protocol/src/methods.rs` y `notifications.rs`, y e
 | `thread.plan_classify` | `{threadId, version, kind}` | `Backlog` (versión nueva, con `edit`) |
 | `thread.plan_advise` | `{threadId, version, step, provider, model?}` | `Backlog` (versión nueva, con `edit`) |
 | `thread.plan_rules` | `{threadId, version, step, rules}` | `Backlog` (versión nueva, con `edit` `{type: "ruled", step}`) |
-| `thread.plan_save_workflow` | `{threadId, version}` | `Backlog` (el mismo; escribe el plan en el workflow del proyecto) |
 | `thread.delivery_get` | `{threadId}` | `StageDelivery` |
 | `thread.delivery_verify` | `{threadId}` | `StageDelivery` (inicia verificación en segundo plano) |
 | `thread.delivery_approve` | `{threadId, heads, verified}` | `StageDelivery` (con los `prs`) |
 | `thread.delivery_reject` | `{threadId, key, note}` | `StageDelivery` (con la task de corrección) |
 | `thread.move` | `{threadId, projectId}` | `ThreadInfo` |
-| `thread.create_task` | `{threadId?, projectId?, title, description, attachments?}` (exactamente uno de los dos ids) | `{thread: ThreadInfo, featureId}` |
 | `worktrees.list` | `{workspaceId}` | `{worktrees: WorktreeUsageInfo[], totalBytes, removed}` (los que siguen en disco, el más pesado primero) |
 | `worktrees.cleanup` | `{workspaceId}` | igual; antes borra lo ya entregado y `removed` dice cuántos fueron |
 | `git.diff` | `{workspaceId, featureId, repoId, source: feature\|last_step\|uncommitted, knownVersion?}` | `{source, version, unchanged, files: DiffFileInfo[]}`; cada archivo trae `original` y `modified` (vacíos si es binario o `truncated`). Sin secretos. Con `knownVersion` igual a la actual vuelve `unchanged` y sin archivos |
@@ -217,9 +211,8 @@ Los params siempre son un objeto con nombre: un array se rechaza con `-32602`.
 En la API una task sigue siendo una `feature` y una sesión es un `thread`.
 
 - **Proyectos.** Cada workspace tiene un proyecto "General" (`isGeneral`), que no se borra. Borrar otro pasa sus threads y sus repos a "General"; con tasks en curso responde `InvalidState`.
-- **Repos del proyecto.** `ProjectInfo.repoIds` son los únicos repos que ven sus chats y sus tasks: el Setter, los workflows y los worktrees. Un repo puede estar en varios proyectos del mismo workspace. `repo.add` con `projectId` lo agrega a ese proyecto y sin él a "General". Abrir un thread con un repo de otro proyecto, o moverlo a un proyecto que no tiene el repo de su chat, es `-32602`. Una task conserva los repos en los que ya trabaja aunque el proyecto los saque. Si el proyecto saca un repo del brief antes de empezar, `feature.start` falla y dice cuál.
-- **Threads.** Un thread tiene una conversación (`chatId`) y las tasks que haga falta (`features`, en orden). Puede faltar cualquiera de las dos. Los mensajes siguen yendo por `chat.*` y la task por `feature.*`. `chat.create` y `feature.create` crean su thread en "General"; un chat sin workspace no tiene thread. Mover un thread a un proyecto de otro workspace es un error, y mover uno con una task empezada es `InvalidState`.
-- **`thread.create_task`.** Con `threadId`, la task queda en ese thread, después de las otras, y el Setter recibe la conversación hasta ese momento, redactada y con los mensajes más nuevos si es muy larga. Con `projectId`, crea un thread nuevo.
+- **Repos del proyecto.** `ProjectInfo.repoIds` son los únicos repos que ven sus chats y sus tasks: el brief, los workflows y los worktrees. Un repo puede estar en varios proyectos del mismo workspace. `repo.add` con `projectId` lo agrega a ese proyecto y sin él a "General". Abrir un thread con un repo de otro proyecto, o moverlo a un proyecto que no tiene el repo de su chat, es `-32602`. Una task conserva los repos en los que ya trabaja aunque el proyecto los saque. Si el proyecto saca un repo del brief antes de empezar, `feature.start` falla y dice cuál.
+- **Threads.** Un thread tiene una conversación (`chatId`) y las tasks que haga falta (`features`, en orden). Puede faltar cualquiera de las dos. Los mensajes siguen yendo por `chat.*` y la task por `feature.*`. `chat.create` crea su thread en "General"; las tasks salen de confirmar un plan en el chat; un chat sin workspace no tiene thread. Mover un thread a un proyecto de otro workspace es un error, y mover uno con una task empezada es `InvalidState`.
 - **`thread.board`.** Cada `BoardCard` trae `column` (`todo`, `in_progress`, `review`, `done`) y `waitingFor?` (`user`, `agent_slot`, `heavy_slot`, `usage_limit`, `paused`, `blocked`, `interrupted`, `failed`), que salen de lo que `kernd` registró. Una task está en `todo` hasta que la toma un agente después del brief, en `review` después del último paso que escribe código y en `done` al completarse. Las canceladas no aparecen. No hay avisos nuevos: el tablero se vuelve a pedir con `feature.updated` y `system.activity_changed`.
 
 ### Backlog y olas (F-16a)
@@ -243,7 +236,7 @@ El orquestador es un agente de solo lectura, con el proveedor de la sesión. Pro
 - **El plan en el chat (F-18m).** El renderer muestra cada versión del backlog como texto en la conversación (entendimiento, tasks con una línea, ruta y excepciones); la última lleva "Aprobar y empezar" y las anteriores quedan colapsadas. Un cambio se pide hablando: el agente del chat responde y termina con `[[kern:tasks]]`, y el Orquestador arma la versión siguiente con toda la conversación. Confirmar también se puede diciendo "dale", "aprobado" o "empezá": al enviar un mensaje, `kernd` (`kern_core::is_plan_approval`) mira si es un mensaje corto hecho solo de palabras de aprobación y, si hay un plan esperando y el Orquestador no trabaja, llama a la misma aprobación que `thread.backlog_approve` (confirma la fase que toca, igual que el botón). Una frase que además pide un cambio no aprueba. Al agente le llega el mensaje con el prefijo `[kern:approved]` para que conteste en una frase. "Ver plan" y "Pantalla grande" solo se ofrecen con más de 4 tasks o con etapas.
 - **Cambios desde el plan (F-18i).** `thread.plan_classify` y `thread.plan_advise` crean una versión nueva del backlog (evento y estado en una sola transacción) y la anotan en `edit`: `{type: "classified", from, to}` o `{type: "advised", step, provider, model?}`. Piden la última versión sin confirmar y sin el orquestador trabajando; si no, rechazan (versión vieja, plan confirmado u orquestador ocupado). `plan_classify` a `task` junta las tasks en una (criterios y zonas sumados, el mayor tamaño); a `set` quita las etapas y fija el conjunto aunque quede una sola task; `stages` no se puede elegir porque las propone el orquestador. Con tasks ya creadas no se puede reclasificar. `plan_advise` cambia proveedor y modelo de un paso agente de la ruta del plan (el proveedor debe ser conocido; sin `model` queda el predeterminado). Si la elección coincide con el workflow del proyecto, la excepción se quita. Queda guardado en el plan y se aplica a sus tasks: no cambia el workflow del proyecto.
 
-- **Reglas por paso (F-18m).** Cada paso del workflow lleva `rules` (texto libre, hasta 20 reglas de 600 caracteres) que el engine inyecta en las instrucciones del agente de ese paso, antes de las garantías de Kern, que siempre van al final y fijas. En el YAML: `rules:` en el paso (agente o `kern: pull_request`) y `branch:` (plantilla con `{task}`, solo en pasos de agente; por defecto `feat/{task}`). `StepAdvice` suma `rules` y `Backlog.workflowSteps` lista los pasos del plan con las reglas del proyecto. `thread.plan_rules` cambia las reglas de un paso solo para esa feature (vacío vuelve a las del proyecto) y `thread.plan_save_workflow` escribe agentes, modelos y reglas del plan en el workflow del proyecto (si el proyecto usaba el predeterminado, queda como propio con los ajustes de roles ya aplicados). Ambos piden la última versión sin confirmar. Ninguna regla puede desactivar una garantía: las claves bloqueadas se rechazan al validar el YAML y el texto de las garantías no es editable.
+- **Reglas por paso (F-18m).** Cada paso del workflow lleva `rules` (texto libre, hasta 20 reglas de 600 caracteres) que el engine inyecta en las instrucciones del agente de ese paso, antes de las garantías de Kern, que siempre van al final y fijas. En el YAML: `rules:` en el paso (agente o `kern: pull_request`) y `branch:` (plantilla con `{task}`, solo en pasos de agente; por defecto `feat/{task}`). `StepAdvice` suma `rules` y `Backlog.workflowSteps` lista los pasos del plan con las reglas del proyecto. `thread.plan_rules` cambia las reglas de un paso solo para esa feature (vacío vuelve a las del proyecto) y pide la última versión sin confirmar. Ninguna regla puede desactivar una garantía: las claves bloqueadas se rechazan al validar el YAML y el texto de las garantías no es editable.
 - **`thread.backlog_approve`** exige la última versión. Crea las tasks de la etapa que toca, con su brief aprobado, en "Por hacer". Nada empieza a correr.
 
 ### Ejecución e integración de una lista confirmada (F-16c y F-16d)
@@ -256,8 +249,8 @@ El orquestador es un agente de solo lectura, con el proveedor de la sesión. Pro
 ### Workflow del proyecto y tamaños de task (F-18c)
 
 - **Workflow.** `ProjectInfo.workflowYaml` es una copia del YAML elegido; falta si el proyecto usa "completo". Al empezar, una task usa el workflow propio (`feature.apply_workflow`), si no el del proyecto, si no "completo". En ese momento queda fijo con sus modelos: `feature.apply_workflow` con otro YAML responde `InvalidState`.
-- **Tamaño.** El brief del Setter trae `suggestedSize`, `sizeReason` y `scopeRisks`; los briefs anteriores no los traen y siguen el recorrido de siempre. `FeatureDetail.size` es `{suggested?, reason?, chosen?, effective, promotionReasons, splitRequested}` y falta en las tasks sin tamaño y en las de un backlog.
-- **Task de un plan.** No corre el Setter: Kern escribe el brief desde el Technical Plan confirmado y suma `featuresPlan` (el Features Plan de todo el pedido: `goal`, `scope`, `outOfScope`, `assumptions`) y `developerPlan` (los pasos para el developer que confirmó el usuario). El Arquitecto los sigue en vez de rediseñar. `PlanStepInfo.responsibility` trae qué hace el agente de cada paso, del workflow del proyecto.
+- **Tamaño.** El brief puede traer `suggestedSize`, `sizeReason` y `scopeRisks`; los briefs anteriores no los traen y siguen el recorrido de siempre. `FeatureDetail.size` es `{suggested?, reason?, chosen?, effective, promotionReasons, splitRequested}` y falta en las tasks sin tamaño y en las de un backlog.
+- **Task de un plan.** Toda task sale de un plan: Kern escribe su brief, ya aprobado, desde el Technical Plan confirmado y suma `featuresPlan` (el Features Plan de todo el pedido: `goal`, `scope`, `outOfScope`, `assumptions`) y `developerPlan` (los pasos para el developer que confirmó el usuario). El Arquitecto los sigue en vez de rediseñar. `PlanStepInfo.responsibility` trae qué hace el agente de cada paso, del workflow del proyecto.
 - **Promoción.** Una task chica con `product_decision`, `schema_change`, `cross_repo_contract`, `permissions`, `payments`, `new_configuration`, o con criterios que necesitan la app (`services_required`) o prueba manual (`manual_criteria`), corre como `normal`. Publica un `feature.event` `taskSizePromoted` con `{from, to, reasonCodes, briefVersion}`, una vez por versión del brief.
 - **`feature.start` sin brief aprobado** (tasks con tamaño). La pregunta del brief ofrece `start` y `revise`. Una `small` sin workflow propio aprueba el brief y corre el workflow corto: desarrollo, checks, review y aprobación de la entrega. Las demás arrancan planificando, solo con agentes de lectura.
 - **Brief y plan juntos.** Kern abre una Human Task en el paso `brief_plan` con `approve`, `revise_brief` y `revise_plan` (los dos últimos con el cambio en `text`). `approve` cubre `approval: brief` y `approval: plan`. Un cambio en el plan conserva el brief; un cambio en el brief solo rehace el plan si cambian sus repos o criterios. Sin planner, el plan sale del brief. Una respuesta a una pareja vieja no autoriza a escribir.
@@ -303,7 +296,7 @@ Todo texto saliente de `kernd` en avisos (`system.log`, `task.created`, `task.re
 - **Reloj del turno.** `turn.activity` sale al empezar, cada segundo, cuando vuelve la actividad y al terminar (`finished`). `turn.idle` sale una vez por período de silencio, a los 120 s. Ninguno se guarda. Los tiempos son RFC 3339 en UTC y los contadores los calcula `kernd`. Cada intento es otro `turnId`.
 - **Silencio.** Un turno sin señales durante `agentIdleTimeoutSeconds` (por workspace, 600 por defecto, mayor que 120; los chats sin workspace usan 600) se interrumpe, se limpian sus procesos y termina con `turn_failed` de clase `transient`; el motor aplica su política de reintento. Mientras hay un pedido esperando al usuario no cuenta. Un cambio del valor vale desde el próximo turno. Un valor de 120 o menos responde `invalid params` y queda el anterior.
 - **Un turno a la vez.** Una sesión no admite un segundo turno mientras hay uno activo, y el motor no empieza el siguiente intento de un paso hasta que el anterior liberó sus recursos.
-- **Límite de uso.** `429` o `RESOURCE_EXHAUSTED` es `rate_limit`: la feature espera hasta `resetAt` (o el tiempo estimado de F-12e) sin reintentar enseguida, también en el Setter.
+- **Límite de uso.** `429` o `RESOURCE_EXHAUSTED` es `rate_limit`: la feature espera hasta `resetAt` (o el tiempo estimado de F-12e) sin reintentar enseguida.
 
 ### Privacidad en estado de providers
 

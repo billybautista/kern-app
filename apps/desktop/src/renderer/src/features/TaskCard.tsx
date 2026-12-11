@@ -5,7 +5,6 @@ import { MarkdownMessage } from "../chat/MarkdownMessage";
 import { useI18n } from "../i18n";
 import { DeliveryApprovalCard } from "./DeliveryApprovalCard";
 import { taskPresentation } from "./follow-model";
-import { ManualVerificationCard } from "./ManualVerificationCard";
 import { PlanApprovalCard } from "./PlanApprovalCard";
 import { AnswerField, optionNeedsReason, optionNeedsText } from "./task-fields";
 import type { FeatureActions } from "./use-feature-actions";
@@ -13,8 +12,6 @@ import type { FeatureActions } from "./use-feature-actions";
 export interface TaskCardProps {
   task: HumanTaskItem;
   actions: FeatureActions;
-  /** `FeatureDetail.deliveryRevision`, needed by manual verification. */
-  deliveryRevision: number | null;
   /** Shown in the inbox, where the task is away from its feature. */
   featureLabel?: string | undefined;
   onOpenFeature?: (() => void) | undefined;
@@ -141,7 +138,6 @@ function TechnicalBlockBody({
 export function TaskCard({
   task,
   actions,
-  deliveryRevision,
   featureLabel,
   onOpenFeature,
 }: TaskCardProps) {
@@ -179,12 +175,6 @@ export function TaskCard({
         <DeliveryApprovalCard task={task} actions={actions} />
       ) : presentation === "plan" ? (
         <PlanApprovalCard task={task} actions={actions} />
-      ) : presentation === "manual" ? (
-        <ManualVerificationCard
-          task={task}
-          actions={actions}
-          deliveryRevision={deliveryRevision}
-        />
       ) : presentation === "permission" ? (
         <PermissionBody task={task} actions={actions} />
       ) : presentation === "technical" ? (

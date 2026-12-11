@@ -11,7 +11,7 @@ use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::feature_runner::{RunnerCommand, emit_feature_event};
 use crate::task_models::{self, AfterFailure};
-use crate::usage_limits::{Halted, wait_out_limits};
+use crate::usage_limits::{Candidate, Halted, wait_out_limits};
 use crate::workflow_model::AgentDef;
 
 /// The task a turn belongs to.
@@ -41,9 +41,59 @@ pub(crate) struct UnitModel {
     pub model: Option<String>,
 }
 
-/// Waits while the provider of the turn is at its usage limit, then decides the
-/// model. The model of a task is decided when it starts, so a change the user
-/// made while the task waited counts.
+/// The models a turn may run on: the primary, then the agent's fallbacks. A
+/// model the user chose for the task is kept: it has no fallbacks.
+async fn chain_of(
+    shared: &EngineShared,
+    feature_id: &str,
+    agent: &AgentDef,
+    task: Option<&TaskRef<'_>>,
+) -> Result<Vec<Candidate>, EngineError> {
+    let (primary, chosen) = match task {
+        Some(task) => {
+            let effective = crate::task_flow::current_model(
+                shared,
+                feature_id,
+                task.repo_id,
+                task.task_id,
+                agent,
+            )
+            .await?
+            .1;
+            (
+                Candidate {
+                    provider: effective.model.provider,
+                    model: effective.model.model,
+                },
+                effective.chosen,
+            )
+        }
+        None => (
+            Candidate {
+                provider: agent.provider.clone(),
+                model: agent.model.clone(),
+            },
+            false,
+        ),
+    };
+    let mut chain = vec![primary];
+    if !chosen {
+        for fallback in &agent.fallbacks {
+            let candidate = Candidate {
+                provider: fallback.provider.clone(),
+                model: fallback.model.clone(),
+            };
+            if !chain.contains(&candidate) {
+                chain.push(candidate);
+            }
+        }
+    }
+    Ok(chain)
+}
+
+/// Waits until a model of the turn's chain can run, then decides the model.
+/// The model of a task is decided when it starts, so a change the user made
+/// while the task waited counts. Running on a fallback is told once.
 pub(crate) async fn start_unit(
     shared: &EngineShared,
     feature_id: &str,
@@ -51,49 +101,88 @@ pub(crate) async fn start_unit(
     agent: &AgentDef,
     task: Option<&TaskRef<'_>>,
 ) -> Result<Result<UnitModel, Halted>, EngineError> {
-    let provider = wait_out_limits(shared, feature_id, cmd_rx, || async {
-        match task {
-            Some(task) => Ok(crate::task_flow::current_model(
-                shared,
-                feature_id,
-                task.repo_id,
-                task.task_id,
-                agent,
-            )
-            .await?
-            .1
-            .model
-            .provider),
-            None => Ok(agent.provider.clone()),
-        }
+    let chosen = wait_out_limits(shared, feature_id, cmd_rx, || {
+        chain_of(shared, feature_id, agent, task)
     })
     .await?;
-    let provider = match provider {
-        Ok(provider) => provider,
+    let (index, chosen) = match chosen {
+        Ok(chosen) => chosen,
         Err(halted) => return Ok(Err(halted)),
     };
-    Ok(Ok(match task {
-        Some(task) => {
-            let model = crate::task_flow::current_model(
-                shared,
-                feature_id,
-                task.repo_id,
-                task.task_id,
-                agent,
-            )
+    if index == 0 {
+        shared.usage_limits.clear_fallback(feature_id);
+    } else {
+        let primary = chain_of(shared, feature_id, agent, task)
             .await?
-            .1
-            .model;
-            UnitModel {
-                provider: model.provider,
-                model: model.model,
-            }
-        }
-        None => UnitModel {
-            provider,
-            model: agent.model.clone(),
-        },
+            .into_iter()
+            .next();
+        note_fallback(shared, feature_id, agent, primary.as_ref(), &chosen).await?;
+    }
+    Ok(Ok(UnitModel {
+        provider: chosen.provider,
+        model: chosen.model,
     }))
+}
+
+fn label(candidate: &Candidate) -> String {
+    match &candidate.model {
+        Some(model) => format!("{} ({model})", candidate.provider),
+        None => candidate.provider.clone(),
+    }
+}
+
+/// Tells the feature that an agent goes on with a fallback, and why. Told
+/// once per switch.
+async fn note_fallback(
+    shared: &EngineShared,
+    feature_id: &str,
+    agent: &AgentDef,
+    primary: Option<&Candidate>,
+    chosen: &Candidate,
+) -> Result<(), EngineError> {
+    let now = shared.clock.now_ms();
+    let from = primary.map(label).unwrap_or_default();
+    let until = primary
+        .and_then(|primary| shared.usage_limits.blocked_until(&primary.provider, now))
+        .and_then(|ms| kern_core::format_rfc3339_ms(ms).ok());
+    let info = protocol::ModelFallbackInfo {
+        agent: agent.name.clone(),
+        from: from.clone(),
+        provider: chosen.provider.clone(),
+        to: label(chosen),
+        until: until.clone(),
+    };
+    if !shared.usage_limits.note_fallback(feature_id, info) {
+        return Ok(());
+    }
+    let reason = match &until {
+        Some(until) => format!(
+            "{} sigue con {}: {from} no puede correr hasta {until}.",
+            agent.name,
+            label(chosen)
+        ),
+        None => format!(
+            "{} sigue con {}: {from} no puede correr ahora.",
+            agent.name,
+            label(chosen)
+        ),
+    };
+    emit_feature_event(
+        shared,
+        feature_id,
+        FeatureEventKind::Escalation,
+        json!({
+            "stage": "model_fallback",
+            "agentId": agent.id,
+            "from": from,
+            "to": label(chosen),
+            "until": until,
+            "reason": reason,
+        }),
+    )
+    .await?;
+    crate::work_queue::publish_queue_change(shared, feature_id).await;
+    Ok(())
 }
 
 /// Decides what a failed turn leads to. The caller already checked that the
@@ -112,6 +201,19 @@ pub(crate) async fn judge_failure(
         shared
             .usage_limits
             .record(provider, reset_at, shared.clock.now_ms());
+        return Ok(FailureVerdict::Wait);
+    }
+    // A provider that cannot log in or run is skipped when the agent has
+    // another one to go on with; without one the step fails as before.
+    if matches!(class, ErrorClass::Auth | ErrorClass::Environment)
+        && agent
+            .fallbacks
+            .iter()
+            .any(|fallback| fallback.provider != provider)
+    {
+        shared
+            .usage_limits
+            .mark_unavailable(provider, shared.clock.now_ms());
         return Ok(FailureVerdict::Wait);
     }
     let Some(task) = task.filter(|_| task_models::is_retryable(class)) else {

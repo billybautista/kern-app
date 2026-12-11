@@ -40,6 +40,15 @@ use crate::transport::{DEFAULT_MAX_LINE_BYTES, StdioJsonlReader, StdioJsonlWrite
 /// Default executable name for Claude Code CLI.
 pub const DEFAULT_CLAUDE_BINARY: &str = "claude";
 
+/// Prefix of the session handles Kern makes; the CLI ids are UUIDs.
+const KERN_HANDLE_PREFIX: &str = "claude-";
+
+/// A handle Kern made (`claude-` and a ULID), not an id the CLI gave.
+fn is_kern_handle(id: &str) -> bool {
+    id.strip_prefix(KERN_HANDLE_PREFIX)
+        .is_some_and(|rest| rest.len() == 26 && rest.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
 /// `Bash` only runs the git and `gh` commands that read: see
 /// [`crate::git_access::READ_COMMANDS`].
 const CLAUDE_READ_ONLY_TOOLS: &str = "Read,Glob,Grep,Bash";
@@ -502,7 +511,7 @@ impl AgentProvider for ClaudeProvider {
     ) -> BoxFuture<'_, Result<SessionHandle, AgentError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let id = format!("claude-{}", Ulid::generate());
+            let id = format!("{KERN_HANDLE_PREFIX}{}", Ulid::generate());
             let mut sessions = inner.sessions.lock().await;
             sessions.insert(
                 id.clone(),
@@ -527,6 +536,12 @@ impl AgentProvider for ClaudeProvider {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
             let mut sessions = inner.sessions.lock().await;
+            // A handle of ours from before a restart: its conversation id is lost,
+            // and `--resume` with our id would fail the turn. The caller opens a
+            // new session instead.
+            if is_kern_handle(&session_id) && !sessions.contains_key(&session_id) {
+                return Err(AgentError::SessionNotFound(session_id));
+            }
             // A handle from `open_session` is ours: the CLI only knows the id it gave
             // the conversation, so that one is kept.
             let mut cli_id = None;

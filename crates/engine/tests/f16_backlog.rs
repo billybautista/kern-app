@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,12 +13,10 @@ use agents::{
     PermissionMode, ProviderCapabilities, ProviderModel, ProviderRegistry, ProviderStatus,
     SessionHandle, SessionId, SessionRequest, TurnInput, TurnStream,
 };
-use engine::{
-    EngineConfig, EngineHandle, KernStepContext, KernStepKind, KernStepRunner, StepResult,
-};
+use engine::{EngineConfig, EngineHandle};
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskResponse};
-use serde_json::json;
+use serde_json::{Value, json};
 use store::{ChatPermission, NewChat, NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
 
 fn fake_gh_path() -> PathBuf {
@@ -254,56 +252,9 @@ impl AgentProvider for ProgrammableProvider {
     }
 }
 
-struct StubKernRunner {
-    pass: bool,
-    finding: String,
-    calls: AtomicUsize,
-    store: Option<Store>,
-}
-
-impl KernStepRunner for StubKernRunner {
-    fn run(&self, ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
-        let pass = self.pass;
-        let finding = format!("{} (run {n})", self.finding);
-        let store = self.store.clone();
-        Box::pin(async move {
-            if pass {
-                if let Some(store) = store {
-                    let rows: Vec<store::VerificationResultRecord> = ctx
-                        .repos
-                        .iter()
-                        .map(|repo| store::VerificationResultRecord {
-                            id: store::new_row_id(),
-                            feature_id: ctx.feature_id.clone(),
-                            repo_id: repo.repo_id.clone(),
-                            step_id: ctx.step_id.clone(),
-                            cycle: ctx.cycle,
-                            check_name: Some("test".to_owned()),
-                            command: Some("stub-test".to_owned()),
-                            status: "passed".to_owned(),
-                            diagnosis: None,
-                            log_ref: None,
-                            created_at: String::new(),
-                        })
-                        .collect();
-                    let _ = store.insert_verification_results(&rows).await;
-                }
-                StepResult::Passed {
-                    output: Some(json!({"ok": true})),
-                }
-            } else {
-                StepResult::Failed {
-                    findings: vec![finding],
-                }
-            }
-        })
-    }
-}
-
 const WORKFLOW: &str = "\
 name: Backlog flow
-description: Developer, checks, delivery approval, commit, pull request and manual verification.
+description: Developer, delivery approval, commit and pull request.
 repos: setter
 agents:
   - id: setter
@@ -325,22 +276,12 @@ steps:
     approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 2
   - id: delivery_approval
     approval: delivery
   - id: commit
     kern: commit
   - id: pull_request
     kern: pull_request
-  - id: manual_verification
-    kern: manual_verification
-    on_failure:
-      go_to: developer
-      max_cycles: 2
 ";
 
 fn item(key: &str, depends_on: &[&str], path: &str) -> protocol::BacklogItem {
@@ -371,39 +312,25 @@ struct Session {
 }
 
 /// A project with one repository and a session whose backlog was just confirmed.
-async fn confirmed(
-    dev: ProgrammableProvider,
-    runner: impl FnOnce(Store) -> Arc<dyn KernStepRunner>,
-    items: Vec<protocol::BacklogItem>,
-) -> Session {
-    confirmed_in(None, dev, runner, items).await
+async fn confirmed(dev: ProgrammableProvider, items: Vec<protocol::BacklogItem>) -> Session {
+    confirmed_in(None, dev, items).await
 }
 
 /// Same, in a project that has its own workflow.
 async fn confirmed_in(
     project_workflow: Option<String>,
     dev: ProgrammableProvider,
-    runner: impl FnOnce(Store) -> Arc<dyn KernStepRunner>,
     items: Vec<protocol::BacklogItem>,
 ) -> Session {
-    setup(project_workflow, dev, runner, items, &[("app", None)]).await
-}
-
-async fn confirmed_in_repos(
-    dev: ProgrammableProvider,
-    runner: impl FnOnce(Store) -> Arc<dyn KernStepRunner>,
-    items: Vec<protocol::BacklogItem>,
-    repos: &[(&str, Option<&str>)],
-) -> Session {
-    setup(None, dev, runner, items, repos).await
+    setup(project_workflow, dev, items, &[("app", None)], None).await
 }
 
 async fn setup(
     project_workflow: Option<String>,
     dev: ProgrammableProvider,
-    runner: impl FnOnce(Store) -> Arc<dyn KernStepRunner>,
     items: Vec<protocol::BacklogItem>,
     repos: &[(&str, Option<&str>)],
+    delivery: Option<protocol::DeliveryMode>,
 ) -> Session {
     let dir = tempfile::tempdir().unwrap();
     let repositories: Vec<_> = repos
@@ -442,7 +369,6 @@ async fn setup(
         ProviderRegistry::new(vec![Arc::new(dev)]),
         test_git_config(&wt_root, &gh_state),
     );
-    cfg.kern_runner = runner(store.clone());
     cfg.setter_provider = Some("dev_p".to_owned());
     cfg.backlog_workflow = Some(WORKFLOW.to_owned());
     let engine = EngineHandle::new(cfg);
@@ -494,7 +420,24 @@ async fn setup(
         })
         .await
         .unwrap();
-    let confirmed = engine.approve_thread_backlog(&thread, 1).await.unwrap();
+    let version = match delivery {
+        Some(delivery) => {
+            engine
+                .set_thread_plan_delivery(protocol::ThreadPlanDeliveryParams {
+                    thread_id: thread.clone(),
+                    version: 1,
+                    delivery,
+                })
+                .await
+                .unwrap()
+                .version
+        }
+        None => 1,
+    };
+    let confirmed = engine
+        .approve_thread_backlog(&thread, version)
+        .await
+        .unwrap();
     let features: Vec<String> = confirmed
         .items
         .iter()
@@ -508,15 +451,6 @@ async fn setup(
         thread,
         features,
     }
-}
-
-fn passing(store: Store) -> Arc<dyn KernStepRunner> {
-    Arc::new(StubKernRunner {
-        pass: true,
-        finding: String::new(),
-        calls: AtomicUsize::new(0),
-        store: Some(store),
-    })
 }
 
 /// Runs the scheduler until `done` says so.
@@ -595,7 +529,6 @@ async fn delivered_once(project_workflow: Option<String>) {
     let session = confirmed_in(
         project_workflow,
         dev,
-        passing,
         vec![item("api", &[], "api"), item("web", &["api"], "web")],
     )
     .await;
@@ -649,7 +582,7 @@ async fn delivered_once(project_workflow: Option<String>) {
         verified,
     };
 
-    // A change after the delivery needs verifying and delivering again.
+    // A change after the delivery needs delivering again.
     let integration = integration_dir(&repo_path);
     git_ok(
         &integration,
@@ -657,15 +590,9 @@ async fn delivered_once(project_workflow: Option<String>) {
     );
     let stale = engine.thread_delivery(&thread).await.unwrap();
     assert_eq!(stale.tasks.len(), 2);
-    assert!(!stale.ready);
+    assert!(stale.ready, "{stale:?}");
     assert!(stale.approved_at.is_none());
     assert_ne!(stale.heads, stage.heads);
-    assert!(
-        engine
-            .approve_thread_delivery(approve(stale.heads, true))
-            .await
-            .is_err()
-    );
     // A new draft may describe the next stage, but cannot confirm it before delivery.
     let mut items = engine
         .thread_backlog(&thread)
@@ -696,28 +623,14 @@ async fn delivered_once(project_workflow: Option<String>) {
             .is_err()
     );
 
-    engine.verify_thread_delivery(&thread).await.unwrap();
-    let previous_heads = stage.heads;
-    let stage = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let stage = engine.thread_delivery(&thread).await.unwrap();
-            assert!(stage.verification_error.is_none(), "{stage:?}");
-            if stage.ready {
-                break stage;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
     assert!(
         engine
-            .approve_thread_delivery(approve(previous_heads, true))
+            .approve_thread_delivery(approve(stage.heads, true))
             .await
             .is_err()
     );
     let delivered = engine
-        .approve_thread_delivery(approve(stage.heads.clone(), true))
+        .approve_thread_delivery(approve(stale.heads.clone(), true))
         .await
         .unwrap();
     assert_eq!(delivered.prs.len(), 1);
@@ -754,31 +667,10 @@ async fn delivered_once(project_workflow: Option<String>) {
     );
 }
 
-/// Fails the first verification of what was integrated, like a task that breaks another.
-struct BreaksOnce {
-    store: Store,
-    broke: AtomicBool,
-}
-
-impl KernStepRunner for BreaksOnce {
-    fn run(&self, ctx: KernStepContext, kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        if ctx.step_id.starts_with("integration:") && !self.broke.swap(true, Ordering::SeqCst) {
-            return Box::pin(async {
-                StepResult::Failed {
-                    findings: vec!["se rompió el reporte".to_owned()],
-                }
-            });
-        }
-        let inner = passing(self.store.clone());
-        Box::pin(async move { inner.run(ctx, kind).await })
-    }
-}
-
 #[tokio::test]
-async fn files_outside_the_zone_stop_and_a_broken_merge_goes_back() {
+async fn files_outside_the_zone_ask_and_the_delivery_needs_no_approval() {
     let dev = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_turns(vec![simple_turn_jsonl("Done"), simple_turn_jsonl("Fixed")])
-            .with_id("dev_p"),
+        FakeProvider::from_jsonl_str(simple_turn_jsonl("Done")).with_id("dev_p"),
     )
     .with_on_turn(|_, working_dir, count| {
         // `other.txt` is outside the zone; the migration is covered.
@@ -788,17 +680,7 @@ async fn files_outside_the_zone_stop_and_a_broken_merge_goes_back() {
             std::fs::write(path, format!("turn {count}\n")).unwrap();
         }
     });
-    let session = confirmed(
-        dev.clone(),
-        |store| {
-            Arc::new(BreaksOnce {
-                store,
-                broke: AtomicBool::new(false),
-            })
-        },
-        vec![item("db", &[], "db")],
-    )
-    .await;
+    let session = confirmed(dev.clone(), vec![item("db", &[], "db")]).await;
     let feature = session.features[0].clone();
     let mut asked = Vec::new();
     let started = std::time::Instant::now();
@@ -832,13 +714,8 @@ async fn files_outside_the_zone_stop_and_a_broken_merge_goes_back() {
         !asked.contains(&"delivery_approval".to_owned()),
         "{asked:?}"
     );
-    assert!(
-        asked.contains(&"manual_verification".to_owned()),
-        "{asked:?}"
-    );
-    // The broken merge sent the Developer back, with the log.
-    let prompts = dev.turns_for_role("developer");
-    assert!(prompts.len() == 2 && prompts[1].contains("se rompió el reporte"));
+    assert!(!asked.is_empty(), "the file outside the zone was asked");
+    assert_eq!(dev.turns_for_role("developer").len(), 1);
 }
 
 fn writing_developer() -> ProgrammableProvider {
@@ -863,7 +740,6 @@ async fn ac_7_a_confirmed_backlog_writes_a_migration_without_asking_again() {
     let session = confirmed_in(
         Some(workflow),
         dev.clone(),
-        passing,
         vec![
             risky,
             item("report", &["db"], "web"),
@@ -890,126 +766,164 @@ async fn ac_7_a_confirmed_backlog_writes_a_migration_without_asking_again() {
     }
 }
 
-#[tokio::test]
-async fn ac_7_missing_evidence_stops_the_task_and_its_dependents() {
-    let mut unproven = item("web", &[], "web");
-    unproven.criteria = vec!["The report passes `never-run`".to_owned()];
-    let session = confirmed_in(
-        Some(WORKFLOW.to_owned()),
-        writing_developer(),
-        passing,
-        vec![unproven, item("chart", &["web"], "web")],
-    )
-    .await;
-    let (web, chart) = (session.features[0].clone(), session.features[1].clone());
-    drive(&session, || async {
-        session.store.get_feature(&web).await.unwrap().status == "blocked"
-    })
-    .await;
-    let dependent = session.store.get_feature(&chart).await.unwrap();
-    assert!(dependent.workflow_started_at.is_none());
-    let bare = session.dir.path().join("app.git");
-    assert_eq!(git_ok(&bare, &["branch", "--list", "kern/*", "feat/*"]), "");
+fn fake_prs(dir: &Path) -> (PathBuf, Value) {
+    let state_dir = dir.join("gh-state");
+    let file = std::fs::read_dir(&state_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let state = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    (file, state)
 }
 
-#[tokio::test]
-async fn an_install_error_after_merging_rolls_back_every_repo() {
-    let dev = ProgrammableProvider::new(
-        FakeProvider::from_jsonl_str(simple_turn_jsonl("Done")).with_id("dev_p"),
-    )
-    .with_on_turn(|_, working_dir, _| {
-        std::fs::write(working_dir.join("change.txt"), "new content").unwrap();
-    });
-    let mut task = item("both", &[], "change.txt");
-    task.zones.push(protocol::BacklogZone {
-        repo: "service".to_owned(),
-        paths: vec!["change.txt".to_owned()],
-    });
-    let session = confirmed_in_repos(
-        dev,
-        passing,
-        vec![task],
-        &[("app", None), ("service", Some("test ! -e change.txt"))],
-    )
-    .await;
-    let feature = &session.features[0];
-    drive(&session, || async {
-        let row = session.store.get_feature(feature).await.unwrap();
-        matches!(row.status.as_str(), "blocked" | "failed")
-    })
-    .await;
-
-    for repo in ["app", "service"] {
-        let repo = session.dir.path().join(repo);
-        let integrated = integration_dir(&repo);
-        assert_eq!(
-            git_ok(&integrated, &["rev-parse", "HEAD"]),
-            git_ok(&repo, &["rev-parse", "HEAD"])
-        );
-        assert!(!integrated.join("change.txt").exists());
-    }
-    assert_eq!(
-        session
-            .store
-            .integration_state(&session.thread)
-            .await
-            .unwrap(),
-        (None, None)
-    );
-}
-
-struct CaptureIntegration {
-    store: Store,
-    browser_runs: Arc<Mutex<Vec<String>>>,
-}
-
-impl KernStepRunner for CaptureIntegration {
-    fn run(&self, ctx: KernStepContext, kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        if ctx.step_id.starts_with("integration:")
-            && kind == KernStepKind::BrowserTests
-            && ctx
-                .repos
-                .iter()
-                .map(|repo| repo.repo_name.as_str())
-                .eq(["app", "service"])
-        {
-            self.browser_runs
-                .lock()
-                .unwrap()
-                .push(ctx.feature_id.clone());
+fn set_pr_state(dir: &Path, number: u64, state: &str) {
+    let (file, mut prs) = fake_prs(dir);
+    for pr in prs["prs"].as_array_mut().unwrap() {
+        if pr["number"] == number {
+            pr["state"] = json!(state);
         }
-        let inner = passing(self.store.clone());
-        Box::pin(async move { inner.run(ctx, kind).await })
     }
+    std::fs::write(file, prs.to_string()).unwrap();
+}
+
+async fn board_of(
+    session: &Session,
+) -> Vec<(
+    String,
+    protocol::BoardColumnInfo,
+    Option<protocol::BoardWaitInfo>,
+)> {
+    let board = session.engine.thread_board(&session.thread).await.unwrap();
+    session
+        .features
+        .iter()
+        .map(|feature| {
+            let card = board
+                .cards
+                .iter()
+                .find(|card| &card.feature.id == feature)
+                .unwrap();
+            (feature.clone(), card.column, card.waiting_for)
+        })
+        .collect()
 }
 
 #[tokio::test]
-async fn a_merge_rechecks_the_browser_suite_of_an_earlier_repo() {
-    let browser_runs = Arc::new(Mutex::new(Vec::new()));
+async fn each_task_opens_its_pull_request_stacked_on_its_dependency_and_a_merge_makes_it_done() {
     let dev = ProgrammableProvider::new(
         FakeProvider::from_jsonl_str(simple_turn_jsonl("Done")).with_id("dev_p"),
     )
-    .with_on_turn(|_, working_dir, _| {
-        std::fs::write(working_dir.join("change.txt"), "new content").unwrap();
+    .with_on_turn(move |_, working_dir, count| {
+        let file = if count == 1 {
+            "api/one.txt"
+        } else {
+            "web/two.txt"
+        };
+        let path = working_dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "done\n").unwrap();
     });
-    let app = item("app", &[], "change.txt");
-    let mut service = item("service", &["app"], "change.txt");
-    service.zones[0].repo = "service".to_owned();
-    let session = confirmed_in_repos(
+    let session = setup(
+        None,
         dev,
-        |store| {
-            Arc::new(CaptureIntegration {
-                store,
-                browser_runs: browser_runs.clone(),
-            })
-        },
-        vec![app, service],
-        &[("app", None), ("service", None)],
+        vec![item("api", &[], "api"), item("web", &["api"], "web")],
+        &[("app", None)],
+        Some(protocol::DeliveryMode::PerTask),
     )
     .await;
+    let plan = session
+        .engine
+        .thread_backlog(&session.thread)
+        .await
+        .unwrap()
+        .backlog
+        .unwrap();
+    assert_eq!(plan.delivery, protocol::DeliveryMode::PerTask);
     drive(&session, || {
         all_completed(&session.store, &session.features)
     })
     .await;
-    assert!(browser_runs.lock().unwrap().contains(&session.features[0]));
+
+    // Each task opened its own pull request; nothing met in a session branch.
+    let (_, prs) = fake_prs(session.dir.path());
+    let prs = prs["prs"].as_array().unwrap().clone();
+    assert_eq!(prs.len(), 2, "{prs:?}");
+    assert!(
+        prs.iter()
+            .all(|pr| !pr["head"].as_str().unwrap().starts_with("kern/session-"))
+    );
+    let api_branch = session
+        .store
+        .list_feature_worktrees(&session.features[0])
+        .await
+        .unwrap()[0]
+        .branch
+        .clone();
+    let api_pr = prs
+        .iter()
+        .find(|pr| pr["head"] == json!(api_branch))
+        .unwrap();
+    let web_pr = prs
+        .iter()
+        .find(|pr| pr["head"] != json!(api_branch))
+        .unwrap();
+    assert_eq!(api_pr["base"], "main");
+    assert_eq!(
+        web_pr["base"],
+        json!(api_branch),
+        "the dependent is stacked"
+    );
+    // The review is on each pull request.
+    for pr in &prs {
+        let comments = pr["comments"].as_array().unwrap();
+        assert!(
+            comments[0].as_str().unwrap().starts_with("## Review"),
+            "{pr:?}"
+        );
+    }
+
+    // Both wait in review for the user's merge.
+    let waiting = Some(protocol::BoardWaitInfo::Merge);
+    for (_, column, wait) in board_of(&session).await {
+        assert_eq!((column, wait), (protocol::BoardColumnInfo::Review, waiting));
+    }
+
+    // Merging the first one makes it done and moves the stacked one to main.
+    set_pr_state(
+        session.dir.path(),
+        api_pr["number"].as_u64().unwrap(),
+        "merged",
+    );
+    assert_eq!(session.engine.check_pull_requests().await.unwrap(), 1);
+    let board = board_of(&session).await;
+    assert_eq!(board[0].1, protocol::BoardColumnInfo::Done);
+    assert_eq!(board[0].2, None);
+    assert_eq!(
+        (board[1].1, board[1].2),
+        (protocol::BoardColumnInfo::Review, waiting)
+    );
+    let (_, after) = fake_prs(session.dir.path());
+    let web_after = after["prs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pr| pr["number"] == web_pr["number"])
+        .unwrap()
+        .clone();
+    assert_eq!(web_after["base"], "main");
+    assert_eq!(session.engine.check_pull_requests().await.unwrap(), 0);
+
+    // A pull request closed without merging leaves its task in review, flagged.
+    set_pr_state(
+        session.dir.path(),
+        web_pr["number"].as_u64().unwrap(),
+        "closed",
+    );
+    assert_eq!(session.engine.check_pull_requests().await.unwrap(), 1);
+    assert_eq!(
+        board_of(&session).await[1].2,
+        Some(protocol::BoardWaitInfo::PullRequestClosed)
+    );
+    session.engine.shutdown().await;
 }

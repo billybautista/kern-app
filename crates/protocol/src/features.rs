@@ -26,25 +26,12 @@ pub struct FeatureAttachmentInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct FeatureCreateParams {
-    pub workspace_id: String,
-    pub title: String,
-    pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attachments: Option<Vec<FeatureAttachmentInput>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
 pub struct FeatureApplyWorkflowParams {
     pub feature_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yaml: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_id: Option<String>,
-    /// Revision of a stored workflow draft. Exclusive with `yaml` and `template_id`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub draft_revision: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -221,6 +208,23 @@ pub struct LimitWaitInfo {
     pub reset_at: String,
 }
 
+/// An agent of a running feature that goes on with a fallback model because
+/// its primary cannot run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelFallbackInfo {
+    pub agent: String,
+    /// The model that cannot run, as "provider (model)".
+    pub from: String,
+    /// The provider it goes on with.
+    pub provider: String,
+    /// The model it goes on with, as "provider (model)".
+    pub to: String,
+    /// When the primary can run again (RFC 3339), if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+}
+
 /// The kind of slot a queued feature waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -279,6 +283,9 @@ pub struct FeatureDetail {
     /// `feature.updated` is published when it starts and stops waiting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_wait: Option<LimitWaitInfo>,
+    /// Set while an agent of the feature runs on a fallback model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<ModelFallbackInfo>,
     /// Absent for the tasks of a backlog and for briefs without a size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<FeatureSizeInfo>,
@@ -432,32 +439,6 @@ pub struct FeatureBriefParams {
     pub feature_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureBriefVersionsResult {
-    pub versions: Vec<BriefVersion>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureBriefMessageParams {
-    pub feature_id: String,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureBriefMessageResult {
-    pub accepted: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureBriefApproveParams {
-    pub feature_id: String,
-    pub version: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -657,32 +638,6 @@ pub struct FeatureReportParams {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct FeatureRevisionParams {
-    pub feature_id: String,
-    pub revision: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureRejectCriterionParams {
-    pub feature_id: String,
-    pub revision: u32,
-    pub criterion_id: String,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureRequestChangeParams {
-    pub feature_id: String,
-    pub revision: u32,
-    pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
 pub struct FeatureReasonParams {
     pub feature_id: String,
     pub revision: u32,
@@ -731,50 +686,4 @@ pub struct FeatureEventParams {
 #[serde(rename_all = "camelCase")]
 pub struct FeatureUpdatedParams {
     pub feature: FeatureSummary,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowAssignmentInfo {
-    pub agent_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo_id: Option<String>,
-    pub provider: String,
-    pub model: String,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureSuggestWorkflowResult {
-    pub revision: u32,
-    pub brief_version: u32,
-    pub template_id: String,
-    pub yaml: String,
-    pub rationale: String,
-    pub assignments: Vec<WorkflowAssignmentInfo>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureUpdateWorkflowDraftParams {
-    pub feature_id: String,
-    pub revision: u32,
-    pub yaml: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureUpdateWorkflowDraftResult {
-    pub applied: bool,
-    pub revision: u32,
-    pub yaml: String,
-    pub issues: Vec<crate::workflows::WorkflowIssue>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowserInstallResult {
-    pub status: String,
-    pub path: String,
 }

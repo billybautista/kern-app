@@ -6,6 +6,8 @@ use sqlx::FromRow;
 use crate::db::{Store, new_ulid, now_rfc3339};
 use crate::error::StoreError;
 
+/// The primary model and its fallbacks, at most.
+pub const MAX_MODEL_CHAIN: usize = 5;
 pub const ROLE_PM: &str = "pm";
 pub const ROLE_TECH_LEAD: &str = "tech_lead";
 pub const ROLE_DEV: &str = "dev";
@@ -84,6 +86,11 @@ fn check_input(input: &TeamAgentInput) -> Result<(), StoreError> {
             input.role
         )));
     }
+    if input.model_chain.len() > MAX_MODEL_CHAIN {
+        return Err(StoreError::InvalidData(format!(
+            "an agent has at most {MAX_MODEL_CHAIN} models"
+        )));
+    }
     if input.model_chain.is_empty()
         || input
             .model_chain
@@ -103,7 +110,7 @@ fn to_json<T: Serialize>(value: &T) -> Result<String, StoreError> {
 
 impl Store {
     /// The agents of a workspace, by role and position. A workspace without a
-    /// team gets one agent per role, on the models its old role settings chose.
+    /// team gets one agent per role, on Claude with its default model.
     pub async fn list_workspace_agents(
         &self,
         workspace_id: &str,
@@ -141,24 +148,14 @@ impl Store {
     }
 
     async fn seed_team(&self, workspace_id: &str) -> Result<(), StoreError> {
-        let settings = self.list_workspace_role_settings(workspace_id).await?;
-        let model_of = |role_id: &str| {
-            settings
-                .iter()
-                .find(|setting| setting.role_id == role_id)
-                .map(|setting| ModelRefRecord {
-                    provider: setting.provider_id.clone(),
-                    model: setting.model_id.clone(),
-                })
-                .unwrap_or_else(|| ModelRefRecord {
-                    provider: "claude".to_owned(),
-                    model: None,
-                })
+        let claude = || ModelRefRecord {
+            provider: "claude".to_owned(),
+            model: None,
         };
         let defaults = [
-            ("PM", ROLE_PM, model_of("setter")),
-            ("Tech Lead", ROLE_TECH_LEAD, model_of("architect")),
-            ("Dev", ROLE_DEV, model_of("developer")),
+            ("PM", ROLE_PM, claude()),
+            ("Tech Lead", ROLE_TECH_LEAD, claude()),
+            ("Dev", ROLE_DEV, claude()),
         ];
         let mut tx = self.begin_write().await?;
         // Another reader may have seeded it in the meantime.

@@ -2,7 +2,9 @@
 
 use std::str::FromStr;
 
-use kern_core::{BoardColumn, BoardStage, BoardWait, FeatureStatus, QueueWait, place_task};
+use kern_core::{
+    BoardColumn, BoardStage, BoardWait, FeatureStatus, QueueWait, place_delivered, place_task,
+};
 use protocol::{
     BoardAgentInfo, BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, TaskStatusInfo,
 };
@@ -11,7 +13,7 @@ use store::{Feature, FeatureTaskStatus};
 
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
-use crate::setter::feature_to_summary;
+use crate::feature_summary::feature_to_summary;
 use crate::work_queue::WorkKind;
 use crate::workflow_model::{Deliverable, StepKind, Workflow};
 
@@ -46,8 +48,7 @@ async fn card(
         .store
         .get_feature_workflow(&feature.id)
         .await?
-        .map(|record| serde_json::from_str(&record.model_json))
-        .transpose()?;
+        .and_then(|record| crate::workflow_model::stored_workflow(&record.model_json));
     let current_step = feature.current_step.as_deref();
     let started = feature.workflow_started_at.is_some();
     let sessions: Vec<String> = shared
@@ -60,6 +61,27 @@ async fn card(
     let queue = queue_of(shared, &feature.id, started).await?;
     let stage = stage(workflow.as_ref(), current_step, started, &sessions);
     let placed = place_task(status, stage, queue);
+    // A task delivered on its own is done when the user merges its pull requests.
+    let deliveries = shared.store.list_feature_deliveries(&feature.id).await?;
+    let per_task = status == FeatureStatus::Completed
+        && crate::backlog_run::cover_of(shared, &feature.id)
+            .await?
+            .is_some_and(|cover| cover.per_task());
+    let prs: Vec<_> = deliveries
+        .iter()
+        .filter(|delivery| per_task && delivery.pr_number.is_some())
+        .collect();
+    let placed = place_delivered(
+        placed,
+        prs.iter()
+            .any(|delivery| delivery.stage == crate::pr_watch::OPEN),
+        prs.iter()
+            .any(|delivery| delivery.stage == crate::pr_watch::CLOSED),
+    );
+    let pr_urls = prs
+        .iter()
+        .filter_map(|delivery| delivery.pr_url.clone())
+        .collect();
     let tasks = shared.store.list_feature_tasks(&feature.id).await?;
     let done = tasks
         .iter()
@@ -115,6 +137,8 @@ async fn card(
             BoardWait::Blocked => BoardWaitInfo::Blocked,
             BoardWait::Interrupted => BoardWaitInfo::Interrupted,
             BoardWait::Failed => BoardWaitInfo::Failed,
+            BoardWait::Merge => BoardWaitInfo::Merge,
+            BoardWait::PullRequestClosed => BoardWaitInfo::PullRequestClosed,
         }),
         step_label,
         agents,
@@ -128,6 +152,7 @@ async fn card(
             .collect(),
         subtasks_done: u32::try_from(done).unwrap_or(u32::MAX),
         subtasks_total: u32::try_from(tasks.len()).unwrap_or(u32::MAX),
+        pr_urls,
     })
 }
 
@@ -346,7 +371,6 @@ mod tests {
     fn ac_2_each_step_of_completo_has_its_column() {
         let workflow = template("completo");
         for (step, sessions, expected) in [
-            ("setter", &[][..], BoardColumn::Backlog),
             ("architect", &[][..], BoardColumn::Backlog),
             ("plan_approval", &["architect"][..], BoardColumn::Backlog),
             ("developer", &["architect"][..], BoardColumn::Todo),
@@ -355,14 +379,9 @@ mod tests {
                 &["architect", "developer"][..],
                 BoardColumn::InProgress,
             ),
-            ("checks", &["developer"][..], BoardColumn::Review),
             ("reviewer", &["developer"][..], BoardColumn::Review),
             ("delivery_approval", &["developer"][..], BoardColumn::Review),
-            (
-                "manual_verification",
-                &["developer"][..],
-                BoardColumn::Review,
-            ),
+            ("pull_request", &["developer"][..], BoardColumn::Review),
         ] {
             assert_eq!(column(&workflow, step, sessions), expected, "{step}");
         }
@@ -394,7 +413,21 @@ mod tests {
 
     #[test]
     fn ac_4_a_workflow_without_code_never_reaches_review() {
-        let workflow = template("investigar");
+        const READ_ONLY: &str = r"name: Leer
+description: Solo lectura.
+repos: setter
+agents:
+  - id: researcher
+    name: Investigador
+    provider: claude
+    permissions: read
+    responsibility: Responder la pregunta leyendo el código.
+    deliverable: answer
+steps:
+  - id: researcher
+    agent: researcher
+";
+        let workflow = parse_workflow_yaml(READ_ONLY).unwrap().workflow;
         let sessions: Vec<&str> = workflow.steps.iter().map(|step| step.id.as_str()).collect();
         for step in &workflow.steps {
             assert_ne!(

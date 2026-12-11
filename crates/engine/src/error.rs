@@ -1,4 +1,4 @@
-//! Typed errors for the workflow execution engine and Setter.
+//! Typed errors for the workflow execution engine.
 
 use protocol::WorkflowIssue;
 

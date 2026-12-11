@@ -2,16 +2,19 @@ import { type ReactNode, useState } from "react";
 import { Badge } from "ui";
 import { useI18n } from "../i18n";
 import { useProviders, useWorkspace } from "../kernd-data";
+import { BriefView } from "./BriefView";
 import { FeatureFollowPanel } from "./FeatureFollowPanel";
 import { FeaturePlanQueueNote } from "./FeaturePlanQueueNote";
 import { FeatureStartPanel } from "./FeatureStartPanel";
-import { featureStatusKey, featureStatusTone } from "./feature-status";
-import { SetterReview } from "./SetterReview";
+import {
+  featureStatusKey,
+  featureStatusTone,
+  workflowExecutionStarted,
+} from "./feature-status";
 import { TaskChanges } from "./TaskChanges";
 import { TaskSizePanel } from "./TaskSizePanel";
 import { useFeatureActions } from "./use-feature-actions";
 import { useFeatureSession } from "./use-feature-session";
-import { workflowExecutionStarted } from "./WorkflowEditor";
 
 /** The brief stays one click away once the workflow runs, but out of the way. */
 function CollapsibleBrief({
@@ -46,15 +49,12 @@ function CollapsibleBrief({
 
 export function FeatureFocusView({
   featureId,
-  projectRepoIds = null,
   renderLayout = (content) => content,
   onSplit,
 }: {
   featureId: string;
   /** Asks the session for a backlog that replaces this task. */
   onSplit?: (() => Promise<void>) | undefined;
-  /** The task can only choose among these. `null` until the project is known. */
-  projectRepoIds?: readonly string[] | null;
   renderLayout?: (content: ReactNode, compact: boolean) => ReactNode;
   inSessionPanel?: boolean;
 }) {
@@ -87,28 +87,17 @@ export function FeatureFocusView({
   }
 
   const feature = session.feature;
-  const latest = session.versions.at(-1) ?? null;
+  const brief = session.brief;
   const approved = feature.briefApprovedVersion != null;
   const size = feature.size ?? null;
-  // Before the brief is approved the Setter still owns the screen, except while a
-  // sized task is planning: its brief is approved with the plan.
-  const started =
-    (approved || size !== null) && workflowExecutionStarted(feature);
-  const waitingOnBrief =
-    session.reviewPending ||
-    session.mismatch !== null ||
-    (latest?.brief.questions.length ?? 0) > 0;
+  const started = workflowExecutionStarted(feature);
   const compact = size?.effective === "small";
   // A task of a confirmed plan that has not started: Kern starts it by itself.
   const planQueue = started ? null : (feature.planQueue ?? null);
-  const showBrief = !compact || (!started && waitingOnBrief);
   const repositories = (workspace.data?.repositories ?? []).map((repo) => ({
     id: repo.id,
     name: repo.name,
   }));
-  const projectRepositories = repositories.filter(
-    (repo) => projectRepoIds?.includes(repo.id) ?? true,
-  );
 
   return renderLayout(
     <div
@@ -133,12 +122,12 @@ export function FeatureFocusView({
           </Badge>
         )}
       </header>
-      {size !== null && latest !== null && !started && !approved ? (
+      {size !== null && brief !== null && !started && !approved ? (
         <TaskSizePanel
           featureId={feature.id}
           size={size}
-          briefVersion={latest.version}
-          blocked={waitingOnBrief}
+          briefVersion={brief.version}
+          blocked={false}
           onFeature={session.replaceFeature}
           onSplit={onSplit}
         />
@@ -171,30 +160,9 @@ export function FeatureFocusView({
           onFeature={session.replaceFeature}
         />
       ) : null}
-      {showBrief ? (
+      {brief !== null && !compact ? (
         <CollapsibleBrief key={feature.id} initiallyOpen={!started}>
-          <SetterReview
-            approved={approved}
-            planning={started && !approved}
-            sized={size !== null}
-            workspaceRepoNames={projectRepositories.map((repo) => repo.name)}
-            versions={session.versions}
-            tasks={session.tasks}
-            streamText={session.streamText}
-            reviewPending={session.reviewPending}
-            pendingRepoNames={session.pendingRepoNames}
-            mismatch={session.mismatch}
-            viewVersion={session.viewVersion}
-            approving={session.approving}
-            answering={session.answering}
-            errorKey={session.errorKey}
-            onViewVersion={session.setViewVersion}
-            onAcknowledgeMismatch={session.acknowledgeMismatch}
-            onToggleRepo={session.sendRepoSelection}
-            onAdjust={session.sendAdjustment}
-            onAnswers={session.sendAnswers}
-            onApprove={session.approve}
-          />
+          <BriefView brief={brief.brief} version={brief.version} />
         </CollapsibleBrief>
       ) : null}
     </div>,

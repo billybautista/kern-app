@@ -11,7 +11,8 @@ use crate::plan_schema::TaskSize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkflowRepos {
-    /// Let the Setter select affected repositories during brief intake.
+    /// The repositories the brief of the task names. Written `repos: setter`
+    /// in YAML, from when an agent wrote the brief.
     Setter,
     /// Fixed list of repository names in the workspace.
     Explicit(Vec<String>),
@@ -32,7 +33,6 @@ pub enum Deliverable {
     Brief,
     Plan,
     Code,
-    Tests,
     Review,
     Answer,
 }
@@ -50,7 +50,6 @@ impl Deliverable {
             Deliverable::Brief => "brief",
             Deliverable::Plan => "plan",
             Deliverable::Code => "code",
-            Deliverable::Tests => "tests",
             Deliverable::Review => "review",
             Deliverable::Answer => "answer",
         }
@@ -121,6 +120,9 @@ pub struct AgentDef {
     /// Rules this session adds; they win when rules conflict.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_rules: Vec<String>,
+    /// Models to go on with, in order, when the primary cannot run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallbacks: Vec<SizeModel>,
 }
 
 /// Built-in approval gate type.
@@ -148,23 +150,15 @@ impl ApprovalKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KernStepKind {
-    Checks,
-    FunctionalTests,
-    BrowserTests,
     Commit,
     PullRequest,
-    ManualVerification,
 }
 
 impl KernStepKind {
     pub const fn as_str(self) -> &'static str {
         match self {
-            KernStepKind::Checks => "checks",
-            KernStepKind::FunctionalTests => "functional_tests",
-            KernStepKind::BrowserTests => "browser_tests",
             KernStepKind::Commit => "commit",
             KernStepKind::PullRequest => "pull_request",
-            KernStepKind::ManualVerification => "manual_verification",
         }
     }
 }
@@ -316,15 +310,30 @@ impl Step {
                 ApprovalKind::Custom => "Aprobación".to_owned(),
             }),
             StepKind::Kern { kern } => match kern {
-                KernStepKind::Checks => "Checks".to_owned(),
-                KernStepKind::FunctionalTests => "Tests funcionales".to_owned(),
-                KernStepKind::BrowserTests => "Tests de navegador".to_owned(),
                 KernStepKind::Commit => "Commit".to_owned(),
                 KernStepKind::PullRequest => "Pull request".to_owned(),
-                KernStepKind::ManualVerification => "Verificación manual".to_owned(),
             },
         }
     }
+}
+
+/// Why a feature whose stored workflow no longer reads cannot go on.
+pub const LEGACY_WORKFLOW_REASON: &str = "Esta tarea usa un workflow anterior con pasos que Kern ya no ejecuta (checks, tests, QA o verificación manual). Cancelala y creala de nuevo para seguir.";
+
+/// Whether a task was left on one of the steps the Setter ran before its workflow.
+pub(crate) fn is_setter_step(step: Option<&str>) -> bool {
+    matches!(step, Some("setter" | "brief" | "brief_questions"))
+}
+
+/// Why a task created by the Setter, which Kern no longer runs, cannot go on.
+pub const LEGACY_SETTER_REASON: &str = "Esta tarea se creó con el Setter, que Kern ya no ejecuta, y su brief nunca se aprobó. Cancelala y pedila de nuevo en el chat.";
+
+/// Reads the workflow snapshot stored with a feature. Snapshots saved before
+/// Kern stopped verifying can name step kinds or deliverables that no longer
+/// exist: those return `None`, and the caller skips the workflow or blocks the
+/// feature with [`LEGACY_WORKFLOW_REASON`].
+pub fn stored_workflow(model_json: &str) -> Option<Workflow> {
+    serde_json::from_str(model_json).ok()
 }
 
 /// Validated workflow ready for persistence and execution.
@@ -343,6 +352,26 @@ impl Workflow {
         self.agents.iter().find(|a| a.id == id)
     }
 
+    /// Workflows written while the Setter existed start with an agent that writes
+    /// the brief and the user's approval of it. Kern runs neither: the brief of a
+    /// task comes from the plan the user confirmed. Returns whether any went.
+    pub fn drop_setter_steps(&mut self) -> bool {
+        let writers: Vec<String> = self
+            .agents
+            .iter()
+            .filter(|agent| agent.deliverable == Deliverable::Brief)
+            .map(|agent| agent.id.clone())
+            .collect();
+        let before = self.steps.len();
+        self.steps.retain(|step| match &step.kind {
+            StepKind::Agent { agent_id } => !writers.contains(agent_id),
+            StepKind::Approval { approval, .. } => *approval != ApprovalKind::Brief,
+            StepKind::Kern { .. } => true,
+        });
+        self.agents.retain(|agent| !writers.contains(&agent.id));
+        self.steps.len() != before || !writers.is_empty()
+    }
+
     pub fn step_index(&self, step_id: &str) -> Option<usize> {
         self.steps.iter().position(|s| s.id == step_id)
     }
@@ -358,8 +387,8 @@ impl Workflow {
 
     /// Whether `step` repairs the findings of a review step: its `on_failure.go_to`, or
     /// a later Developer for other repositories in a workflow with one per repository.
-    /// Other write steps (such as `qa` in `completo.yaml`) keep their normal prompt
-    /// and do not overwrite the Developer's finding responses.
+    /// Other write steps keep their normal prompt and do not overwrite the
+    /// Developer's finding responses.
     pub fn is_review_repair_step(&self, step: &Step) -> bool {
         self.steps.iter().any(|candidate| {
             self.is_review_step(candidate)
@@ -584,7 +613,7 @@ pub fn agent_covers_repo_names(agent: &AgentDef, required: &BTreeSet<String>) ->
 pub struct WorkflowValidationContext {
     pub known_repos: Option<BTreeSet<String>>,
     pub known_providers: Option<BTreeSet<String>>,
-    /// Repositories the Setter resolved for this feature. Used to re-check
+    /// Repositories the brief of this feature names. Used to re-check
     /// `escalate_to` once the effective scope is known.
     pub resolved_repos: Option<BTreeSet<String>>,
 }

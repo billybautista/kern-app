@@ -9,7 +9,7 @@ use store::review_state::ExecutionCursorRecord;
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::events::FeatureNotification;
-use crate::setter::{
+use crate::feature_summary::{
     block_feature_with_keyed_technical_task, core_status_to_protocol, task_record_to_protocol,
 };
 

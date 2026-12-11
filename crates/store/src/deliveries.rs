@@ -160,6 +160,37 @@ impl Store {
         row.map(FeatureDeliveryRecord::try_from).transpose()
     }
 
+    /// Pull requests of completed features that are still open, as Kern last
+    /// saw them: the ones that wait for the user's merge.
+    pub async fn list_open_pr_deliveries(&self) -> Result<Vec<FeatureDeliveryRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, FeatureDeliveryRow>(
+            "SELECT d.id, d.feature_id, d.repo_id, d.step_key, d.commit_message, d.pr_title,
+                    d.pr_body, d.commit_sha, d.pushed_sha, d.pr_number, d.pr_url, d.stage,
+                    d.updated_at
+             FROM feature_deliveries d
+             JOIN features f ON f.id = d.feature_id
+             WHERE d.stage = 'pr_opened' AND d.pr_number IS NOT NULL
+               AND f.status = 'completed'
+             ORDER BY d.updated_at ASC, d.id ASC",
+        )
+        .fetch_all(self.pool())
+        .await?;
+        rows.into_iter()
+            .map(FeatureDeliveryRecord::try_from)
+            .collect()
+    }
+
+    /// Moves one delivery to `stage` (merged, closed) without touching the rest.
+    pub async fn set_delivery_stage(&self, id: &str, stage: &str) -> Result<(), StoreError> {
+        sqlx::query("UPDATE feature_deliveries SET stage = ?, updated_at = ? WHERE id = ?")
+            .bind(stage)
+            .bind(now_rfc3339())
+            .bind(id)
+            .execute(self.pool())
+            .await?;
+        Ok(())
+    }
+
     pub async fn list_feature_deliveries(
         &self,
         feature_id: &str,

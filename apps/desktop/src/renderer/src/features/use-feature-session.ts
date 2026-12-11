@@ -18,18 +18,19 @@ import {
 import type { I18nKey } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { acquireTopic, mapKerndErrorToI18nKey } from "../kernd-data";
-import {
-  briefVersionFromPayload,
-  deltaTextFromAgentPayload,
-  diffRepoNames,
-  repoSelectionMessage,
-} from "./brief-model";
 
-export interface RepoMismatch {
-  requested: string[];
-  confirmed: string[];
-  missing: string[];
-  extra: string[];
+function deltaTextFromAgentPayload(payload: unknown): string | null {
+  if (
+    typeof payload === "object" &&
+    payload !== null &&
+    "type" in payload &&
+    payload.type === "message_delta" &&
+    "text" in payload &&
+    typeof payload.text === "string"
+  ) {
+    return payload.text;
+  }
+  return null;
 }
 
 export interface FeatureSession {
@@ -40,22 +41,11 @@ export interface FeatureSession {
   live: LiveTurn;
   missing: boolean;
   loading: boolean;
-  versions: BriefVersion[];
+  /** The brief the task works on; `null` while it loads or if it has none. */
+  brief: BriefVersion | null;
   tasks: HumanTaskItem[];
   streamText: string;
-  reviewPending: boolean;
-  pendingRepoNames: string[] | null;
-  mismatch: RepoMismatch | null;
-  viewVersion: number | null;
-  approving: boolean;
-  answering: boolean;
   errorKey: I18nKey | null;
-  setViewVersion: (version: number | null) => void;
-  acknowledgeMismatch: () => void;
-  sendRepoSelection: (names: readonly string[]) => Promise<boolean>;
-  sendAdjustment: (text: string) => Promise<boolean>;
-  sendAnswers: (text: string) => Promise<boolean>;
-  approve: () => Promise<void>;
   replaceFeature: (detail: FeatureDetail) => void;
   applyTaskResult: (result: TaskRespondResult) => void;
   applyTaskModel: (result: FeatureSetTaskModelResult) => void;
@@ -90,20 +80,6 @@ const DETAIL_EVENT_KINDS = new Set([
   "taskSizePromoted",
 ]);
 
-function sortVersions(versions: readonly BriefVersion[]): BriefVersion[] {
-  return [...versions].sort((left, right) => left.version - right.version);
-}
-
-function upsertVersion(
-  versions: readonly BriefVersion[],
-  next: BriefVersion,
-): BriefVersion[] {
-  const without = versions.filter(
-    (version) => version.version !== next.version,
-  );
-  return sortVersions([...without, next]);
-}
-
 export function useFeatureSession(featureId: string): FeatureSession {
   const client = getKerndClient();
   const [feature, setFeatureState] = useState<FeatureDetail | null>(null);
@@ -112,17 +88,9 @@ export function useFeatureSession(featureId: string): FeatureSession {
   const liveRef = useRef(live);
   const [missing, setMissing] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [versions, setVersions] = useState<BriefVersion[]>([]);
+  const [brief, setBrief] = useState<BriefVersion | null>(null);
   const [tasks, setTasks] = useState<HumanTaskItem[]>([]);
   const [streamText, setStreamText] = useState("");
-  const [reviewPending, setReviewPending] = useState(false);
-  const [pendingRepoNames, setPendingRepoNames] = useState<string[] | null>(
-    null,
-  );
-  const [mismatch, setMismatch] = useState<RepoMismatch | null>(null);
-  const [viewVersion, setViewVersion] = useState<number | null>(null);
-  const [approving, setApproving] = useState(false);
-  const [answering, setAnswering] = useState(false);
   const [errorKey, setErrorKey] = useState<I18nKey | null>(null);
 
   const setFeature = useCallback(
@@ -148,48 +116,10 @@ export function useFeatureSession(featureId: string): FeatureSession {
   const detailBusyRef = useRef(false);
   const detailAgainRef = useRef(false);
   const generationRef = useRef(0);
-  const actionRef = useRef(0);
   const featureIdRef = useRef(featureId);
   const featureRef = useRef<FeatureDetail | null>(feature);
-  const pendingRepoRef = useRef<string[] | null>(null);
-  const versionsRef = useRef<BriefVersion[]>([]);
   featureIdRef.current = featureId;
   featureRef.current = feature;
-  pendingRepoRef.current = pendingRepoNames;
-  versionsRef.current = versions;
-
-  const applyVersion = useCallback(
-    (next: BriefVersion) => {
-      setVersions((current) => {
-        const updated = upsertVersion(current, next);
-        versionsRef.current = updated;
-        return updated;
-      });
-      setFeature((current) =>
-        current === null ? current : { ...current, briefVersion: next.version },
-      );
-      setStreamText("");
-      setReviewPending(false);
-      const requested = pendingRepoRef.current;
-      if (requested !== null) {
-        const confirmed = next.brief.affectedRepos.map((repo) => repo.repo);
-        const diff = diffRepoNames(requested, confirmed);
-        setMismatch(
-          diff.same
-            ? null
-            : {
-                requested: [...requested],
-                confirmed,
-                missing: diff.missing,
-                extra: diff.extra,
-              },
-        );
-        setPendingRepoNames(null);
-        pendingRepoRef.current = null;
-      }
-    },
-    [setFeature],
-  );
 
   const reload = useCallback(async () => {
     const generation = generationRef.current + 1;
@@ -210,8 +140,11 @@ export function useFeatureSession(featureId: string): FeatureSession {
       ) {
         return;
       }
-      const [versionResult, inboxResult] = await Promise.all([
-        client.request("feature.brief_versions", { featureId: currentId }),
+      const [briefResult, inboxResult] = await Promise.all([
+        // A task without a brief shows none; the rest of the view still loads.
+        client
+          .request("feature.brief", { featureId: currentId })
+          .catch(() => null),
         client.request("inbox.list", { featureId: currentId }),
       ]);
       if (
@@ -220,37 +153,14 @@ export function useFeatureSession(featureId: string): FeatureSession {
       ) {
         return;
       }
-      const sorted = sortVersions(versionResult.versions);
       featureRef.current = detail;
       setFeature(detail);
       setMissing(false);
-      setVersions(sorted);
-      versionsRef.current = sorted;
+      setBrief(briefResult);
       setTasks(
         inboxResult.tasks.filter((task) => task.featureId === currentId),
       );
       setErrorKey(null);
-      if (detail.status !== "running") {
-        setReviewPending(false);
-        const requested = pendingRepoRef.current;
-        const latest = sorted.at(-1);
-        if (requested !== null && latest !== undefined) {
-          const confirmed = latest.brief.affectedRepos.map((repo) => repo.repo);
-          const diff = diffRepoNames(requested, confirmed);
-          setMismatch(
-            diff.same
-              ? null
-              : {
-                  requested: [...requested],
-                  confirmed,
-                  missing: diff.missing,
-                  extra: diff.extra,
-                },
-          );
-          setPendingRepoNames(null);
-          pendingRepoRef.current = null;
-        }
-      }
     } catch (error: unknown) {
       if (
         generation !== generationRef.current ||
@@ -309,13 +219,9 @@ export function useFeatureSession(featureId: string): FeatureSession {
     setLive(emptyLiveTurn);
     setMissing(false);
     setLoading(true);
-    setVersions([]);
+    setBrief(null);
     setTasks([]);
     setStreamText("");
-    setReviewPending(false);
-    setPendingRepoNames(null);
-    setMismatch(null);
-    setViewVersion(null);
     setErrorKey(null);
     void reload();
   }, [reload, setFeature, setLive]);
@@ -328,13 +234,6 @@ export function useFeatureSession(featureId: string): FeatureSession {
         params.featureId !== currentId ||
         featureIdRef.current !== currentId
       ) {
-        return;
-      }
-      if (params.kind === "brief_version") {
-        const version = briefVersionFromPayload(params.payload);
-        if (version !== null) {
-          applyVersion(version);
-        }
         return;
       }
       if (params.kind === "agent_event") {
@@ -408,9 +307,6 @@ export function useFeatureSession(featureId: string): FeatureSession {
             : {}),
         };
       });
-      if (summary.status !== "running") {
-        setReviewPending(false);
-      }
       void refreshDetail();
     });
     const unsubscribeCreated = client.on("task.created", (params) => {
@@ -471,208 +367,7 @@ export function useFeatureSession(featureId: string): FeatureSession {
       unsubscribeStatus();
       unsubscribeTopic();
     };
-  }, [
-    applyVersion,
-    client,
-    featureId,
-    refreshDetail,
-    reload,
-    setFeature,
-    setLive,
-  ]);
-
-  const sendRepoSelection = useCallback(
-    async (names: readonly string[]): Promise<boolean> => {
-      const token = actionRef.current + 1;
-      actionRef.current = token;
-      const currentId = featureIdRef.current;
-      const baseline = versionsRef.current.at(-1)?.version ?? 0;
-      setErrorKey(null);
-      setReviewPending(true);
-      setPendingRepoNames([...names]);
-      pendingRepoRef.current = [...names];
-      try {
-        const result = await client.request("feature.brief_message", {
-          featureId: currentId,
-          text: repoSelectionMessage(names),
-        });
-        if (token !== actionRef.current || featureIdRef.current !== currentId) {
-          return false;
-        }
-        if (!result.accepted) {
-          setReviewPending(false);
-          setPendingRepoNames(null);
-          pendingRepoRef.current = null;
-          setErrorKey("setter.adjust.rejected");
-          return false;
-        }
-        if ((versionsRef.current.at(-1)?.version ?? 0) > baseline) {
-          return true;
-        }
-        return true;
-      } catch (error) {
-        if (token !== actionRef.current || featureIdRef.current !== currentId) {
-          return false;
-        }
-        setReviewPending(false);
-        setPendingRepoNames(null);
-        pendingRepoRef.current = null;
-        setErrorKey(mapKerndErrorToI18nKey(error));
-        return false;
-      }
-    },
-    [client],
-  );
-
-  const sendAdjustment = useCallback(
-    async (text: string): Promise<boolean> => {
-      const token = actionRef.current + 1;
-      actionRef.current = token;
-      const currentId = featureIdRef.current;
-      setErrorKey(null);
-      setReviewPending(true);
-      setStreamText("");
-      try {
-        const result = await client.request("feature.brief_message", {
-          featureId: currentId,
-          text,
-        });
-        if (token !== actionRef.current || featureIdRef.current !== currentId) {
-          return false;
-        }
-        if (!result.accepted) {
-          setReviewPending(false);
-          setErrorKey("setter.adjust.rejected");
-          return false;
-        }
-        return true;
-      } catch (error) {
-        if (token !== actionRef.current || featureIdRef.current !== currentId) {
-          return false;
-        }
-        setReviewPending(false);
-        setErrorKey(mapKerndErrorToI18nKey(error));
-        return false;
-      }
-    },
-    [client],
-  );
-
-  const sendAnswers = useCallback(
-    async (text: string): Promise<boolean> => {
-      const task = tasks.find(
-        (item) =>
-          item.featureId === featureIdRef.current &&
-          item.status === "pending" &&
-          item.step === "brief_questions",
-      );
-      if (task === undefined) {
-        return false;
-      }
-      const token = actionRef.current + 1;
-      actionRef.current = token;
-      const currentId = featureIdRef.current;
-      setAnswering(true);
-      setErrorKey(null);
-      setReviewPending(true);
-      setStreamText("");
-      try {
-        const result = await client.request("task.respond", {
-          id: task.id,
-          text,
-        });
-        if (token !== actionRef.current || featureIdRef.current !== currentId) {
-          return false;
-        }
-        setTasks((current) =>
-          current.map((item) =>
-            item.id === result.task.id ? result.task : item,
-          ),
-        );
-        setFeature((current) =>
-          current === null
-            ? current
-            : { ...current, status: result.featureStatus },
-        );
-        return true;
-      } catch (error) {
-        if (token !== actionRef.current || featureIdRef.current !== currentId) {
-          return false;
-        }
-        setReviewPending(false);
-        setErrorKey(mapKerndErrorToI18nKey(error));
-        return false;
-      } finally {
-        if (token === actionRef.current) {
-          setAnswering(false);
-        }
-      }
-    },
-    [client, tasks, setFeature],
-  );
-
-  const approve = useCallback(async () => {
-    const latest = versionsRef.current.at(-1);
-    if (latest === undefined) {
-      return;
-    }
-    const token = actionRef.current + 1;
-    actionRef.current = token;
-    const currentId = featureIdRef.current;
-    const version = latest.version;
-    setApproving(true);
-    setErrorKey(null);
-    try {
-      const approved = await client.request("feature.brief_approve", {
-        featureId: currentId,
-        version,
-      });
-      if (token !== actionRef.current || featureIdRef.current !== currentId) {
-        return;
-      }
-      const newest = versionsRef.current.at(-1)?.version ?? version;
-      if (newest !== version) {
-        await reload();
-        if (token === actionRef.current && featureIdRef.current === currentId) {
-          setErrorKey("errors.briefStale");
-        }
-        return;
-      }
-      setVersions((current) => upsertVersion(current, approved));
-      setFeature((current) =>
-        current === null
-          ? current
-          : {
-              ...current,
-              briefVersion: approved.version,
-              briefApprovedVersion: approved.version,
-            },
-      );
-    } catch (error) {
-      if (token !== actionRef.current || featureIdRef.current !== currentId) {
-        return;
-      }
-      if (
-        error instanceof RpcRequestError &&
-        error.code === ErrorCode.BriefVersionStale
-      ) {
-        await reload();
-        if (token === actionRef.current && featureIdRef.current === currentId) {
-          setErrorKey("errors.briefStale");
-        }
-        return;
-      }
-      setErrorKey(mapKerndErrorToI18nKey(error));
-    } finally {
-      if (token === actionRef.current) {
-        setApproving(false);
-      }
-    }
-  }, [client, reload, setFeature]);
-
-  const acknowledgeMismatch = useCallback(() => {
-    setMismatch(null);
-  }, []);
+  }, [client, featureId, refreshDetail, reload, setFeature, setLive]);
 
   const replaceFeature = useCallback(
     (detail: FeatureDetail) => {
@@ -727,22 +422,10 @@ export function useFeatureSession(featureId: string): FeatureSession {
     live,
     missing,
     loading,
-    versions,
+    brief,
     tasks,
     streamText,
-    reviewPending,
-    pendingRepoNames,
-    mismatch,
-    viewVersion,
-    approving,
-    answering,
     errorKey,
-    setViewVersion,
-    acknowledgeMismatch,
-    sendRepoSelection,
-    sendAdjustment,
-    sendAnswers,
-    approve,
     replaceFeature,
     applyTaskResult,
     applyTaskModel,

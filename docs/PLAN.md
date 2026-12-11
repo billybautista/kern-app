@@ -30,166 +30,150 @@
 
 ## 1. Qué vamos a construir
 
-**Kern App** es una app de escritorio para macOS que trata a la IA como un **equipo con roles**. Le pasás un pedido en lenguaje natural, sea un arreglo chico o un proyecto entero, y lo lleva por un **workflow** que vos armás y controlás, hasta terminar en **pull requests verificados**. El rumbo es una **fábrica de software con agentes**: el trabajo se divide en tasks chicas, varios agentes las hacen a la vez y vos decidís.
+**Kern App** es una app de escritorio para macOS que funciona como una **fábrica de software con agentes**. El usuario es el cliente: pide en lenguaje natural, sea un arreglo chico o un proyecto entero, y un equipo de agentes que él mismo arma lo lleva hasta **pull requests revisados**, que él mergea.
 
-> **Posicionamiento: un orquestador para gobernar la IA.** Otras herramientas te muestran a tus agentes trabajando; Kern te entrega el trabajo terminado y verificado contra criterios que vos aprobaste. Sabe qué providers tenés conectados, cuánta cuota te queda y qué modelo rinde mejor en cada tipo de tarea, y con eso organiza el trabajo y asigna modelos. Las decisiones las toma con reglas; la IA solo propone contenido.
+> **Posicionamiento: un orquestador para gobernar la IA.** Otras herramientas te muestran a tus agentes trabajando; Kern organiza un equipo con roles, reparte el trabajo y te entrega PRs revisados por otro agente. Sabe qué providers tenés conectados y cuánta cuota te queda, y cuando un modelo se queda sin tokens sigue con el siguiente de la cadena. Las decisiones las toma con reglas; la IA solo propone contenido.
 
 ### Principios
 
-1. **Vos decidís en los puntos importantes.** Cuánto se aprueba depende del [tamaño de la task](#tamaños-de-task). Con un backlog, se decide por backlog y por etapa, no task por task. La entrega se aprueba siempre, antes de que se suba nada.
-2. **Kern verifica, no le cree al agente.** Corre los checks del repo, levanta las apps, prueba cada criterio y guarda evidencia. Los cambios se leen de `git diff`.
+1. **Vos decidís en los puntos importantes.** Confirmás el plan y mergeás los PRs. Entre medio Kern solo pregunta ante dudas o bloqueos.
+2. **Kern no corre checks ni tests: confía en el equipo y en tu merge.** El dev corre los tests de lo que toca en su worktree, otro dev revisa el PR leyendo el `git diff`, el CI del repo corre la suite y tu merge es el último control. El tablero avanza con lo que pasó de verdad (PR abierto, review, merge), no porque un agente diga que terminó.
 3. **Los agentes nunca ven los secretos del proyecto.** Si necesitan el `.env`, Kern pide permiso, corre el comando y devuelve la salida con los valores tapados. Para git sí usan tu login (`gh`, el llavero, `~/.ssh`), como lo usaría un developer.
-4. **Tu checkout no se toca.** Cada repo trabaja en su propio worktree.
+4. **Tu checkout no se toca.** Cada repo trabaja en su propio worktree. La única excepción es una task sola pedida en el chat (ver [Un solo lugar para pedir](#un-solo-lugar-para-pedir)).
 5. **Rápido.** Toda la lógica vive en un núcleo Rust; la UI solo dibuja. La performance se mide desde el día 1.
 6. **Usa tus suscripciones.** Maneja las CLIs de los agentes que ya tenés instaladas (Claude Code, Codex, Cursor) con tu login. No revende tokens.
-7. **Gobierna con reglas.** Qué modelo para qué, qué datos van a qué provider, cuánto se puede gastar y quién aprueba qué. Cada asignación y cada cambio de modelo queda registrado con su motivo.
+7. **Gobierna con reglas.** Qué modelo usa cada agente, cuáles son sus respaldos y qué reglas sigue en cada proyecto y sesión. Cada cambio de modelo queda registrado con su motivo.
 8. **Lo más autónomo posible.** Los agentes usan git como un developer: crean branches, commitean, traen y mergean la base, resuelven conflictos, suben la rama y abren o actualizan PRs. Los de solo lectura leen git y GitHub sin preguntar. El sandbox les cierra la branch, el índice y las operaciones en curso de tu checkout.
+
+### El equipo
+
+El equipo vive en el workspace y lo arma el usuario. Los roles son fijos; los agentes de cada rol, libres.
+
+| Rol | Qué hace |
+|---|---|
+| **PM** | Entiende el pedido desde el lado del usuario y escribe el **Features Plan**: objetivo, alcance, lo que queda afuera, supuestos y preguntas |
+| **Tech Lead** | Con el PM divide el pedido en tasks, especifica cada una, se la asigna a un dev y elige cómo se entrega. En cada task escribe el plan técnico antes de que empiece el dev |
+| **Dev** | Hace las tasks que le asignan. Cada dev puede tener una especialidad. Otro dev revisa su PR; con un solo dev, lo revisa una sesión nueva del mismo agente |
+
+Cada agente tiene:
+- **Una cadena de modelos:** un principal y hasta cuatro respaldos en orden. Si el modelo que toca se queda sin tokens o su provider no puede entrar, sigue con el siguiente sin esperar ni gastar un intento. Solo espera cuando están todos bloqueados.
+- **Reglas en capas:** las del agente, las de cada proyecto y las de cada sesión. Las de la sesión mandan si chocan, y las garantías de Kern van siempre al final.
+- **Cambios por sesión:** una sesión puede cambiar los modelos y las reglas de un agente solo para ese pedido.
 
 ### La estructura
 
 ```
-Workspace          agrupa proyectos: trabajo, personales
-└─ Proyecto        los repos donde se trabaja, con su workflow
+Workspace          agrupa proyectos y tiene el equipo
+└─ Proyecto        los repos donde se trabaja, con reglas por agente
    └─ Sesión       un chat: para preguntar o para pedir trabajo
-      └─ Task      termina en PRs verificados. Una sesión tiene ninguna, una o muchas
-         └─ Subtask    una parte chica del plan de la task
+      └─ Task      termina en un PR revisado. Una sesión tiene ninguna, una o muchas
+         └─ Subtask    una parte chica del plan técnico de la task
 ```
 
 | Nivel | Qué es | Quién lo gobierna |
 |---|---|---|
-| **Workspace** | Un grupo de proyectos, con sus agentes, reglas y límites. Ejemplo: uno de trabajo y otro personal | El usuario |
-| **Proyecto** | Los repos donde se trabaja, que elige el usuario, y su workflow. Un repo puede estar en más de un proyecto | El usuario |
-| **Sesión** | Un chat dentro de un proyecto. Según lo que se pida queda en preguntas o tiene tasks, y con varias abre su tablero | El usuario confirma el backlog; Kern ordena, encola e integra |
-| **Task** | Del pedido a los PRs verificados | El workflow del proyecto o el propio de la task |
-| **Subtask** | Una parte del plan, con archivos, dependencias y criterios | Developer líder y cola de trabajo |
+| **Workspace** | Un grupo de proyectos, con su equipo y sus límites. Ejemplo: uno de trabajo y otro personal | El usuario |
+| **Proyecto** | Los repos donde se trabaja, que elige el usuario. Un repo puede estar en más de un proyecto | El usuario |
+| **Sesión** | Un chat dentro de un proyecto. Según lo que se pida queda en preguntas, hace una task o arma un plan con tablero | El usuario confirma el plan; Kern ordena, encola y entrega |
+| **Task** | Una parte del plan, del Tech Lead al PR | El equipo, con el workflow de Kern |
+| **Subtask** | Una parte del plan técnico, con archivos, dependencias y criterios | El dev de la task y la cola de trabajo |
 
 **Para el usuario, "feature" no existe: todo es una task.** En el código, la base y las features ya entregadas de este plan se conservan los nombres viejos: una task es una `feature`, una subtask es una fila de `feature_tasks` y una sesión es un `thread`. Desde la [Fase 4b](#fase-4b-fábrica-de-tasks), este plan usa los nombres nuevos. "F-xx" sigue siendo el número de cada pedido de construcción.
 
-### Qué sale de una sesión
-
-| Pedido | Qué crea | Tablero |
-|---|---|---|
-| "¿Cómo funciona el login?" | Nada: el agente responde | No |
-| "Agregá un color a un mail" | Una task | No: se sigue en el chat |
-| "Agregá la funcionalidad de mail" | Un conjunto de tasks | Sí, al lado del chat |
-| "Quiero crear una app de gastos personales" | Etapas, cada una con su conjunto de tasks | Sí, agrupado por etapa |
-
-El agente arma el plan en tres pasos y el usuario confirma cada uno antes del siguiente: primero **entender** qué hay que hacer (objetivo, alcance, lo que queda afuera, supuestos y preguntas), después el **workflow** (qué agente y modelo hace cada paso) y por último las **tasks**, cada una con el detalle de lo que hará el developer. Un pedido que es una sola task chica sin preguntas salta los dos primeros pasos. Nada empieza antes de confirmar las tasks. Con etapas, se confirman primero las etapas y después el detalle de cada una cuando le toca. Una vez confirmado, Kern lleva las tasks solo.
-
-### Qué aprueba el usuario en un backlog
-
-| Momento | Qué decide |
-|---|---|
-| **Al empezar** | Confirma el backlog. Eso aprueba el brief y los criterios de cada task; el plan de cada una ya no se aprueba aparte |
-| **Mientras corre** | Nada, salvo que una task tenga una duda que no se puede deducir o un bloqueo. Frena esa task y las que dependen de ella; el resto sigue |
-| **Al terminar cada etapa** | Nada: con todo integrado y verificado, Kern abre los PRs solo. Un backlog sin etapas cuenta como una |
-
-No se sube nada antes de aprobar la entrega de la etapa. Kern sigue corriendo los checks, las pruebas y la review de cada task: lo que se agrupa son las decisiones del usuario, no la verificación. Una task suelta se aprueba según su tamaño.
-
-### Tamaños de task
-
-Esta tabla vale para una task suelta. Las de un backlog siguen [sus propias aprobaciones](#qué-aprueba-el-usuario-en-un-backlog).
-
-| Tamaño | Ejemplo | Qué aprueba el usuario |
-|---|---|---|
-| **Chica** | Un arreglo o un cambio de texto | La entrega |
-| **Normal** | Varios criterios o decisiones de producto | El brief con el plan, la entrega y la verificación manual |
-| **Grande** | Una feature grande o un plan entero | El backlog. Se divide en tasks de la misma sesión, y la entrega se aprueba por etapa |
-
-Kern propone el tamaño y el usuario lo puede cambiar. Una task chica que necesita una decisión de producto, un cambio de esquema, un contrato entre repos, permisos, pagos o configuración nueva pasa a normal y avisa.
-
-### El tablero
-
-Cada sesión tiene su tablero desde el primer pedido, también con una sola task, en un panel al lado del chat que también se ve como lista. Kern mueve las tarjetas según lo que verificó; no se arrastran ni se mueven porque un agente diga que terminó.
-
-| Columna | Una task entra cuando |
-|---|---|
-| **Por hacer** | Está aprobada y espera lugar, otra task o una respuesta. La tarjeta dice qué espera |
-| **En curso** | Un agente la toma, o vuelve con un hallazgo o una prueba fallida |
-| **Code review** | Terminaron sus subtasks: corren las pruebas, el QA y la review final, y después espera la aprobación de la entrega o, en un backlog, su turno para integrarse |
-| **Listo** | Suelta: el usuario aprobó la entrega y el PR está abierto. De un backlog: está integrada y verificada en la rama de la sesión; los PRs se abren al aprobar la etapa |
-
-Una decisión pendiente se muestra como una sola tarjeta arriba del tablero, con las opciones. Si una task necesita el código de otra, espera a que esté integrado.
-
-### El workflow de un proyecto
-
-Cada proyecto tiene un workflow configurable que usan sus tasks. Una task puede tener el suyo, y las chicas usan uno corto.
-
-| Paso | Quién | Qué se configura |
-|---|---|---|
-| **Planner** | Un agente de solo lectura. Divide la task en subtasks | Modelo y reglas |
-| **Developers** | Un líder y varios developers a la vez | Cuántos como máximo, modelo del líder y modelos por tamaño de subtask |
-| **Testing** | Kern: tipos, lint, suite completa y pruebas funcionales | Qué pruebas corren |
-| **QA** | Un agente que prueba los criterios en la app | Prendido o apagado, y modelo |
-| **Code review** | Un agente: por subtask mientras se desarrolla y del conjunto al final | Modelo, y si corrige lo chico |
-
-El orden, los pasos y las aprobaciones se pueden cambiar. Las garantías de Kern no se apagan.
-
 ### Un solo lugar para pedir
 
-El usuario escribe en una sesión. El agente del chat decide si es una pregunta (responde) o una acción. Si es una acción, **clasifica el pedido** con una instrucción compartida que recibe cualquier proveedor, y las aprobaciones, el avance y los PRs aparecen en esa sesión. Esto reemplaza los modos **Chat** y **Builder**. El chat puede escribir en el repo en cualquier etapa: no pide permiso de escritura.
+El usuario escribe en una sesión. El agente del chat decide si es una pregunta (responde) o una acción, y con la skill `plan-on-board` decide si la acción va al tablero. Las aprobaciones, el avance y los PRs aparecen en esa sesión.
 
 | El pedido es | Qué pasa |
 |---|---|
-| **Una task** | La hace directo el agente del chat, en el checkout de los repos del proyecto (estar en la sesión es el permiso de escritura sobre todos): sin workflow, sin worktree, sin Orquestador y sin checks ni tests de Kern. Al terminar cada respuesta, Kern commitea solo lo que tocó el agente en una branch de la sesión, la sube y abre el PR, sin mover la branch ni los archivos del usuario. |
-| **Un conjunto de tasks** | Se arma un plan. En el chat queda una tarjeta compacta; al hacer clic se abre el plan completo en pantalla grande o en el panel derecho, y desde ahí se confirma o se piden cambios. Nada corre hasta confirmar. |
-| **Un conjunto de conjuntos** | Lo mismo, dividido en etapas. Se detalla solo la primera. |
+| **Una pregunta** | El agente responde. No se crea nada |
+| **Una task** | La hace directo el agente del chat, en el checkout de los repos del proyecto (estar en la sesión es el permiso de escritura sobre todos): sin workflow, sin worktree y sin equipo. Al terminar cada respuesta, Kern commitea solo lo que tocó el agente en una branch de la sesión, la sube y abre el PR, sin mover la branch ni los archivos del usuario |
+| **Un conjunto de tasks** | El PM y el Tech Lead arman el plan. En el chat queda una tarjeta compacta; al hacer clic se abre el plan completo, y desde ahí se confirma o se piden cambios. Nada corre hasta confirmar |
+| **Un conjunto de conjuntos** | Lo mismo, dividido en etapas. Se detalla solo la primera |
 
-Para un conjunto, el plan incluye un **consejo por paso**: qué agente, qué modelo y por qué. El usuario cambia cualquiera antes de confirmar. Hasta que exista el asignador de la [Fase 5](#fase-5-gobierno-de-modelos) es una sugerencia del agente, no una elección automática.
+### El plan
 
-El agente propone la clasificación, con su motivo, y el usuario la puede cambiar en un conjunto o en etapas. El tablero de la sesión se ve con varias tasks.
+El plan se arma en dos pasos y el usuario confirma cada uno antes del siguiente:
+
+1. **Features Plan (PM):** qué hay que hacer desde el lado del usuario. Lo que el PM no puede deducir lo pregunta acá.
+2. **Plan técnico (PM y Tech Lead):** las tasks, cada una con su zona, dependencias, criterios, el detalle para el dev y el **dev asignado**. El Tech Lead elige además **cómo se entrega**, con su motivo:
+   - **Un PR por task** (lo normal): cada task abre su PR. Si depende de otra, sale de la branch de esa task y su PR apunta ahí; cuando la dependencia se mergea, Kern mueve el PR a la base.
+   - **Un PR al final:** las tasks se integran de a una en la rama de la sesión y Kern abre los PRs cuando quedan todas integradas.
+
+El usuario puede cambiar el dev de cada task, la entrega y los modelos y reglas de cada agente antes de confirmar. Confirmar el plan crea las tasks con su **brief**, escrito a partir del plan: título, resumen, criterios, la especificación del Tech Lead y el Features Plan. Es la entrada de la task; no se aprueba aparte.
 
 ### El recorrido de una task
 
 ```mermaid
 flowchart LR
-    a["1. Pedido<br/>nombre + descripción"] --> b["2. Setter<br/>repos, alcance,<br/>explicación simple,<br/>casos de uso → criterios"]
-    b --> c["3. Workflow sugerido<br/>editable: pasos, IA,<br/>responsabilidades, reglas"]
-    c --> d["4. Ejecución<br/>timeline, inbox,<br/>chat en vivo con cada agente"]
-    d --> e["5. Entrega<br/>PRs verificados<br/>+ reporte"]
+    a["1. Tech Lead<br/>plan técnico"] --> b["2. Dev asignado<br/>código y tests<br/>en su worktree"]
+    b --> c["3. Otro dev<br/>review y arreglos"]
+    c --> d["4. Kern<br/>commit, push y PR"]
+    d --> e["5. Usuario<br/>merge = Listo"]
 ```
 
-1. **Pedido:** qué querés (el nombre sale del texto y se puede editar), con adjuntos opcionales (imágenes, links a issues, archivos).
-2. **Setter:** agente de solo lectura que entra siempre primero. Elige los repos afectados, marca qué va a tocar en cada uno, explica la feature en simple y arma casos de uso. De esos casos de uso salen los **criterios de aceptación**. Pregunta solo lo que no puede deducir. Su salida es el **brief**, versionado y aprobable.
-3. **Workflow:** el Setter sugiere un workflow (de una plantilla o a medida). Podés sacar, agregar y reordenar pasos, prender o apagar aprobaciones y, para cada agente, elegir la IA y el modelo, sus permisos, su **responsabilidad** (qué entrega) y sus **reglas** (cómo trabaja). Las **garantías de Kern** no se pueden apagar.
-4. **Ejecución:** timeline de pasos, inbox de lo que espera tu respuesta y chat en vivo con cualquier agente: mirarlo trabajar, escribirle mientras trabaja, aprobar permisos o frenarlo.
-5. **Entrega:** commits y PRs que revisás antes del push, matriz de criterios con evidencia y reporte de **Execution Time** (tiempo de trabajo real, sin contar la espera humana).
+1. **Tech Lead:** lee el brief y el código y escribe el plan técnico de la task, dividido en subtasks.
+2. **Dev:** hace la task en su worktree y corre los tests de lo que toca.
+3. **Review:** otro dev revisa el diff. Si encuentra un problema que bloquea, la task vuelve al dev. Con un PR por task, la review queda además como comentario en el PR.
+4. **Entrega:** Kern commitea, sube la branch y abre el PR.
+5. **Merge:** la task queda en Code review esperando tu merge. Kern mira los PRs abiertos cada minuto: mergeado, la task pasa a Listo y se borra su worktree; cerrado sin mergear, la task se bloquea con ese motivo.
+
+### Qué aprueba el usuario
+
+| Momento | Qué decide |
+|---|---|
+| **Al empezar** | Confirma el Features Plan y después el plan técnico. Eso aprueba las tasks, su especificación, sus devs y la entrega |
+| **Mientras corre** | Nada, salvo que una task tenga una duda que no se puede deducir o un bloqueo. Frena esa task y las que dependen de ella; el resto sigue |
+| **Al terminar** | Mergea cada PR. Con un PR al final, Kern lo abre solo cuando todo quedó integrado |
+
+### El tablero
+
+Cada sesión con un plan tiene su tablero, en un panel al lado del chat que también se ve como lista. Las tarjetas no se arrastran: Kern las mueve según lo que pasó.
+
+| Columna | Una task entra cuando |
+|---|---|
+| **Por hacer** | Está confirmada y espera lugar, otra task o una respuesta. La tarjeta dice qué espera |
+| **En curso** | El Tech Lead o el dev la toman, o vuelve de la review con un hallazgo |
+| **Code review** | Otro dev la revisa, o su PR está abierto y espera tu merge |
+| **Listo** | Su PR se mergeó. Con un PR al final: está integrada en la rama de la sesión |
+
+Una decisión pendiente se muestra como una sola tarjeta arriba del tablero, con las opciones.
 
 ### Tipos de paso de un workflow
 
+El workflow de una task lo arma Kern con el equipo: el Tech Lead, el dev asignado, otro dev como reviewer y las acciones de Kern.
+
 | Tipo | Quién lo hace | Ejemplos |
 |---|---|---|
-| 🤖 **Agente** | Un agente configurado | Setter, Arquitecto, Dev Back, Dev Web, QA, Reviewer |
-| ✋ **Aprobación** | Vos | Aprobar brief, aprobar plan, aprobar entrega |
-| ⚙️ **Acción de Kern** | Kern, sin IA | Checks, tests funcionales, tests de browser, commit, PR |
+| 🤖 **Agente** | Un agente del equipo | Tech Lead, Dev, Reviewer |
+| ✋ **Aprobación** | Vos (en un plan, la cubre la confirmación) | Aprobar plan, aprobar entrega |
+| ⚙️ **Acción de Kern** | Kern, sin IA | Commit, PR |
 
 ### Glosario
 
 | Término | Significado |
 |---|---|
-| Workspace | Grupo de proyectos (por ejemplo, trabajo o personales). |
+| Workspace | Grupo de proyectos (por ejemplo, trabajo o personales), con su equipo. |
+| Equipo | Los agentes del workspace: PM, Tech Lead y Devs. |
+| Cadena de modelos | El modelo principal de un agente y sus respaldos en orden. |
 | Sesión | Chat dentro de un proyecto, con ninguna, una o muchas tasks. En el código se llama `thread`. |
-| Task | Unidad de trabajo: del pedido a los PRs. En el código se llama `feature`. |
-| Subtask | Parte chica del plan de una task. En el código es una fila de `feature_tasks`. |
-| Orquestador | Agente que propone cómo dividir el pedido de una sesión en tasks. El orden y la cola los decide Kern. |
-| Developer líder | Agente que define los contratos entre subtasks y resuelve los choques al juntarlas. |
-| Brief | Salida del Setter: alcance, explicación simple, casos de uso y criterios. |
-| Workflow | Secuencia de pasos que se aplica a una feature. |
-| Plantilla | Workflow guardado para reusar (`.kern/workflows/*.yaml`). |
-| Agente | Rol configurable: IA + modelo + permisos + responsabilidad + reglas. |
-| Human Task | Algo que espera al usuario: pregunta, aprobación, permiso, verificación manual. |
-| Garantías | Reglas de Kern que ningún workflow puede apagar (worktree, secretos, verificación). |
+| Task | Unidad de trabajo: del plan a su PR. En el código se llama `feature`. |
+| Subtask | Parte chica del plan técnico de una task. En el código es una fila de `feature_tasks`. |
+| Features Plan | Lo que escribe el PM: el pedido entendido desde el lado del usuario. |
+| Plan técnico | Las tasks que arman el PM y el Tech Lead, con dev asignado y entrega. |
+| Brief | La entrada de una task, escrita a partir del plan confirmado. |
+| Workflow | Secuencia de pasos que se aplica a una task. |
+| Agente | Un miembro del equipo: rol, especialidad, cadena de modelos y reglas. |
+| Human Task | Algo que espera al usuario: pregunta, aprobación o permiso. |
+| Garantías | Reglas de Kern que ningún workflow puede apagar (worktree, secretos). |
 | Execution Time | Tiempo en que los agentes y Kern trabajaron, sin contar la espera humana. |
-| Asignador | Código de Kern que elige provider y modelo para cada tarea y explica por qué. |
-| Reglas de gobierno | Políticas del workspace: modelos por tipo de tarea, providers permitidos por repo, presupuesto, aprobaciones. |
-| Historial de rendimiento | Qué modelo pasó la verificación en cada tipo de tarea y repo, guardado solo en tu máquina. |
 | Proyecto | Los repos donde se trabaja y sus sesiones (por ejemplo `api`, `web`, `mobile`). |
-| Backlog | La división que propone el orquestador para una sesión: etapas, tasks, zonas, dependencias y orden. Versionado y aprobable. |
-| Zona | Repos, carpetas y módulos que una feature puede tocar. |
-| Ola | Grupo de features sin dependencias pendientes entre sí y con zonas que no se pisan. Corren en paralelo. |
-| Rama de integración | Rama de la sesión donde se mergean las features de a una, verificando lo ya integrado después de cada merge. |
+| Backlog | El plan técnico de una sesión: etapas, tasks, zonas, dependencias, orden y entrega. Versionado. |
+| Zona | Repos, carpetas y módulos que una task puede tocar. |
+| Ola | Grupo de tasks sin dependencias pendientes entre sí y con zonas que no se pisan. Corren en paralelo. |
+| Rama de integración | Rama de la sesión donde se mergean las tasks de a una cuando la entrega es un PR al final. |
 
-> Los nombres "Setter", "agentes" y "plantillas" son provisorios. Todo texto visible va por i18n para poder cambiarlos sin tocar código.
+> **Historia.** Las fases de abajo describen cómo se construyó Kern. Las primeras incluyen piezas que ya no existen: el Setter, la aprobación del brief, las plantillas de workflow, los roles del workspace y la verificación que corría Kern (checks, tests funcionales y de browser, verificación manual y evidencia por criterio). Lo que vale hoy es esta sección.
 
 ---
 
@@ -206,7 +190,6 @@ flowchart LR
         eng["Motor de workflows"]
         agents["Sesiones con agentes"]
         git["Git y entrega"]
-        verify["Verificación"]
         store["SQLite"]
         pty["Terminales"]
     end
@@ -215,14 +198,14 @@ flowchart LR
     ui <--> mainp
     ui <-- "WebSocket (tipos generados)" --> api
     mainp -- "lanza y supervisa" --> daemon
-    api --> eng --> agents & git & verify
+    api --> eng --> agents & git
     eng --> store
     api --> pty
-    agents & git & verify --> ext
+    agents & git --> ext
 ```
 
 **Dos programas en un solo instalador:**
-- **`kernd`** (Rust) hace todo el trabajo: agentes, git, verificación, secretos, base de datos y terminales.
+- **`kernd`** (Rust) hace todo el trabajo: agentes, git, PRs, secretos, base de datos y terminales.
 - **Kern.app** (Electron + React) muestra y manda pedidos. Al abrirse, lanza `kernd`; al cerrarse, lo detiene, salvo que haya features corriendo, en cuyo caso pregunta.
 - Se hablan por **WebSocket** local con una API de **pedidos** (la app pide algo) y **avisos** (`kernd` informa qué pasó). Los tipos se definen en Rust y se generan para TypeScript.
 
@@ -257,7 +240,7 @@ kern-app/
 │   ├── protocol/             # API: pedidos, avisos, errores (genera TS)
 │   ├── agents/               # contrato de agentes, transportes, adapters
 │   ├── git/                  # worktrees, commits, push, PRs
-│   ├── verify/               # checks, servicios, Playwright, evidencia
+│   ├── verify/               # comandos de shell del setup local
 │   ├── engine/               # motor de workflows (une todo)
 │   └── kernd/                # binario del daemon
 ├── apps/

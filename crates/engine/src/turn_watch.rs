@@ -228,10 +228,6 @@ impl WatchedTurn {
         self.turn.respond(response).await
     }
 
-    pub(crate) fn timed_out(&self) -> bool {
-        self.turn.timed_out()
-    }
-
     /// Gives up on the turn and waits until its resources are released.
     pub(crate) async fn stop(mut self) {
         self.flush().await;

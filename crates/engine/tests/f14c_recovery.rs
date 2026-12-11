@@ -15,18 +15,15 @@ use std::time::Duration;
 
 use agents::{
     AgentError, AgentEvent, AgentProvider, AgentRequestResponse, AuthState, BoxFuture, ErrorClass,
-    FakeProvider, LedgerEntry, ProcessIdentity, ProcessLedger, ProviderCapabilities, ProviderModel,
+    LedgerEntry, ProcessIdentity, ProcessLedger, ProviderCapabilities, ProviderModel,
     ProviderRegistry, ProviderStatus, RedactedEventSender, SessionHandle, SessionId,
     SessionRequest, TurnInput, TurnStream,
 };
 use engine::work_queue::WorkLimits;
-use engine::{
-    CrashPoint, EngineConfig, EngineEvents, EngineHandle, FeatureNotification, KernStepContext,
-    KernStepKind, KernStepRunner, StepResult,
-};
+use engine::{CrashPoint, EngineConfig, EngineEvents, EngineHandle, FeatureNotification};
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskKind, HumanTaskResponse};
-use protocol::{FeatureApplyWorkflowParams, FeatureCreateParams, FeatureStatus};
+use protocol::{FeatureApplyWorkflowParams, FeatureStatus};
 use serde_json::{Value, json};
 use store::{NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
 use tokio::sync::{Notify, Semaphore};
@@ -82,12 +79,6 @@ name: Recovery
 description: Developer and checks.
 repos: setter
 agents:
-  - id: setter
-    name: setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: developer
     provider: dev_p
@@ -95,17 +86,8 @@ agents:
     responsibility: Code
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 2
 ";
 
 /// A developer step with no failure rule: a failed turn blocks the feature.
@@ -114,12 +96,6 @@ name: Recovery
 description: Developer only.
 repos: setter
 agents:
-  - id: setter
-    name: setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: developer
     provider: dev_p
@@ -127,10 +103,6 @@ agents:
     responsibility: Code
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
 ";
@@ -140,12 +112,6 @@ name: Recovery
 description: Developer, checks, delivery and commit.
 repos: setter
 agents:
-  - id: setter
-    name: setter
-    provider: setter_p
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: developer
     provider: dev_p
@@ -153,17 +119,8 @@ agents:
     responsibility: Code
     deliverable: code
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 2
   - id: delivery_approval
     approval: delivery
   - id: commit
@@ -183,23 +140,6 @@ fn brief_value() -> Value {
         ],
         "questions": []
     })
-}
-
-fn completed_turn(value: &Value) -> String {
-    serde_json::to_string(&AgentEvent::TurnCompleted {
-        session_id: "s".to_owned(),
-        final_text: value.to_string(),
-        structured_output: Some(value.clone()),
-    })
-    .unwrap()
-}
-
-fn brief_turn() -> String {
-    completed_turn(&brief_value())
-}
-
-fn invalid_brief_turn() -> String {
-    completed_turn(&json!({"summary": 42}))
 }
 
 // --- the hub that wakes the tests ---
@@ -470,23 +410,6 @@ impl AgentProvider for ScriptProvider {
     }
 }
 
-struct CheckRunner {
-    calls: AtomicUsize,
-}
-
-struct SharedRunner(Arc<CheckRunner>);
-
-impl KernStepRunner for SharedRunner {
-    fn run(&self, _ctx: KernStepContext, _kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        self.0.calls.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async {
-            StepResult::Passed {
-                output: Some(json!({"ok": true})),
-            }
-        })
-    }
-}
-
 // --- the environment ---
 
 struct Env {
@@ -497,7 +420,6 @@ struct Env {
     workspace_id: String,
     hub: Arc<Hub>,
     dev: ScriptProvider,
-    runner: Arc<CheckRunner>,
     providers: ProviderRegistry,
 }
 
@@ -505,7 +427,6 @@ struct Env {
 struct Options {
     install: Option<String>,
     crash: Option<engine::CrashHook>,
-    setter_turns: Option<Vec<String>>,
 }
 
 fn engine_config(env: &Env, crash: Option<engine::CrashHook>) -> EngineConfig {
@@ -514,11 +435,9 @@ fn engine_config(env: &Env, crash: Option<engine::CrashHook>) -> EngineConfig {
         env.providers.clone(),
         git_config(&env.root),
     );
-    cfg.setter_provider = Some("setter_p".to_owned());
     cfg.data_dir = env.root.join("kern-data");
     cfg.work_limits = WorkLimits::new(2, 1);
     cfg.events = Arc::new(HubEvents(Arc::clone(&env.hub)));
-    cfg.kern_runner = Arc::new(SharedRunner(Arc::clone(&env.runner)));
     cfg.crash_hook = crash;
     cfg
 }
@@ -557,18 +476,7 @@ async fn environment(
         .unwrap();
     let hub = Arc::new(Hub::default());
     let dev = ScriptProvider::new("dev_p", &hub, dev_behavior);
-    let setter = FakeProvider::from_jsonl_turns(
-        options
-            .setter_turns
-            .clone()
-            .unwrap_or_else(|| vec![brief_turn()]),
-    )
-    .with_id("setter_p");
-    setter.share_turns_across_sessions();
-    let providers = ProviderRegistry::new(vec![Arc::new(setter), Arc::new(dev.clone())]);
-    let runner = Arc::new(CheckRunner {
-        calls: AtomicUsize::new(0),
-    });
+    let providers = ProviderRegistry::new(vec![Arc::new(dev.clone())]);
     let mut env = Env {
         engine: EngineHandle::new(EngineConfig::new(
             store.clone(),
@@ -581,44 +489,30 @@ async fn environment(
         workspace_id: ws.workspace.id,
         hub,
         dev,
-        runner,
         providers,
     };
     env.engine = EngineHandle::new(engine_config(&env, options.crash));
     env
 }
 
-async fn new_feature(env: &Env, title: &str) -> String {
-    env.engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: env.workspace_id.clone(),
-            title: title.to_owned(),
-            description: "Feature de prueba.".to_owned(),
-            attachments: None,
-        })
+/// A task with its approved brief and workflow, with its plan saved.
+async fn approved_feature(env: &Env, workflow: &str, plan: Option<&Value>) -> String {
+    let id = env
+        .engine
+        .create_task_for_tests(
+            &env.workspace_id,
+            "Recuperación",
+            "Feature de prueba.",
+            &brief_value().to_string(),
+        )
         .await
         .unwrap()
-        .id
-}
-
-/// A feature approved up to its first post-brief step, with its plan saved.
-async fn approved_feature(env: &Env, workflow: &str, plan: Option<&Value>) -> String {
-    let id = new_feature(env, "Recuperación").await;
-    until(&env.hub, || async {
-        env.store
-            .find_pending_task(&id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    env.engine.brief_approve(&id, 1).await.unwrap();
+        .id;
     env.engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: id.clone(),
             yaml: Some(workflow.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -728,7 +622,6 @@ async fn a_pause_in_a_write_turn_without_tasks_continues_on_resume_in_a_new_sess
         .await
         .unwrap();
     assert_eq!(turns[0].recoveries, 0, "a pause does not count");
-    assert_eq!(env.runner.calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -873,36 +766,6 @@ async fn resume_after_a_setup_failure_runs_the_setup_again() {
         "the technical task of the block is cancelled"
     );
     assert_eq!(env.dev.prompts("developer").len(), 1);
-}
-
-#[tokio::test]
-async fn resume_after_a_setter_failure_runs_the_setter_again() {
-    let env = environment(
-        Options {
-            setter_turns: Some(vec![
-                invalid_brief_turn(),
-                invalid_brief_turn(),
-                brief_turn(),
-            ]),
-            ..Options::default()
-        },
-        ordinary_reply,
-    )
-    .await;
-    let id = new_feature(&env, "Setter").await;
-    until_status(&env.engine, &env.hub, &id, FeatureStatus::Blocked).await;
-    assert_eq!(pending_blocks(&env, &id).await.len(), 1);
-
-    env.engine.resume_feature(&id).await.unwrap();
-    until(&env.hub, || async {
-        env.store
-            .find_pending_task(&id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
-    assert!(pending_blocks(&env, &id).await.is_empty());
 }
 
 #[tokio::test]
@@ -1167,4 +1030,28 @@ async fn startup_does_not_signal_a_process_whose_identity_does_not_match() {
     )
     .unwrap();
     exited.recv_timeout(Duration::from_secs(10)).unwrap();
+}
+
+#[tokio::test]
+async fn a_task_left_in_the_setter_is_blocked_on_startup_with_a_clear_reason() {
+    let env = environment(Options::default(), ordinary_reply).await;
+    let (feature, _) = env
+        .store
+        .create_running_feature_in(
+            store::TaskTarget::Workspace(&env.workspace_id),
+            "Vieja",
+            "Creada con el Setter.",
+            "setter",
+            1_800_000_000_000,
+        )
+        .await
+        .unwrap();
+
+    let restarted = restart(&env, None);
+    restarted.resume_all_on_startup().await.unwrap();
+    until_status(&restarted, &env.hub, &feature.id, FeatureStatus::Blocked).await;
+    let blocks = pending_blocks(&env, &feature.id).await;
+    assert_eq!(blocks.len(), 1);
+    assert!(blocks[0].instructions_md.contains("Setter"), "{blocks:?}");
+    assert!(env.dev.prompts("developer").is_empty());
 }

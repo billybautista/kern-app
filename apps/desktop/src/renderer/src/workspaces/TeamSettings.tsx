@@ -2,10 +2,7 @@ import { Plus, Trash2 } from "lucide-react";
 import type { ModelRef, ProviderInfo, TeamAgent, TeamRole } from "protocol-ts";
 import { useId, useState } from "react";
 import { Button, Input, useToast } from "ui";
-import {
-  type ModelChoice,
-  ProviderModelPicker,
-} from "../features/ProviderModelPicker";
+import { ModelChainEditor } from "../features/ModelChainEditor";
 import { type I18nKey, useI18n } from "../i18n";
 import { useProviders, useTeam } from "../kernd-data";
 import { StepRulesEditor } from "../workflow/StepRulesEditor";
@@ -43,38 +40,25 @@ interface Draft {
   role: TeamRole;
   name: string;
   specialty: string;
-  primary: ModelChoice;
-  /** The fallbacks are kept as they are. */
-  fallbacks: ModelRef[];
+  /** The primary model, then the fallbacks in order. */
+  chain: ModelRef[];
   rules: string[];
 }
 
 function draftOf(agent: TeamAgent): Draft {
-  const [primary, ...fallbacks] = agent.modelChain;
   return {
     id: agent.id,
     role: agent.role,
     name: agent.name,
     specialty: agent.specialty,
-    primary: {
-      provider: primary?.providerId ?? "",
-      model: primary?.modelId ?? "",
-    },
-    fallbacks,
+    chain: agent.modelChain,
     rules: agent.rules,
   };
 }
 
+/** A chain without the rows left with no provider. */
 function chainOf(draft: Draft): ModelRef[] {
-  return [
-    {
-      providerId: draft.primary.provider,
-      ...(draft.primary.model.length > 0
-        ? { modelId: draft.primary.model }
-        : {}),
-    },
-    ...draft.fallbacks,
-  ];
+  return draft.chain.filter((model) => model.providerId.length > 0);
 }
 
 /** The team of the workspace: who plans, who builds and who reviews. */
@@ -177,8 +161,7 @@ export function TeamSettings({ workspaceId }: { workspaceId: string }) {
                     role,
                     name: "",
                     specialty: "",
-                    primary: { provider: firstInstalled, model: "" },
-                    fallbacks: [],
+                    chain: [{ providerId: firstInstalled }],
                     rules: [],
                   })
                 }
@@ -251,21 +234,13 @@ function AgentEditor({
       </div>
       <div className="flex flex-col gap-[var(--kern-space-1)]">
         <span className="text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]">
-          {t("settings.team.model")}
-          {draft.fallbacks.length > 0
-            ? ` · ${t("settings.team.fallbacks", { count: draft.fallbacks.length })}`
-            : ""}
+          {t("settings.team.models")}
         </span>
-        <ProviderModelPicker
-          value={draft.primary}
+        <ModelChainEditor
+          chain={draft.chain}
           providers={providers}
-          providerAriaLabel={`${label} ${t("settings.team.provider")}`}
-          modelAriaLabel={`${label} ${t("settings.team.model")}`}
-          onChange={(primary) => {
-            if (primary !== null) {
-              setDraft({ ...draft, primary });
-            }
-          }}
+          label={label}
+          onChange={(chain) => setDraft({ ...draft, chain })}
         />
       </div>
       <div className="flex flex-col gap-[var(--kern-space-1)]">
@@ -297,7 +272,7 @@ function AgentEditor({
             saving ||
             !dirty ||
             draft.name.trim().length === 0 ||
-            draft.primary.provider.length === 0
+            chainOf(draft).length === 0
           }
           onClick={() => {
             setSaving(true);

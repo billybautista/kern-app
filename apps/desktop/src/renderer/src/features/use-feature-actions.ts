@@ -29,14 +29,6 @@ export interface FeatureActions {
   resume: () => Promise<boolean>;
   cancel: (reason: string) => Promise<boolean>;
   respond: (task: HumanTaskItem, answer: TaskAnswer) => Promise<boolean>;
-  confirmManual: (revision: number) => Promise<boolean>;
-  rejectCriterion: (
-    revision: number,
-    criterionId: string,
-    reason: string,
-  ) => Promise<boolean>;
-  requestChange: (revision: number, description: string) => Promise<boolean>;
-  completeAsIs: (revision: number, reason: string) => Promise<boolean>;
   /** Resolves with the result, or `null` when the request failed or was dropped. */
   setTaskModel: (
     task: FeatureTaskInfo,
@@ -141,34 +133,5 @@ export function useFeatureActions({
       });
       return result;
     },
-    confirmManual: (revision) =>
-      detailAction("manual", () =>
-        client.request("feature.confirm_manual", { featureId, revision }),
-      ),
-    rejectCriterion: (revision, criterionId, reason) =>
-      detailAction("manual", () =>
-        client.request("feature.reject_criterion", {
-          featureId,
-          revision,
-          criterionId,
-          reason,
-        }),
-      ),
-    requestChange: (revision, description) =>
-      detailAction("manual", () =>
-        client.request("feature.request_change", {
-          featureId,
-          revision,
-          description,
-        }),
-      ),
-    completeAsIs: (revision, reason) =>
-      detailAction("manual", () =>
-        client.request("feature.complete_as_is", {
-          featureId,
-          revision,
-          reason,
-        }),
-      ),
   };
 }

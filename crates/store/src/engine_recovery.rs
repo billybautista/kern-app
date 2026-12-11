@@ -1,36 +1,24 @@
-//! Durable recovery for F-11d: per-repo turns, atomic failure decisions,
-//! workflow start, and Setter adjustments.
+//! Durable recovery for F-11d: per-repo turns, atomic failure decisions and
+//! workflow start.
 //!
 //! Each method commits its decision in one SQLite transaction so a restart
-//! cannot observe a failure without its jump, or an accepted brief adjustment
-//! without the version that consumed it.
+//! cannot observe a failure without its jump.
 
 use std::str::FromStr;
 
-use kern_core::{
-    FeatureCommand, FeatureStatus, HumanTaskKind, HumanTaskOption, HumanTaskResponse, Redactor,
-    format_rfc3339_ms,
-};
+use kern_core::{FeatureCommand, FeatureStatus, HumanTaskResponse, Redactor, format_rfc3339_ms};
 use serde_json::Value;
 
 use crate::db::{Store, new_ulid, now_epoch_ms};
-use crate::engine_state::{
-    FeatureBriefMessageRecord, FeatureBriefMessageRow, FeatureBriefRecord, FeatureBriefRow,
-    FeatureStepRecord, FeatureStepRow, StepStatus, UpsertFeatureStep,
-};
+use crate::engine_state::{FeatureStepRecord, FeatureStepRow, StepStatus, UpsertFeatureStep};
 use crate::error::StoreError;
 use crate::human_tasks::{
-    CreateHumanTaskReceipt, HumanTaskRecord, NewHumanTask, cancel_human_task_tx,
-    create_human_task_tx, insert_technical_block_task_tx, respond_human_task_tx,
+    HumanTaskRecord, cancel_human_task_tx, insert_technical_block_task_tx, respond_human_task_tx,
 };
 use crate::models::Feature;
 use crate::transition::{apply_feature_command_tx, load_feature_tx};
 
 const WORKFLOW_GATE_STEP: &str = "workflow";
-const WORKFLOW_GATE_KEY: &str = "approval:workflow:start";
-const BRIEF_STEP: &str = "brief";
-const BRIEF_QUESTIONS_STEP: &str = "brief_questions";
-const BRIEF_PLAN_STEP: &str = "brief_plan";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepoTurnStatus {
@@ -156,35 +144,11 @@ pub struct TechnicalBlockReceipt {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct BriefAdjustmentReceipt {
-    pub message: FeatureBriefMessageRecord,
-    pub already_recorded: bool,
-    pub feature: Feature,
-    pub cancelled_tasks: Vec<crate::human_tasks::RespondHumanTaskReceipt>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct PublishedBrief {
-    pub brief: FeatureBriefRecord,
-    pub created: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct BriefApprovalReceipt {
-    pub brief: FeatureBriefRecord,
-    pub feature: Feature,
-    pub resolved_task: Option<crate::human_tasks::RespondHumanTaskReceipt>,
-    pub cancelled_task: Option<crate::human_tasks::RespondHumanTaskReceipt>,
-    pub opened_workflow_task: Option<HumanTaskRecord>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub struct EnableWorkflowReceipt {
     pub feature: Feature,
     pub newly_started: bool,
+    /// The workflow gate a task created before Kern started tasks itself was waiting on.
     pub resolved_task: Option<crate::human_tasks::RespondHumanTaskReceipt>,
-    /// The brief task the start answered.
-    pub brief_task: Option<crate::human_tasks::RespondHumanTaskReceipt>,
 }
 
 /// Workflow and models fixed by the first start of a task that had none of its own.
@@ -194,18 +158,12 @@ pub struct StartSnapshot {
     pub source: String,
     pub yaml: String,
     pub model_json: String,
-    pub assignments: Vec<crate::role_settings::FeatureRoleAssignment>,
 }
 
 /// Everything the first start of a task writes, in one transaction.
 #[derive(Debug, Clone, Default)]
 pub struct StartWorkflow {
-    pub prelude_steps: Vec<UpsertFeatureStep>,
     pub snapshot: Option<StartSnapshot>,
-    /// Brief version a small task approves by starting.
-    pub approve_brief: Option<u32>,
-    /// The pending brief review ends with this start.
-    pub answer_brief_task: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -643,428 +601,8 @@ impl Store {
         finish_tx(tx, result).await
     }
 
-    /// Accepts one Setter adjustment and cancels the open brief review tasks.
-    /// A repeated `source_task_id` returns the original row instead of a second message.
-    pub async fn accept_brief_adjustment(
-        &self,
-        feature_id: &str,
-        text: &str,
-        source_task_id: Option<&str>,
-        redactor: Option<&Redactor>,
-    ) -> Result<BriefAdjustmentReceipt, StoreError> {
-        let safe_text = match redactor {
-            Some(redactor) => redactor.redact(text),
-            None => text.to_owned(),
-        };
-        if safe_text.trim().is_empty() {
-            return Err(StoreError::InvalidData(
-                "brief adjustment text must not be empty".to_owned(),
-            ));
-        }
-        let now_ms = now_epoch_ms();
-        let now =
-            format_rfc3339_ms(now_ms).map_err(|err| StoreError::InvalidData(err.to_string()))?;
-        let mut tx = self.begin_write().await?;
-        let result = async {
-            let feature = load_feature_tx(&mut tx, feature_id).await?;
-            if matches!(
-                feature.status.as_str(),
-                "completed" | "failed" | "cancelled"
-            ) {
-                return Err(StoreError::InvalidState(format!(
-                    "feature {feature_id} is in terminal status '{}'",
-                    feature.status
-                )));
-            }
-            let latest = load_latest_brief_tx(&mut tx, feature_id).await?;
-            let Some(latest) = latest else {
-                return Err(StoreError::InvalidState(
-                    "brief has not been generated yet".to_owned(),
-                ));
-            };
-            if latest.approved_at.is_some() {
-                return Err(StoreError::InvalidState(
-                    "brief is already approved".to_owned(),
-                ));
-            }
-            if let Some(task_id) = source_task_id
-                && let Some(existing) =
-                    load_message_by_source_tx(&mut tx, feature_id, task_id).await?
-            {
-                return Ok(BriefAdjustmentReceipt {
-                    message: existing,
-                    already_recorded: true,
-                    feature,
-                    cancelled_tasks: Vec::new(),
-                });
-            }
-            let message_id = new_ulid();
-            sqlx::query(
-                "INSERT INTO feature_brief_messages (
-                    id, feature_id, version, role, text, created_at, source_task_id, consumed_by_version
-                 ) VALUES (?, ?, ?, 'user', ?, ?, ?, NULL)",
-            )
-            .bind(&message_id)
-            .bind(feature_id)
-            .bind(i64::from(latest.version))
-            .bind(&safe_text)
-            .bind(&now)
-            .bind(source_task_id)
-            .execute(&mut *tx)
-            .await?;
-            let mut cancelled = Vec::new();
-            for step in [BRIEF_STEP, BRIEF_QUESTIONS_STEP, BRIEF_PLAN_STEP] {
-                if let Some(task_id) = pending_task_id_tx(&mut tx, feature_id, step).await? {
-                    cancelled.push(
-                        cancel_human_task_tx(&mut tx, &task_id, &now, redactor).await?,
-                    );
-                }
-            }
-            let feature = load_feature_tx(&mut tx, feature_id).await?;
-            let message = load_message_tx(&mut tx, &message_id).await?;
-            Ok(BriefAdjustmentReceipt {
-                message,
-                already_recorded: false,
-                feature,
-                cancelled_tasks: cancelled,
-            })
-        }
-        .await;
-        finish_tx(tx, result).await
-    }
-
-    pub async fn pending_brief_adjustment(
-        &self,
-        feature_id: &str,
-    ) -> Result<Option<FeatureBriefMessageRecord>, StoreError> {
-        let row = sqlx::query_as::<_, FeatureBriefMessageRow>(
-            "SELECT id, feature_id, version, role, text, created_at, source_task_id, consumed_by_version
-             FROM feature_brief_messages
-             WHERE feature_id = ? AND role = 'user' AND consumed_by_version IS NULL
-             ORDER BY created_at ASC, id ASC
-             LIMIT 1",
-        )
-        .bind(feature_id)
-        .fetch_optional(self.pool())
-        .await?;
-        row.map(FeatureBriefMessageRecord::try_from).transpose()
-    }
-
-    /// Publishes one brief version for an adjustment. A consumed adjustment returns
-    /// the version already produced for it.
-    pub async fn publish_brief_version(
-        &self,
-        feature_id: &str,
-        brief_json: &str,
-        adjustment_id: Option<&str>,
-    ) -> Result<PublishedBrief, StoreError> {
-        let now = now_rfc3339_ms()?;
-        let mut tx = self.begin_write().await?;
-        let result = async {
-            if adjustment_id.is_none()
-                && let Some(existing) = load_latest_brief_tx(&mut tx, feature_id).await?
-            {
-                return Ok(PublishedBrief {
-                    brief: existing,
-                    created: false,
-                });
-            }
-            if let Some(adjustment_id) = adjustment_id {
-                let message = load_message_tx(&mut tx, adjustment_id).await?;
-                if message.feature_id != feature_id {
-                    return Err(StoreError::InvalidState(
-                        "brief adjustment belongs to another feature".to_owned(),
-                    ));
-                }
-                if let Some(version) = message.consumed_by_version {
-                    let brief = load_brief_version_tx(&mut tx, feature_id, version).await?;
-                    return Ok(PublishedBrief {
-                        brief,
-                        created: false,
-                    });
-                }
-            }
-            let next_ver: i64 = sqlx::query_scalar(
-                "SELECT COALESCE(MAX(version), 0) + 1 FROM feature_briefs WHERE feature_id = ?",
-            )
-            .bind(feature_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            let id = new_ulid();
-            sqlx::query(
-                "INSERT INTO feature_briefs (id, feature_id, version, brief_json, created_at, approved_at)
-                 VALUES (?, ?, ?, ?, ?, NULL)",
-            )
-            .bind(&id)
-            .bind(feature_id)
-            .bind(next_ver)
-            .bind(brief_json)
-            .bind(&now)
-            .execute(&mut *tx)
-            .await?;
-            if let Some(adjustment_id) = adjustment_id {
-                let updated = sqlx::query(
-                    "UPDATE feature_brief_messages
-                     SET consumed_by_version = ?
-                     WHERE id = ? AND feature_id = ? AND consumed_by_version IS NULL",
-                )
-                .bind(next_ver)
-                .bind(adjustment_id)
-                .bind(feature_id)
-                .execute(&mut *tx)
-                .await?;
-                if updated.rows_affected() == 0 {
-                    return Err(StoreError::InvalidState(
-                        "brief adjustment was already consumed".to_owned(),
-                    ));
-                }
-            }
-            let version = u32::try_from(next_ver)
-                .map_err(|_| StoreError::InvalidData(format!("invalid brief version: {next_ver}")))?;
-            let brief = load_brief_version_tx(&mut tx, feature_id, version).await?;
-            Ok(PublishedBrief {
-                brief,
-                created: true,
-            })
-        }
-        .await;
-        finish_tx(tx, result).await
-    }
-
-    /// Opens the review task for brief `version`, or returns `None` when that
-    /// version was approved, replaced or is being adjusted. The check shares the
-    /// insert transaction so a concurrent approval cannot leave a stale task.
-    pub async fn create_brief_review_task(
-        &self,
-        input: NewHumanTask,
-        logical_key: &str,
-        version: u32,
-        redactor: Option<&Redactor>,
-    ) -> Result<Option<CreateHumanTaskReceipt>, StoreError> {
-        let now = now_rfc3339_ms()?;
-        let mut tx = self.begin_write().await?;
-        let result = async {
-            let pending_adjustments: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM feature_brief_messages
-                 WHERE feature_id = ? AND role = 'user' AND consumed_by_version IS NULL",
-            )
-            .bind(&input.feature_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            let reviewable = load_latest_brief_tx(&mut tx, &input.feature_id)
-                .await?
-                .is_some_and(|brief| brief.version == version && brief.approved_at.is_none());
-            if pending_adjustments > 0 || !reviewable {
-                return Ok(None);
-            }
-            create_human_task_tx(&mut tx, input, Some(logical_key), &now, redactor)
-                .await
-                .map(Some)
-        }
-        .await;
-        finish_tx(tx, result).await
-    }
-
-    /// Approves the latest brief when no adjustment is pending, and opens at most
-    /// one workflow-start task. Repeating the call returns the same approval.
-    pub async fn approve_brief_for_start(
-        &self,
-        feature_id: &str,
-        version: u32,
-        redactor: Option<&Redactor>,
-    ) -> Result<BriefApprovalReceipt, StoreError> {
-        let now_ms = now_epoch_ms();
-        let now =
-            format_rfc3339_ms(now_ms).map_err(|err| StoreError::InvalidData(err.to_string()))?;
-        let mut tx = self.begin_write().await?;
-        let result = async {
-            let pending_adjustments: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM feature_brief_messages
-                 WHERE feature_id = ? AND role = 'user' AND consumed_by_version IS NULL",
-            )
-            .bind(feature_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            if pending_adjustments > 0 {
-                return Err(StoreError::BriefVersionStale(
-                    "a brief revision is pending".to_owned(),
-                ));
-            }
-            let latest = load_latest_brief_tx(&mut tx, feature_id).await?.ok_or_else(|| {
-                StoreError::NotFound(format!("brief for feature {feature_id}"))
-            })?;
-            if latest.version != version {
-                return Err(StoreError::BriefVersionStale(format!(
-                    "brief version {version} is stale; latest version is {}",
-                    latest.version
-                )));
-            }
-            let mut resolved_task = None;
-            let mut cancelled_task = None;
-            if latest.approved_at.is_none() {
-                sqlx::query(
-                    "UPDATE feature_briefs SET approved_at = ?
-                     WHERE feature_id = ? AND version = ? AND approved_at IS NULL",
-                )
-                .bind(&now)
-                .bind(feature_id)
-                .bind(i64::from(version))
-                .execute(&mut *tx)
-                .await?;
-                if let Some(task_id) = pending_task_id_tx(&mut tx, feature_id, BRIEF_STEP).await? {
-                    // The question of a sized task offers to start, not to approve:
-                    // approving the brief on its own withdraws it.
-                    let offers_approval: bool = sqlx::query_scalar(
-                        "SELECT instr(options_json, '\"approve\"') > 0
-                         FROM human_tasks WHERE id = ?",
-                    )
-                    .bind(&task_id)
-                    .fetch_one(&mut *tx)
-                    .await?;
-                    if offers_approval {
-                        resolved_task = Some(
-                            respond_human_task_tx(
-                                &mut tx,
-                                &task_id,
-                                HumanTaskResponse {
-                                    selected_option: Some("approve".to_owned()),
-                                    text: Some(format!("Brief v{version} aprobado")),
-                                    data: None,
-                                },
-                                &now,
-                                redactor,
-                            )
-                            .await?,
-                        );
-                    } else {
-                        cancelled_task =
-                            Some(cancel_human_task_tx(&mut tx, &task_id, &now, redactor).await?);
-                    }
-                } else if let Some(task_id) =
-                    pending_task_id_tx(&mut tx, feature_id, BRIEF_QUESTIONS_STEP).await?
-                {
-                    cancelled_task =
-                        Some(cancel_human_task_tx(&mut tx, &task_id, &now, redactor).await?);
-                }
-            }
-            let feature = load_feature_tx(&mut tx, feature_id).await?;
-            if feature.status == FeatureStatus::Running.as_str()
-                && feature.current_step.as_deref() != Some(WORKFLOW_GATE_STEP)
-            {
-                apply_feature_command_tx(
-                    &mut tx,
-                    feature_id,
-                    FeatureCommand::AdvanceStep {
-                        step: WORKFLOW_GATE_STEP.to_owned(),
-                    },
-                    now_ms,
-                    redactor,
-                    #[cfg(test)]
-                    None,
-                )
-                .await?;
-            }
-            let feature = load_feature_tx(&mut tx, feature_id).await?;
-            let mut opened_workflow_task = None;
-            // A task of a session with a chat starts from the plan the user
-            // approves in the conversation; there is no workflow to pick by hand.
-            let from_chat_plan: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM thread_tasks
-                 JOIN threads ON threads.id = thread_tasks.thread_id
-                 WHERE thread_tasks.feature_id = ? AND threads.chat_id IS NOT NULL",
-            )
-            .bind(feature_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            if feature.workflow_started_at.is_none()
-                && from_chat_plan == 0
-                && pending_task_id_tx(&mut tx, feature_id, WORKFLOW_GATE_STEP)
-                    .await?
-                    .is_none()
-            {
-                let created = create_human_task_tx(
-                    &mut tx,
-                    NewHumanTask {
-                        feature_id: feature_id.to_owned(),
-                        step: WORKFLOW_GATE_STEP.to_owned(),
-                        kind: HumanTaskKind::Approval,
-                        title: "Elegir workflow e iniciar ejecución".to_owned(),
-                        instructions_md:
-                            "El brief fue aprobado. Iniciá la task: usa el workflow del proyecto salvo que elijas otro."
-                                .to_owned(),
-                        options: vec![HumanTaskOption {
-                            id: "start".to_owned(),
-                            label: "Iniciar workflow".to_owned(),
-                            description: None,
-                        }],
-                        expected_response: "Aplicar workflow e iniciar ejecución.".to_owned(),
-                    },
-                    Some(WORKFLOW_GATE_KEY),
-                    &now,
-                    redactor,
-                )
-                .await?;
-                opened_workflow_task = Some(created.task);
-            }
-            let brief = load_brief_version_tx(&mut tx, feature_id, version).await?;
-            let feature = load_feature_tx(&mut tx, feature_id).await?;
-            Ok(BriefApprovalReceipt {
-                brief,
-                feature,
-                resolved_task,
-                cancelled_task,
-                opened_workflow_task,
-            })
-        }
-        .await;
-        finish_tx(tx, result).await
-    }
-
-    /// The single approval of a normal task: the brief version shown and the steps it
-    /// satisfies are written together. A newer brief or a pending change refuses it.
-    pub async fn approve_brief_with_plan(
-        &self,
-        feature_id: &str,
-        brief_version: u32,
-        steps: &[UpsertFeatureStep],
-    ) -> Result<(), StoreError> {
-        let now = now_rfc3339_ms()?;
-        let mut tx = self.begin_write().await?;
-        let result = async {
-            let latest = load_latest_brief_tx(&mut tx, feature_id).await?;
-            let pending: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM feature_brief_messages
-                 WHERE feature_id = ? AND role = 'user' AND consumed_by_version IS NULL",
-            )
-            .bind(feature_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            if pending > 0 || latest.is_none_or(|brief| brief.version != brief_version) {
-                return Err(StoreError::BriefVersionStale(format!(
-                    "brief version {brief_version} is stale"
-                )));
-            }
-            sqlx::query(
-                "UPDATE feature_briefs SET approved_at = ?
-                 WHERE feature_id = ? AND version = ? AND approved_at IS NULL",
-            )
-            .bind(&now)
-            .bind(feature_id)
-            .bind(i64::from(brief_version))
-            .execute(&mut *tx)
-            .await?;
-            for step in steps {
-                upsert_step_tx(&mut tx, step, &now).await?;
-            }
-            Ok(())
-        }
-        .await;
-        finish_tx(tx, result).await
-    }
-
-    /// Records that `feature.start` was accepted. The workflow snapshot, the prelude
-    /// steps and the brief are written only the first time. A pending workflow gate
-    /// is resolved in the same transaction.
+    /// Records that `feature.start` was accepted. The workflow snapshot is written
+    /// only the first time. A pending workflow gate is resolved in the same transaction.
     pub async fn enable_workflow_execution(
         &self,
         feature_id: &str,
@@ -1085,7 +623,6 @@ impl Store {
             .execute(&mut *tx)
             .await?;
             let newly_started = marked.rows_affected() == 1;
-            let mut brief_task = None;
             if newly_started {
                 if let Some(snapshot) = &start.snapshot {
                     sqlx::query(
@@ -1105,44 +642,6 @@ impl Store {
                     .bind(&now)
                     .execute(&mut *tx)
                     .await?;
-                    for assignment in &snapshot.assignments {
-                        sqlx::query(
-                            "INSERT INTO feature_role_assignments (
-                                feature_id, role_id, provider_id, model_id, permissions
-                             ) VALUES (?, ?, ?, ?, ?)
-                             ON CONFLICT(feature_id, role_id) DO UPDATE SET
-                                provider_id = excluded.provider_id,
-                                model_id = excluded.model_id,
-                                permissions = excluded.permissions",
-                        )
-                        .bind(feature_id)
-                        .bind(&assignment.role_id)
-                        .bind(&assignment.provider_id)
-                        .bind(&assignment.model_id)
-                        .bind(&assignment.permissions)
-                        .execute(&mut *tx)
-                        .await?;
-                    }
-                }
-                for step in &start.prelude_steps {
-                    upsert_step_tx(&mut tx, step, &now).await?;
-                }
-                if let Some(version) = start.approve_brief {
-                    let latest = load_latest_brief_tx(&mut tx, feature_id).await?;
-                    if latest.is_none_or(|brief| brief.version != version) {
-                        return Err(StoreError::BriefVersionStale(format!(
-                            "brief version {version} is stale"
-                        )));
-                    }
-                    sqlx::query(
-                        "UPDATE feature_briefs SET approved_at = ?
-                         WHERE feature_id = ? AND version = ? AND approved_at IS NULL",
-                    )
-                    .bind(&now)
-                    .bind(feature_id)
-                    .bind(i64::from(version))
-                    .execute(&mut *tx)
-                    .await?;
                 }
                 // A start declines the split the user may have asked for.
                 sqlx::query(
@@ -1151,35 +650,6 @@ impl Store {
                 .bind(feature_id)
                 .execute(&mut *tx)
                 .await?;
-                if start.answer_brief_task
-                    && let Some(task_id) =
-                        pending_task_id_tx(&mut tx, feature_id, BRIEF_STEP).await?
-                {
-                    let offers_start: bool = sqlx::query_scalar(
-                        "SELECT EXISTS (SELECT 1 FROM human_tasks, json_each(options_json)
-                         WHERE human_tasks.id = ?
-                           AND json_extract(json_each.value, '$.id') = 'start')",
-                    )
-                    .bind(&task_id)
-                    .fetch_one(&mut *tx)
-                    .await?;
-                    brief_task = Some(if offers_start {
-                        respond_human_task_tx(
-                            &mut tx,
-                            &task_id,
-                            HumanTaskResponse {
-                                selected_option: Some("start".to_owned()),
-                                text: None,
-                                data: None,
-                            },
-                            &now,
-                            redactor,
-                        )
-                        .await?
-                    } else {
-                        cancel_human_task_tx(&mut tx, &task_id, &now, redactor).await?
-                    });
-                }
             }
             let resolved_task = if let Some(task_id) =
                 pending_task_id_tx(&mut tx, feature_id, WORKFLOW_GATE_STEP).await?
@@ -1206,7 +676,6 @@ impl Store {
                 feature,
                 newly_started,
                 resolved_task,
-                brief_task,
             })
         }
         .await;
@@ -1681,75 +1150,6 @@ async fn pending_task_id_tx(
     .fetch_optional(&mut **tx)
     .await?;
     Ok(id)
-}
-
-async fn load_latest_brief_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    feature_id: &str,
-) -> Result<Option<FeatureBriefRecord>, StoreError> {
-    let row = sqlx::query_as::<_, FeatureBriefRow>(
-        "SELECT id, feature_id, version, brief_json, created_at, approved_at
-         FROM feature_briefs
-         WHERE feature_id = ?
-         ORDER BY version DESC
-         LIMIT 1",
-    )
-    .bind(feature_id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    row.map(FeatureBriefRecord::try_from).transpose()
-}
-
-async fn load_brief_version_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    feature_id: &str,
-    version: u32,
-) -> Result<FeatureBriefRecord, StoreError> {
-    let row = sqlx::query_as::<_, FeatureBriefRow>(
-        "SELECT id, feature_id, version, brief_json, created_at, approved_at
-         FROM feature_briefs
-         WHERE feature_id = ? AND version = ?",
-    )
-    .bind(feature_id)
-    .bind(i64::from(version))
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| StoreError::NotFound(format!("brief {feature_id} v{version}")))?;
-    FeatureBriefRecord::try_from(row)
-}
-
-async fn load_message_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    message_id: &str,
-) -> Result<FeatureBriefMessageRecord, StoreError> {
-    let row = sqlx::query_as::<_, FeatureBriefMessageRow>(
-        "SELECT id, feature_id, version, role, text, created_at, source_task_id, consumed_by_version
-         FROM feature_brief_messages
-         WHERE id = ?",
-    )
-    .bind(message_id)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| StoreError::NotFound(format!("brief message {message_id}")))?;
-    FeatureBriefMessageRecord::try_from(row)
-}
-
-async fn load_message_by_source_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    feature_id: &str,
-    source_task_id: &str,
-) -> Result<Option<FeatureBriefMessageRecord>, StoreError> {
-    let row = sqlx::query_as::<_, FeatureBriefMessageRow>(
-        "SELECT id, feature_id, version, role, text, created_at, source_task_id, consumed_by_version
-         FROM feature_brief_messages
-         WHERE feature_id = ? AND source_task_id = ?
-         LIMIT 1",
-    )
-    .bind(feature_id)
-    .bind(source_task_id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    row.map(FeatureBriefMessageRecord::try_from).transpose()
 }
 
 #[cfg(test)]

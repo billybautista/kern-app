@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use agents::{AgentRequestDecision, AgentRequestResponse};
 use kern_core::{
-    HumanTaskKind, HumanTaskOption, HumanTaskStatus, Redactor, RedactorBuilder, parse_dotenv_values,
+    HumanTaskKind, HumanTaskOption, HumanTaskStatus, RedactorBuilder, parse_dotenv_values,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -251,12 +251,12 @@ pub async fn ask_question(
             shared
                 .events
                 .publish(crate::events::FeatureNotification::TaskCreated(
-                    crate::setter::task_record_to_protocol(created.task.clone()),
+                    crate::feature_summary::task_record_to_protocol(created.task.clone()),
                 ));
             shared
                 .events
                 .publish(crate::events::FeatureNotification::FeatureUpdated(
-                    crate::setter::feature_to_summary(&created.feature),
+                    crate::feature_summary::feature_to_summary(&created.feature),
                 ));
             created.task.id
         }
@@ -852,12 +852,12 @@ async fn ensure_permission_task(
     shared
         .events
         .publish(crate::events::FeatureNotification::TaskCreated(
-            crate::setter::task_record_to_protocol(created.task.clone()),
+            crate::feature_summary::task_record_to_protocol(created.task.clone()),
         ));
     shared
         .events
         .publish(crate::events::FeatureNotification::FeatureUpdated(
-            crate::setter::feature_to_summary(&created.feature),
+            crate::feature_summary::feature_to_summary(&created.feature),
         ));
     Ok(created.task.id)
 }
@@ -1078,26 +1078,6 @@ pub fn load_named_env(files: &[String], names: &[String]) -> BTreeMap<String, St
         }
     }
     out
-}
-
-/// Every value in the repository's env files, for apps the user allowed Kern to start.
-pub fn load_all_env(files: &[String]) -> BTreeMap<String, String> {
-    files
-        .iter()
-        .filter_map(|path| std::fs::read_to_string(path).ok())
-        .flat_map(|content| parse_dotenv_values(&content))
-        .collect()
-}
-
-/// Extends `base` with every non-trivial value of the repository's env files.
-pub fn redactor_with_env(base: &Redactor, files: &[String]) -> Redactor {
-    let mut builder = RedactorBuilder::new();
-    for path in files {
-        if let Ok(content) = std::fs::read_to_string(path) {
-            builder.add_dotenv_content(&content);
-        }
-    }
-    base.merged_with(&builder.build())
 }
 
 /// Anything that is not an explicit approval counts as a denial.

@@ -1,15 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;
-use std::time::Duration;
 
-use agents::{AgentEvent, FakeProvider, ProviderRegistry};
+use agents::{FakeProvider, ProviderRegistry};
 use kernd::events::EventBus;
 use kernd::rpc::{Connection, Outcome, RpcContext, ServerInfo};
 use kernd::secrets::SecretRegistry;
 use protocol::{ErrorCode, PROTOCOL_VERSION};
 use serde_json::{Value, json};
-use store::{NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
+use store::{NewRepository, NewWorkspace, RepoCommands, RepoStack, Store, TaskTarget};
 
 async fn call(conn: &mut Connection, ctx: &RpcContext, method: &str, params: Value) -> Value {
     let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
@@ -23,6 +22,15 @@ async fn ok(conn: &mut Connection, ctx: &RpcContext, method: &str, params: Value
     let response = call(conn, ctx, method, params).await;
     assert!(response["error"].is_null(), "{method}: {response}");
     response["result"].clone()
+}
+
+async fn planned_task(store: &Store, target: TaskTarget<'_>, title: &str, brief: &str) -> String {
+    store
+        .create_planned_feature_in(target, title, "x", "architect", 1_700_000_000_000, brief)
+        .await
+        .unwrap()
+        .0
+        .id
 }
 
 #[tokio::test]
@@ -61,13 +69,8 @@ async fn projects_threads_and_board_over_rpc() {
         ],
         "questions": []
     });
-    let turn = serde_json::to_string(&AgentEvent::TurnCompleted {
-        session_id: "s".to_owned(),
-        final_text: brief.to_string(),
-        structured_output: Some(brief),
-    })
-    .unwrap();
-    let fake = FakeProvider::from_jsonl_turns([turn]).with_id("fake");
+    let brief = brief.to_string();
+    let fake = FakeProvider::from_jsonl_turns(Vec::<String>::new()).with_id("fake");
     let ctx = RpcContext::new(
         ServerInfo {
             data_dir: dir.path().to_path_buf(),
@@ -187,60 +190,23 @@ async fn projects_threads_and_board_over_rpc() {
     .await;
     assert_eq!(empty["cards"], json!([]), "a conversation is not a card");
 
-    let create = json!({ "threadId": thread["id"], "title": "Cobros", "description": "Cobrar" });
-    let created = ok(conn, &ctx, "thread.create_task", create).await;
-    assert_eq!(created["thread"]["id"], thread["id"]);
-    assert_eq!(created["thread"]["title"], "Charla");
-    assert_eq!(created["thread"]["features"][0]["id"], created["featureId"]);
-    let both = call(
+    // Tasks come from a confirmed plan, with their brief approved.
+    let thread_id = thread["id"].as_str().unwrap();
+    let first = planned_task(&store, TaskTarget::Thread(thread_id), "Cobros", &brief).await;
+    let board = ok(
         conn,
         &ctx,
-        "thread.create_task",
-        json!({ "threadId": thread["id"], "projectId": project_id, "title": "x", "description": "x" }),
+        "thread.board",
+        json!({ "threadId": thread["id"] }),
     )
     .await;
-    assert_eq!(
-        both["error"]["code"],
-        json!(ErrorCode::InvalidParams.code())
-    );
-
-    // The brief waits for the user, so the task is still being planned.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    let card = loop {
-        let board = ok(
-            conn,
-            &ctx,
-            "thread.board",
-            json!({ "threadId": thread["id"] }),
-        )
-        .await;
-        if board["cards"][0]["waitingFor"] == "user" {
-            break board["cards"][0].clone();
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "last board: {board}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
-    assert_eq!(card["column"], "backlog");
+    let card = board["cards"][0].clone();
+    assert_eq!(card["column"], "backlog", "{board}");
     assert_eq!(card["threadId"], thread["id"]);
 
-    let second = ok(
-        conn,
-        &ctx,
-        "thread.create_task",
-        json!({ "threadId": thread["id"], "title": "Avisos", "description": "Avisar" }),
-    )
-    .await;
-    let other = ok(
-        conn,
-        &ctx,
-        "thread.create_task",
-        json!({ "projectId": project_id, "title": "Suelta", "description": "x" }),
-    )
-    .await;
-    assert_ne!(other["thread"]["id"], thread["id"]);
+    let second = planned_task(&store, TaskTarget::Thread(thread_id), "Avisos", &brief).await;
+    let loose = TaskTarget::Project(project_id.as_str().unwrap());
+    planned_task(&store, loose, "Suelta", &brief).await;
     let board = ok(
         conn,
         &ctx,
@@ -256,7 +222,7 @@ async fn projects_threads_and_board_over_rpc() {
         .collect();
     assert_eq!(
         cards,
-        [created["featureId"].clone(), second["featureId"].clone()],
+        [json!(first), json!(second)],
         "only the tasks of this thread, in order"
     );
 

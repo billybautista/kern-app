@@ -198,6 +198,13 @@ pub struct Backlog {
     /// Why that route fits the request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_reason: Option<String>,
+    /// How the tasks reach the user: a pull request each, or one at the end.
+    /// Plans saved before it existed deliver everything together.
+    #[serde(default)]
+    pub delivery: DeliveryMode,
+    /// Why the Tech Lead chose that delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_reason: Option<String>,
     /// The step the plan is in. Confirming it moves to the next one.
     #[serde(default)]
     pub phase: BacklogPhase,
@@ -236,6 +243,21 @@ pub enum PlanEdit {
     },
     /// A task was given to another dev.
     Assigned { key: String, assignee: String },
+    /// The tasks reach the user another way.
+    Delivery { delivery: DeliveryMode },
+}
+
+/// How the tasks of a plan reach the user.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryMode {
+    /// Each task opens its own pull request, reviewed by another dev; the
+    /// task is done when the user merges it.
+    PerTask,
+    /// The tasks meet in a session branch and open one pull request per
+    /// repository at the end.
+    #[default]
+    Combined,
 }
 
 /// A part of a very large request. Only one is detailed and built at a time.
@@ -348,6 +370,15 @@ pub struct ThreadPlanAgentParams {
     pub rules: Vec<String>,
 }
 
+/// Changes how the tasks of a plan that is not confirmed reach the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPlanDeliveryParams {
+    pub thread_id: String,
+    pub version: u32,
+    pub delivery: DeliveryMode,
+}
+
 /// Gives one task of the plan to another dev of the team.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -356,13 +387,6 @@ pub struct ThreadPlanAssignParams {
     pub version: u32,
     pub key: String,
     pub assignee: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadPlanSaveWorkflowParams {
-    pub thread_id: String,
-    pub version: u32,
 }
 
 /// Computed from the latest backlog and the current state of its tasks.
@@ -414,12 +438,8 @@ pub struct StagePr {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StageDelivery {
-    /// Every task is integrated and verified.
+    /// Every task is integrated.
     pub ready: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verifying: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verification_error: Option<String>,
     pub tasks: Vec<StageTask>,
     pub wave_seconds: Vec<u32>,
     pub heads: Vec<StageHead>,

@@ -85,6 +85,13 @@ export type Backlog = {
 	route?: WorkflowRoute | null,
 	/**  Why that route fits the request. */
 	routeReason?: string | null,
+	/**
+	 *  How the tasks reach the user: a pull request each, or one at the end.
+	 *  Plans saved before it existed deliver everything together.
+	 */
+	delivery?: DeliveryMode,
+	/**  Why the Tech Lead chose that delivery. */
+	deliveryReason?: string | null,
 	/**  The step the plan is in. Confirming it moves to the next one. */
 	phase?: BacklogPhase,
 	understanding?: Understanding | null,
@@ -176,6 +183,8 @@ export type BoardCard = {
 	repoIds: string[],
 	subtasksDone: number,
 	subtasksTotal: number,
+	/**  The pull requests of a task delivered on its own. */
+	prUrls?: string[],
 };
 
 export type BoardColumnInfo = 
@@ -195,7 +204,11 @@ export type BoardWaitInfo = "user" |
 /**  A task of the plan it depends on is blocked. */
 "dependency_blocked" | 
 /**  Another task in course touches the same files. */
-"zone" | "agent_slot" | "heavy_slot" | "usage_limit" | "paused" | "blocked" | "interrupted" | "failed";
+"zone" | "agent_slot" | "heavy_slot" | "usage_limit" | "paused" | "blocked" | "interrupted" | "failed" | 
+/**  Its pull request is open: the user's merge makes it done. */
+"merge" | 
+/**  Its pull request was closed without merging. */
+"pull_request_closed";
 
 export type Brief = {
 	affectedRepos: BriefAffectedRepo[],
@@ -250,11 +263,6 @@ export type BriefVersion = {
 	brief: Brief,
 	createdAt: string,
 	approvedAt?: string | null,
-};
-
-export type BrowserInstallResult = {
-	status: string,
-	path: string,
 };
 
 export type ChatAckResult = Record<string, never>;
@@ -408,6 +416,19 @@ export type ClientInfo = {
 	version: string,
 };
 
+/**  How the tasks of a plan reach the user. */
+export type DeliveryMode = 
+/**
+ *  Each task opens its own pull request, reviewed by another dev; the
+ *  task is done when the user merges it.
+ */
+"per_task" | 
+/**
+ *  The tasks meet in a session branch and open one pull request per
+ *  repository at the end.
+ */
+"combined";
+
 export type DetectedRepository = {
 	name: string,
 	path: string,
@@ -513,8 +534,6 @@ export type FeatureApplyWorkflowParams = {
 	featureId: string,
 	yaml?: string | null,
 	templateId?: string | null,
-	/**  Revision of a stored workflow draft. Exclusive with `yaml` and `template_id`. */
-	draftRevision?: number | null,
 };
 
 export type FeatureAttachmentInput = {
@@ -523,39 +542,14 @@ export type FeatureAttachmentInput = {
 	location: string,
 };
 
-export type FeatureBriefApproveParams = {
-	featureId: string,
-	version: number,
-};
-
-export type FeatureBriefMessageParams = {
-	featureId: string,
-	text: string,
-};
-
-export type FeatureBriefMessageResult = {
-	accepted: boolean,
-};
-
 export type FeatureBriefParams = {
 	featureId: string,
 	version?: number | null,
 };
 
-export type FeatureBriefVersionsResult = {
-	versions: BriefVersion[],
-};
-
 export type FeatureCancelParams = {
 	featureId: string,
 	reason?: string | null,
-};
-
-export type FeatureCreateParams = {
-	workspaceId: string,
-	title: string,
-	description: string,
-	attachments?: FeatureAttachmentInput[] | null,
 };
 
 export type FeatureDeliveryInfo = {
@@ -599,6 +593,8 @@ export type FeatureDetail = {
 	 *  `feature.updated` is published when it starts and stops waiting.
 	 */
 	limitWait?: LimitWaitInfo | null,
+	/**  Set while an agent of the feature runs on a fallback model. */
+	fallback?: ModelFallbackInfo | null,
 	/**  Absent for the tasks of a backlog and for briefs without a size. */
 	size?: FeatureSizeInfo | null,
 	/**
@@ -666,13 +662,6 @@ export type FeatureReasonParams = {
 	reason: string,
 };
 
-export type FeatureRejectCriterionParams = {
-	featureId: string,
-	revision: number,
-	criterionId: string,
-	reason: string,
-};
-
 export type FeatureReport = {
 	featureId: string,
 	status: FeatureStatus,
@@ -691,18 +680,6 @@ export type FeatureReport = {
 
 export type FeatureReportParams = {
 	featureId: string,
-};
-
-export type FeatureRequestChangeParams = {
-	featureId: string,
-	revision: number,
-	description: string,
-	repoId?: string | null,
-};
-
-export type FeatureRevisionParams = {
-	featureId: string,
-	revision: number,
 };
 
 export type FeatureSetSizeParams = {
@@ -754,15 +731,6 @@ export type FeatureStepInfo = {
 	cycle: number,
 };
 
-export type FeatureSuggestWorkflowResult = {
-	revision: number,
-	briefVersion: number,
-	templateId: string,
-	yaml: string,
-	rationale: string,
-	assignments: WorkflowAssignmentInfo[],
-};
-
 export type FeatureSummary = {
 	id: string,
 	workspaceId: string,
@@ -795,19 +763,6 @@ export type FeatureTaskInfo = {
 	attempts?: number,
 	/**  The next attempt uses the model of the size above. */
 	escalated?: boolean,
-};
-
-export type FeatureUpdateWorkflowDraftParams = {
-	featureId: string,
-	revision: number,
-	yaml: string,
-};
-
-export type FeatureUpdateWorkflowDraftResult = {
-	applied: boolean,
-	revision: number,
-	yaml: string,
-	issues: WorkflowIssue[],
 };
 
 /**  Params of `feature.updated` (published on `feature:<id>` and `system`). */
@@ -999,6 +954,22 @@ export type LimitWaitInfo = {
 
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error";
 
+/**
+ *  An agent of a running feature that goes on with a fallback model because
+ *  its primary cannot run.
+ */
+export type ModelFallbackInfo = {
+	agent: string,
+	/**  The model that cannot run, as "provider (model)". */
+	from: string,
+	/**  The provider it goes on with. */
+	provider: string,
+	/**  The model it goes on with, as "provider (model)". */
+	to: string,
+	/**  When the primary can run again (RFC 3339), if known. */
+	until?: string | null,
+};
+
 /**  One model an agent can run on. */
 export type ModelRef = {
 	providerId: string,
@@ -1040,7 +1011,9 @@ export type PlanEdit =
 /**  The models or rules of one agent of the team changed for this session. */
 { type: "agent_changed"; agentId: string } | 
 /**  A task was given to another dev. */
-{ type: "assigned"; key: string; assignee: string };
+{ type: "assigned"; key: string; assignee: string } | 
+/**  The tasks reach the user another way. */
+{ type: "delivery"; delivery: DeliveryMode };
 
 export type PlanEntryInfo = {
 	text: string,
@@ -1458,16 +1431,6 @@ export type Request = {
  */
 export type RequestId = number | string;
 
-/**  Permission override accepted for editable workflow roles. */
-export type RolePermission = "read" | "write";
-
-/**  Configured provider, optional model, and optional permission for one role. */
-export type RoleSetting = {
-	providerId: string,
-	modelId?: string | null,
-	permissions?: RolePermission | null,
-};
-
 /**
  *  The common error: an integer code, a human-readable English message and
  *  optional structured data. Messages never contain the auth token.
@@ -1491,27 +1454,9 @@ export type ScopeSizeInfo = "small" | "normal" | "large";
 /**  Every server notification as one tagged union. */
 export type ServerNotification = { method: "system.log"; params: SystemLogParams } | { method: "task.created"; params: TaskCreatedParams } | { method: "task.resolved"; params: TaskResolvedParams } | { method: "providers.changed"; params: ProvidersChangedParams } | { method: "chat.event"; params: ChatEventParams } | { method: "chat.updated"; params: ChatUpdatedParams } | { method: "feature.event"; params: FeatureEventParams } | { method: "feature.updated"; params: FeatureUpdatedParams } | { method: "system.activity_changed"; params: SystemActivityChangedParams } | { method: "system.feature_finished"; params: SystemFeatureFinishedParams } | { method: "turn.activity"; params: TurnActivityParams } | { method: "turn.idle"; params: TurnIdleParams };
 
-/**  Params of `settings.get`. */
-export type SettingsGetParams = {
-	workspaceId: string,
-};
-
-/**  Result of `settings.get` and `settings.update`. */
-export type SettingsResult = {
-	roles: { [key in string]: RoleSetting },
-};
-
-/**  Params of `settings.update`. */
-export type SettingsUpdateParams = {
-	workspaceId: string,
-	roles: { [key in string]: RoleSetting },
-};
-
 export type StageDelivery = {
-	/**  Every task is integrated and verified. */
+	/**  Every task is integrated. */
 	ready: boolean,
-	verifying?: boolean | null,
-	verificationError?: string | null,
 	tasks: StageTask[],
 	waveSeconds: number[],
 	heads: StageHead[],
@@ -1821,15 +1766,6 @@ export type TerminalWriteParams = {
 	text: string,
 };
 
-/**
- *  One test-user variable sent on the authenticated connection.
- *  Responses never echo `value`.
- */
-export type TestUserVariable = {
-	name: string,
-	value: string,
-};
-
 export type ThreadBacklogApproveParams = {
 	threadId: string,
 	version: number,
@@ -1875,24 +1811,6 @@ export type ThreadCreateParams = {
 	effort?: string | null,
 	permission: ChatPermission,
 	title?: string | null,
-};
-
-/**
- *  Exactly one of `threadId` and `projectId`. With a thread, the task goes after
- *  the others and takes the conversation so far. With a project, it gets a new thread.
- */
-export type ThreadCreateTaskParams = {
-	threadId?: string | null,
-	projectId?: string | null,
-	title: string,
-	description: string,
-	attachments?: FeatureAttachmentInput[] | null,
-};
-
-export type ThreadCreateTaskResult = {
-	thread: ThreadInfo,
-	/**  The new task, among those of the thread. */
-	featureId: string,
 };
 
 /**
@@ -2004,6 +1922,13 @@ export type ThreadPlanClassifyParams = {
 	kind: BacklogKind,
 };
 
+/**  Changes how the tasks of a plan that is not confirmed reach the user. */
+export type ThreadPlanDeliveryParams = {
+	threadId: string,
+	version: number,
+	delivery: DeliveryMode,
+};
+
 export type ThreadPlanRulesParams = {
 	threadId: string,
 	/**  The version the user was looking at; it must still be the latest. */
@@ -2011,11 +1936,6 @@ export type ThreadPlanRulesParams = {
 	step: string,
 	/**  The rules of the step for this feature. Empty goes back to the project's. */
 	rules: string[],
-};
-
-export type ThreadPlanSaveWorkflowParams = {
-	threadId: string,
-	version: number,
 };
 
 /**  Computed from the latest backlog and the current state of its tasks. */
@@ -2076,14 +1996,6 @@ export type VerificationMethod = "unit" | "integration" | "e2e" | "playwright" |
 
 /**  The kind of slot a queued feature waits for. */
 export type WorkSlotInfo = "agent" | "heavy";
-
-export type WorkflowAssignmentInfo = {
-	agentId: string,
-	repoId?: string | null,
-	provider: string,
-	model: string,
-	reason: string,
-};
 
 export type WorkflowIssue = {
 	code: string,
@@ -2194,24 +2106,6 @@ export type WorkspaceSummary = {
 	updatedAt: string,
 };
 
-export type WorkspaceTestUserNamesResult = {
-	names: string[],
-};
-
-export type WorkspaceTestUsersListParams = {
-	workspaceId: string,
-};
-
-export type WorkspaceTestUsersRemoveParams = {
-	workspaceId: string,
-	names: string[],
-};
-
-export type WorkspaceTestUsersSetParams = {
-	workspaceId: string,
-	variables: TestUserVariable[],
-};
-
 export type WorkspaceUpdateParams = {
 	id: string,
 	name?: string | null,
@@ -2305,10 +2199,7 @@ export const METHODS = {
 	"workflow.templates": "workflow.templates",
 	"workflow.validate": "workflow.validate",
 	"workflow.save_template": "workflow.save_template",
-	"feature.create": "feature.create",
 	"feature.apply_workflow": "feature.apply_workflow",
-	"feature.suggest_workflow": "feature.suggest_workflow",
-	"feature.update_workflow_draft": "feature.update_workflow_draft",
 	"feature.start": "feature.start",
 	"feature.set_size": "feature.set_size",
 	"feature.pause": "feature.pause",
@@ -2317,15 +2208,8 @@ export const METHODS = {
 	"feature.get": "feature.get",
 	"feature.list": "feature.list",
 	"feature.brief": "feature.brief",
-	"feature.brief_versions": "feature.brief_versions",
-	"feature.brief_message": "feature.brief_message",
-	"feature.brief_approve": "feature.brief_approve",
 	"feature.findings": "feature.findings",
 	"feature.report": "feature.report",
-	"feature.confirm_manual": "feature.confirm_manual",
-	"feature.reject_criterion": "feature.reject_criterion",
-	"feature.request_change": "feature.request_change",
-	"feature.complete_as_is": "feature.complete_as_is",
 	"feature.reopen": "feature.reopen",
 	"terminal.open": "terminal.open",
 	"terminal.list": "terminal.list",
@@ -2334,12 +2218,6 @@ export const METHODS = {
 	"terminal.resize": "terminal.resize",
 	"terminal.close": "terminal.close",
 	"system.activity": "system.activity",
-	"settings.get": "settings.get",
-	"settings.update": "settings.update",
-	"browser.install": "browser.install",
-	"workspace.test_users.set": "workspace.test_users.set",
-	"workspace.test_users.list": "workspace.test_users.list",
-	"workspace.test_users.remove": "workspace.test_users.remove",
 	"diagnostics.get": "diagnostics.get",
 	"diagnostics.export": "diagnostics.export",
 	"feature.set_task_model": "feature.set_task_model",
@@ -2369,20 +2247,18 @@ export const METHODS = {
 	"thread.backlog_save": "thread.backlog_save",
 	"thread.waves": "thread.waves",
 	"thread.delivery_get": "thread.delivery_get",
-	"thread.delivery_verify": "thread.delivery_verify",
 	"thread.delivery_approve": "thread.delivery_approve",
 	"thread.delivery_reject": "thread.delivery_reject",
 	"thread.backlog_message": "thread.backlog_message",
 	"thread.backlog_versions": "thread.backlog_versions",
 	"thread.backlog_approve": "thread.backlog_approve",
 	"thread.plan_classify": "thread.plan_classify",
+	"thread.plan_advise": "thread.plan_advise",
 	"thread.plan_rules": "thread.plan_rules",
 	"thread.plan_agent": "thread.plan_agent",
 	"thread.plan_assign": "thread.plan_assign",
-	"thread.plan_save_workflow": "thread.plan_save_workflow",
-	"thread.plan_advise": "thread.plan_advise",
+	"thread.plan_delivery": "thread.plan_delivery",
 	"thread.move": "thread.move",
-	"thread.create_task": "thread.create_task",
 	"worktrees.list": "worktrees.list",
 	"worktrees.cleanup": "worktrees.cleanup",
 	"git.diff": "git.diff",
@@ -2424,10 +2300,7 @@ export type MethodMap = {
 	"workflow.templates": { params: WorkflowTemplatesParams; result: WorkflowTemplatesResult };
 	"workflow.validate": { params: WorkflowValidateParams; result: WorkflowValidateResult };
 	"workflow.save_template": { params: WorkflowSaveTemplateParams; result: WorkflowTemplateInfo };
-	"feature.create": { params: FeatureCreateParams; result: FeatureDetail };
 	"feature.apply_workflow": { params: FeatureApplyWorkflowParams; result: FeatureDetail };
-	"feature.suggest_workflow": { params: FeatureIdParams; result: FeatureSuggestWorkflowResult };
-	"feature.update_workflow_draft": { params: FeatureUpdateWorkflowDraftParams; result: FeatureUpdateWorkflowDraftResult };
 	"feature.start": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.set_size": { params: FeatureSetSizeParams; result: FeatureDetail };
 	"feature.pause": { params: FeatureIdParams; result: FeatureDetail };
@@ -2436,15 +2309,8 @@ export type MethodMap = {
 	"feature.get": { params: FeatureIdParams; result: FeatureDetail };
 	"feature.list": { params: FeatureListParams; result: FeatureListResult };
 	"feature.brief": { params: FeatureBriefParams; result: BriefVersion };
-	"feature.brief_versions": { params: FeatureIdParams; result: FeatureBriefVersionsResult };
-	"feature.brief_message": { params: FeatureBriefMessageParams; result: FeatureBriefMessageResult };
-	"feature.brief_approve": { params: FeatureBriefApproveParams; result: BriefVersion };
 	"feature.findings": { params: FeatureFindingsParams; result: FeatureFindingsResult };
 	"feature.report": { params: FeatureReportParams; result: FeatureReport };
-	"feature.confirm_manual": { params: FeatureRevisionParams; result: FeatureDetail };
-	"feature.reject_criterion": { params: FeatureRejectCriterionParams; result: FeatureDetail };
-	"feature.request_change": { params: FeatureRequestChangeParams; result: FeatureDetail };
-	"feature.complete_as_is": { params: FeatureReasonParams; result: FeatureDetail };
 	"feature.reopen": { params: FeatureReasonParams; result: FeatureDetail };
 	"terminal.open": { params: TerminalOpenParams; result: TerminalOpenResult };
 	"terminal.list": { params: TerminalListParams; result: TerminalListResult };
@@ -2453,12 +2319,6 @@ export type MethodMap = {
 	"terminal.resize": { params: TerminalResizeParams; result: TerminalOkResult };
 	"terminal.close": { params: TerminalCloseParams; result: TerminalOkResult };
 	"system.activity": { params: EmptyParams; result: SystemActivityResult };
-	"settings.get": { params: SettingsGetParams; result: SettingsResult };
-	"settings.update": { params: SettingsUpdateParams; result: SettingsResult };
-	"browser.install": { params: EmptyParams; result: BrowserInstallResult };
-	"workspace.test_users.set": { params: WorkspaceTestUsersSetParams; result: WorkspaceTestUserNamesResult };
-	"workspace.test_users.list": { params: WorkspaceTestUsersListParams; result: WorkspaceTestUserNamesResult };
-	"workspace.test_users.remove": { params: WorkspaceTestUsersRemoveParams; result: WorkspaceTestUserNamesResult };
 	"diagnostics.get": { params: DiagnosticsParams; result: DiagnosticsReport };
 	"diagnostics.export": { params: DiagnosticsParams; result: DiagnosticsExportResult };
 	"feature.set_task_model": { params: FeatureSetTaskModelParams; result: FeatureSetTaskModelResult };
@@ -2488,20 +2348,18 @@ export type MethodMap = {
 	"thread.backlog_save": { params: ThreadBacklogSaveParams; result: Backlog };
 	"thread.waves": { params: ThreadIdParams; result: ThreadWavesResult };
 	"thread.delivery_get": { params: ThreadIdParams; result: StageDelivery };
-	"thread.delivery_verify": { params: ThreadIdParams; result: StageDelivery };
 	"thread.delivery_approve": { params: ThreadDeliveryApproveParams; result: StageDelivery };
 	"thread.delivery_reject": { params: ThreadDeliveryRejectParams; result: StageDelivery };
 	"thread.backlog_message": { params: ThreadBacklogMessageParams; result: ThreadBacklogMessageResult };
 	"thread.backlog_versions": { params: ThreadIdParams; result: ThreadBacklogVersionsResult };
 	"thread.backlog_approve": { params: ThreadBacklogApproveParams; result: Backlog };
 	"thread.plan_classify": { params: ThreadPlanClassifyParams; result: Backlog };
+	"thread.plan_advise": { params: ThreadPlanAdviseParams; result: Backlog };
 	"thread.plan_rules": { params: ThreadPlanRulesParams; result: Backlog };
 	"thread.plan_agent": { params: ThreadPlanAgentParams; result: Backlog };
 	"thread.plan_assign": { params: ThreadPlanAssignParams; result: Backlog };
-	"thread.plan_save_workflow": { params: ThreadPlanSaveWorkflowParams; result: Backlog };
-	"thread.plan_advise": { params: ThreadPlanAdviseParams; result: Backlog };
+	"thread.plan_delivery": { params: ThreadPlanDeliveryParams; result: Backlog };
 	"thread.move": { params: ThreadMoveParams; result: ThreadInfo };
-	"thread.create_task": { params: ThreadCreateTaskParams; result: ThreadCreateTaskResult };
 	"worktrees.list": { params: WorktreesParams; result: WorktreesResult };
 	"worktrees.cleanup": { params: WorktreesParams; result: WorktreesResult };
 	"git.diff": { params: GitDiffParams; result: GitDiffResult };

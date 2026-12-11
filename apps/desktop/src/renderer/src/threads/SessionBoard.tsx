@@ -32,6 +32,11 @@ export const WAITS: Record<
   blocked: { labelKey: "board.wait.blocked", tone: "danger" },
   interrupted: { labelKey: "board.wait.interrupted", tone: "warning" },
   failed: { labelKey: "board.wait.failed", tone: "danger" },
+  merge: { labelKey: "board.wait.merge", tone: "warning" },
+  pull_request_closed: {
+    labelKey: "board.wait.pullRequestClosed",
+    tone: "danger",
+  },
 };
 
 export function TaskSummary({

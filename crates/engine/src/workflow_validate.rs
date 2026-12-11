@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use protocol::WorkflowIssue;
 
 use crate::workflow_model::{
-    AgentPermission, ApprovalKind, Deliverable, KernStepKind, Step, StepKind, Workflow,
-    WorkflowRepos, WorkflowValidationContext, agent_covers_repo_names, issue,
+    AgentPermission, ApprovalKind, KernStepKind, Step, StepKind, Workflow, WorkflowRepos,
+    WorkflowValidationContext, agent_covers_repo_names, issue,
 };
 use crate::workflow_parse::{ParsedWorkflow, parse_workflow_yaml};
 use crate::yaml_parser::Span;
@@ -243,19 +243,6 @@ pub fn validate_parsed_workflow(
             }
         }
 
-        // Guarantee: Setter must be read-only.
-        if agent.id == "setter" && agent.permissions != AgentPermission::Read {
-            let f = format!("{prefix}.permissions");
-            let s = span_of(&f);
-            errors.push(issue(
-                "guarantee_violated",
-                f,
-                s.line,
-                s.column,
-                "el Setter debe tener permisos 'read' (solo lectura): es una garantía no configurable",
-            ));
-        }
-
         // Guarantee: read-only deliverables (`brief`, `plan`, `review`, `answer`) cannot have `write`.
         if agent.deliverable.requires_read_only() && agent.permissions == AgentPermission::Write {
             let f = format!("{prefix}.permissions");
@@ -424,7 +411,7 @@ pub fn validate_parsed_workflow(
                                 .any(|agent| agent_covers_repo_names(agent, &repo))
                         })
                 }
-                None => true, // Setter scope is checked again when the feature starts.
+                None => true, // The brief's scope is checked again when the feature starts.
             };
             if wf.original_repair_agent(step).is_none() || !covered {
                 let field = if step.on_failure.is_some() {
@@ -492,51 +479,6 @@ pub fn validate_parsed_workflow(
 
     // --- Non-configurable workflow-level guarantees ---
     if !wf.steps.is_empty() {
-        // Guarantee 1: Every workflow starts with `agent: setter` followed by `approval: brief`.
-        let first_is_setter = matches!(
-            &wf.steps[0].kind,
-            StepKind::Agent { agent_id }
-                if agent_id == "setter"
-                    || wf
-                        .find_agent(agent_id)
-                        .is_some_and(|a| a.deliverable == Deliverable::Brief)
-        );
-        if !first_is_setter {
-            let s = span_of("steps[0]");
-            errors.push(issue(
-                "guarantee_violated",
-                "steps[0]",
-                s.line,
-                s.column,
-                "el primer paso del workflow debe ser el agente 'setter' (garantía no configurable)",
-            ));
-        }
-
-        let second_is_brief_approval = wf.steps.get(1).is_some_and(|step| {
-            matches!(
-                step.kind,
-                StepKind::Approval {
-                    approval: ApprovalKind::Brief,
-                    ..
-                }
-            )
-        });
-        if !second_is_brief_approval {
-            let field = if wf.steps.len() > 1 {
-                "steps[1]"
-            } else {
-                "steps"
-            };
-            let s = span_of(field);
-            errors.push(issue(
-                "guarantee_violated",
-                field,
-                s.line,
-                s.column,
-                "el segundo paso del workflow debe ser 'approval: brief' (garantía no configurable)",
-            ));
-        }
-
         let is_write_step = |step: &crate::workflow_model::Step| -> bool {
             matches!(
                 &step.kind,
@@ -601,29 +543,6 @@ pub fn validate_parsed_workflow(
                                     "no puede haber agentes de escritura entre 'approval: delivery' y 'kern: commit'",
                                 ));
                             }
-                        }
-                    }
-
-                    // Must have `kern: checks` AFTER the last write agent before commit and BEFORE commit.
-                    let last_write_before_commit = wf.steps[..idx].iter().rposition(is_write_step);
-                    if let Some(write_idx) = last_write_before_commit {
-                        let has_checks_after_write =
-                            wf.steps[write_idx + 1..idx].iter().any(|mid| {
-                                matches!(
-                                    mid.kind,
-                                    StepKind::Kern {
-                                        kern: KernStepKind::Checks
-                                    }
-                                )
-                            });
-                        if !has_checks_after_write {
-                            errors.push(issue(
-                                "guarantee_violated",
-                                f,
-                                s.line,
-                                s.column,
-                                "debe existir un paso 'kern: checks' después del último agente de escritura y antes de 'kern: commit'",
-                            ));
                         }
                     }
                 }

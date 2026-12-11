@@ -331,6 +331,7 @@ fn parse_agents(
         let mut provider: Option<String> = None;
         let mut model: Option<String> = None;
         let mut models: Option<AgentModels> = None;
+        let mut fallbacks: Vec<SizeModel> = Vec::new();
         let mut permissions: Option<AgentPermission> = None;
         let mut repos: Option<Vec<String>> = None;
         let mut responsibility: Option<String> = None;
@@ -377,6 +378,25 @@ fn parse_agents(
                         models = parse_agent_models(v_node, &field, spans, errors);
                     }
                 }
+                "fallbacks" => match v_node.as_sequence() {
+                    Some(items) => {
+                        for (index, item) in items.iter().enumerate() {
+                            let item_field = format!("{field}[{index}]");
+                            if let Some(model) = parse_size_model(item, &item_field, spans, errors)
+                            {
+                                fallbacks.push(model);
+                            }
+                        }
+                    }
+                    None if v_node.is_null() => {}
+                    None => errors.push(issue(
+                        "invalid_type",
+                        field,
+                        v_node.span.line,
+                        v_node.span.column,
+                        "'fallbacks' debe ser una lista de modelos".to_owned(),
+                    )),
+                },
                 "permissions" => {
                     if let Some(s) = expect_string(v_node, &field, errors) {
                         match s.as_str() {
@@ -411,7 +431,6 @@ fn parse_agents(
                             "brief" => deliverable = Some(Deliverable::Brief),
                             "plan" => deliverable = Some(Deliverable::Plan),
                             "code" => deliverable = Some(Deliverable::Code),
-                            "tests" => deliverable = Some(Deliverable::Tests),
                             "review" => deliverable = Some(Deliverable::Review),
                             "answer" => deliverable = Some(Deliverable::Answer),
                             other => errors.push(issue(
@@ -420,7 +439,7 @@ fn parse_agents(
                                 v_node.span.line,
                                 v_node.span.column,
                                 format!(
-                                    "entregable inválido '{other}': valores permitidos brief, plan, code, tests, review, answer"
+                                    "entregable inválido '{other}': valores permitidos brief, plan, code, review, answer"
                                 ),
                             )),
                         }
@@ -481,6 +500,7 @@ fn parse_agents(
                 team_agent_id: None,
                 project_rules: Vec::new(),
                 session_rules: Vec::new(),
+                fallbacks,
             });
         }
     }
@@ -724,21 +744,15 @@ fn parse_steps(
                     kind_count += 1;
                     if let Some(s) = expect_string(v_node, &field, errors) {
                         match s.as_str() {
-                            "checks" => kern_kind = Some(KernStepKind::Checks),
-                            "functional_tests" => kern_kind = Some(KernStepKind::FunctionalTests),
-                            "browser_tests" => kern_kind = Some(KernStepKind::BrowserTests),
                             "commit" => kern_kind = Some(KernStepKind::Commit),
                             "pull_request" => kern_kind = Some(KernStepKind::PullRequest),
-                            "manual_verification" => {
-                                kern_kind = Some(KernStepKind::ManualVerification);
-                            }
                             other => errors.push(issue(
                                 "invalid_value",
                                 field,
                                 v_node.span.line,
                                 v_node.span.column,
                                 format!(
-                                    "paso kern inválido '{other}': valores permitidos checks, functional_tests, browser_tests, commit, pull_request, manual_verification"
+                                    "paso kern inválido '{other}': valores permitidos commit, pull_request"
                                 ),
                             )),
                         }

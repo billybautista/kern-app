@@ -28,7 +28,6 @@ export interface PlanWorkflowActions {
   advise: (step: string, provider: string, model: string) => Promise<void>;
   /** Empty rules go back to the project's. */
   rules: (step: string, rules: string[]) => Promise<void>;
-  saveToProject: () => Promise<void>;
   /** Models and rules of one agent of the team in this session. */
   agent: (
     agentId: string,
@@ -117,10 +116,6 @@ export function usePlanWorkflowActions(
             step,
             rules,
           }),
-        ),
-      saveToProject: () =>
-        act(() =>
-          client.request("thread.plan_save_workflow", { threadId, version }),
         ),
       agent: (agentId, modelChain, rules) =>
         act(() =>

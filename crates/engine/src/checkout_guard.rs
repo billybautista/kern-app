@@ -1,4 +1,4 @@
-//! Persisted checkout-guard helpers shared by the Setter and workflow agent steps.
+//! Persisted checkout-guard helpers for workflow agent steps.
 //!
 //! Captures `CheckoutSnapshot` for every git repository in the workspace and
 //! persists the baseline in SQLite under `(feature_id, step_id, cycle)` before
@@ -80,26 +80,6 @@ pub(crate) async fn verify_against_baselines(
         }
     }
     outside_changes
-}
-
-/// Checks any persisted baseline for `(feature_id, step_id, cycle)` against the current
-/// checkouts. Returns an empty `Vec` if no baseline was persisted or no changes occurred.
-pub(crate) async fn verify_persisted_baselines(
-    shared: &EngineShared,
-    feature_id: &str,
-    step_id: &str,
-    cycle: u32,
-) -> Result<Vec<String>, EngineError> {
-    let Some(existing_json) = shared
-        .store
-        .get_checkout_snapshots(feature_id, step_id, cycle)
-        .await?
-    else {
-        return Ok(Vec::new());
-    };
-    let baselines: Vec<RepoCheckoutBaseline> = serde_json::from_str(&existing_json)?;
-    let git_cli = GitCli::new(shared.git_config.clone());
-    Ok(verify_against_baselines(&git_cli, &baselines).await)
 }
 
 /// Deletes the persisted checkout baseline once the step finishes cleanly.
