@@ -87,6 +87,9 @@ struct Job {
     provider: Arc<dyn AgentProvider>,
     model: Option<String>,
     message: Option<String>,
+    team: crate::team_workflow::Team,
+    /// Who of the team plans this step, as the agent is told.
+    planner: String,
 }
 
 pub(crate) async fn start(
@@ -118,16 +121,41 @@ async fn prepare(
             "agregá un repositorio al proyecto para armar las tasks".to_owned(),
         ));
     }
-    // The agent of the session, so the user chooses who splits the work.
-    let chat = match &thread.chat_id {
-        Some(id) => Some(shared.store.get_chat(id).await?),
-        None => None,
+    // The PM understands the request; the Tech Lead writes the tasks. Each
+    // plans with its own model and rules.
+    let team = crate::team_workflow::load(shared, &project.workspace_id, Some(&project.id)).await?;
+    let current = thread_backlog::get(shared, thread_id).await?.backlog;
+    let session = current
+        .as_ref()
+        .map(|plan| plan.team_advice.clone())
+        .unwrap_or_default();
+    let member = match phase_of(current.as_ref()) {
+        BacklogPhase::Tasks => team.tech_lead(),
+        _ => team.pm(),
     };
-    let (provider, model) =
-        match chat.and_then(|chat| Some((shared.providers.get(&chat.provider)?, chat.model))) {
-            Some(found) => found,
-            None => (shared.resolve_setter_provider()?, None),
-        };
+    let planned = member.and_then(|member| {
+        let primary = team.chain(member, &session).into_iter().next()?;
+        let provider = shared.providers.get(&primary.provider_id)?;
+        Some((
+            provider,
+            primary.model_id,
+            team.planner_instructions(member, &session),
+        ))
+    });
+    // A team whose model is not installed plans with the agent of the session.
+    let (provider, model, planner) = match planned {
+        Some(found) => found,
+        None => {
+            let chat = match &thread.chat_id {
+                Some(id) => Some(shared.store.get_chat(id).await?),
+                None => None,
+            };
+            match chat.and_then(|chat| Some((shared.providers.get(&chat.provider)?, chat.model))) {
+                Some((provider, model)) => (provider, model, String::new()),
+                None => (shared.resolve_setter_provider()?, None, String::new()),
+            }
+        }
+    };
     if !shared.proposals.begin(thread_id) {
         return Err(EngineError::InvalidState(
             "ya se están armando las tasks de esta sesión".to_owned(),
@@ -141,6 +169,8 @@ async fn prepare(
         provider,
         model,
         message: message.map(|text| shared.redactor.redact(&text)),
+        team,
+        planner,
     })
 }
 
@@ -193,6 +223,12 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         },
         phase,
     )?;
+    // Tasks can come from the understanding of a small request too.
+    let prompt = if phase == BacklogPhase::Workflow {
+        prompt
+    } else {
+        format!("{prompt}{}", job.team.devs_text())
+    };
     // The plan of a step the user confirmed: the developer needs it spelled out.
     let wants_plan = phase == BacklogPhase::Tasks
         && current.as_ref().is_some_and(|backlog| {
@@ -218,7 +254,7 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         permission_mode: PermissionMode::ReadOnly,
         env_policy: EnvPolicy::minimal(),
         env_overrides: Default::default(),
-        instructions: PROMPT_ORCHESTRATOR_MD.to_owned(),
+        instructions: format!("{PROMPT_ORCHESTRATOR_MD}{}", job.planner),
         output_schema: Some(proposal_schema(phase)),
         model: job.model.clone(),
         effort: None,
@@ -288,6 +324,7 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         proposal.stages.clear();
     }
     split_large(&mut proposal.tasks, max_criteria);
+    job.team.assign(&mut proposal.tasks);
     let items = keep_created(current.as_ref(), proposal.tasks);
     check_graph(&items).map_err(EngineError::InvalidState)?;
     let kind = match (proposal.stages.is_empty(), items.len()) {
@@ -344,6 +381,11 @@ async fn propose(shared: &EngineShared, job: Job) -> Result<Option<Backlog>, Eng
         understanding,
         kind: None,
         edit: None,
+        // What the user changed of the team stays across versions.
+        team_advice: current
+            .as_ref()
+            .map(|backlog| backlog.team_advice.clone())
+            .unwrap_or_default(),
     };
     // One task is not worth a plan: the agent of the chat does it right there,
     // in the checkout, with no workflow and no board. A change asked for
@@ -523,7 +565,7 @@ fn phase_instructions(phase: BacklogPhase) -> &'static str {
             "\n\nPhase: workflow. The understanding is confirmed. Return no tasks: only `workflow`: the route, the steps that should differ from the project and the rules the request implies for a step. The user confirms this workflow first; the tasks are written under it afterwards."
         }
         BacklogPhase::Tasks => {
-            "\n\nPhase: tasks. The understanding and the workflow are confirmed. Propose the tasks. Each one has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks."
+            "\n\nPhase: tasks. The understanding and the workflow are confirmed. Propose the tasks. Each one has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks, and an `assignee`: the dev of the team who builds it."
         }
     }
 }
@@ -633,6 +675,7 @@ fn proposal_schema(phase: BacklogPhase) -> Value {
             "size": { "type": "string", "enum": ["small", "normal", "delicate"] },
             "stage": { "type": "string" },
             "developerPlan": { "type": "array", "items": text },
+            "assignee": { "type": "string" },
         }),
     );
     let workflow = object(

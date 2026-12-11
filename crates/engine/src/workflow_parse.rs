@@ -478,6 +478,9 @@ fn parse_agents(
                 responsibility,
                 rules,
                 deliverable,
+                team_agent_id: None,
+                project_rules: Vec::new(),
+                session_rules: Vec::new(),
             });
         }
     }

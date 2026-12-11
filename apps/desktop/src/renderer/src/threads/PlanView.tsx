@@ -376,6 +376,18 @@ export function PlanView({
   const save = (items: BacklogItem[]) =>
     act(() => client.request("thread.backlog_save", { threadId, items }));
 
+  const assign = (key: string, assignee: string) =>
+    act(() =>
+      client.request("thread.plan_assign", {
+        threadId,
+        version: backlog.version,
+        key,
+        assignee,
+      }),
+    );
+  const devs = (backlog.team ?? []).filter((agent) => agent.role === "dev");
+  const devName = (id: string | null | undefined) =>
+    devs.find((agent) => agent.id === id)?.name ?? devs[0]?.name ?? "";
   const classify = (kind: BacklogKind) =>
     act(() =>
       client.request("thread.plan_classify", {
@@ -647,6 +659,39 @@ export function PlanView({
                       <li key={step}>{step}</li>
                     ))}
                   </ol>
+                </div>
+              ) : null}
+              {devs.length > 0 ? (
+                <div
+                  data-testid="backlog-item-assignee"
+                  className={`flex items-center gap-[var(--kern-space-2)] ${MUTED}`}
+                >
+                  <span>{t("plan.team.assignee")}</span>
+                  {editable && item.featureId == null && devs.length > 1 ? (
+                    <Select
+                      aria-label={t("plan.team.assigneeAria", {
+                        task: item.title,
+                      })}
+                      className="w-44"
+                      value={item.assignee ?? devs[0]?.id ?? ""}
+                      options={devs.map((agent) => ({
+                        value: agent.id,
+                        label:
+                          agent.specialty === ""
+                            ? agent.name
+                            : `${agent.name} · ${agent.specialty}`,
+                      }))}
+                      onValueChange={(assignee) => {
+                        if (assignee !== item.assignee) {
+                          void assign(item.key, assignee);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <span className="text-[var(--kern-color-text)]">
+                      {devName(item.assignee)}
+                    </span>
+                  )}
                 </div>
               ) : null}
               <p className={MUTED}>

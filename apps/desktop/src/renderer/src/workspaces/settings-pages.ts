@@ -13,7 +13,7 @@ import type { I18nKey } from "../i18n";
 export type SettingsPageId =
   | "general"
   | "repositories"
-  | "roles"
+  | "team"
   | "appearance"
   | "execution"
   | "storage"
@@ -48,7 +48,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDef[] = [
   },
   {
     titleKey: "settings.group.agents",
-    pages: [{ id: "roles", labelKey: "settings.page.roles", icon: Bot }],
+    pages: [{ id: "team", labelKey: "settings.page.team", icon: Bot }],
   },
   {
     titleKey: "settings.group.app",
@@ -78,10 +78,10 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { page: "repositories", labelKey: "workspace.repo.commandsHeading" },
   { page: "repositories", labelKey: "workspace.repo.portLabel" },
   { page: "repositories", labelKey: "workspace.repo.envFiles" },
-  { page: "roles", labelKey: "settings.roles.title" },
-  { page: "roles", labelKey: "settings.roles.provider" },
-  { page: "roles", labelKey: "settings.roles.model" },
-  { page: "roles", labelKey: "settings.roles.permission" },
+  { page: "team", labelKey: "settings.page.team" },
+  { page: "team", labelKey: "settings.team.role.techLead" },
+  { page: "team", labelKey: "settings.team.role.dev" },
+  { page: "team", labelKey: "settings.team.rules" },
   { page: "appearance", labelKey: "theme.label" },
   { page: "appearance", labelKey: "settings.locale" },
   { page: "appearance", labelKey: "shortcuts.title" },

@@ -11,7 +11,6 @@ use serde::Deserialize;
 use crate::builtin_templates::{TEMPLATE_COMPLETO_YAML, TEMPLATE_CORTO_YAML};
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
-use crate::role_assignments::overlay_role_settings;
 use crate::workflow_model::{KernStepKind, StepKind, Workflow};
 use crate::workflow_parse::parse_workflow_yaml;
 
@@ -240,12 +239,10 @@ pub(crate) async fn project_routes(
         return (true, Vec::new(), Vec::new());
     };
     let custom = project.workflow_yaml.is_some();
-    let settings = if custom {
-        Vec::new()
+    let team = if custom {
+        crate::team_workflow::Team::default()
     } else {
-        shared
-            .store
-            .list_workspace_role_settings(&project.workspace_id)
+        crate::team_workflow::load(shared, &project.workspace_id, Some(project_id))
             .await
             .unwrap_or_default()
     };
@@ -261,9 +258,9 @@ pub(crate) async fn project_routes(
         .map(|parsed| parsed.workflow)
         .ok();
     if !custom {
-        overlay_role_settings(&mut full, &settings);
+        team.apply(&mut full, None, &[]);
         if let Some(short) = short.as_mut() {
-            overlay_role_settings(short, &settings);
+            team.apply(short, None, &[]);
         }
     }
     (
@@ -339,12 +336,10 @@ pub(crate) async fn project_workflow_with(
         .map_err(|_| EngineError::InvalidState("el workflow del proyecto no es válido".to_owned()))?
         .workflow;
     if !custom {
-        let settings = shared
-            .store
-            .list_workspace_role_settings(&project.workspace_id)
+        let team = crate::team_workflow::load(shared, &project.workspace_id, Some(project_id))
             .await
             .unwrap_or_default();
-        overlay_role_settings(&mut workflow, &settings);
+        team.apply(&mut workflow, None, &[]);
     }
     apply_advice(&mut workflow, advice);
     let rendered = crate::workflow_yaml::render_workflow_yaml(&workflow);

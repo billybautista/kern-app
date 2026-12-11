@@ -26,6 +26,7 @@ pub mod repo_git;
 pub mod settings;
 pub mod system;
 pub mod tasks;
+pub mod team;
 pub mod terminal;
 pub mod topic;
 pub mod turns;
@@ -34,11 +35,12 @@ pub mod workspaces;
 pub mod worktrees;
 
 pub use backlog::{
-    Backlog, BacklogItem, BacklogKind, BacklogPhase, BacklogStage, BacklogZone, PlanEdit,
-    PlanStepInfo, QueuedTask, StageDelivery, StageHead, StageModelCost, StagePr, StageTask,
-    StepAdvice, ThreadBacklogApproveParams, ThreadBacklogMessageParams, ThreadBacklogMessageResult,
-    ThreadBacklogResult, ThreadBacklogSaveParams, ThreadBacklogVersionsResult,
-    ThreadDeliveryApproveParams, ThreadDeliveryRejectParams, ThreadPlanAdviseParams,
+    AgentAdvice, Backlog, BacklogItem, BacklogKind, BacklogPhase, BacklogStage, BacklogZone,
+    PlanAgentInfo, PlanEdit, PlanStepInfo, QueuedTask, StageDelivery, StageHead, StageModelCost,
+    StagePr, StageTask, StepAdvice, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
+    ThreadBacklogMessageResult, ThreadBacklogResult, ThreadBacklogSaveParams,
+    ThreadBacklogVersionsResult, ThreadDeliveryApproveParams, ThreadDeliveryRejectParams,
+    ThreadPlanAdviseParams, ThreadPlanAgentParams, ThreadPlanAssignParams,
     ThreadPlanClassifyParams, ThreadPlanRulesParams, ThreadPlanSaveWorkflowParams,
     ThreadWavesResult, Understanding, WorkflowRoute,
 };
@@ -142,6 +144,10 @@ pub use tasks::{
     FeatureStatus, HumanTaskItem, HumanTaskKind, HumanTaskOption, HumanTaskResponse,
     HumanTaskStatus, InboxListParams, InboxListResult, TaskCreatedParams, TaskGetParams,
     TaskResolvedParams, TaskRespondParams, TaskRespondResult,
+};
+pub use team::{
+    ModelRef, ProjectAgentRulesResult, ProjectAgentRulesSetParams, TeamAgent,
+    TeamDeleteAgentParams, TeamListParams, TeamResult, TeamRole, TeamSaveAgentParams,
 };
 pub use terminal::{
     TerminalChunk, TerminalCloseParams, TerminalListParams, TerminalListResult, TerminalOkResult,

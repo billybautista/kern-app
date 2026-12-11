@@ -1439,6 +1439,20 @@ impl EngineHandle {
         crate::thread_backlog::set_rules(&self.shared, params).await
     }
 
+    pub async fn set_thread_plan_agent(
+        &self,
+        params: protocol::ThreadPlanAgentParams,
+    ) -> Result<protocol::Backlog, EngineError> {
+        crate::thread_backlog::set_agent(&self.shared, params).await
+    }
+
+    pub async fn assign_thread_plan_task(
+        &self,
+        params: protocol::ThreadPlanAssignParams,
+    ) -> Result<protocol::Backlog, EngineError> {
+        crate::thread_backlog::assign(&self.shared, params).await
+    }
+
     pub async fn save_thread_plan_workflow(
         &self,
         params: protocol::ThreadPlanSaveWorkflowParams,

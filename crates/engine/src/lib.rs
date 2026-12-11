@@ -34,6 +34,7 @@ pub(crate) mod task_attempts;
 pub(crate) mod task_flow;
 pub(crate) mod task_models;
 pub mod task_size;
+mod team_workflow;
 mod test_reruns;
 pub mod test_session;
 mod thread_backlog;

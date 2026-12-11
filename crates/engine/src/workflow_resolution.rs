@@ -8,7 +8,6 @@ use store::{FeatureRoleAssignment, StartSnapshot};
 use crate::builtin_templates::{TEMPLATE_COMPLETO_YAML, TEMPLATE_CORTO_YAML};
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
-use crate::role_assignments::overlay_role_settings;
 use crate::workflow_model::{AgentPermission, Workflow, WorkflowValidationContext};
 use crate::workflow_validate::parse_and_validate_workflow;
 use crate::workflow_yaml::render_workflow_yaml;
@@ -65,17 +64,25 @@ pub(crate) async fn resolve(
         (None, Some(yaml)) if backlog => (parse(yaml)?, Some(yaml.clone()), "custom"),
         _ => (parse(TEMPLATE_COMPLETO_YAML)?, None, "builtin"),
     };
-    let settings = shared
-        .store
-        .list_workspace_role_settings(&feature.workspace_id)
-        .await?;
+    // The team plays what Kern ships; a workflow the user wrote keeps its agents.
+    let team = crate::team_workflow::load(shared, &feature.workspace_id, Some(&project.id)).await?;
+    let assignee = plan.as_ref().and_then(|plan| {
+        plan.items
+            .iter()
+            .find(|item| item.feature_id.as_deref() == Some(feature_id))
+            .and_then(|item| item.assignee.clone())
+    });
+    let session = plan
+        .as_ref()
+        .map(|plan| plan.team_advice.clone())
+        .unwrap_or_default();
     if written.is_none() {
-        overlay_role_settings(&mut workflow, &settings);
+        team.apply(&mut workflow, assignee.as_deref(), &session);
     }
     let (workflow, yaml, source) = if short {
         let mut corto = parse(TEMPLATE_CORTO_YAML)?;
         if project.workflow_yaml.is_none() {
-            overlay_role_settings(&mut corto, &settings);
+            team.apply(&mut corto, assignee.as_deref(), &session);
         } else {
             take_models(&mut corto, &workflow);
         }

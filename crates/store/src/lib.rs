@@ -23,6 +23,7 @@ pub mod repositories;
 pub mod review_state;
 pub mod role_settings;
 pub mod task_sizes;
+pub mod team;
 pub mod threads;
 pub mod transition;
 pub mod workspace_toml;
@@ -69,6 +70,7 @@ pub use project_knowledge::{MemoryStatus, ProjectMemory, ProjectNote};
 pub use projects::{GENERAL_PROJECT_NAME, Project, ProjectUpdate};
 pub use role_settings::{FeatureRoleAssignment, RoleSettingRecord};
 pub use task_sizes::{PlanReviewRecord, TaskSizeRecord};
+pub use team::{ModelRefRecord, TeamAgentInput, TeamAgentRecord};
 pub use threads::{TaskTarget, Thread};
 pub use transition::{
     DomainTransitionReceipt, OrphanRecoveryRecord, StateTransition, TransitionReceipt,

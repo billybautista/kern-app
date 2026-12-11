@@ -46,6 +46,9 @@ pub(crate) struct Notes {
     /// The change of the user that produced this version.
     #[serde(default)]
     pub edit: Option<protocol::PlanEdit>,
+    /// What the agents of the team do differently in this session.
+    #[serde(default)]
+    pub team_advice: Vec<protocol::AgentAdvice>,
 }
 
 /// One item is a task, stages are stages, anything else is a set of tasks.
@@ -195,6 +198,9 @@ async fn fill_steps(shared: &EngineShared, plan: &mut Backlog) {
     let Ok(thread) = shared.store.get_thread(&plan.thread_id).await else {
         return;
     };
+    if let Ok(team) = crate::team_workflow::load_for_project(shared, &thread.project_id).await {
+        plan.team = team.plan_agents(&plan.team_advice);
+    }
     let route = plan.route.unwrap_or(protocol::WorkflowRoute::Full);
     let advice = &plan.advice;
     plan.workflow_steps =
@@ -407,6 +413,108 @@ pub(crate) async fn set_rules(
             })
     });
     notes.edit = Some(protocol::PlanEdit::Ruled { step: params.step });
+    store_version_locked(shared, thread_id, &items, &notes).await
+}
+
+/// Changes the models or rules of one agent of the team for this session.
+/// No models and no rules go back to what the agent and the project say.
+pub(crate) async fn set_agent(
+    shared: &EngineShared,
+    params: protocol::ThreadPlanAgentParams,
+) -> Result<Backlog, EngineError> {
+    let thread_id = params.thread_id.as_str();
+    let _gate = shared.lifecycle_gate(thread_id).await;
+    let (items, mut notes) = editable_plan(shared, thread_id, params.version).await?;
+    let thread = shared.store.get_thread(thread_id).await?;
+    let team = crate::team_workflow::load_for_project(shared, &thread.project_id).await?;
+    let Some(agent) = team.agents.iter().find(|agent| agent.id == params.agent_id) else {
+        return Err(EngineError::InvalidInput(
+            "ese agente no es del equipo".to_owned(),
+        ));
+    };
+    if let Some(unknown) = params
+        .model_chain
+        .iter()
+        .find(|model| shared.providers.get(&model.provider_id).is_none())
+    {
+        return Err(EngineError::InvalidInput(format!(
+            "'{}' no es un proveedor conocido",
+            unknown.provider_id
+        )));
+    }
+    if params.rules.len() > crate::workflow_model::MAX_STEP_RULES
+        || params
+            .rules
+            .iter()
+            .any(|rule| rule.chars().count() > crate::workflow_model::MAX_STEP_RULE_CHARS)
+    {
+        return Err(EngineError::InvalidInput(
+            "las reglas son demasiadas o demasiado largas".to_owned(),
+        ));
+    }
+    let rules = crate::workflow_proposal::clean_rules(&params.rules);
+    let model_chain: Vec<protocol::ModelRef> = params
+        .model_chain
+        .into_iter()
+        .map(|model| protocol::ModelRef {
+            model_id: model.model_id.filter(|id| !id.trim().is_empty()),
+            ..model
+        })
+        .collect();
+    // The agent's own models are not a change.
+    let own = team.chain(agent, &[]);
+    let model_chain = if model_chain == own {
+        Vec::new()
+    } else {
+        model_chain
+    };
+    notes
+        .team_advice
+        .retain(|advice| advice.agent_id != params.agent_id);
+    if !model_chain.is_empty() || !rules.is_empty() {
+        notes.team_advice.push(protocol::AgentAdvice {
+            agent_id: params.agent_id.clone(),
+            model_chain,
+            rules,
+        });
+    }
+    notes.edit = Some(protocol::PlanEdit::AgentChanged {
+        agent_id: params.agent_id,
+    });
+    store_version_locked(shared, thread_id, &items, &notes).await
+}
+
+/// Gives a task that has not started to another dev of the team.
+pub(crate) async fn assign(
+    shared: &EngineShared,
+    params: protocol::ThreadPlanAssignParams,
+) -> Result<Backlog, EngineError> {
+    let thread_id = params.thread_id.as_str();
+    let _gate = shared.lifecycle_gate(thread_id).await;
+    let (mut items, mut notes) = editable_plan(shared, thread_id, params.version).await?;
+    let thread = shared.store.get_thread(thread_id).await?;
+    let team = crate::team_workflow::load_for_project(shared, &thread.project_id).await?;
+    if !team.devs().any(|dev| dev.id == params.assignee) {
+        return Err(EngineError::InvalidInput(
+            "las tasks se asignan a un dev del equipo".to_owned(),
+        ));
+    }
+    let Some(item) = items.iter_mut().find(|item| item.key == params.key) else {
+        return Err(EngineError::InvalidInput(format!(
+            "el plan no tiene la task '{}'",
+            params.key
+        )));
+    };
+    if item.feature_id.is_some() {
+        return Err(EngineError::InvalidInput(
+            "la task ya empezó: no se puede reasignar".to_owned(),
+        ));
+    }
+    item.assignee = Some(params.assignee.clone());
+    notes.edit = Some(protocol::PlanEdit::Assigned {
+        key: params.key,
+        assignee: params.assignee,
+    });
     store_version_locked(shared, thread_id, &items, &notes).await
 }
 
@@ -628,6 +736,7 @@ async fn advance(
         understanding: current.understanding,
         kind: None,
         edit: None,
+        team_advice: current.team_advice,
     };
     store_version_locked(shared, thread_id, &[], &notes).await
 }
@@ -833,6 +942,8 @@ fn backlog(record: BacklogRecord, branch: Option<String>) -> Result<Backlog, Eng
         phase: notes.phase,
         understanding: notes.understanding,
         edit: notes.edit,
+        team_advice: notes.team_advice,
+        team: Vec::new(),
         summary: notes.summary,
         questions: notes.questions,
         stages: notes.stages,
@@ -869,6 +980,7 @@ mod tests {
             stage: Some("one".to_owned()),
             feature_id: None,
             developer_plan: Vec::new(),
+            assignee: None,
         }
     }
 

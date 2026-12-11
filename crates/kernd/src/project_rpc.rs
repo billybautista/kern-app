@@ -445,6 +445,40 @@ pub async fn handle_thread_plan_rules(
     to_value(&backlog)
 }
 
+pub async fn handle_thread_plan_agent(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::ThreadPlanAgentParams = parse_params(params)?;
+    let params = protocol::ThreadPlanAgentParams {
+        rules: params
+            .rules
+            .into_iter()
+            .map(|rule| ctx.secrets.redact(&rule))
+            .collect(),
+        ..params
+    };
+    let backlog = ctx
+        .engine
+        .set_thread_plan_agent(params)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&backlog)
+}
+
+pub async fn handle_thread_plan_assign(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::ThreadPlanAssignParams = parse_params(params)?;
+    let backlog = ctx
+        .engine
+        .assign_thread_plan_task(params)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&backlog)
+}
+
 pub async fn handle_thread_plan_save_workflow(
     params: Option<Value>,
     ctx: &RpcContext,

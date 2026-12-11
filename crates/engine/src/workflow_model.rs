@@ -112,6 +112,15 @@ pub struct AgentDef {
     #[serde(default)]
     pub rules: Vec<String>,
     pub deliverable: Deliverable,
+    /// The agent of the workspace team that plays this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_agent_id: Option<String>,
+    /// Rules the project adds to the team agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_rules: Vec<String>,
+    /// Rules this session adds; they win when rules conflict.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub session_rules: Vec<String>,
 }
 
 /// Built-in approval gate type.

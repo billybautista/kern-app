@@ -14,7 +14,6 @@ import { CliInstallSection } from "./CliInstallSection";
 import { DiagnosticsSection } from "./DiagnosticsSection";
 import { QueueLimitsSection } from "./QueueLimitsSection";
 import { RepoFormCard } from "./RepoFormCard";
-import { RolesSettings } from "./RolesSettings";
 import {
   diffRepositoryUpdate,
   draftFromConfig,
@@ -29,6 +28,7 @@ import {
   SettingsRow,
 } from "./SettingsPrimitives";
 import { findPage, type SettingsPageId } from "./settings-pages";
+import { TeamSettings } from "./TeamSettings";
 import { WorktreesSection } from "./WorktreesSection";
 
 /** The silence warning comes at this point, so a limit has to be above it. */
@@ -290,8 +290,8 @@ export function WorkspaceSettingsView({
                 </>
               )
             ) : null}
-            {pageId === "roles" ? (
-              <RolesSettings workspaceId={workspace.id} />
+            {pageId === "team" ? (
+              <TeamSettings workspaceId={workspace.id} />
             ) : null}
             {pageId === "appearance" ? (
               <AppearanceSettings onOpenShortcuts={onOpenShortcuts} />
