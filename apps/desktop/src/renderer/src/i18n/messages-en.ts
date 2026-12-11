@@ -901,6 +901,14 @@ export const messagesEn: Record<I18nKey, string> = {
   "project.create.title": "New project",
   "project.create.description":
     "Agents only work on the repositories you choose.",
+  "project.start.description": "How do you want to start?",
+  "project.start.clone.title": "Clone a repo",
+  "project.start.clone.description": "From GitHub or any git URL",
+  "project.start.folder.title": "Open a local folder",
+  "project.start.folder.description": "Pick up a project you already have here",
+  "project.start.several.title": "Several repos in one project",
+  "project.start.several.description":
+    "Pick or add folders and clones to work across several repos at once",
   "project.actions": "Actions for {name}",
   "project.edit": "Edit project",
   "project.newThreadIn": "New session in {name}",

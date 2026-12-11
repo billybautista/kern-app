@@ -932,6 +932,14 @@ export const messagesEs = {
   "project.create.title": "Nuevo proyecto",
   "project.create.description":
     "Los agentes solo trabajan en los repos que elijas.",
+  "project.start.description": "¿Cómo querés empezar?",
+  "project.start.clone.title": "Clonar un repo",
+  "project.start.clone.description": "Desde GitHub o cualquier URL de git",
+  "project.start.folder.title": "Abrir una carpeta local",
+  "project.start.folder.description": "Seguí con un proyecto que ya tenés acá",
+  "project.start.several.title": "Varios repos en un proyecto",
+  "project.start.several.description":
+    "Elegí o sumá carpetas y clones para trabajar en varios repos a la vez",
   "project.actions": "Acciones de {name}",
   "project.edit": "Editar proyecto",
   "project.newThreadIn": "Nueva sesión en {name}",

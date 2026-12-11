@@ -34,6 +34,7 @@ async function openApp(page: Page): Promise<void> {
 async function createProject(page: Page, name: string): Promise<void> {
   await page.getByTestId("sidebar-new-project").click();
   const dialog = page.getByTestId("project-dialog");
+  await dialog.getByTestId("project-start-several").click();
   await dialog.getByRole("textbox", { name: "Nombre" }).fill(name);
   await dialog.getByTestId("project-save").click();
   await expect(page.getByTestId("composer-chat-textarea")).toBeVisible();
@@ -81,6 +82,7 @@ test("creates a workspace, a project with two repos and a session that only offe
 
   await page.getByTestId("sidebar-first-project").click();
   const dialog = page.getByTestId("project-dialog");
+  await dialog.getByTestId("project-start-several").click();
   const folder = page.getByRole("dialog", { name: "Elegir una carpeta" });
   await expect(dialog.getByTestId("project-repo")).toHaveCount(0);
   for (const path of ["/tmp/api+web+docs", "/tmp/otra/mobile"]) {

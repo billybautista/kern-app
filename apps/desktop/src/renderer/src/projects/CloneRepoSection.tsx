@@ -12,15 +12,17 @@ import { mapKerndErrorToI18nKey, notifyWorkspacesChanged } from "../kernd-data";
  */
 export function CloneRepoSection({
   workspaceId,
+  defaultOpen = false,
   pickFolder,
   onCloned,
 }: {
   workspaceId: string;
+  defaultOpen?: boolean;
   pickFolder: () => Promise<string | null>;
   onCloned: (repo: RepositoryConfig) => void;
 }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [url, setUrl] = useState("");
   const [folder, setFolder] = useState<string | null>(null);
   const [cloning, setCloning] = useState(false);
