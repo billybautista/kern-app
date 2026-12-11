@@ -199,6 +199,11 @@ where
 #[derive(Clone)]
 enum Behavior {
     Reply(String),
+    /// The provider warns its quota is about to run out, then replies.
+    ReplyWithWarning {
+        text: String,
+        reset_at: Option<String>,
+    },
     /// Reply once the test lets one gated turn through.
     Gated(String),
     /// Stay open until the engine interrupts the turn.
@@ -448,6 +453,10 @@ impl AgentProvider for ScriptProvider {
             tokio::spawn(async move {
                 match behavior {
                     Behavior::Reply(text) => {
+                        let _ = sender.send(completed(&text)).await;
+                    }
+                    Behavior::ReplyWithWarning { text, reset_at } => {
+                        let _ = sender.send(AgentEvent::UsageWarning { reset_at }).await;
                         let _ = sender.send(completed(&text)).await;
                     }
                     Behavior::Gated(text) => {
@@ -1956,6 +1965,90 @@ async fn a_limit_goes_on_with_the_next_model_without_waiting_or_spending_an_atte
     assert_eq!(env.top.turn_count(), 2);
     assert!(fallback_events(&env, &third).await.is_empty());
     assert!(detail(&env, &third).await.fallback.is_none());
+}
+
+/// `reply`, preceded by a quota warning that resets in `seconds`, the first time.
+fn warning_once(clock: &Arc<FakeClock>, seconds: i64) -> Script {
+    let clock = Arc::clone(clock);
+    let calls = Arc::new(AtomicUsize::new(0));
+    Box::new(move |call| {
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            Behavior::ReplyWithWarning {
+                text: format!("Resumen de {}", task_of(&call.prompt)),
+                reset_at: Some(format_rfc3339_ms(clock.now_ms() + seconds * 1_000).unwrap()),
+            }
+        } else {
+            reply(call)
+        }
+    })
+}
+
+#[tokio::test]
+async fn a_quota_warning_moves_the_next_task_to_the_next_model_until_the_reset() {
+    let clock = new_clock();
+    let scripts = Scripts {
+        dev: Box::new(reply),
+        cheap: warning_once(&clock, 3600),
+        top: Box::new(reply),
+    };
+    let env = environment_at(WorkLimits::new(2, 1), clock, scripts).await;
+
+    // The turn that warned finishes on its own model.
+    let first = small_feature_with_fallback(&env, "Aviso").await;
+    env.engine.start_feature(&first).await.unwrap();
+    until_status(&env, &first, FeatureStatus::Completed).await;
+    assert_eq!(env.cheap.tasks(), ["t1"]);
+    assert_eq!(env.top.turn_count(), 0);
+    assert!(fallback_events(&env, &first).await.is_empty());
+
+    // The next one goes to the fallback without waiting or spending an attempt.
+    let second = small_feature_with_fallback(&env, "Sigue").await;
+    env.engine.start_feature(&second).await.unwrap();
+    until_status(&env, &second, FeatureStatus::Completed).await;
+    assert_eq!(env.cheap.turn_count(), 1);
+    assert_eq!(env.top.tasks(), ["t1"]);
+    let info = task_info(&env, &second, "t1").await;
+    assert_eq!((info.attempts, info.escalated), (0, false));
+    let told = fallback_events(&env, &second).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["from"], "cheap_p (mini)");
+    assert_eq!(told[0]["to"], "top_p");
+    assert_eq!(
+        told[0]["until"],
+        format_rfc3339_ms(START_MS + 3_600_000).unwrap()
+    );
+    assert!(
+        told[0]["reason"].as_str().unwrap().contains("cuota"),
+        "{told:?}"
+    );
+
+    // After the reset the primary takes the work again.
+    advance(&env, 3_601);
+    let third = small_feature_with_fallback(&env, "Vuelve").await;
+    env.engine.start_feature(&third).await.unwrap();
+    until_status(&env, &third, FeatureStatus::Completed).await;
+    assert_eq!(env.cheap.tasks(), ["t1", "t1"]);
+    assert!(fallback_events(&env, &third).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_quota_warning_with_no_other_model_still_runs_on_the_warned_one() {
+    let clock = new_clock();
+    let scripts = Scripts {
+        dev: Box::new(reply),
+        cheap: warning_once(&clock, 3600),
+        top: Box::new(reply),
+    };
+    let env = environment_at(WorkLimits::new(2, 1), clock, scripts).await;
+    env.dev.not_installed();
+    env.top.not_installed();
+    for title in ["Primero", "Segundo"] {
+        let id = small_feature(&env, title).await;
+        env.engine.start_feature(&id).await.unwrap();
+        until_status(&env, &id, FeatureStatus::Completed).await;
+        assert!(fallback_events(&env, &id).await.is_empty());
+    }
+    assert_eq!(env.cheap.tasks(), ["t1", "t1"]);
 }
 
 #[tokio::test]

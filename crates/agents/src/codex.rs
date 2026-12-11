@@ -1131,6 +1131,11 @@ async fn handle_codex_notification(
                 let _ = turn.sender.send(usage_event).await;
             }
         }
+        "account/rateLimits/updated" => {
+            if let Some(warning) = crate::usage_warning::codex_usage_warning(&params) {
+                let _ = turn.sender.send(warning).await;
+            }
+        }
         "turn/completed" => {
             ensure_codex_session_started(turn, thread_id, model_slot).await;
             if let Some(mut finished_turn) = turn_guard.take() {

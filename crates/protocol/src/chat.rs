@@ -166,6 +166,11 @@ pub enum AgentEventInfo {
         cost_usd: Option<f64>,
     },
     #[serde(rename_all = "camelCase")]
+    UsageWarning {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reset_at: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
     TurnCompleted {
         session_id: String,
         final_text: String,

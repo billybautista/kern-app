@@ -1212,6 +1212,11 @@ async fn process_claude_line(
             handle_claude_control_request(obj, turn).await;
         }
         "control_response" => {}
+        "rate_limit_event" => {
+            if let Some(warning) = crate::usage_warning::claude_usage_warning(obj) {
+                let _ = turn.sender.send(warning).await;
+            }
+        }
         "result" => {
             ensure_claude_session_started(
                 turn,

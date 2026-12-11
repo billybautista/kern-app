@@ -21,6 +21,10 @@ pub const FIRST_GUESS_MS: i64 = 5 * 60 * 1000;
 /// The guess doubles each time the limit repeats, up to this.
 pub const MAX_GUESS_MS: i64 = 60 * 60 * 1000;
 
+/// How long a quota warning without a reset time keeps the provider's next
+/// turns on another model.
+pub const WARNING_GUESS_MS: i64 = 30 * 60 * 1000;
+
 /// A provider that failed to log in or to run is skipped this long before it
 /// is tried again.
 pub const UNAVAILABLE_MS: i64 = 60 * 1000;
@@ -60,6 +64,9 @@ struct Waiting {
 struct State {
     providers: HashMap<String, ProviderLimit>,
     waiting: HashMap<String, Waiting>,
+    /// Providers that warned their quota is about to run out, until when the
+    /// next turns prefer another model. They can still run: this never waits.
+    warned: HashMap<String, i64>,
     /// Providers that could not log in or run, until when they are skipped.
     unavailable: HashMap<String, i64>,
     /// The fallback each feature runs on, so the switch is noted once.
@@ -113,6 +120,31 @@ impl UsageLimits {
         drop(state);
         self.wake();
         until
+    }
+
+    /// `provider` warned that its quota is about to run out. The turn in
+    /// course goes on; the next ones prefer another model until `reset_at`
+    /// (or [`WARNING_GUESS_MS`] when it gave none). A warning that is still
+    /// active keeps its end unless the new one gives a later reset.
+    pub fn record_warning(&self, provider: &str, reset_at: Option<&str>, now_ms: i64) {
+        let until = usable_reset_ms(reset_at, now_ms)
+            .unwrap_or_else(|| now_ms.saturating_add(WARNING_GUESS_MS));
+        let mut state = self.lock();
+        let end = state.warned.entry(provider.to_owned()).or_insert(0);
+        if *end <= now_ms || until > *end {
+            *end = until;
+        }
+        drop(state);
+        self.wake();
+    }
+
+    /// Until when `provider` is better left alone because it warned, if it did.
+    pub fn warned_until(&self, provider: &str, now_ms: i64) -> Option<i64> {
+        self.lock()
+            .warned
+            .get(provider)
+            .copied()
+            .filter(|until| *until > now_ms)
     }
 
     /// A turn of `provider` worked: the next limit starts guessing from the beginning.
@@ -277,11 +309,17 @@ fn pick(
     now_ms: i64,
 ) -> Result<(usize, Candidate), (String, i64)> {
     let mut earliest: Option<(String, i64)> = None;
+    // A provider that warned can still run: it only gives way to a model that
+    // did not warn, and is taken when there is none, so a warning never waits.
+    let mut warned: Option<(usize, &Candidate)> = None;
     for (index, candidate) in chain.iter().enumerate() {
         if !known(&candidate.provider) {
             continue;
         }
         match limits.blocked_until(&candidate.provider, now_ms) {
+            None if limits.warned_until(&candidate.provider, now_ms).is_some() => {
+                warned.get_or_insert((index, candidate));
+            }
             None => return Ok((index, candidate.clone())),
             Some(until) => {
                 if earliest.as_ref().is_none_or(|(_, first)| until < *first) {
@@ -289,6 +327,9 @@ fn pick(
                 }
             }
         }
+    }
+    if let Some((index, candidate)) = warned {
+        return Ok((index, candidate.clone()));
     }
     match (earliest, chain.first()) {
         (Some(blocked), _) => Err(blocked),
@@ -417,6 +458,27 @@ mod tests {
         assert_eq!(
             pick(&only_blocked, &limits, known, UNAVAILABLE_MS).map(|(i, _)| i),
             Ok(1)
+        );
+    }
+
+    #[test]
+    fn a_warning_moves_the_chain_on_but_never_makes_it_wait() {
+        let limits = UsageLimits::default();
+        let chain = [candidate("a"), candidate("b")];
+        let known = |_: &str| true;
+        limits.record_warning("a", Some("2999-01-01T00:00:00Z"), 0);
+        assert_eq!(pick(&chain, &limits, known, 1).map(|(i, _)| i), Ok(1));
+        // The only model left is the one that warned: it runs.
+        limits.record_warning("b", None, 0);
+        assert_eq!(pick(&chain, &limits, known, 1).map(|(i, _)| i), Ok(0));
+        // After the reset the primary is back; a warning without a reset time
+        // lasts the guess.
+        assert!(limits.warned_until("b", WARNING_GUESS_MS - 1).is_some());
+        assert!(limits.warned_until("b", WARNING_GUESS_MS).is_none());
+        let past = [candidate("b"), candidate("a")];
+        assert_eq!(
+            pick(&past, &limits, known, WARNING_GUESS_MS).map(|(i, _)| i),
+            Ok(0)
         );
     }
 

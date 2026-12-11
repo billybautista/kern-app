@@ -269,8 +269,17 @@ async fn note_fallback(
 ) -> Result<(), EngineError> {
     let now = shared.clock.now_ms();
     let from = primary.map(label).unwrap_or_default();
-    let until = primary
-        .and_then(|primary| shared.usage_limits.blocked_until(&primary.provider, now))
+    let blocked =
+        primary.and_then(|primary| shared.usage_limits.blocked_until(&primary.provider, now));
+    // The primary can still run but warned its quota is about to run out.
+    let warned = match blocked {
+        Some(_) => None,
+        None => {
+            primary.and_then(|primary| shared.usage_limits.warned_until(&primary.provider, now))
+        }
+    };
+    let until = blocked
+        .or(warned)
         .and_then(|ms| kern_core::format_rfc3339_ms(ms).ok());
     let info = protocol::ModelFallbackInfo {
         agent: agent.name.clone(),
@@ -289,6 +298,16 @@ async fn note_fallback(
             .contains(&primary.provider)
     });
     let reason = match &until {
+        Some(until) if warned.is_some() && outside => format!(
+            "{} sigue con {}, un modelo de nivel parecido: {from} avisó que su cuota está por agotarse; vuelve a {from} después de {until}.",
+            agent.name,
+            label(chosen)
+        ),
+        Some(until) if warned.is_some() => format!(
+            "{} sigue con {}: {from} avisó que su cuota está por agotarse; vuelve a {from} después de {until}.",
+            agent.name,
+            label(chosen)
+        ),
         _ if outside && start_failed => format!(
             "{} sigue con {}, que no está en su cadena: {from} no pudo arrancar y no le quedaba otro modelo.",
             agent.name,

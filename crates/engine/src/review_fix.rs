@@ -489,6 +489,13 @@ pub(crate) async fn fix_small_findings(
                                             Turn::Failed(message)
                                         };
                                     }
+                                    AgentEvent::UsageWarning { reset_at } => {
+                                        shared.usage_limits.record_warning(
+                                            &model.provider,
+                                            reset_at.as_deref(),
+                                            shared.clock.now_ms(),
+                                        );
+                                    }
                                     AgentEvent::Usage {
                                         input_tokens,
                                         output_tokens,

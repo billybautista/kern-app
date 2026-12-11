@@ -130,6 +130,13 @@ pub enum AgentEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cost_usd: Option<f64>,
     },
+    /// The provider says its quota is about to run out. The turn goes on; the
+    /// next one should start on another model.
+    UsageWarning {
+        /// When the quota resets (RFC 3339), if the provider said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reset_at: Option<String>,
+    },
     TurnCompleted {
         session_id: String,
         final_text: String,
@@ -226,7 +233,7 @@ pub fn redact_agent_event(event: AgentEvent, redactor: &Redactor) -> AgentEvent 
             details: details.map(|d| redactor.redact(&d)),
             payload: redactor.redact_json(&payload),
         },
-        AgentEvent::Usage { .. } => event,
+        AgentEvent::Usage { .. } | AgentEvent::UsageWarning { .. } => event,
         AgentEvent::TurnCompleted {
             session_id,
             final_text,
@@ -519,6 +526,9 @@ mod tests {
                 cache_read_tokens: Some(10),
                 cache_write_tokens: None,
                 cost_usd: Some(0.0025),
+            },
+            AgentEvent::UsageWarning {
+                reset_at: Some("2026-12-11T20:00:00.000Z".to_owned()),
             },
             AgentEvent::TurnCompleted {
                 session_id: "sess-1".to_owned(),
