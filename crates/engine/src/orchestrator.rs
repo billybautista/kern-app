@@ -916,7 +916,7 @@ fn phase_of(current: Option<&Backlog>) -> BacklogPhase {
 /// Devs of a large request whose Coordinator did not say how many.
 const DEFAULT_LARGE_DEV_SEATS: usize = 2;
 
-const TASKS_DUTY: &str = "Each task has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks, and an `assignee`: who of the team builds it. Choose the `delivery`: `per_task` gives each task its own pull request, reviewed by another dev and done when the user merges it; `combined` joins the tasks and opens one pull request per repository at the end, for tasks that only make sense together. Prefer `per_task` unless a rule of yours or of the project says otherwise, and say why in `deliveryReason`.";
+const TASKS_DUTY: &str = "Each task has a `developerPlan`: the steps the developer agent will do, in order, concrete about files and checks, and an `assignee`: who of the team builds it. Choose the `delivery` by how many pull requests make a coherent review, never more than a person would open by hand for this work. `combined` joins the tasks and opens one pull request per repository at the end: use it when the tasks build one feature, depend on each other in a chain, or are too small to be worth reviewing alone (a type, a store, a screen of the same flow). `per_task` gives each task its own pull request, reviewed by another dev and done when the user merges it: use it only when the tasks are independent, each can ship on its own and each is big enough for a reviewer to want it apart. When in doubt, `combined`. A rule of yours or of the project that says otherwise wins. Say why in `deliveryReason`.";
 
 fn ask_instructions(ask: Ask) -> &'static str {
     match ask {
