@@ -121,7 +121,9 @@ pub use repo_files::{
     FileContentKindInfo, FilesReadParams, FilesReadResult, FilesTreeParams, FilesTreeResult,
 };
 pub use repo_git::{
-    RepoBranchesParams, RepoBranchesResult, RepoCloneParams, RepoSwitchBranchParams,
+    RepoBranchesParams, RepoBranchesResult, RepoCloneParams, RepoLocalWork,
+    RepoPublishLocalWorkParams, RepoPublishLocalWorkResult, RepoSwitchBranchParams,
+    ThreadLocalWorkParams, ThreadLocalWorkResult,
 };
 pub use settings::{QueueLimitValues, QueueLimitsResult, QueueLimitsSetParams};
 pub use system::{

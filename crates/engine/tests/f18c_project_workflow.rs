@@ -687,7 +687,7 @@ async fn ac_8_confirming_the_split_replaces_the_task_without_starting_it() {
     for version in [1_u32, 3] {
         world
             .engine
-            .approve_thread_backlog(&world.thread_id, version)
+            .approve_thread_backlog(&world.thread_id, version, false)
             .await
             .unwrap();
         wait_for_version(&world, i64::from(version) + 2).await;
@@ -696,7 +696,7 @@ async fn ac_8_confirming_the_split_replaces_the_task_without_starting_it() {
     assert_eq!(world.engine.get_feature(&id).await.unwrap().status, before);
     let backlog = world
         .engine
-        .approve_thread_backlog(&world.thread_id, 5)
+        .approve_thread_backlog(&world.thread_id, 5, false)
         .await
         .unwrap();
     let original = world.engine.get_feature(&id).await.unwrap();
@@ -832,7 +832,7 @@ async fn a_plan_goes_from_understanding_to_workflow_to_detailed_tasks() {
     // Confirming what was understood does not create tasks: the workflow is next.
     let second = world
         .engine
-        .approve_thread_backlog(&world.thread_id, 1)
+        .approve_thread_backlog(&world.thread_id, 1, false)
         .await
         .unwrap();
     assert_eq!(second.phase, protocol::BacklogPhase::Workflow);
@@ -842,7 +842,7 @@ async fn a_plan_goes_from_understanding_to_workflow_to_detailed_tasks() {
 
     let third = world
         .engine
-        .approve_thread_backlog(&world.thread_id, 3)
+        .approve_thread_backlog(&world.thread_id, 3, false)
         .await
         .unwrap();
     assert_eq!(third.phase, protocol::BacklogPhase::Tasks);
@@ -871,7 +871,7 @@ async fn a_plan_goes_from_understanding_to_workflow_to_detailed_tasks() {
     // Plan and the steps for the developer of the Technical Plan.
     let approved = world
         .engine
-        .approve_thread_backlog(&world.thread_id, tasks.version)
+        .approve_thread_backlog(&world.thread_id, tasks.version, false)
         .await
         .unwrap();
     let feature_id = approved.items[0].feature_id.clone().unwrap();
@@ -1021,7 +1021,7 @@ async fn the_team_plans_assigns_and_plays_each_task_with_its_rule_layers() {
 
     let approved = world
         .engine
-        .approve_thread_backlog(&world.thread_id, changed.version)
+        .approve_thread_backlog(&world.thread_id, changed.version, false)
         .await
         .unwrap();
     let feature_id = approved

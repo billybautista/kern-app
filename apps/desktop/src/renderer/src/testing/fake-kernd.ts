@@ -1269,6 +1269,15 @@ export function createFakeKerndClient(
             memories: [],
           }) as MethodMap[M]["result"];
 
+        case "thread.local_work":
+          return finish({ repos: [] }) as MethodMap[M]["result"];
+
+        case "repo.publish_local_work":
+          return finish({
+            branch: "main",
+            skipped: [],
+          }) as MethodMap[M]["result"];
+
         case "repo.branches":
         case "repo.switch_branch":
           return finish({

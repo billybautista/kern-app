@@ -709,6 +709,9 @@ impl EngineHandle {
     pub async fn resume_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
         let _gate = self.shared.lifecycle_gate(feature_id).await;
         let feature = self.shared.store.get_feature(feature_id).await?;
+        if feature.status == "blocked" {
+            crate::repo_readiness::refresh_untouched_worktrees(&self.shared, feature_id).await?;
+        }
         if feature.status == "blocked"
             && let Some(step_id) = self.shared.store.blocked_cycle_cap_step(feature_id).await?
         {
@@ -1324,7 +1327,16 @@ impl EngineHandle {
         &self,
         thread_id: &str,
         version: u32,
+        ignore_local_work: bool,
     ) -> Result<protocol::Backlog, EngineError> {
+        if !ignore_local_work && self.confirms_tasks(thread_id, version).await? {
+            let repos = crate::repo_readiness::local_work(&self.shared, thread_id).await?;
+            if !repos.is_empty() {
+                return Err(EngineError::FeatureNotReady(
+                    crate::repo_readiness::local_work_reason(&repos),
+                ));
+            }
+        }
         let backlog = crate::thread_backlog::approve(&self.shared, thread_id, version).await?;
         if backlog.version != version && backlog.approved_at.is_none() {
             // A step was confirmed: the orchestrator goes on with the next one.
@@ -1358,6 +1370,29 @@ impl EngineHandle {
             );
         }
         Ok(backlog)
+    }
+
+    /// The repositories of the thread's plan whose checkout has work that the
+    /// worktrees of its tasks would not get.
+    pub async fn thread_local_work(
+        &self,
+        thread_id: &str,
+    ) -> Result<Vec<protocol::RepoLocalWork>, EngineError> {
+        crate::repo_readiness::local_work(&self.shared, thread_id).await
+    }
+
+    /// Whether confirming `version` creates tasks, rather than moving the plan
+    /// to its next step.
+    async fn confirms_tasks(&self, thread_id: &str, version: u32) -> Result<bool, EngineError> {
+        let current = crate::thread_backlog::get(&self.shared, thread_id)
+            .await?
+            .backlog;
+        Ok(current.is_some_and(|backlog| {
+            backlog.version == version
+                && backlog.approved_at.is_none()
+                && backlog.phase == protocol::BacklogPhase::Tasks
+                && backlog.items.iter().any(|item| item.feature_id.is_none())
+        }))
     }
 
     /// Starts, in every session with a confirmed backlog, the tasks that can run

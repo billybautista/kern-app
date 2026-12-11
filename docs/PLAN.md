@@ -39,7 +39,7 @@
 1. **Vos decidís en los puntos importantes.** Confirmás el plan y mergeás los PRs. Entre medio Kern solo pregunta ante dudas o bloqueos.
 2. **Kern no corre checks ni tests: confía en el equipo y en tu merge.** El dev corre los tests de lo que toca en su worktree, otro dev revisa el PR leyendo el `git diff`, el CI del repo corre la suite y tu merge es el último control. El tablero avanza con lo que pasó de verdad (PR abierto, review, merge), no porque un agente diga que terminó.
 3. **Los agentes nunca ven los secretos del proyecto.** Si necesitan el `.env`, Kern pide permiso, corre el comando y devuelve la salida con los valores tapados. Para git sí usan tu login (`gh`, el llavero, `~/.ssh`), como lo usaría un developer.
-4. **Tu checkout no se toca.** Cada repo trabaja en su propio worktree. La única excepción es una task sola pedida en el chat (ver [Un solo lugar para pedir](#un-solo-lugar-para-pedir)).
+4. **Tu checkout no se toca.** Cada repo trabaja en su propio worktree. La única excepción es una task sola pedida en el chat (ver [Un solo lugar para pedir](#un-solo-lugar-para-pedir)). Las tasks parten de la base en `origin`: antes de aprobarlas Kern avisa si tu checkout tiene trabajo sin commitear o sin subir, y lo commitea y lo sube solo si se lo pedís desde ese aviso.
 5. **Rápido.** Toda la lógica vive en un núcleo Rust; la UI solo dibuja. La performance se mide desde el día 1.
 6. **Usa tus suscripciones.** Maneja las CLIs de los agentes que ya tenés instaladas (Claude Code, Codex, Cursor) con tu login. No revende tokens.
 7. **Gobierna con reglas.** Qué modelo usa cada agente, cuáles son sus respaldos y qué reglas sigue en cada proyecto y sesión. Cada cambio de modelo queda registrado con su motivo.

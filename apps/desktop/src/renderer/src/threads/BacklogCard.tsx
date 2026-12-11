@@ -15,10 +15,12 @@ import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
 import { backlogChanged, useBacklog, useBoard } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
+import { useLocalWork } from "../kernd-data/use-local-work";
 import {
   openSessionPanel,
   sessionPanelFullscreenStore,
 } from "../state/layout-store";
+import { LocalWorkNotice } from "./LocalWorkNotice";
 import { PlanSummary } from "./PlanSummary";
 import { PlanView } from "./PlanView";
 import { type PlanPart, partOf, partVersion } from "./plan-anchors";
@@ -56,6 +58,16 @@ function kindLabel(backlog: Backlog, t: ReturnType<typeof useI18n>["t"]) {
     default:
       return t("plan.kind.set", { count });
   }
+}
+
+/** Confirming this version creates tasks, rather than moving the plan on. */
+function confirmsTasks(version: Backlog | undefined): boolean {
+  return (
+    version !== undefined &&
+    version.approvedAt == null &&
+    (version.phase ?? "tasks") === "tasks" &&
+    version.items.some((item) => item.featureId == null)
+  );
 }
 
 const TITLE_KEYS = {
@@ -99,6 +111,12 @@ export function BacklogCard({
 }) {
   const { t } = useI18n();
   const { state, error, reload } = useBacklog(threadId, chatRunning);
+  // Before the tasks start, the work only in the user's checkouts is shown:
+  // the tasks would not get it.
+  const localWork = useLocalWork(
+    threadId,
+    part === "technical" && confirmsTasks(state?.versions.at(-1)),
+  );
   const [approving, setApproving] = useState(false);
   const [approveFailed, setApproveFailed] = useState<I18nKey | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -230,13 +248,15 @@ export function BacklogCard({
     !stale &&
     (part === "features" ||
       backlog.items.some((item) => item.featureId == null));
-  const approve = async () => {
+  const waitsForLocalWork = (localWork.repos?.length ?? 0) > 0;
+  const approve = async (ignoreLocalWork = false) => {
     setApproving(true);
     setApproveFailed(null);
     try {
       await getKerndClient().request("thread.backlog_approve", {
         threadId,
         version: backlog.version,
+        ignoreLocalWork,
       });
       if (part === "technical") {
         onClosePanel();
@@ -393,6 +413,13 @@ export function BacklogCard({
         {approved && part === "technical" ? (
           <StageDeliveryPanel threadId={threadId} />
         ) : null}
+        {confirmable && part === "technical" ? (
+          <LocalWorkNotice
+            work={localWork}
+            disabled={approving || state.running}
+            onConfirmAnyway={() => void approve(true)}
+          />
+        ) : null}
         <div
           className={`flex flex-wrap items-center gap-[var(--kern-space-2)] ${
             confirmable
@@ -407,7 +434,11 @@ export function BacklogCard({
               className="rounded-[var(--kern-radius-full)]! px-[var(--kern-space-4)]!"
               data-testid="backlog-card-approve"
               ref={reportStepButton}
-              disabled={approving || state.running}
+              disabled={
+                approving ||
+                state.running ||
+                (part === "technical" && waitsForLocalWork)
+              }
               onClick={() => void approve()}
             >
               {t(CONFIRM_KEYS[part === "features" ? "understanding" : "tasks"])}

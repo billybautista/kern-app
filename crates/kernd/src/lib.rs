@@ -7,6 +7,7 @@ pub mod auth;
 pub mod chat;
 pub(crate) mod chat_delivery;
 pub mod chat_intake;
+pub(crate) mod chat_repo_state;
 pub mod chat_rpc;
 pub mod cli;
 pub mod config;
