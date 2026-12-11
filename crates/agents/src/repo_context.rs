@@ -384,19 +384,23 @@ mod tests {
 
     #[tokio::test]
     async fn the_total_budget_turns_the_rest_into_paths() {
-        let first = tempfile::tempdir().unwrap();
-        let second = tempfile::tempdir().unwrap();
-        // Each fits its own cap; together they pass the session's budget.
-        let body = "y".repeat(MAX_RULES_CHARS / 2 + 1);
-        for dir in [first.path(), second.path()] {
-            std::fs::create_dir(dir.join(".git")).unwrap();
-            write(&dir.join("AGENTS.md"), &body);
+        let repos = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        // Each fits its own cap; the three together pass the session's budget.
+        let length = MAX_RULES_CHARS / 3 + 1;
+        assert!(length as u64 <= MAX_RULE_FILE_BYTES);
+        let bodies = ['x', 'y', 'z'].map(|letter| letter.to_string().repeat(length));
+        for (repo, body) in repos.iter().zip(&bodies) {
+            std::fs::create_dir(repo.path().join(".git")).unwrap();
+            write(&repo.path().join("AGENTS.md"), body);
         }
 
-        let text = repo_context(&[brief(first.path()), brief(second.path())]).await;
+        let briefs: Vec<RepoBrief> = repos.iter().map(|repo| brief(repo.path())).collect();
+        let text = repo_context(&briefs).await;
 
-        assert_eq!(text.matches(&body).count(), 1);
-        assert!(text.contains("Too long to include"));
+        assert!(text.contains(&bodies[0]));
+        assert!(text.contains(&bodies[1]));
+        assert!(!text.contains(&bodies[2]));
+        assert_eq!(text.matches("Too long to include").count(), 1);
     }
 
     #[tokio::test]
