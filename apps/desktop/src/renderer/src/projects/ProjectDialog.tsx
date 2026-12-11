@@ -1,6 +1,6 @@
 import { FolderPlus } from "lucide-react";
 import type { ProjectInfo } from "protocol-ts";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, Input, Textarea } from "ui";
 import { type I18nKey, useI18n } from "../i18n";
 import { getKerndClient } from "../kernd-connection";
@@ -13,6 +13,7 @@ import {
 import { folderName } from "../workspaces/folder-picker";
 import { useFolderPicker } from "../workspaces/use-folder-picker";
 import { CloneRepoSection } from "./CloneRepoSection";
+import { type ProjectStart, ProjectStartChooser } from "./ProjectStartChooser";
 
 /** A repository of a folder the user just picked. `kernd` adds it on save. */
 interface NewRepo {
@@ -24,10 +25,12 @@ interface NewRepo {
 function ProjectForm({
   workspaceId,
   project,
+  start,
   onSaved,
 }: {
   workspaceId: string;
   project: ProjectInfo | null;
+  start: ProjectStart;
   onSaved: (project: ProjectInfo) => void;
 }) {
   const { t } = useI18n();
@@ -84,6 +87,15 @@ function ProjectForm({
       setDetecting(false);
     }
   }
+
+  // "Open a local folder" goes straight to the picker, once.
+  const pickedOnStart = useRef(false);
+  useEffect(() => {
+    if (start === "folder" && !pickedOnStart.current) {
+      pickedOnStart.current = true;
+      void addFolder();
+    }
+  });
 
   async function save(): Promise<void> {
     const values = {
@@ -236,6 +248,7 @@ function ProjectForm({
               </Button>
               <CloneRepoSection
                 workspaceId={workspaceId}
+                defaultOpen={start === "clone"}
                 pickFolder={folderPicker.pickFolder}
                 onCloned={(repo) => {
                   setRepoIds((current) => [...new Set([...current, repo.id])]);
@@ -315,23 +328,43 @@ export function ProjectDialog({
   onSaved: (project: ProjectInfo) => void;
 }) {
   const { t } = useI18n();
+  const [start, setStart] = useState<ProjectStart | null>(null);
+  const choosing = project === null && start === null;
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content data-testid="project-dialog">
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          setStart(null);
+        }
+        onOpenChange(next);
+      }}
+    >
+      <Dialog.Content data-testid="project-dialog" className="border-0!">
         <Dialog.Title>
           {project === null ? t("project.create.title") : t("project.edit")}
         </Dialog.Title>
         <Dialog.Description>
-          {t("project.create.description")}
+          {t(
+            choosing
+              ? "project.start.description"
+              : "project.create.description",
+          )}
         </Dialog.Description>
-        <ProjectForm
-          workspaceId={workspaceId}
-          project={project}
-          onSaved={(saved) => {
-            onOpenChange(false);
-            onSaved(saved);
-          }}
-        />
+        {choosing ? (
+          <ProjectStartChooser onChoose={setStart} />
+        ) : (
+          <ProjectForm
+            workspaceId={workspaceId}
+            project={project}
+            start={start ?? "several"}
+            onSaved={(saved) => {
+              onOpenChange(false);
+              setStart(null);
+              onSaved(saved);
+            }}
+          />
+        )}
       </Dialog.Content>
     </Dialog.Root>
   );

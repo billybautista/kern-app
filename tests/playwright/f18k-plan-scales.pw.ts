@@ -32,6 +32,7 @@ async function openSession(page: Page, request: string): Promise<void> {
   await expect(page.getByText("Conectado")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("sidebar-new-project").click();
   const dialog = page.getByTestId("project-dialog");
+  await dialog.getByTestId("project-start-several").click();
   await dialog.getByRole("textbox", { name: "Nombre" }).fill("Tienda");
   await dialog.getByTestId("project-add-folder").click();
   const folder = page.getByRole("dialog", { name: "Elegir una carpeta" });

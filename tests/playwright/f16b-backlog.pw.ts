@@ -34,6 +34,7 @@ test("adjusts and confirms the proposed tasks from the chat and the board opens 
   await expect(page.getByText("Conectado")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("sidebar-new-project").click();
   const dialog = page.getByTestId("project-dialog");
+  await dialog.getByTestId("project-start-several").click();
   await dialog.getByRole("textbox", { name: "Nombre" }).fill("Tienda");
   await dialog.getByTestId("project-add-folder").click();
   const folder = page.getByRole("dialog", { name: "Elegir una carpeta" });
@@ -90,6 +91,7 @@ test("changes the classification and the advice of a step before confirming @AC-
   await expect(page.getByText("Conectado")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("sidebar-new-project").click();
   const dialog = page.getByTestId("project-dialog");
+  await dialog.getByTestId("project-start-several").click();
   await dialog.getByRole("textbox", { name: "Nombre" }).fill("Tienda");
   await dialog.getByTestId("project-add-folder").click();
   const folder = page.getByRole("dialog", { name: "Elegir una carpeta" });
