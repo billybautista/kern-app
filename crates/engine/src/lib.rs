@@ -35,6 +35,7 @@ pub(crate) mod task_flow;
 pub(crate) mod task_models;
 pub mod task_size;
 mod team_workflow;
+mod tech_lead_answers;
 mod thread_backlog;
 mod thread_board;
 pub(crate) mod turn_recovery;

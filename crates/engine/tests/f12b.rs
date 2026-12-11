@@ -1678,3 +1678,84 @@ async fn a_setup_command_the_profile_stops_asks_for_permission() {
     assert_eq!(permission.kind, HumanTaskKind::Permission);
     assert!(!target.exists());
 }
+
+#[tokio::test]
+async fn the_tech_lead_answers_a_question_of_the_plan_and_the_user_is_not_asked() {
+    let fake = authenticated_fake(
+        "dev_p",
+        vec![
+            done(
+                "tengo una duda",
+                Some(json!({
+                    "questions": [{"id": "q1", "question": "¿Dónde está el worker?", "why": "Lo pide el plan"}]
+                })),
+            ),
+            done(
+                "respuesta",
+                Some(json!({ "action": "answer", "answer": "Hacé git merge feat/worker." })),
+            ),
+            done("listo", None),
+        ],
+    );
+    fake.share_turns_across_sessions();
+    let dev = RecordingProvider::new(fake);
+    let brief = manual_brief(&[("app", "backend")], "Ok").to_string();
+    let started = launch(
+        one_repo(RepoCommands::default(), vec![]),
+        ProviderRegistry::new(vec![Arc::new(dev.clone())]),
+        &dev_workflow(""),
+        &brief,
+        |_| {},
+        |_| {},
+    )
+    .await;
+    wait_status(&started, FeatureStatus::Completed, 12).await;
+    let prompts = dev.prompts("developer");
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(
+        prompts[1].contains("Hacé git merge feat/worker."),
+        "{}",
+        prompts[1]
+    );
+    assert!(
+        !prompts[1].contains("Respuesta del usuario"),
+        "the answer is not the user's: {}",
+        prompts[1]
+    );
+    assert_eq!(dev.prompts("tech-lead-answers").len(), 1);
+}
+
+#[tokio::test]
+async fn the_tech_lead_hands_back_a_question_that_is_the_users_to_decide() {
+    let fake = authenticated_fake(
+        "dev_p",
+        vec![
+            done(
+                "tengo una duda",
+                Some(json!({
+                    "questions": [{"id": "q1", "question": "¿Cuánto cuesta el plan?", "why": "Decisión de negocio"}]
+                })),
+            ),
+            done(
+                "tuyo",
+                Some(json!({ "action": "ask_user", "answer": "Es una decisión de precio." })),
+            ),
+            done("listo", None),
+        ],
+    );
+    fake.share_turns_across_sessions();
+    let dev = RecordingProvider::new(fake);
+    let brief = manual_brief(&[("app", "backend")], "Ok").to_string();
+    let started = launch(
+        one_repo(RepoCommands::default(), vec![]),
+        ProviderRegistry::new(vec![Arc::new(dev.clone())]),
+        &dev_workflow(""),
+        &brief,
+        |_| {},
+        |_| {},
+    )
+    .await;
+    let question = wait_task(&started.store, &started.feature_id, "developer").await;
+    assert_eq!(question.title, "¿Cuánto cuesta el plan?");
+    assert_eq!(dev.prompts("tech-lead-answers").len(), 1);
+}
