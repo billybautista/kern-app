@@ -465,6 +465,7 @@ pub(crate) async fn fix_small_findings(
                                     }
                                     AgentEvent::TurnCompleted { final_text, structured_output, .. } => {
                                         shared.usage_limits.note_success(&model.provider);
+                                        shared.usage_limits.clear_start_failures(feature_id);
                                         if !final_text.is_empty() {
                                             text = final_text;
                                         }

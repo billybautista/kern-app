@@ -12,6 +12,12 @@ use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::events::FeatureNotification;
 
+/// Why a task that waited for an answer nobody can give any more is blocked.
+pub(crate) const STALE_WAIT_REASON: &str = "Esta task quedó esperando una respuesta que ya no existe (la pregunta se canceló o es de una versión anterior de Kern). Tocá Reanudar para que siga desde donde quedó, o cancelala.";
+
+/// Why a task whose runner stopped without finishing it is interrupted.
+pub(crate) const RUNNER_GONE_REASON: &str = "el ejecutor terminó sin terminar la task";
+
 pub(crate) async fn block_feature_with_technical_task(
     shared: &EngineShared,
     feature_id: &str,

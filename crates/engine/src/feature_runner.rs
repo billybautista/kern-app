@@ -26,8 +26,8 @@ use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
 use crate::events::{CrashPoint, FeatureNotification};
 use crate::feature_summary::{
-    block_feature_with_technical_task, delivery_proposal_json, feature_to_summary,
-    task_record_to_protocol,
+    block_feature_with_keyed_technical_task, block_feature_with_technical_task,
+    delivery_proposal_json, feature_to_summary, task_record_to_protocol,
 };
 use crate::review_flow::DeliveryFailure;
 use crate::review_model::{
@@ -71,6 +71,11 @@ pub(crate) enum InternalStepOutcome {
     Blocked {
         reason: String,
     },
+    /// No model of the agent, nor any other installed provider, could start:
+    /// blocked under its own key so Kern can try it again by itself.
+    StartBlocked {
+        reason: String,
+    },
     Crashed,
     Paused,
     Cancelled,
@@ -105,8 +110,50 @@ pub(crate) async fn run_feature_loop(
             &format!("Error interno del ejecutor: {err}"),
         )
         .await;
+    } else if shared.crash_hook.is_none() {
+        // Crash tests stop the runner on purpose and leave the task as is.
+        interrupt_if_left_running(&shared, &feature_id).await;
     }
     drop(cmd_rx);
+}
+
+/// A runner that ends leaves its task finished, blocked, paused or waiting
+/// for an answer (which brings a runner back). One left `running` would show
+/// as working with nothing behind it: it is interrupted, so the user sees
+/// it stopped and can resume it.
+async fn interrupt_if_left_running(shared: &EngineShared, feature_id: &str) {
+    let Ok(feature) = shared.store.get_feature(feature_id).await else {
+        return;
+    };
+    // A planned task that has not started waits for the scheduler, not for
+    // this runner.
+    if feature.status != "running" || feature.workflow_started_at.is_none() {
+        return;
+    }
+    match shared
+        .store
+        .apply_feature_command(
+            feature_id,
+            FeatureCommand::Interrupt {
+                reason: crate::feature_summary::RUNNER_GONE_REASON.to_owned(),
+            },
+            Some(&shared.redactor),
+        )
+        .await
+    {
+        Ok(receipt) => {
+            shared
+                .events
+                .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                    &receipt.feature,
+                )))
+        }
+        Err(err) => tracing::warn!(
+            feature_id = %feature_id,
+            error = %shared.redactor.redact(&err.to_string()),
+            "could not interrupt a task its runner left running"
+        ),
+    }
 }
 
 async fn run_feature_loop_inner(
@@ -614,6 +661,14 @@ async fn run_feature_loop_inner(
                     InternalStepOutcome::Blocked { reason } => {
                         block_feature_with_technical_task(shared, feature_id, &step_id, &reason)
                             .await?;
+                        return Ok(());
+                    }
+                    InternalStepOutcome::StartBlocked { reason } => {
+                        let key = format!("{}:{step_id}", crate::start_heal::START_BLOCK_KEY);
+                        block_feature_with_keyed_technical_task(
+                            shared, feature_id, &step_id, &key, &reason,
+                        )
+                        .await?;
                         return Ok(());
                     }
                     InternalStepOutcome::Crashed => return Ok(()),
@@ -1370,7 +1425,7 @@ pub(crate) async fn execute_agent_step(
                             return Ok(None);
                         }
                         crate::task_attempts::FailureVerdict::Fail => {
-                            return Ok(Some(InternalStepOutcome::Blocked {
+                            return Ok(Some(InternalStepOutcome::StartBlocked {
                                 reason: crate::task_attempts::start_failure_reason(
                                     &agent_def.name,
                                     &unit_model.provider,
@@ -1724,6 +1779,7 @@ pub(crate) async fn execute_agent_step(
                                             ..
                                         } => {
                                             shared.usage_limits.note_success(&unit_model.provider);
+                                            shared.usage_limits.clear_start_failures(feature_id);
                                             if !ft.is_empty() {
                                                 final_text = ft;
                                             }

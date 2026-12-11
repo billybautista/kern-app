@@ -484,7 +484,11 @@ pub fn transition(
                     command: command_name,
                 });
             }
-            if state.status != FeatureStatus::Running {
+            // A wait with no pending task behind it can only be left by
+            // blocking it: no answer will ever come to resolve it.
+            let stale_wait =
+                state.status == FeatureStatus::WaitingForUser && state.pending_human_tasks == 0;
+            if state.status != FeatureStatus::Running && !stale_wait {
                 return Err(TransitionError::InvalidTransition {
                     from: state.status,
                     command: command_name,
@@ -808,6 +812,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_wait_with_no_pending_task_can_be_blocked_and_one_with_a_task_cannot() {
+        let block = || FeatureCommand::Block {
+            reason: "stale".to_owned(),
+        };
+        let stale = transition(&state(FeatureStatus::WaitingForUser, 0), block()).unwrap();
+        assert_eq!(stale.next_state.status, FeatureStatus::Blocked);
+        assert_eq!(
+            stale.interval_action,
+            IntervalAction::Switch(IntervalKind::TechBlocked)
+        );
+        assert!(transition(&state(FeatureStatus::WaitingForUser, 1), block()).is_err());
     }
 
     #[test]

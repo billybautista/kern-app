@@ -271,6 +271,10 @@ impl ScriptProvider {
         self.0.broken.store(true, Ordering::SeqCst);
     }
 
+    fn fix_start(&self) {
+        self.0.broken.store(false, Ordering::SeqCst);
+    }
+
     fn let_through(&self, turns: usize) {
         self.0.gate.add_permits(turns);
     }
@@ -1288,9 +1292,22 @@ async fn ac_3_a_chosen_model_and_the_biggest_size_are_not_left_after_two_failure
 
 #[tokio::test]
 async fn ac_3_environment_fatal_and_authentication_errors_are_not_retried() {
-    for class in [ErrorClass::Environment, ErrorClass::Fatal, ErrorClass::Auth] {
+    let (env, id) = failing_task(ErrorClass::Fatal, &single_task_plan("normal"), None).await;
+    assert_eq!(total_turns(&env), 1);
+    assert_eq!(task_info(&env, &id, "t1").await.attempts, 0);
+    // A provider that cannot run is no attempt of the task: each installed
+    // provider gets one turn, none of them twice, and then the step stops.
+    for class in [ErrorClass::Environment, ErrorClass::Auth] {
         let (env, id) = failing_task(class, &single_task_plan("normal"), None).await;
-        assert_eq!(total_turns(&env), 1, "{class:?}");
+        assert_eq!(
+            (
+                env.dev.turn_count(),
+                env.cheap.turn_count(),
+                env.top.turn_count()
+            ),
+            (1, 1, 1),
+            "{class:?}"
+        );
         assert_eq!(task_info(&env, &id, "t1").await.attempts, 0, "{class:?}");
     }
 }
@@ -1993,7 +2010,7 @@ async fn a_provider_that_cannot_start_is_skipped_for_the_next_model() {
 }
 
 #[tokio::test]
-async fn a_provider_that_cannot_start_without_a_fallback_says_how_to_go_on() {
+async fn a_provider_that_cannot_start_without_a_fallback_goes_on_with_another_installed_one() {
     let scripts = Scripts {
         dev: Box::new(reply),
         cheap: Box::new(reply),
@@ -2001,6 +2018,38 @@ async fn a_provider_that_cannot_start_without_a_fallback_says_how_to_go_on() {
     };
     let env = environment(WorkLimits::new(2, 1), scripts).await;
     env.cheap.break_start();
+    let id = small_feature(&env, "Sin respaldo").await;
+    env.engine.start_feature(&id).await.unwrap();
+    until_status(&env, &id, FeatureStatus::Completed).await;
+    assert_eq!(env.cheap.turn_count(), 0);
+    assert_eq!(env.dev.turn_count() + env.top.turn_count(), 1);
+    assert_eq!(task_info(&env, &id, "t1").await.attempts, 0);
+    let notes: Vec<Value> = env
+        .store
+        .list_feature_events(&id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "escalation")
+        .map(|event| serde_json::from_str::<Value>(&event.payload_json).unwrap())
+        .filter(|payload| payload["stage"] == "model_fallback")
+        .collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let reason = notes[0]["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("no está en su cadena"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_provider_that_cannot_start_with_nothing_else_installed_says_how_to_go_on() {
+    let scripts = Scripts {
+        dev: Box::new(reply),
+        cheap: Box::new(reply),
+        top: Box::new(reply),
+    };
+    let env = environment(WorkLimits::new(2, 1), scripts).await;
+    env.cheap.break_start();
+    env.dev.break_start();
+    env.top.break_start();
     let id = small_feature(&env, "Sin respaldo").await;
     env.engine.start_feature(&id).await.unwrap();
     until_status(&env, &id, FeatureStatus::Blocked).await;
@@ -2011,11 +2060,49 @@ async fn a_provider_that_cannot_start_without_a_fallback_says_how_to_go_on() {
         .unwrap();
     assert_eq!(blocks.len(), 1, "{blocks:?}");
     let text = &blocks[0].instructions_md;
-    assert!(text.contains("no pudo arrancar con cheap_p"), "{text}");
+    assert!(text.contains("no pudo arrancar con"), "{text}");
     assert!(text.contains("bind: operation not permitted"), "{text}");
+    assert!(text.contains("probó"), "{text}");
     assert!(text.contains("Cambiar modelo"), "{text}");
     assert!(
         !text.contains("Error interno del ejecutor"),
         "a provider that cannot start is no engine error: {text}"
     );
+}
+
+#[tokio::test]
+async fn a_task_blocked_at_start_is_resumed_by_kern_once_a_provider_can_start() {
+    let scripts = Scripts {
+        dev: Box::new(reply),
+        cheap: Box::new(reply),
+        top: Box::new(reply),
+    };
+    let env = environment(WorkLimits::new(2, 1), scripts).await;
+    env.cheap.break_start();
+    env.dev.break_start();
+    env.top.break_start();
+    let id = small_feature(&env, "Vuelve sola").await;
+    env.engine.start_feature(&id).await.unwrap();
+    until_status(&env, &id, FeatureStatus::Blocked).await;
+
+    // Nothing changed: the retry blocks again, and the tries run out. Each
+    // try waits out the minute a provider that failed is skipped.
+    let mut tries = 0;
+    loop {
+        advance(&env, 61);
+        if env.engine.retry_start_blocks("prueba").await.is_empty() {
+            break;
+        }
+        tries += 1;
+        until_status(&env, &id, FeatureStatus::Blocked).await;
+    }
+    assert_eq!(tries, engine::start_heal::MAX_AUTO_RETRIES);
+
+    // A fresh engine (a new kernd) has its own tries; the provider works now.
+    env.cheap.fix_start();
+    advance(&env, 61);
+    let again = restart(&env);
+    assert_eq!(again.retry_start_blocks("prueba").await, vec![id.clone()]);
+    until_status(&env, &id, FeatureStatus::Completed).await;
+    assert_eq!(env.cheap.tasks(), ["t1"]);
 }
