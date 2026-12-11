@@ -490,6 +490,18 @@ pub async fn handle_thread_plan_delivery(
     to_value(&backlog)
 }
 
+pub async fn handle_thread_plan_level(
+    params: Option<Value>,
+    ctx: &RpcContext,
+) -> Result<Value, RpcError> {
+    let params: protocol::ThreadPlanLevelParams = parse_params(params)?;
+    ctx.engine
+        .set_thread_plan_level(params)
+        .await
+        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
+    to_value(&ThreadBacklogMessageResult { started: true })
+}
+
 pub async fn handle_thread_waves(
     params: Option<Value>,
     ctx: &RpcContext,

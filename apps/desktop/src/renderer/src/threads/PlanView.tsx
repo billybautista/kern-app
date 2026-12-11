@@ -64,6 +64,11 @@ function describeEdit(
   edit: PlanEdit,
   t: ReturnType<typeof useI18n>["t"],
 ): string | null {
+  if (edit.type === "level") {
+    return t(
+      edit.level === "large" ? "plan.edit.levelLarge" : "plan.edit.levelMedium",
+    );
+  }
   if (edit.type === "delivery") {
     return t("plan.edit.delivery", { to: t(DELIVERY_KEYS[edit.delivery]) });
   }

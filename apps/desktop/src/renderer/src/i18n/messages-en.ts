@@ -693,6 +693,15 @@ export const messagesEn: Record<I18nKey, string> = {
   "backlog.title": "Plan",
   "plan.name.features": "Functional Plan",
   "plan.name.technical": "Technical Plan",
+  "plan.name.work": "Work plan",
+  "plan.level.medium":
+    "Medium request: the Tech Lead plans it and the devs build it.",
+  "plan.level.large":
+    "Large request: the Coordinator and the Tech Lead planned it and the devs work in parallel.",
+  "plan.edit.levelLarge": "Made again as a large request.",
+  "plan.edit.levelMedium": "Made again as a medium request.",
+  "plan.level.toLarge": "Make it large",
+  "plan.level.toMedium": "Make it medium",
   "backlog.confirmed": "Confirmed",
   "backlog.running": "Preparing the tasks…",
   "backlog.failed": "The plan could not be made:",
@@ -997,7 +1006,7 @@ export const messagesEn: Record<I18nKey, string> = {
   "settings.page.general": "General",
   "settings.page.repositories": "Repositories",
   "plan.team.title": "Team of this request",
-  "plan.team.role.pm": "PM",
+  "plan.team.role.pm": "Coordinator",
   "plan.team.role.techLead": "Tech Lead",
   "plan.team.role.dev": "Dev",
   "plan.team.models": "Model in this session",
@@ -1015,17 +1024,17 @@ export const messagesEn: Record<I18nKey, string> = {
   "project.team.saved": "Project rules saved.",
   "settings.page.team": "Team",
   "settings.team.intro":
-    "The agents that do the work. The PM understands the request, the Tech Lead splits it into tasks and gives them to the devs, and another dev reviews each one.",
-  "settings.team.role.pm": "PM",
+    "The agents that do the work. The Coordinator talks with you and understands the request, the Tech Lead splits it into tasks and gives them to the devs, and another dev reviews each one.",
+  "settings.team.role.pm": "Coordinator",
   "settings.team.role.pmHelp":
-    "Understands the request from the user's side and writes what to build.",
+    "The one you talk to in the chat: understands the request, proposes the team and tells you how it goes. Without a model of its own it uses the chat's.",
   "settings.team.role.techLead": "Tech Lead",
   "settings.team.role.techLeadHelp":
-    "Splits the request into tasks with the PM, specifies each one and gives it to a dev.",
+    "Splits the request into tasks, specifies each one and gives it to a dev.",
   "settings.team.role.dev": "Devs",
   "settings.team.role.devHelp":
     "Build the tasks they are given and review the tasks of other devs.",
-  "settings.team.addPm": "Add PM",
+  "settings.team.addPm": "Add Coordinator",
   "settings.team.addTechLead": "Add Tech Lead",
   "settings.team.addDev": "Add dev",
   "settings.team.name": "Name",

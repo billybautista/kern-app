@@ -1,6 +1,6 @@
 //! Whether the worktrees of a plan's tasks would get everything the user has.
 //!
-//! The PM and the Tech Lead read the user's checkout, but every task starts
+//! The Coordinator and the Tech Lead read the user's checkout, but every task starts
 //! from the base branch on `origin`. Code that is only staged, not committed or
 //! not pushed is in the plan and missing from the worktrees, so the plan waits
 //! until it is pushed or the user confirms anyway. And a task that was blocked

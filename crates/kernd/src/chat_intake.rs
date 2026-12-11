@@ -19,19 +19,24 @@ pub fn board_skill() -> agents::AgentSkill {
 pub enum IntakeDecision {
     /// A single task.
     Task,
-    /// A set of tasks, or a set of sets.
-    Tasks,
+    /// A plan of tasks, with how much of the team it needs when the agent
+    /// said so.
+    Tasks(Option<protocol::PlanLevel>),
 }
 
 const TASK_MARKER: &str = "[[kern:task]]";
 const TASKS_MARKER: &str = "[[kern:tasks]]";
+const MEDIUM_MARKER: &str = "[[kern:tasks:medium]]";
+const LARGE_MARKER: &str = "[[kern:tasks:large]]";
 
 /// The last line that is exactly a marker decides. A marker that is misspelled
 /// or sits inside a line is not one, so the message stays a conversation.
 pub fn intake_decision(reply: &str) -> Option<IntakeDecision> {
     reply.lines().rev().find_map(|line| match line.trim() {
         TASK_MARKER => Some(IntakeDecision::Task),
-        TASKS_MARKER => Some(IntakeDecision::Tasks),
+        TASKS_MARKER => Some(IntakeDecision::Tasks(None)),
+        MEDIUM_MARKER => Some(IntakeDecision::Tasks(Some(protocol::PlanLevel::Medium))),
+        LARGE_MARKER => Some(IntakeDecision::Tasks(Some(protocol::PlanLevel::Large))),
         _ => None,
     })
 }
@@ -48,8 +53,21 @@ mod tests {
         );
         assert_eq!(
             intake_decision("Entendí.\n\n  [[kern:tasks]]  \n"),
-            Some(IntakeDecision::Tasks)
+            Some(IntakeDecision::Tasks(None))
         );
+    }
+
+    #[test]
+    fn reads_the_level_of_a_plan() {
+        assert_eq!(
+            intake_decision("Lo armamos con el equipo.\n[[kern:tasks:large]]"),
+            Some(IntakeDecision::Tasks(Some(protocol::PlanLevel::Large)))
+        );
+        assert_eq!(
+            intake_decision("[[kern:tasks:medium]]"),
+            Some(IntakeDecision::Tasks(Some(protocol::PlanLevel::Medium)))
+        );
+        assert_eq!(intake_decision("[[kern:tasks:huge]]"), None);
     }
 
     #[test]
@@ -76,7 +94,7 @@ mod tests {
     fn the_last_marker_wins() {
         assert_eq!(
             intake_decision("[[kern:task]]\nmejor:\n[[kern:tasks]]"),
-            Some(IntakeDecision::Tasks)
+            Some(IntakeDecision::Tasks(None))
         );
     }
 }

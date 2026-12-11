@@ -149,6 +149,18 @@ pub enum BacklogPhase {
     Tasks,
 }
 
+/// How much of the team a request needs. A single task has no plan: the chat
+/// does it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanLevel {
+    /// The Tech Lead plans it alone and devs build it.
+    Medium,
+    /// The Coordinator understands it and proposes the team; the Tech Lead
+    /// writes the tasks.
+    Large,
+}
+
 /// What the orchestrator understood of the request, before proposing anything.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -219,6 +231,13 @@ pub struct Backlog {
     /// The team as this plan runs it. Filled when the plan is read, not stored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub team: Vec<PlanAgentInfo>,
+    /// How much of the team the request needs. Absent in plans made before
+    /// levels, which confirm each step apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<PlanLevel>,
+    /// Why this team, in words for the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_reason: Option<String>,
 }
 
 /// A change the user made to the plan itself, recorded in the version it creates.
@@ -245,6 +264,8 @@ pub enum PlanEdit {
     Assigned { key: String, assignee: String },
     /// The tasks reach the user another way.
     Delivery { delivery: DeliveryMode },
+    /// The plan was made again for another level.
+    Level { level: PlanLevel },
 }
 
 /// How the tasks of a plan reach the user.
@@ -331,6 +352,15 @@ pub struct ThreadPlanClassifyParams {
     /// The version the user was looking at; it must still be the latest.
     pub version: u32,
     pub kind: BacklogKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPlanLevelParams {
+    pub thread_id: String,
+    /// The version the user was looking at; it must still be the latest.
+    pub version: u32,
+    pub level: PlanLevel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

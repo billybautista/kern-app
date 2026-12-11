@@ -686,6 +686,15 @@ export const messagesEs = {
   "backlog.title": "Plan",
   "plan.name.features": "Plan funcional",
   "plan.name.technical": "Plan técnico",
+  "plan.name.work": "Plan de trabajo",
+  "plan.level.medium":
+    "Pedido mediano: lo planifica el Tech Lead y lo construyen los devs.",
+  "plan.level.large":
+    "Pedido grande: el Coordinador y el Tech Lead lo planificaron y los devs trabajan en paralelo.",
+  "plan.edit.levelLarge": "Rehecho como pedido grande.",
+  "plan.edit.levelMedium": "Rehecho como pedido mediano.",
+  "plan.level.toLarge": "Hacelo como grande",
+  "plan.level.toMedium": "Hacelo como mediano",
   "backlog.confirmed": "Confirmadas",
   "backlog.running": "Armando las tasks…",
   "backlog.failed": "No se pudo armar el plan:",

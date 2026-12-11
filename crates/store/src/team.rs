@@ -153,7 +153,7 @@ impl Store {
             model: None,
         };
         let defaults = [
-            ("PM", ROLE_PM, claude()),
+            ("Coordinador", ROLE_PM, claude()),
             ("Tech Lead", ROLE_TECH_LEAD, claude()),
             ("Dev", ROLE_DEV, claude()),
         ];

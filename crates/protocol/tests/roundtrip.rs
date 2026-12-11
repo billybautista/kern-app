@@ -515,7 +515,7 @@ fn method_names_are_lowercase_with_dots() {
     assert_eq!(methods::FilesRead::NAME, "files.read");
     assert_eq!(methods::RepoIcon::NAME, "repo.icon");
     assert_eq!(methods::SystemActivity::NAME, "system.activity");
-    assert_eq!(methods::ALL.len(), 101);
+    assert_eq!(methods::ALL.len(), 102);
     assert_eq!(methods::ThreadEnvironment::NAME, "thread.environment");
     assert_eq!(methods::FeatureSetSize::NAME, "feature.set_size");
     assert_eq!(methods::ProjectCreate::NAME, "project.create");

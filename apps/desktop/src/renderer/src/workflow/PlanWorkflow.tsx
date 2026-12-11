@@ -255,7 +255,10 @@ export function PlanWorkflow({
   const panelOpen = usePersistedStore(sessionPanelOpenStore);
   const panelTab = usePersistedStore(sessionPanelTabStore);
   const agents = planAgents(backlog, providers);
-  const team = backlog.team ?? [];
+  // A medium request is planned by the Tech Lead alone.
+  const team = (backlog.team ?? []).filter(
+    (agent) => backlog.level !== "medium" || agent.role !== "pm",
+  );
   if (agents.length === 0 && team.length === 0) {
     return null;
   }

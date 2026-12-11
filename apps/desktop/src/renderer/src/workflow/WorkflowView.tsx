@@ -20,8 +20,12 @@ const MUTED =
 export function workflowVersion(
   state: ThreadBacklogVersionsResult | null,
 ): Backlog | undefined {
+  // A plan with a level shows its team in the plan card: there is no
+  // workflow to confirm apart.
+  const latest = state?.versions.at(-1);
   if (
-    state?.versions.at(-1)?.phase === "understanding" ||
+    latest?.phase === "understanding" ||
+    latest?.level != null ||
     workflowPreparing(state)
   ) {
     return undefined;
