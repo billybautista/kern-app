@@ -32,9 +32,9 @@ pub use content_version::content_version;
 pub use delivery::{CommitOutcome, Delivery, PushOutcome, is_sensitive_file_path};
 pub use error::{DeliveryError, GitError};
 pub use gh_cli::{
-    DO_NOT_MERGE_END, DO_NOT_MERGE_START, GhCli, PrRef, RELATED_PRS_END, RELATED_PRS_START,
-    remove_delimited_block, render_do_not_merge_notice, render_related_prs_block,
-    upsert_delimited_block, upsert_related_prs_block,
+    DO_NOT_MERGE_END, DO_NOT_MERGE_START, GH_AUTH_TIMEOUT, GhAuth, GhCli, PrRef, RELATED_PRS_END,
+    RELATED_PRS_START, classify_gh_auth, remove_delimited_block, render_do_not_merge_notice,
+    render_related_prs_block, upsert_delimited_block, upsert_related_prs_block,
 };
 pub use git_cli::{DEFAULT_GIT_TIMEOUT, DEFAULT_INSTALL_TIMEOUT, GitCli, GitConfig, GitOutput};
 pub use integration::{MergeOutcome, ensure_integration_worktree, merge_task, task_changed_files};

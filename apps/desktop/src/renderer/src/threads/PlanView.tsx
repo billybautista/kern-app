@@ -16,6 +16,7 @@ import { getKerndClient } from "../kernd-connection";
 import { backlogChanged } from "../kernd-data";
 import { mapKerndErrorToI18nKey } from "../kernd-data/error-mapping";
 import { useLocalWork } from "../kernd-data/use-local-work";
+import { EnvironmentNotice } from "./EnvironmentNotice";
 import { LocalWorkNotice } from "./LocalWorkNotice";
 import { PlanChangeComposer } from "./PlanChangeComposer";
 import { PlanSideChat, type PlanSideChatStatus } from "./PlanSideChat";
@@ -477,6 +478,10 @@ export function PlanView({
   const actions =
     phase !== "workflow" && (phase !== "tasks" || pending > 0) ? (
       <div className="flex flex-col gap-[var(--kern-space-2)]">
+        <EnvironmentNotice
+          threadId={threadId}
+          enabled={phase === "tasks" && !approved && pending > 0}
+        />
         {phase === "tasks" ? (
           <LocalWorkNotice
             work={localWork}

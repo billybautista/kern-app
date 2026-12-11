@@ -711,6 +711,34 @@ export const messagesEn: Record<I18nKey, string> = {
     "Could not push it: check that no file has secrets and that origin has no new commits, or do it yourself.",
   "localWork.recheck": "I pushed it, check again",
   "localWork.confirmAnyway": "Approve anyway",
+  "environment.title":
+    "Before approving: this Mac is missing something the tasks need",
+  "environment.titleCovered": "Worth knowing before approving",
+  "environment.providerMissing":
+    "{provider} is not installed. Used by: {agents}.",
+  "environment.providerMissing.fix":
+    "Install it or change those agents' model in Team, then check again.",
+  "environment.providerLoggedOut":
+    "{provider} is not logged in. Used by: {agents}.",
+  "environment.providerLoggedOut.fix":
+    "Log in to {provider} from the terminal, then check again.",
+  "environment.gitMissing": "git was not found.",
+  "environment.gitMissing.fix":
+    "Install it with “xcode-select --install” in the terminal, then check again.",
+  "environment.ghMissing":
+    "gh (GitHub CLI) was not found: without it Kern cannot open the PRs.",
+  "environment.ghMissing.fix":
+    "Install it with “brew install gh”, run “gh auth login”, then check again.",
+  "environment.ghLoggedOut":
+    "gh is not logged in to GitHub: Kern will not be able to open the PRs.",
+  "environment.ghLoggedOut.fix":
+    "Run “gh auth login” in the terminal, then check again.",
+  "environment.toolMissing":
+    "{tool} was not found; {repos} installs its dependencies with it.",
+  "environment.toolMissing.fix": "Install it, then check again.",
+  "environment.covered": "Nothing stops: Kern goes on with the backup model.",
+  "environment.recheck": "I fixed it, check again",
+  "environment.checking": "Checking…",
   "backlog.change.send": "Send",
   "backlog.change.cancel": "Cancel",
   "backlog.item.new": "New",
