@@ -294,7 +294,7 @@ test("answers a decision of a task opened from the board and goes back to the sa
   await card.getByTestId("task-send-answer").click();
   await expect(card).toHaveCount(0);
 
-  await page.getByTestId("session-back-to-chat").click();
+  await page.getByTestId("task-back-to-board").click();
   await expect(page.getByTestId("session-board")).toBeVisible();
   await expect(waits).toHaveCount(0);
   await expect(composer).toBeVisible();

@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   BookOpen,
   Bot,
   Brain,
@@ -175,8 +176,11 @@ function TasksTab({
   repositories,
   onOpenFeature,
   fullscreen,
+  task,
 }: {
   fullscreen: boolean;
+  /** A task open in the board's place, with the way back to it. */
+  task?: TaskInPanel | undefined;
   threadId: string;
   openTaskId: string | null;
   repositories: ReadonlyArray<{ id: string; name: string }>;
@@ -194,6 +198,29 @@ function TasksTab({
         repositories={repositories}
         onOpenFeature={onOpenFeature}
       />
+    );
+  }
+  // An open task takes the board's place instead of adding a column.
+  if (task !== undefined) {
+    return (
+      <div className="flex flex-col gap-[var(--kern-space-2)]">
+        <Button
+          size="sm"
+          variant="ghost"
+          data-testid="task-back-to-board"
+          className="-ml-[var(--kern-space-2)] self-start"
+          onClick={task.onClose}
+        >
+          <ArrowLeft aria-hidden size={14} strokeWidth={1.75} />
+          {t("board.page")}
+        </Button>
+        <section
+          ref={task.slot}
+          data-testid="task-thread"
+          aria-label={t("session.task.details")}
+          className="[overflow-wrap:anywhere]"
+        />
+      </div>
     );
   }
   if (board.error === null && board.cards.length === 0) {
@@ -220,11 +247,11 @@ function TasksTab({
             className="flex flex-col gap-[var(--kern-space-2)]"
           >
             <h3
-              className={`flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] ${BOARD_COLUMN_TONES[column.id]}`}
+              className={`flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-sm)] font-medium text-[var(--kern-color-text-muted)]`}
             >
               <span
                 aria-hidden
-                className="size-2 shrink-0 rounded-[var(--kern-radius-full)] bg-current"
+                className={`size-1.5 shrink-0 rounded-[var(--kern-radius-full)] bg-current ${BOARD_COLUMN_TONES[column.id]}`}
               />
               <span className="flex-1 truncate">{t(column.labelKey)}</span>
               <span className="tabular-nums text-[length:var(--kern-font-size-sm)] text-[var(--kern-color-text-muted)]">
@@ -250,6 +277,12 @@ function TasksTab({
   );
 }
 
+/** Where an open task is drawn in the panel, and how to go back to the board. */
+export interface TaskInPanel {
+  slot: (element: HTMLElement | null) => void;
+  onClose: () => void;
+}
+
 export interface SessionPanelProps {
   workspaceId: string;
   threadId: string | null;
@@ -262,6 +295,8 @@ export interface SessionPanelProps {
   onOpenFeature: (featureId: string) => void;
   /** The session's chat, where changes asked from the plan go. */
   planChat?: PlanChat | undefined;
+  /** The task open now, drawn in the board's place. */
+  task?: TaskInPanel | undefined;
 }
 
 /**
@@ -278,6 +313,7 @@ export function SessionPanel({
   repositories,
   onOpenFeature,
   planChat,
+  task,
 }: SessionPanelProps) {
   const { t } = useI18n();
   const width = usePersistedStore(sessionPanelWidthStore);
@@ -454,6 +490,7 @@ export function SessionPanel({
             openTaskId={openTaskId}
             repositories={repositories}
             onOpenFeature={onOpenFeature}
+            task={fullscreen ? undefined : task}
           />
         ) : (
           <p className={MUTED}>{t("session.panel.tasks.empty")}</p>

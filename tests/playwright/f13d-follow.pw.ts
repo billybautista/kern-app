@@ -149,6 +149,8 @@ test("pausing freezes the execution clock and resuming continues it @AC-2 @WS-DO
   await openFeatureFromList(page);
   await expect(page.getByTestId("feature-resume")).toHaveCount(0);
 
+  // Pausing is rare: it waits in "…".
+  await page.getByTestId("feature-more").click();
   await page.getByTestId("feature-pause").click();
   await expect(page.getByTestId("feature-resume")).toBeVisible();
   await expect(page.getByTestId("feature-pause")).toHaveCount(0);
