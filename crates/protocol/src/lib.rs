@@ -106,11 +106,11 @@ pub use project_knowledge::{
     ProjectNoteSaveParams,
 };
 pub use projects::{
-    BoardAgentInfo, BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, PlanWaiting,
-    ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams,
-    ProjectListResult, ProjectUpdateParams, ThreadCreateParams, ThreadDeleteParams,
-    ThreadDeleteResult, ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult,
-    ThreadMoveParams,
+    BoardAgentInfo, BoardCard, BoardColumnInfo, BoardCrewMember, BoardCrewState, BoardResult,
+    BoardWaitInfo, PlanWaiting, ProjectCreateParams, ProjectDeleteResult, ProjectIdParams,
+    ProjectInfo, ProjectListParams, ProjectListResult, ProjectUpdateParams, ThreadCreateParams,
+    ThreadDeleteParams, ThreadDeleteResult, ThreadIdParams, ThreadInfo, ThreadListParams,
+    ThreadListResult, ThreadMoveParams,
 };
 pub use providers::{
     ProviderAuthState, ProviderCapabilitiesInfo, ProviderInfo, ProviderModelInfo,
