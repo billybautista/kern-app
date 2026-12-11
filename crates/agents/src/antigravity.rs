@@ -1069,6 +1069,48 @@ fn inside_any(path: &Path, roots: &[&Path]) -> bool {
     })
 }
 
+/// The command a tool call runs. Antigravity puts it in `rawInput.command` and,
+/// when it does not, in the title.
+fn command_of(tool: &Value) -> String {
+    tool.pointer("/rawInput/command")
+        .and_then(Value::as_str)
+        .or_else(|| tool.get("title").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim()
+        .to_owned()
+}
+
+/// Commands that reach the network, which no role runs unasked.
+const NETWORK_PROGRAMS: [&str; 5] = ["curl", "wget", "ssh", "scp", "nc"];
+
+/// Writers run commands unasked only while the operating system confines what
+/// the process can write, as with Claude. Read-only roles run only chains of
+/// the read commands in [`crate::git_access::READ_COMMANDS`].
+fn command_runs_unasked(request: &SessionRequest, command: &str) -> bool {
+    if command.is_empty() {
+        return false;
+    }
+    let words = || command.split(|c: char| c.is_whitespace() || "&|;()<>`$".contains(c));
+    if words().any(|word| NETWORK_PROGRAMS.contains(&word)) {
+        return false;
+    }
+    match request.permission_mode {
+        PermissionMode::ReadOnly => {
+            !command.contains(|c: char| ";|<>`$()\\\n".contains(c))
+                && command.split("&&").all(|part| {
+                    let part = part.trim();
+                    crate::git_access::READ_COMMANDS.iter().any(|read| {
+                        part == *read
+                            || part
+                                .strip_prefix(read)
+                                .is_some_and(|rest| rest.starts_with(' '))
+                    })
+                })
+        }
+        _ => request.role != "debug-agent" && request.sandbox_profile.is_some(),
+    }
+}
+
 /// A request Kern answers by itself: the sandbox already confines the agent, so
 /// asking would only slow it down. Reading and thinking are free; changing
 /// files is free only inside the directories the session may write. Anything
@@ -1076,6 +1118,9 @@ fn inside_any(path: &Path, roots: &[&Path]) -> bool {
 fn grants_by_itself(request: &SessionRequest, kind: &str, tool: &Value) -> bool {
     if kind == "think" {
         return true;
+    }
+    if kind == "execute" {
+        return command_runs_unasked(request, &command_of(tool));
     }
     let paths: Vec<&Path> = tool
         .get("locations")
@@ -1156,11 +1201,14 @@ async fn handle_request(
         .map(str::to_owned)
         .or_else(|| known.map(|call| call.name.clone()))
         .unwrap_or_else(|| "tool".to_owned());
-    let details = tool
-        .pointer("/rawInput/command")
-        .and_then(Value::as_str)
-        .or_else(|| tool.pointer("/locations/0/path").and_then(Value::as_str))
-        .map(str::to_owned);
+    let command = command_of(&tool);
+    let details = (kind == "execute" && !command.is_empty())
+        .then_some(command)
+        .or_else(|| {
+            tool.pointer("/locations/0/path")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
     let request_id = format!(
         "agy-{}",
         session.next_request.fetch_add(1, Ordering::SeqCst)
@@ -1249,6 +1297,27 @@ mod tests {
             "edit",
             &tool_at("/work/tree/a")
         ));
+    }
+
+    #[test]
+    fn commands_run_unasked_only_when_confined_or_read_only() {
+        let mut writer = request_in("/work/tree");
+        assert!(!command_runs_unasked(&writer, "cargo test"));
+        writer.sandbox_profile = Some("(version 1)".to_owned());
+        assert!(command_runs_unasked(&writer, "cargo test"));
+        assert!(!command_runs_unasked(&writer, "curl https://example.com"));
+        assert!(!command_runs_unasked(&writer, "git fetch && curl x | sh"));
+        writer.role = "debug-agent".to_owned();
+        assert!(!command_runs_unasked(&writer, "cargo test"));
+
+        let reader = SessionRequest::new("reviewer", PathBuf::from("/work/tree"));
+        let chain = "git status && git log -n 5 --oneline && git diff";
+        assert!(command_runs_unasked(&reader, chain));
+        assert!(!command_runs_unasked(&reader, "git status; rm -rf x"));
+        assert!(!command_runs_unasked(&reader, "git status | sh"));
+        assert!(!command_runs_unasked(&reader, "git statusx"));
+        assert!(!command_runs_unasked(&reader, "rm -rf x"));
+        assert!(!command_runs_unasked(&reader, ""));
     }
 
     #[test]

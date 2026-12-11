@@ -456,6 +456,9 @@ export const messagesEs = {
   "feature.controls.more": "Más acciones",
   "feature.controls.pause": "Pausar",
   "feature.controls.resume": "Reanudar",
+  "feature.controls.retryStep": "Reintentar paso",
+  "feature.controls.retryStepHint":
+    "Descarta el permiso pendiente y vuelve a correr el paso: el agente lo pide de nuevo.",
   "feature.controls.cancel": "Cancelar task",
   "feature.technical.hint":
     "Si vuelve a fallar, cambiá el modelo de sus subtasks en el plan de trabajo, o cancelá la task.",

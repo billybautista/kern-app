@@ -146,6 +146,20 @@ export function featureActions(
 }
 
 /**
+ * A task that waits on a permission request can run its step again: the engine
+ * drops the request and the agent asks anew. Other waits need an answer.
+ */
+export function canRetryWaitingStep(
+  status: FeatureStatus,
+  pending: readonly HumanTaskItem[],
+): boolean {
+  return (
+    status === "waiting_for_user" &&
+    pending.some((task) => task.kind === "permission")
+  );
+}
+
+/**
  * Returns the content of the closing ```json fence of a task description,
  * or null. The opener is the last one at line start; JSON strings cannot hold
  * a real newline, so a fence inside a string never matches.

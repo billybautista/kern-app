@@ -14,6 +14,7 @@ import { useI18n } from "../i18n";
 import { CancelFeatureDialog } from "./CancelFeatureDialog";
 import { featureStatusKey, featureStatusTone } from "./feature-status";
 import {
+  canRetryWaitingStep,
   featureActions,
   formatDuration,
   groupTasksByRepo,
@@ -464,6 +465,18 @@ export function FeatureFollowPanel({
                 onClick={() => void actions.resume()}
               >
                 {t("feature.controls.resume")}
+              </Button>
+            ) : null}
+            {canRetryWaitingStep(feature.status, waiting) ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="feature-retry-step"
+                title={t("feature.controls.retryStepHint")}
+                disabled={actions.busy !== null}
+                onClick={() => void actions.resume()}
+              >
+                {t("feature.controls.retryStep")}
               </Button>
             ) : null}
             {allowed.pause || allowed.cancel ? (

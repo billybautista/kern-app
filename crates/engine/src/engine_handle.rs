@@ -708,9 +708,62 @@ impl EngineHandle {
         self.get_feature(feature_id).await
     }
 
+    /// "Retry the step" of a feature that waits on permission requests: the
+    /// runner leaves its wait through a pause and the requests are cancelled, so
+    /// the resume that follows runs the step again instead of waiting on an
+    /// answer nobody can give (the agent that asked may be gone). The caller
+    /// holds the lifecycle gate and ends with the ordinary resume.
+    async fn drop_stale_permission_waits(&self, feature_id: &str) -> Result<(), EngineError> {
+        let pending = self
+            .shared
+            .store
+            .list_pending_tasks_by_kind(feature_id, HumanTaskKind::Permission)
+            .await?;
+        if pending.is_empty() {
+            return Err(EngineError::InvalidState(
+                "la task no espera ningún permiso: respondé lo que pide".to_owned(),
+            ));
+        }
+        let receipt = self
+            .shared
+            .store
+            .apply_feature_command(
+                feature_id,
+                FeatureCommand::Pause,
+                Some(&self.shared.redactor),
+            )
+            .await?;
+        // The runner leaves its wait on this command, before it reads the
+        // requests again, so cancelling them below cannot end the step.
+        self.send_cmd(feature_id, RunnerCommand::Pause);
+        self.shared
+            .events
+            .publish(FeatureNotification::FeatureUpdated(feature_to_summary(
+                &receipt.feature,
+            )));
+        for task in pending {
+            let cancelled = self
+                .shared
+                .store
+                .cancel_human_task(&task.id, Some(&self.shared.redactor))
+                .await?;
+            self.shared
+                .events
+                .publish(FeatureNotification::TaskResolved {
+                    task: crate::feature_summary::task_record_to_protocol(cancelled.task),
+                    feature_status: protocol::FeatureStatus::Paused,
+                    remaining_pending_tasks: cancelled.remaining_pending_tasks,
+                });
+        }
+        Ok(())
+    }
+
     pub async fn resume_feature(&self, feature_id: &str) -> Result<FeatureDetail, EngineError> {
         let _gate = self.shared.lifecycle_gate(feature_id).await;
         let feature = self.shared.store.get_feature(feature_id).await?;
+        if feature.status == "waiting_for_user" {
+            self.drop_stale_permission_waits(feature_id).await?;
+        }
         if feature.status == "blocked" {
             crate::repo_readiness::refresh_untouched_worktrees(&self.shared, feature_id).await?;
         }
