@@ -341,7 +341,7 @@ export const messagesEs = {
   "errors.workflowInvalid":
     "El workflow no es válido. Revisá los errores antes de continuar.",
   "errors.featureNotReady": "La task todavía no está lista para esa operación.",
-  "errors.briefStale": "El brief cambió. Se cargó la versión vigente.",
+  "errors.briefStale": "La especificación cambió. Se cargó la versión vigente.",
 
   "shell.surface.terminal": "Terminal",
   "terminal.new": "Nueva terminal",
@@ -433,8 +433,8 @@ export const messagesEs = {
   "plan.rules.guarantees":
     "Las garantías de Kern son fijas y ninguna regla las desactiva: worktree aislado, sin secretos, un review de cada cambio, nada se sube sin tu aprobación.",
   "workflow.stepRules.placeholder": "Una regla por línea",
-  "feature.brief.title": "Brief",
-  "feature.brief.summary": "Brief y workflow",
+  "feature.brief.title": "Especificación",
+  "feature.brief.summary": "Especificación y workflow",
   "feature.controls.more": "Más acciones",
   "feature.controls.pause": "Pausar",
   "feature.controls.resume": "Reanudar",
@@ -685,7 +685,7 @@ export const messagesEs = {
   "plan.steps.rules": "Reglas de los pasos",
   "backlog.title": "Plan",
   "plan.name.features": "Plan funcional",
-  "plan.name.technical": "Technical Plan",
+  "plan.name.technical": "Plan técnico",
   "backlog.confirmed": "Confirmadas",
   "backlog.running": "Armando las tasks…",
   "backlog.failed": "No se pudo armar el plan:",
@@ -784,7 +784,7 @@ export const messagesEs = {
   "plan.workflow.byKern": "Lo hace Kern",
   "plan.details": "Ver funcionalidades y workflow",
   "plan.openBoard": "Ver el tablero",
-  "plan.workflow.short": "Camino corto: Developer y review, sin arquitectura.",
+  "plan.workflow.short": "Camino corto: un dev y review, sin arquitectura.",
   "plan.workflow.full": "Workflow completo del proyecto.",
   "plan.workflow.exceptions": "Distinto del workflow del proyecto",
   "plan.workflow.hint":
@@ -821,7 +821,7 @@ export const messagesEs = {
   "plan.confirm.workflow": "Confirmar",
   "plan.step.later": "Todavía no",
   "plan.step.close": "Ocultar",
-  "plan.developerPlan.title": "Qué hará el developer",
+  "plan.developerPlan.title": "Qué hará el dev",
   "plan.advice.providerAria": "Agente del paso {step}",
   "plan.advice.modelAria": "Modelo del paso {step}",
   "plan.classify.label": "Clasificación del pedido",
@@ -896,7 +896,7 @@ export const messagesEs = {
   "project.delete.confirm": "Borrar",
   "project.delete.busy":
     "El proyecto tiene tasks en curso. Esperá a que terminen o cancelalas.",
-  "board.column.backlog": "Backlog",
+  "board.column.backlog": "Por hacer",
   "board.column.todo": "Por hacer",
   "board.column.inProgress": "En curso",
   "board.column.review": "Code review",
@@ -957,7 +957,7 @@ export const messagesEs = {
   "diff.commentRemove": "Quitar el comentario de {path}:{line}",
   "diff.comments": "Comentarios ({count})",
   "diff.otherRepos": "Incluye otros repos",
-  "diff.send": "Pedir cambio al Developer",
+  "diff.send": "Pedir cambio al dev",
   "diff.sending": "Enviando…",
   "diff.sent": "Pedido de cambio enviado: {repo}.",
   "diff.needsDelivery":
@@ -1104,7 +1104,7 @@ export const messagesEs = {
   "workflow.card.title": "Workflow",
   "session.panel.tab.workflow": "Workflow",
   "session.panel.workflow.empty": "Este pedido todavía no tiene un workflow.",
-  "session.panel.tab.tasks": "Tareas",
+  "session.panel.tab.tasks": "Tablero",
   "session.panel.tab.changes": "Cambios",
   "session.panel.tab.context": "Contexto",
   "session.panel.tab.memory": "Memoria",

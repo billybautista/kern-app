@@ -6,7 +6,7 @@ const MUTED =
   "text-[length:var(--kern-font-size-xs)] text-[var(--kern-color-text-muted)]";
 const BODY = "text-[length:var(--kern-font-size-md)] leading-relaxed";
 const HEADING =
-  "text-[length:var(--kern-font-size-sm)] font-semibold uppercase tracking-wider text-[var(--kern-color-text-muted)]";
+  "text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]";
 
 /**
  * One version of the plan as text that reads on its own, in named sections so

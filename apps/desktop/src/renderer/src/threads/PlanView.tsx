@@ -92,7 +92,7 @@ export const CONFIRM_KEYS: Record<BacklogPhase, I18nKey> = {
 };
 
 const SECTION_HEADING =
-  "text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wider text-[var(--kern-color-text-muted)]";
+  "text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]";
 
 /** A line the latest change to the plan added or rewrote: tinted, to find it at a glance. */
 const CHANGED_LINE =
@@ -159,7 +159,7 @@ function UnderstandingBlock({
       className="flex flex-col gap-[var(--kern-space-6)]"
     >
       <div className="flex flex-col gap-[var(--kern-space-2)] rounded-[var(--kern-radius-lg)] border border-[var(--kern-color-border)] border-l-[3px] border-l-[var(--kern-color-accent)] bg-[var(--kern-color-surface)] px-[var(--kern-space-4)] py-[var(--kern-space-3)]">
-        <h4 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
+        <h4 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
           {t("plan.understanding.goal")}
           {goalChanged ? <ChangeBadge label="plan.change.changed" /> : null}
         </h4>

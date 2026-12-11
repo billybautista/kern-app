@@ -115,7 +115,7 @@ export function SettingsNav({ current, onSelect, hasCli }: SettingsNavProps) {
             key={group.titleKey}
             className="flex flex-col gap-[var(--kern-space-1)]"
           >
-            <span className="px-[var(--kern-space-2)] pb-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)] font-medium uppercase tracking-wider text-[var(--kern-color-text-muted)]">
+            <span className="px-[var(--kern-space-2)] pb-[var(--kern-space-1)] text-[length:var(--kern-font-size-xs)] font-medium text-[var(--kern-color-text-muted)]">
               {t(group.titleKey)}
             </span>
             {group.pages.map((page) => {

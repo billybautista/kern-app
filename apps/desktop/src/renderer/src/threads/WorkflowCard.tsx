@@ -28,7 +28,7 @@ export function WorkflowCard({
       aria-label={t("workflow.card.title")}
       className="my-[var(--kern-space-3)] flex w-full flex-col gap-[var(--kern-space-3)] rounded-[var(--kern-radius-xl)] border border-[var(--kern-color-border-strong)] bg-[var(--kern-color-surface)] p-[var(--kern-space-6)] shadow-sm"
     >
-      <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
+      <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold text-[var(--kern-color-text)] [&>svg]:text-[var(--kern-color-text-muted)]">
         <Workflow aria-hidden size={16} strokeWidth={2} />
         {t("workflow.card.title")}
       </h3>

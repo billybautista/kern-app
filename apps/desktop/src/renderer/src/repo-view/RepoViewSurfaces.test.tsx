@@ -177,7 +177,7 @@ describe("diff surface", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Agregar comentario" }));
     fireEvent.click(
-      screen.getByRole("button", { name: "Pedir cambio al Developer" }),
+      screen.getByRole("button", { name: "Pedir cambio al dev" }),
     );
 
     await waitFor(() =>
@@ -208,7 +208,7 @@ describe("diff surface", () => {
     fireEvent.click(screen.getByRole("button", { name: "Agregar comentario" }));
 
     const send = screen.getByRole("button", {
-      name: "Pedir cambio al Developer",
+      name: "Pedir cambio al dev",
     });
     expect((send as HTMLButtonElement).disabled).toBe(true);
     expect(calls.some((call) => call.method === "feature.reopen")).toBe(false);

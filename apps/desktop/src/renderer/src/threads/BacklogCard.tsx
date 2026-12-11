@@ -186,7 +186,7 @@ export function BacklogCard({
 
   const Icon = part === "features" ? ListChecks : ClipboardList;
   const heading = (
-    <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold uppercase tracking-wider text-[var(--kern-color-accent-text)]">
+    <h3 className="flex items-center gap-[var(--kern-space-2)] text-[length:var(--kern-font-size-md)] font-semibold text-[var(--kern-color-text)] [&>svg]:text-[var(--kern-color-text-muted)]">
       <Icon aria-hidden size={16} strokeWidth={2} />
       {t(TITLE_KEYS[part])}
     </h3>

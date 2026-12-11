@@ -74,7 +74,7 @@ test("a feature with two repos switches repo and a line comment asks the right D
     .click();
   await page.getByLabel("Comentario").fill("Rename build to compile");
   await page.getByRole("button", { name: "Agregar comentario" }).click();
-  await page.getByRole("button", { name: "Pedir cambio al Developer" }).click();
+  await page.getByRole("button", { name: "Pedir cambio al dev" }).click();
 
   await expect(page.getByRole("status")).toBeVisible();
   const sent = (await controlRequests()).filter(
