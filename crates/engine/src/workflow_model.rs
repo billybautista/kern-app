@@ -372,6 +372,25 @@ impl Workflow {
         self.steps.len() != before || !writers.is_empty()
     }
 
+    /// Takes out the technical plan and its approval: the plan the user
+    /// approved already spelled out what the developer does.
+    pub fn drop_plan_steps(&mut self) -> bool {
+        let planners: Vec<String> = self
+            .agents
+            .iter()
+            .filter(|agent| agent.deliverable == Deliverable::Plan)
+            .map(|agent| agent.id.clone())
+            .collect();
+        let before = self.steps.len();
+        self.steps.retain(|step| match &step.kind {
+            StepKind::Agent { agent_id } => !planners.contains(agent_id),
+            StepKind::Approval { approval, .. } => *approval != ApprovalKind::Plan,
+            StepKind::Kern { .. } => true,
+        });
+        self.agents.retain(|agent| !planners.contains(&agent.id));
+        self.steps.len() != before
+    }
+
     pub fn step_index(&self, step_id: &str) -> Option<usize> {
         self.steps.iter().position(|s| s.id == step_id)
     }

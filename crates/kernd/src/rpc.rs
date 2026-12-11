@@ -943,6 +943,7 @@ impl Connection {
             methods::THREAD_PLAN_DELIVERY => {
                 project_rpc::handle_thread_plan_delivery(params, ctx).await?
             }
+            methods::THREAD_PLAN_SEAT => project_rpc::handle_thread_plan_seat(params, ctx).await?,
             methods::THREAD_PLAN_LEVEL => {
                 project_rpc::handle_thread_plan_level(params, ctx).await?
             }

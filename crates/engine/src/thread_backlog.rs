@@ -58,6 +58,9 @@ pub(crate) struct Notes {
     pub level: Option<protocol::PlanLevel>,
     #[serde(default)]
     pub team_reason: Option<String>,
+    /// Missing in plans made before seats: those give tasks to agents.
+    #[serde(default)]
+    pub seats: Vec<protocol::PlanSeat>,
 }
 
 /// One item is a task, stages are stages, anything else is a set of tasks.
@@ -506,9 +509,15 @@ pub(crate) async fn assign(
     let (mut items, mut notes) = editable_plan(shared, thread_id, params.version).await?;
     let thread = shared.store.get_thread(thread_id).await?;
     let team = crate::team_workflow::load_for_project(shared, &thread.project_id).await?;
-    if !team.devs().any(|dev| dev.id == params.assignee) {
+    // A plan with seats gives its tasks to a seat; an older one, to a dev.
+    let known = if notes.seats.is_empty() {
+        team.devs().any(|dev| dev.id == params.assignee)
+    } else {
+        notes.seats.iter().any(|seat| seat.id == params.assignee)
+    };
+    if !known {
         return Err(EngineError::InvalidInput(
-            "las tasks se asignan a un dev del equipo".to_owned(),
+            "las tasks se asignan a alguien del equipo de este plan".to_owned(),
         ));
     }
     let Some(item) = items.iter_mut().find(|item| item.key == params.key) else {
@@ -547,6 +556,107 @@ pub(crate) async fn set_delivery(
     notes.edit = Some(protocol::PlanEdit::Delivery {
         delivery: params.delivery,
     });
+    store_version_locked(shared, thread_id, &items, &notes).await
+}
+
+/// Changes who works on a plan that has not started: one more dev, one less,
+/// or other models for one seat.
+pub(crate) async fn set_seat(
+    shared: &EngineShared,
+    params: protocol::ThreadPlanSeatParams,
+) -> Result<Backlog, EngineError> {
+    use crate::team_workflow::{MAX_DEV_SEATS, assign_seats, label_seats, next_dev_seat_id};
+    use protocol::{PlanEdit, SeatChange, TeamRole};
+
+    let thread_id = params.thread_id.as_str();
+    let _gate = shared.lifecycle_gate(thread_id).await;
+    let (mut items, mut notes) = editable_plan(shared, thread_id, params.version).await?;
+    if items.iter().any(|item| item.feature_id.is_some()) {
+        return Err(EngineError::InvalidInput(
+            "ya empezaron tasks de este plan: el equipo no cambia".to_owned(),
+        ));
+    }
+    if notes.seats.is_empty() {
+        return Err(EngineError::InvalidInput(
+            "este plan es de antes de los puestos: cambiá el equipo en Equipo".to_owned(),
+        ));
+    }
+    let thread = shared.store.get_thread(thread_id).await?;
+    let team = crate::team_workflow::load_for_project(shared, &thread.project_id).await?;
+    let devs = notes
+        .seats
+        .iter()
+        .filter(|seat| seat.role == TeamRole::Dev)
+        .count();
+    let label_of = |seats: &[protocol::PlanSeat], id: &str| {
+        seats
+            .iter()
+            .find(|seat| seat.id == id)
+            .map(|seat| seat.label.clone())
+    };
+    let edit = match params.change {
+        SeatChange::Add { agent_id } => {
+            if !team.devs().any(|dev| dev.id == agent_id) {
+                return Err(EngineError::InvalidInput(
+                    "solo se suman devs del equipo".to_owned(),
+                ));
+            }
+            if devs >= MAX_DEV_SEATS {
+                return Err(EngineError::InvalidInput(format!(
+                    "un plan tiene hasta {MAX_DEV_SEATS} devs"
+                )));
+            }
+            let id = next_dev_seat_id(&notes.seats);
+            notes.seats.push(protocol::PlanSeat {
+                id: id.clone(),
+                agent_id,
+                role: TeamRole::Dev,
+                label: String::new(),
+                model_chain: Vec::new(),
+            });
+            label_seats(&mut notes.seats, &team);
+            PlanEdit::SeatAdded {
+                label: label_of(&notes.seats, &id).unwrap_or(id),
+            }
+        }
+        SeatChange::Remove { seat_id } => {
+            let Some(seat) = notes.seats.iter().find(|seat| seat.id == seat_id) else {
+                return Err(EngineError::InvalidInput(
+                    "el plan no tiene ese puesto".to_owned(),
+                ));
+            };
+            if seat.role != TeamRole::Dev || devs <= 1 {
+                return Err(EngineError::InvalidInput(
+                    "el plan necesita al Tech Lead y al menos un dev".to_owned(),
+                ));
+            }
+            let label = seat.label.clone();
+            notes.seats.retain(|seat| seat.id != seat_id);
+            label_seats(&mut notes.seats, &team);
+            for item in &mut items {
+                if item.assignee.as_deref() == Some(seat_id.as_str()) {
+                    item.assignee = None;
+                }
+            }
+            assign_seats(&mut items, &notes.seats);
+            PlanEdit::SeatRemoved { label }
+        }
+        SeatChange::Models {
+            seat_id,
+            model_chain,
+        } => {
+            let Some(seat) = notes.seats.iter_mut().find(|seat| seat.id == seat_id) else {
+                return Err(EngineError::InvalidInput(
+                    "el plan no tiene ese puesto".to_owned(),
+                ));
+            };
+            seat.model_chain = model_chain;
+            PlanEdit::SeatModels {
+                label: seat.label.clone(),
+            }
+        }
+    };
+    notes.edit = Some(edit);
     store_version_locked(shared, thread_id, &items, &notes).await
 }
 
@@ -764,6 +874,7 @@ async fn advance(
         delivery_reason: current.delivery_reason,
         level: current.level,
         team_reason: current.team_reason,
+        seats: current.seats,
     };
     store_version_locked(shared, thread_id, &[], &notes).await
 }
@@ -993,6 +1104,7 @@ fn backlog(record: BacklogRecord, branch: Option<String>) -> Result<Backlog, Eng
         delivery_reason: notes.delivery_reason,
         level: notes.level,
         team_reason: notes.team_reason,
+        seats: notes.seats,
         summary: notes.summary,
         questions: notes.questions,
         stages: notes.stages,

@@ -25,9 +25,9 @@ use protocol::methods::{
     ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
     ThreadEnvironment, ThreadList, ThreadLocalWork, ThreadMove, ThreadPlanAdvise, ThreadPlanAgent,
     ThreadPlanAssign, ThreadPlanClassify, ThreadPlanDelivery, ThreadPlanLevel, ThreadPlanRules,
-    ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates, WorkflowValidate,
-    WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList, WorkspaceUpdate,
-    WorktreesCleanup, WorktreesList,
+    ThreadPlanSeat, ThreadWaves, Unsubscribe, WorkflowSaveTemplate, WorkflowTemplates,
+    WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet, WorkspaceList,
+    WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 use protocol::notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, NotificationSpec,
@@ -201,6 +201,7 @@ fn collect() -> (Types, Vec<MethodEntry>, Vec<NotificationEntry>) {
     method!(ThreadPlanAssign);
     method!(ThreadPlanDelivery);
     method!(ThreadPlanLevel);
+    method!(ThreadPlanSeat);
     method!(ThreadLocalWork);
     method!(ThreadEnvironment);
     method!(ThreadMove);
