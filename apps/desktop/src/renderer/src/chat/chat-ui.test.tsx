@@ -762,45 +762,6 @@ describe("composer and chat session", () => {
     expect(requests(second.fake, "chat.create")).toHaveLength(1);
   });
 
-  it("creates the task of an open thread from its conversation", async () => {
-    const { fake } = renderChat([
-      {
-        chat: summary({ title: "Conversación previa" }),
-        messages: [message("m1", 1, "Lo que hablamos", "user")],
-      },
-    ]);
-    fireEvent.click(await screen.findByTestId("sidebar-thread"));
-    await screen.findByText("Lo que hablamos");
-    // With a chat the button is hidden; Ctrl+Enter creates the task.
-    expect(screen.queryByTestId("composer-create-task")).toBeNull();
-    fireEvent.keyDown(screen.getByTestId("composer-chat-textarea"), {
-      key: "Enter",
-      ctrlKey: true,
-    });
-    expect(await screen.findByTestId("feature-focus")).toBeTruthy();
-    expect(requests(fake, "thread.create_task")[0]?.params).toEqual({
-      threadId: "thread-chat-seed",
-      title: "Conversación previa",
-      description: "",
-    });
-    const chat = screen.getByTestId("chat-view");
-    const taskPanel = await screen.findByRole("complementary", {
-      name: "Detalle de la task",
-    });
-    expect(chat.contains(screen.getByText("Lo que hablamos"))).toBe(true);
-    expect(chat.contains(taskPanel)).toBe(false);
-    expect(taskPanel.contains(screen.getByTestId("feature-focus"))).toBe(true);
-
-    const draft = screen.getByTestId(
-      "composer-chat-textarea",
-    ) as HTMLTextAreaElement;
-    fireEvent.change(draft, { target: { value: "Un mensaje nuevo" } });
-    fireEvent.click(screen.getByRole("button", { name: "Cerrar detalle" }));
-    expect(screen.queryByTestId("feature-focus")).toBeNull();
-    expect(draft.value).toBe("Un mensaje nuevo");
-    expect(chat.contains(screen.getByText("Lo que hablamos"))).toBe(true);
-  });
-
   it("goes back to a new thread when the stored chat is gone", async () => {
     window.localStorage.setItem(
       "kern.activeChatId",

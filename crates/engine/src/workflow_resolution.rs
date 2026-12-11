@@ -3,12 +3,12 @@
 
 use std::collections::BTreeSet;
 
-use store::{FeatureRoleAssignment, StartSnapshot};
+use store::StartSnapshot;
 
 use crate::builtin_templates::{TEMPLATE_COMPLETO_YAML, TEMPLATE_CORTO_YAML};
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
-use crate::workflow_model::{AgentPermission, Workflow, WorkflowValidationContext};
+use crate::workflow_model::{Workflow, WorkflowValidationContext};
 use crate::workflow_validate::parse_and_validate_workflow;
 use crate::workflow_yaml::render_workflow_yaml;
 
@@ -27,7 +27,9 @@ pub(crate) async fn resolve(
 ) -> Result<Resolved, EngineError> {
     if let Some(own) = shared.store.get_feature_workflow(feature_id).await? {
         return Ok(Resolved {
-            workflow: serde_json::from_str(&own.model_json)?,
+            workflow: crate::workflow_model::stored_workflow(&own.model_json).ok_or_else(|| {
+                EngineError::InvalidState(crate::workflow_model::LEGACY_WORKFLOW_REASON.to_owned())
+            })?,
             yaml: own.yaml,
             snapshot: None,
         });
@@ -58,7 +60,6 @@ pub(crate) async fn resolve(
         parse_and_validate_workflow(yaml, Some(&context)).map_err(EngineError::WorkflowInvalid)
     };
 
-    // The workspace preferences apply to what Kern ships, not to what the user wrote.
     let (mut workflow, written, source) = match (&project.workflow_yaml, &shared.backlog_workflow) {
         (Some(yaml), _) => (parse(yaml)?, Some(yaml.clone()), "project"),
         (None, Some(yaml)) if backlog => (parse(yaml)?, Some(yaml.clone()), "custom"),
@@ -95,34 +96,20 @@ pub(crate) async fn resolve(
     };
 
     let mut workflow = workflow;
+    // A task starts at its first step: the plan the user confirmed wrote its brief.
+    let yaml = if workflow.drop_setter_steps() {
+        render_workflow_yaml(&workflow)
+    } else {
+        yaml
+    };
     if let Some(plan) = &plan {
         crate::workflow_proposal::apply_advice(&mut workflow, &plan.advice);
     }
-    let assignments = workflow
-        .agents
-        .iter()
-        // The Setter already ran: its provider stays the one of its session.
-        .filter(|agent| agent.id != "setter")
-        .map(|agent| FeatureRoleAssignment {
-            feature_id: feature_id.to_owned(),
-            role_id: agent.id.clone(),
-            provider_id: agent.provider.clone(),
-            model_id: agent.model.clone(),
-            permissions: Some(
-                match agent.permissions {
-                    AgentPermission::Read => "read",
-                    AgentPermission::Write => "write",
-                }
-                .to_owned(),
-            ),
-        })
-        .collect();
     let snapshot = StartSnapshot {
         name: workflow.name.clone(),
         source: source.to_owned(),
         yaml: yaml.clone(),
         model_json: serde_json::to_string(&workflow)?,
-        assignments,
     };
     Ok(Resolved {
         workflow,

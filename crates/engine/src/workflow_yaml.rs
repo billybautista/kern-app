@@ -120,12 +120,8 @@ pub fn render_workflow_yaml(workflow: &Workflow) -> String {
 
 fn kern_name(kind: KernStepKind) -> &'static str {
     match kind {
-        KernStepKind::Checks => "checks",
-        KernStepKind::FunctionalTests => "functional_tests",
-        KernStepKind::BrowserTests => "browser_tests",
         KernStepKind::Commit => "commit",
         KernStepKind::PullRequest => "pull_request",
-        KernStepKind::ManualVerification => "manual_verification",
     }
 }
 
@@ -225,11 +221,7 @@ steps:
 
     #[test]
     fn ac_1_workflows_without_models_render_and_store_exactly_as_before() {
-        // The quick template is the one that picks a model per task size.
-        for template in crate::builtin_templates()
-            .into_iter()
-            .filter(|template| template.id != "rapido")
-        {
+        for template in crate::builtin_templates() {
             let workflow = crate::parse_and_validate_workflow(&template.yaml, None).unwrap();
             assert!(workflow.agents.iter().all(|agent| agent.models.is_none()));
             assert!(!render_workflow_yaml(&workflow).contains("models"));

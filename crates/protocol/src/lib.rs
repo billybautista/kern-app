@@ -42,8 +42,7 @@ pub use backlog::{
     ThreadBacklogSaveParams, ThreadBacklogVersionsResult, ThreadDeliveryApproveParams,
     ThreadDeliveryRejectParams, ThreadPlanAdviseParams, ThreadPlanAgentParams,
     ThreadPlanAssignParams, ThreadPlanClassifyParams, ThreadPlanDeliveryParams,
-    ThreadPlanRulesParams, ThreadPlanSaveWorkflowParams, ThreadWavesResult, Understanding,
-    WorkflowRoute,
+    ThreadPlanRulesParams, ThreadWavesResult, Understanding, WorkflowRoute,
 };
 pub use chat::{
     AgentEventInfo, AgentFileChangeKindInfo, AgentRequestKindInfo, ChatAckResult,
@@ -65,45 +64,36 @@ pub use envelope::{
 pub use error::{ErrorCode, RpcError};
 pub use features::{
     AgentUsageInfo, AttachmentKindInfo, Brief, BriefAcceptanceCriterion, BriefAffectedRepo,
-    BriefQuestion, BriefUseCase, BriefVersion, BrowserInstallResult, FeatureApplyWorkflowParams,
-    FeatureAttachmentInput, FeatureBriefApproveParams, FeatureBriefMessageParams,
-    FeatureBriefMessageResult, FeatureBriefParams, FeatureBriefVersionsResult, FeatureCancelParams,
-    FeatureCreateParams, FeatureDeliveryInfo, FeatureDetail, FeatureDurationsInfo,
-    FeatureEventKind, FeatureEventParams, FeatureFindingsParams, FeatureFindingsResult,
-    FeatureIdParams, FeatureListParams, FeatureListResult, FeaturePlannedTasksResult,
-    FeatureReasonParams, FeatureRejectCriterionParams, FeatureReport, FeatureReportParams,
-    FeatureRequestChangeParams, FeatureRevisionParams, FeatureSetSizeParams,
-    FeatureSetTaskModelParams, FeatureSetTaskModelResult, FeatureSizeInfo, FeatureStepInfo,
-    FeatureSuggestWorkflowResult, FeatureSummary, FeatureTaskInfo,
-    FeatureUpdateWorkflowDraftParams, FeatureUpdateWorkflowDraftResult, FeatureUpdatedParams,
-    FeatureWorktreeInfo, FindingInfo, FindingObservationInfo, FindingResponseInfo, LimitWaitInfo,
-    ModelFallbackInfo, RepairAttemptInfo, ReportCriterion, ReportPullRequest, ScopeRiskInfo,
-    ScopeSizeInfo, StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, TaskUsageInfo,
-    VerificationMethod, WorkSlotInfo, WorkflowAssignmentInfo, WorktreeStateInfo,
+    BriefQuestion, BriefUseCase, BriefVersion, FeatureApplyWorkflowParams, FeatureAttachmentInput,
+    FeatureBriefParams, FeatureCancelParams, FeatureDeliveryInfo, FeatureDetail,
+    FeatureDurationsInfo, FeatureEventKind, FeatureEventParams, FeatureFindingsParams,
+    FeatureFindingsResult, FeatureIdParams, FeatureListParams, FeatureListResult,
+    FeaturePlannedTasksResult, FeatureReasonParams, FeatureReport, FeatureReportParams,
+    FeatureSetSizeParams, FeatureSetTaskModelParams, FeatureSetTaskModelResult, FeatureSizeInfo,
+    FeatureStepInfo, FeatureSummary, FeatureTaskInfo, FeatureUpdatedParams, FeatureWorktreeInfo,
+    FindingInfo, FindingObservationInfo, FindingResponseInfo, LimitWaitInfo, ModelFallbackInfo,
+    RepairAttemptInfo, ReportCriterion, ReportPullRequest, ScopeRiskInfo, ScopeSizeInfo,
+    StepExecutionStatus, StepTimeInfo, TaskSizeInfo, TaskStatusInfo, TaskUsageInfo,
+    VerificationMethod, WorkSlotInfo, WorktreeStateInfo,
 };
 pub use incoming::{Incoming, classify};
 pub use methods::{
-    BrowserInstall, ChatArchive, ChatChanges, ChatCreate, ChatGet, ChatInterrupt, ChatList,
-    ChatRespond, ChatSend, ChatSteer, ClientInfo, DiagnosticsExport, DiagnosticsGet, EmptyParams,
-    FeatureApplyWorkflow, FeatureBrief, FeatureBriefApprove, FeatureBriefMessage,
-    FeatureBriefVersions, FeatureCancel, FeatureCompleteAsIs, FeatureConfirmManual, FeatureCreate,
-    FeatureFindings, FeatureGet, FeatureList, FeaturePause, FeaturePlannedTasks,
-    FeatureRejectCriterion, FeatureReopen, FeatureReportMethod, FeatureRequestChange,
-    FeatureResume, FeatureSetSize, FeatureSetTaskModel, FeatureStart, FeatureSuggestWorkflow,
-    FeatureUpdateWorkflowDraft, FilesRead, FilesTree, GitDiff, Handshake, HandshakeParams,
+    ChatArchive, ChatChanges, ChatCreate, ChatGet, ChatInterrupt, ChatList, ChatRespond, ChatSend,
+    ChatSteer, ClientInfo, DiagnosticsExport, DiagnosticsGet, EmptyParams, FeatureApplyWorkflow,
+    FeatureBrief, FeatureCancel, FeatureFindings, FeatureGet, FeatureList, FeaturePause,
+    FeaturePlannedTasks, FeatureReopen, FeatureReportMethod, FeatureResume, FeatureSetSize,
+    FeatureSetTaskModel, FeatureStart, FilesRead, FilesTree, GitDiff, Handshake, HandshakeParams,
     HandshakeResult, InboxList, Method, Ping, Pong, ProjectCreate, ProjectDelete, ProjectList,
     ProjectUpdate, ProtocolVersionMismatchData, ProvidersList, ProvidersRefresh, RepoAdd,
-    RepoRemove, SettingsGet, SettingsQueueLimitsGet, SettingsQueueLimitsSet, SettingsUpdate,
-    Subscribe, SubscriptionParams, SubscriptionResult, SystemActivity, SystemInfo,
-    SystemInfoResult, TaskGet, TaskRespond, TerminalClose, TerminalList, TerminalOpen,
-    TerminalRead, TerminalResize, TerminalWrite, ThreadBacklog, ThreadBacklogApprove,
-    ThreadBacklogMessage, ThreadBacklogSave, ThreadBacklogVersions, ThreadBoard, ThreadCreate,
-    ThreadCreateTask, ThreadDelete, ThreadDeliveryApprove, ThreadDeliveryGet, ThreadDeliveryReject,
-    ThreadDeliveryVerify, ThreadList, ThreadMove, ThreadPlanAdvise, ThreadPlanClassify,
-    ThreadPlanRules, ThreadPlanSaveWorkflow, ThreadWaves, Unsubscribe, WorkflowSaveTemplate,
+    RepoRemove, SettingsQueueLimitsGet, SettingsQueueLimitsSet, Subscribe, SubscriptionParams,
+    SubscriptionResult, SystemActivity, SystemInfo, SystemInfoResult, TaskGet, TaskRespond,
+    TerminalClose, TerminalList, TerminalOpen, TerminalRead, TerminalResize, TerminalWrite,
+    ThreadBacklog, ThreadBacklogApprove, ThreadBacklogMessage, ThreadBacklogSave,
+    ThreadBacklogVersions, ThreadBoard, ThreadCreate, ThreadDelete, ThreadDeliveryApprove,
+    ThreadDeliveryGet, ThreadDeliveryReject, ThreadList, ThreadMove, ThreadPlanAdvise,
+    ThreadPlanClassify, ThreadPlanRules, ThreadWaves, Unsubscribe, WorkflowSaveTemplate,
     WorkflowTemplates, WorkflowValidate, WorkspaceCreate, WorkspaceDetect, WorkspaceGet,
-    WorkspaceList, WorkspaceTestUsersList, WorkspaceTestUsersRemove, WorkspaceTestUsersSet,
-    WorkspaceUpdate, WorktreesCleanup, WorktreesList,
+    WorkspaceList, WorkspaceUpdate, WorktreesCleanup, WorktreesList,
 };
 pub use notifications::{
     ChatEvent, ChatUpdated, FeatureEvent, FeatureFinished, FeatureUpdated, LogLevel,
@@ -118,9 +108,9 @@ pub use project_knowledge::{
 pub use projects::{
     BoardAgentInfo, BoardCard, BoardColumnInfo, BoardResult, BoardWaitInfo, PlanWaiting,
     ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams,
-    ProjectListResult, ProjectUpdateParams, ThreadCreateParams, ThreadCreateTaskParams,
-    ThreadCreateTaskResult, ThreadDeleteParams, ThreadDeleteResult, ThreadIdParams, ThreadInfo,
-    ThreadListParams, ThreadListResult, ThreadMoveParams,
+    ProjectListResult, ProjectUpdateParams, ThreadCreateParams, ThreadDeleteParams,
+    ThreadDeleteResult, ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult,
+    ThreadMoveParams,
 };
 pub use providers::{
     ProviderAuthState, ProviderCapabilitiesInfo, ProviderInfo, ProviderModelInfo,
@@ -133,10 +123,7 @@ pub use repo_files::{
 pub use repo_git::{
     RepoBranchesParams, RepoBranchesResult, RepoCloneParams, RepoSwitchBranchParams,
 };
-pub use settings::{
-    QueueLimitValues, QueueLimitsResult, QueueLimitsSetParams, RolePermission, RoleSetting,
-    SettingsGetParams, SettingsResult, SettingsUpdateParams,
-};
+pub use settings::{QueueLimitValues, QueueLimitsResult, QueueLimitsSetParams};
 pub use system::{
     ActivityFeatureSummary, SystemActivityChangedParams, SystemActivityResult,
     SystemFeatureFinishedParams,
@@ -166,10 +153,8 @@ pub use workflows::{
 pub use workspaces::{
     DetectedRepository, PackageManager, RepoAddParams, RepoCommands, RepoRemoveParams,
     RepoRemoveResult, RepoStack, RepositoryConfig, RepositoryInput, RepositoryUpdate,
-    TestUserVariable, WorkspaceCreateParams, WorkspaceDetail, WorkspaceDetectParams,
-    WorkspaceDetectResult, WorkspaceGetParams, WorkspaceListResult, WorkspaceSummary,
-    WorkspaceTestUserNamesResult, WorkspaceTestUsersListParams, WorkspaceTestUsersRemoveParams,
-    WorkspaceTestUsersSetParams, WorkspaceUpdateParams,
+    WorkspaceCreateParams, WorkspaceDetail, WorkspaceDetectParams, WorkspaceDetectResult,
+    WorkspaceGetParams, WorkspaceListResult, WorkspaceSummary, WorkspaceUpdateParams,
 };
 pub use worktrees::{WorktreeUsageInfo, WorktreesParams, WorktreesResult};
 

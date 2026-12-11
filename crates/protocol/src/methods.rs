@@ -8,8 +8,7 @@ use crate::backlog::{
     Backlog, StageDelivery, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
     ThreadBacklogMessageResult, ThreadBacklogResult, ThreadBacklogSaveParams,
     ThreadBacklogVersionsResult, ThreadDeliveryApproveParams, ThreadDeliveryRejectParams,
-    ThreadPlanAdviseParams, ThreadPlanClassifyParams, ThreadPlanRulesParams,
-    ThreadPlanSaveWorkflowParams, ThreadWavesResult,
+    ThreadPlanAdviseParams, ThreadPlanClassifyParams, ThreadPlanRulesParams, ThreadWavesResult,
 };
 use crate::chat::{
     ChatAckResult, ChatArchiveParams, ChatChangesParams, ChatChangesResult, ChatCreateParams,
@@ -19,20 +18,16 @@ use crate::chat::{
 };
 use crate::diagnostics::{DiagnosticsExportResult, DiagnosticsParams, DiagnosticsReport};
 use crate::features::{
-    BriefVersion, BrowserInstallResult, FeatureApplyWorkflowParams, FeatureBriefApproveParams,
-    FeatureBriefMessageParams, FeatureBriefMessageResult, FeatureBriefParams,
-    FeatureBriefVersionsResult, FeatureCancelParams, FeatureCreateParams, FeatureDetail,
-    FeatureFindingsParams, FeatureFindingsResult, FeatureIdParams, FeatureListParams,
-    FeatureListResult, FeatureReasonParams, FeatureRejectCriterionParams, FeatureReport,
-    FeatureReportParams, FeatureRequestChangeParams, FeatureRevisionParams, FeatureSetSizeParams,
-    FeatureSuggestWorkflowResult, FeatureUpdateWorkflowDraftParams,
-    FeatureUpdateWorkflowDraftResult,
+    BriefVersion, FeatureApplyWorkflowParams, FeatureBriefParams, FeatureCancelParams,
+    FeatureDetail, FeatureFindingsParams, FeatureFindingsResult, FeatureIdParams,
+    FeatureListParams, FeatureListResult, FeatureReasonParams, FeatureReport, FeatureReportParams,
+    FeatureSetSizeParams,
 };
 use crate::projects::{
     BoardResult, ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo,
     ProjectListParams, ProjectListResult, ProjectUpdateParams, ThreadCreateParams,
-    ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadDeleteParams, ThreadDeleteResult,
-    ThreadIdParams, ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
+    ThreadDeleteParams, ThreadDeleteResult, ThreadIdParams, ThreadInfo, ThreadListParams,
+    ThreadListResult, ThreadMoveParams,
 };
 use crate::providers::{ProvidersListResult, ProvidersRefreshResult};
 use crate::tasks::{
@@ -47,8 +42,7 @@ use crate::workflows::{
 use crate::workspaces::{
     RepoAddParams, RepoRemoveParams, RepoRemoveResult, RepositoryConfig, WorkspaceCreateParams,
     WorkspaceDetail, WorkspaceDetectParams, WorkspaceDetectResult, WorkspaceGetParams,
-    WorkspaceListResult, WorkspaceTestUserNamesResult, WorkspaceTestUsersListParams,
-    WorkspaceTestUsersRemoveParams, WorkspaceTestUsersSetParams, WorkspaceUpdateParams,
+    WorkspaceListResult, WorkspaceUpdateParams,
 };
 
 pub const HANDSHAKE: &str = "handshake";
@@ -83,14 +77,7 @@ pub const CHAT_CHANGES: &str = "chat.changes";
 pub const WORKFLOW_TEMPLATES: &str = "workflow.templates";
 pub const WORKFLOW_VALIDATE: &str = "workflow.validate";
 pub const WORKFLOW_SAVE_TEMPLATE: &str = "workflow.save_template";
-pub const FEATURE_CREATE: &str = "feature.create";
 pub const FEATURE_APPLY_WORKFLOW: &str = "feature.apply_workflow";
-pub const FEATURE_SUGGEST_WORKFLOW: &str = "feature.suggest_workflow";
-pub const FEATURE_UPDATE_WORKFLOW_DRAFT: &str = "feature.update_workflow_draft";
-pub const BROWSER_INSTALL: &str = "browser.install";
-pub const WORKSPACE_TEST_USERS_SET: &str = "workspace.test_users.set";
-pub const WORKSPACE_TEST_USERS_LIST: &str = "workspace.test_users.list";
-pub const WORKSPACE_TEST_USERS_REMOVE: &str = "workspace.test_users.remove";
 pub const FEATURE_START: &str = "feature.start";
 pub const FEATURE_SET_SIZE: &str = "feature.set_size";
 pub const FEATURE_PAUSE: &str = "feature.pause";
@@ -99,15 +86,8 @@ pub const FEATURE_CANCEL: &str = "feature.cancel";
 pub const FEATURE_GET: &str = "feature.get";
 pub const FEATURE_LIST: &str = "feature.list";
 pub const FEATURE_BRIEF: &str = "feature.brief";
-pub const FEATURE_BRIEF_VERSIONS: &str = "feature.brief_versions";
-pub const FEATURE_BRIEF_MESSAGE: &str = "feature.brief_message";
-pub const FEATURE_BRIEF_APPROVE: &str = "feature.brief_approve";
 pub const FEATURE_FINDINGS: &str = "feature.findings";
 pub const FEATURE_REPORT: &str = "feature.report";
-pub const FEATURE_CONFIRM_MANUAL: &str = "feature.confirm_manual";
-pub const FEATURE_REJECT_CRITERION: &str = "feature.reject_criterion";
-pub const FEATURE_REQUEST_CHANGE: &str = "feature.request_change";
-pub const FEATURE_COMPLETE_AS_IS: &str = "feature.complete_as_is";
 pub const FEATURE_REOPEN: &str = "feature.reopen";
 pub const TERMINAL_OPEN: &str = "terminal.open";
 pub const TERMINAL_LIST: &str = "terminal.list";
@@ -116,8 +96,6 @@ pub const TERMINAL_WRITE: &str = "terminal.write";
 pub const TERMINAL_RESIZE: &str = "terminal.resize";
 pub const TERMINAL_CLOSE: &str = "terminal.close";
 pub const SYSTEM_ACTIVITY: &str = "system.activity";
-pub const SETTINGS_GET: &str = "settings.get";
-pub const SETTINGS_UPDATE: &str = "settings.update";
 pub const FEATURE_SET_TASK_MODEL: &str = "feature.set_task_model";
 pub const FEATURE_PLANNED_TASKS: &str = "feature.planned_tasks";
 pub const SETTINGS_QUEUE_LIMITS_GET: &str = "settings.queue_limits.get";
@@ -147,7 +125,6 @@ pub const THREAD_BACKLOG: &str = "thread.backlog";
 pub const THREAD_BACKLOG_SAVE: &str = "thread.backlog_save";
 pub const THREAD_WAVES: &str = "thread.waves";
 pub const THREAD_DELIVERY_GET: &str = "thread.delivery_get";
-pub const THREAD_DELIVERY_VERIFY: &str = "thread.delivery_verify";
 pub const THREAD_DELIVERY_APPROVE: &str = "thread.delivery_approve";
 pub const THREAD_DELIVERY_REJECT: &str = "thread.delivery_reject";
 pub const THREAD_BACKLOG_MESSAGE: &str = "thread.backlog_message";
@@ -159,9 +136,7 @@ pub const THREAD_PLAN_RULES: &str = "thread.plan_rules";
 pub const THREAD_PLAN_AGENT: &str = "thread.plan_agent";
 pub const THREAD_PLAN_ASSIGN: &str = "thread.plan_assign";
 pub const THREAD_PLAN_DELIVERY: &str = "thread.plan_delivery";
-pub const THREAD_PLAN_SAVE_WORKFLOW: &str = "thread.plan_save_workflow";
 pub const THREAD_MOVE: &str = "thread.move";
-pub const THREAD_CREATE_TASK: &str = "thread.create_task";
 pub const WORKTREES_LIST: &str = "worktrees.list";
 pub const WORKTREES_CLEANUP: &str = "worktrees.cleanup";
 pub const GIT_DIFF: &str = "git.diff";
@@ -169,7 +144,7 @@ pub const FILES_TREE: &str = "files.tree";
 pub const FILES_READ: &str = "files.read";
 
 /// Every request method name.
-pub const ALL: [&str; 116] = [
+pub const ALL: [&str; 97] = [
     HANDSHAKE,
     PING,
     SYSTEM_INFO,
@@ -202,10 +177,7 @@ pub const ALL: [&str; 116] = [
     WORKFLOW_TEMPLATES,
     WORKFLOW_VALIDATE,
     WORKFLOW_SAVE_TEMPLATE,
-    FEATURE_CREATE,
     FEATURE_APPLY_WORKFLOW,
-    FEATURE_SUGGEST_WORKFLOW,
-    FEATURE_UPDATE_WORKFLOW_DRAFT,
     FEATURE_START,
     FEATURE_SET_SIZE,
     FEATURE_PAUSE,
@@ -214,15 +186,8 @@ pub const ALL: [&str; 116] = [
     FEATURE_GET,
     FEATURE_LIST,
     FEATURE_BRIEF,
-    FEATURE_BRIEF_VERSIONS,
-    FEATURE_BRIEF_MESSAGE,
-    FEATURE_BRIEF_APPROVE,
     FEATURE_FINDINGS,
     FEATURE_REPORT,
-    FEATURE_CONFIRM_MANUAL,
-    FEATURE_REJECT_CRITERION,
-    FEATURE_REQUEST_CHANGE,
-    FEATURE_COMPLETE_AS_IS,
     FEATURE_REOPEN,
     TERMINAL_OPEN,
     TERMINAL_LIST,
@@ -231,12 +196,6 @@ pub const ALL: [&str; 116] = [
     TERMINAL_RESIZE,
     TERMINAL_CLOSE,
     SYSTEM_ACTIVITY,
-    SETTINGS_GET,
-    SETTINGS_UPDATE,
-    BROWSER_INSTALL,
-    WORKSPACE_TEST_USERS_SET,
-    WORKSPACE_TEST_USERS_LIST,
-    WORKSPACE_TEST_USERS_REMOVE,
     DIAGNOSTICS_GET,
     DIAGNOSTICS_EXPORT,
     FEATURE_SET_TASK_MODEL,
@@ -266,7 +225,6 @@ pub const ALL: [&str; 116] = [
     THREAD_BACKLOG_SAVE,
     THREAD_WAVES,
     THREAD_DELIVERY_GET,
-    THREAD_DELIVERY_VERIFY,
     THREAD_DELIVERY_APPROVE,
     THREAD_DELIVERY_REJECT,
     THREAD_BACKLOG_MESSAGE,
@@ -278,9 +236,7 @@ pub const ALL: [&str; 116] = [
     THREAD_PLAN_AGENT,
     THREAD_PLAN_ASSIGN,
     THREAD_PLAN_DELIVERY,
-    THREAD_PLAN_SAVE_WORKFLOW,
     THREAD_MOVE,
-    THREAD_CREATE_TASK,
     WORKTREES_LIST,
     WORKTREES_CLEANUP,
     GIT_DIFF,
@@ -327,10 +283,7 @@ pub struct ChatChanges;
 pub struct WorkflowTemplates;
 pub struct WorkflowValidate;
 pub struct WorkflowSaveTemplate;
-pub struct FeatureCreate;
 pub struct FeatureApplyWorkflow;
-pub struct FeatureSuggestWorkflow;
-pub struct FeatureUpdateWorkflowDraft;
 pub struct FeatureStart;
 pub struct FeatureSetSize;
 pub struct FeaturePause;
@@ -339,15 +292,8 @@ pub struct FeatureCancel;
 pub struct FeatureGet;
 pub struct FeatureList;
 pub struct FeatureBrief;
-pub struct FeatureBriefVersions;
-pub struct FeatureBriefMessage;
-pub struct FeatureBriefApprove;
 pub struct FeatureFindings;
 pub struct FeatureReportMethod;
-pub struct FeatureConfirmManual;
-pub struct FeatureRejectCriterion;
-pub struct FeatureRequestChange;
-pub struct FeatureCompleteAsIs;
 pub struct FeatureReopen;
 pub struct TerminalOpen;
 pub struct TerminalList;
@@ -356,12 +302,6 @@ pub struct TerminalWrite;
 pub struct TerminalResize;
 pub struct TerminalClose;
 pub struct SystemActivity;
-pub struct SettingsGet;
-pub struct SettingsUpdate;
-pub struct BrowserInstall;
-pub struct WorkspaceTestUsersSet;
-pub struct WorkspaceTestUsersList;
-pub struct WorkspaceTestUsersRemove;
 pub struct FeatureSetTaskModel;
 pub struct FeaturePlannedTasks;
 pub struct SettingsQueueLimitsGet;
@@ -391,7 +331,6 @@ pub struct ThreadBacklog;
 pub struct ThreadBacklogSave;
 pub struct ThreadWaves;
 pub struct ThreadDeliveryGet;
-pub struct ThreadDeliveryVerify;
 pub struct ThreadDeliveryApprove;
 pub struct ThreadDeliveryReject;
 pub struct ThreadBacklogMessage;
@@ -403,9 +342,7 @@ pub struct ThreadPlanRules;
 pub struct ThreadPlanAgent;
 pub struct ThreadPlanAssign;
 pub struct ThreadPlanDelivery;
-pub struct ThreadPlanSaveWorkflow;
 pub struct ThreadMove;
-pub struct ThreadCreateTask;
 pub struct WorktreesList;
 pub struct WorktreesCleanup;
 pub struct GitDiff;
@@ -604,28 +541,10 @@ impl Method for WorkflowSaveTemplate {
     type Result = WorkflowTemplateInfo;
 }
 
-impl Method for FeatureCreate {
-    const NAME: &'static str = FEATURE_CREATE;
-    type Params = FeatureCreateParams;
-    type Result = FeatureDetail;
-}
-
 impl Method for FeatureApplyWorkflow {
     const NAME: &'static str = FEATURE_APPLY_WORKFLOW;
     type Params = FeatureApplyWorkflowParams;
     type Result = FeatureDetail;
-}
-
-impl Method for FeatureSuggestWorkflow {
-    const NAME: &'static str = FEATURE_SUGGEST_WORKFLOW;
-    type Params = FeatureIdParams;
-    type Result = FeatureSuggestWorkflowResult;
-}
-
-impl Method for FeatureUpdateWorkflowDraft {
-    const NAME: &'static str = FEATURE_UPDATE_WORKFLOW_DRAFT;
-    type Params = FeatureUpdateWorkflowDraftParams;
-    type Result = FeatureUpdateWorkflowDraftResult;
 }
 
 impl Method for FeatureStart {
@@ -676,24 +595,6 @@ impl Method for FeatureBrief {
     type Result = BriefVersion;
 }
 
-impl Method for FeatureBriefVersions {
-    const NAME: &'static str = FEATURE_BRIEF_VERSIONS;
-    type Params = FeatureIdParams;
-    type Result = FeatureBriefVersionsResult;
-}
-
-impl Method for FeatureBriefMessage {
-    const NAME: &'static str = FEATURE_BRIEF_MESSAGE;
-    type Params = FeatureBriefMessageParams;
-    type Result = FeatureBriefMessageResult;
-}
-
-impl Method for FeatureBriefApprove {
-    const NAME: &'static str = FEATURE_BRIEF_APPROVE;
-    type Params = FeatureBriefApproveParams;
-    type Result = BriefVersion;
-}
-
 impl Method for FeatureFindings {
     const NAME: &'static str = FEATURE_FINDINGS;
     type Params = FeatureFindingsParams;
@@ -704,30 +605,6 @@ impl Method for FeatureReportMethod {
     const NAME: &'static str = FEATURE_REPORT;
     type Params = FeatureReportParams;
     type Result = FeatureReport;
-}
-
-impl Method for FeatureConfirmManual {
-    const NAME: &'static str = FEATURE_CONFIRM_MANUAL;
-    type Params = FeatureRevisionParams;
-    type Result = FeatureDetail;
-}
-
-impl Method for FeatureRejectCriterion {
-    const NAME: &'static str = FEATURE_REJECT_CRITERION;
-    type Params = FeatureRejectCriterionParams;
-    type Result = FeatureDetail;
-}
-
-impl Method for FeatureRequestChange {
-    const NAME: &'static str = FEATURE_REQUEST_CHANGE;
-    type Params = FeatureRequestChangeParams;
-    type Result = FeatureDetail;
-}
-
-impl Method for FeatureCompleteAsIs {
-    const NAME: &'static str = FEATURE_COMPLETE_AS_IS;
-    type Params = FeatureReasonParams;
-    type Result = FeatureDetail;
 }
 
 impl Method for FeatureReopen {
@@ -776,42 +653,6 @@ impl Method for SystemActivity {
     const NAME: &'static str = SYSTEM_ACTIVITY;
     type Params = EmptyParams;
     type Result = crate::system::SystemActivityResult;
-}
-
-impl Method for SettingsGet {
-    const NAME: &'static str = SETTINGS_GET;
-    type Params = crate::settings::SettingsGetParams;
-    type Result = crate::settings::SettingsResult;
-}
-
-impl Method for SettingsUpdate {
-    const NAME: &'static str = SETTINGS_UPDATE;
-    type Params = crate::settings::SettingsUpdateParams;
-    type Result = crate::settings::SettingsResult;
-}
-
-impl Method for BrowserInstall {
-    const NAME: &'static str = BROWSER_INSTALL;
-    type Params = EmptyParams;
-    type Result = BrowserInstallResult;
-}
-
-impl Method for WorkspaceTestUsersSet {
-    const NAME: &'static str = WORKSPACE_TEST_USERS_SET;
-    type Params = WorkspaceTestUsersSetParams;
-    type Result = WorkspaceTestUserNamesResult;
-}
-
-impl Method for WorkspaceTestUsersList {
-    const NAME: &'static str = WORKSPACE_TEST_USERS_LIST;
-    type Params = WorkspaceTestUsersListParams;
-    type Result = WorkspaceTestUserNamesResult;
-}
-
-impl Method for WorkspaceTestUsersRemove {
-    const NAME: &'static str = WORKSPACE_TEST_USERS_REMOVE;
-    type Params = WorkspaceTestUsersRemoveParams;
-    type Result = WorkspaceTestUserNamesResult;
 }
 
 impl Method for FeatureSetTaskModel {
@@ -1060,12 +901,6 @@ impl Method for ThreadPlanDelivery {
     type Result = Backlog;
 }
 
-impl Method for ThreadPlanSaveWorkflow {
-    const NAME: &'static str = THREAD_PLAN_SAVE_WORKFLOW;
-    type Params = ThreadPlanSaveWorkflowParams;
-    type Result = Backlog;
-}
-
 impl Method for ThreadBacklogApprove {
     const NAME: &'static str = THREAD_BACKLOG_APPROVE;
     type Params = ThreadBacklogApproveParams;
@@ -1074,12 +909,6 @@ impl Method for ThreadBacklogApprove {
 
 impl Method for ThreadDeliveryGet {
     const NAME: &'static str = THREAD_DELIVERY_GET;
-    type Params = ThreadIdParams;
-    type Result = StageDelivery;
-}
-
-impl Method for ThreadDeliveryVerify {
-    const NAME: &'static str = THREAD_DELIVERY_VERIFY;
     type Params = ThreadIdParams;
     type Result = StageDelivery;
 }
@@ -1100,12 +929,6 @@ impl Method for ThreadMove {
     const NAME: &'static str = THREAD_MOVE;
     type Params = ThreadMoveParams;
     type Result = ThreadInfo;
-}
-
-impl Method for ThreadCreateTask {
-    const NAME: &'static str = THREAD_CREATE_TASK;
-    type Params = ThreadCreateTaskParams;
-    type Result = ThreadCreateTaskResult;
 }
 
 /// Optional identification of the client.

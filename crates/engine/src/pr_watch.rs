@@ -55,7 +55,7 @@ async fn review_text(
         .store
         .get_feature_workflow(feature_id)
         .await?
-        .and_then(|record| serde_json::from_str(&record.model_json).ok());
+        .and_then(|record| crate::workflow_model::stored_workflow(&record.model_json));
     let reviewer = workflow
         .as_ref()
         .and_then(|workflow| {

@@ -775,7 +775,7 @@ mod tests {
                 &ws.id,
                 "Implement F-08",
                 "Core domain",
-                "setter",
+                "plan",
                 clock.now_ms(),
             )
             .await

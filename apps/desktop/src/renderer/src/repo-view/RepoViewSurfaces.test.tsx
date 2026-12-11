@@ -114,7 +114,7 @@ function createClient(options: { deliveryRevision?: number | null } = {}) {
             unchanged: false,
             files: diffs[String(params.repoId)] ?? [],
           };
-        case "feature.request_change":
+        case "feature.reopen":
           return { id: "feat-1" };
         case "files.tree":
           return {
@@ -181,19 +181,14 @@ describe("diff surface", () => {
     );
 
     await waitFor(() =>
-      expect(
-        calls.some((call) => call.method === "feature.request_change"),
-      ).toBe(true),
+      expect(calls.some((call) => call.method === "feature.reopen")).toBe(true),
     );
-    const request = calls.find(
-      (call) => call.method === "feature.request_change",
-    );
+    const request = calls.find((call) => call.method === "feature.reopen");
     expect(request?.params).toMatchObject({
       featureId: "feat-1",
       revision: 3,
-      repoId: "repo-api",
     });
-    const description = String(request?.params.description);
+    const description = String(request?.params.reason);
     expect(description).toContain("src/api.rs:2");
     expect(description).toContain("fn b() {}");
     expect(description).toContain("Rename b to build");
@@ -216,9 +211,7 @@ describe("diff surface", () => {
       name: "Pedir cambio al Developer",
     });
     expect((send as HTMLButtonElement).disabled).toBe(true);
-    expect(calls.some((call) => call.method === "feature.request_change")).toBe(
-      false,
-    );
+    expect(calls.some((call) => call.method === "feature.reopen")).toBe(false);
   });
 
   it("without a task shows the uncommitted changes of the project's repos and offers no comments", async () => {

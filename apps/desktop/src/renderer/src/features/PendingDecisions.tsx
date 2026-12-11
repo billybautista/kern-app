@@ -83,7 +83,6 @@ export function DecisionCard({
     <TaskCard
       task={task}
       actions={actions}
-      deliveryRevision={null}
       featureLabel={featureLabel}
       onOpenFeature={() => onOpenFeature(task.featureId)}
     />

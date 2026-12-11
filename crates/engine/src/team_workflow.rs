@@ -123,7 +123,7 @@ impl Team {
         match deliverable {
             Deliverable::Brief | Deliverable::Answer => self.pm(),
             Deliverable::Plan => self.tech_lead(),
-            Deliverable::Code | Deliverable::Tests => self.dev(assignee),
+            Deliverable::Code => self.dev(assignee),
             Deliverable::Review => self.dev(assignee).map(|author| self.reviewer_for(author)),
         }
     }
@@ -396,7 +396,6 @@ mod tests {
         team().apply(&mut workflow, Some("ana"), &session);
 
         let by_id = |id: &str| workflow.agents.iter().find(|agent| agent.id == id).unwrap();
-        assert_eq!(by_id("setter").team_agent_id.as_deref(), Some("pm"));
         assert_eq!(by_id("architect").provider, "codex");
         assert_eq!(by_id("architect").rules, ["lead rule"]);
 

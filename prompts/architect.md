@@ -28,7 +28,7 @@ Return **only** JSON with this shape:
   Use `command` only for something else. It runs in the repository's worktree without network and can write only there and in Kern's tools directory. Kern asks the user when it needs more.
 - `externalSetup`: list of `{ requirement, verify }`.
 
-`healthPath` defaults to `/health` when omitted. `commands` must be copied from "Checks de este repositorio": a whole check, or one part of its `&&` chain. Kern runs only those checks, so any other command can never prove a criterion. Leave the criterion out of `verification` when the test suite as a whole covers it.
+`healthPath` defaults to `/health` when omitted. `commands` must be copied from "Checks de este repositorio": a whole check, or one part of its `&&` chain. The developer runs them before finishing and the reviewer reads them; Kern does not run checks itself. Leave the criterion out of `verification` when the test suite as a whole covers it.
 
 `needsRealEnv: true` means the criterion can only be proven against the real environment: it is left to the user after the PRs and no automated evidence is required. The user approves it with the plan. Never use it for something a test with fakes can prove.
 
@@ -49,4 +49,4 @@ Split the work of each repository in `tasks`. The Developer gets one task at a t
 - `context` carries what you already found, so the Developer does not explore again: the functions, contracts and patterns to follow, and where they live. Be concrete and short.
 - `dependsOn` names tasks of the same repository only. Never create a cycle.
 - `criteria` lists the `AC-n` the task proves. Every task covers at least one criterion, and every criterion of the brief is covered by exactly the tasks that prove it. When the plan uses tasks, a criterion without a task is rejected.
-- `tests` says what to run while working on the task: only the tests of what it touches, plus types. Kern runs the whole suite once at the end.
+- `tests` says what to run while working on the task: only the tests of what it touches, plus types. The pull request's CI runs the whole suite.

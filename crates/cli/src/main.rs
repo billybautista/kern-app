@@ -59,9 +59,6 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
         Command::Status => commands::status(&mut session).await,
         Command::Inbox => commands::inbox(&mut session).await,
         Command::Feature { action } => match action {
-            FeatureCommand::New { text, workspace } => {
-                commands::feature_new(&mut session, &text, workspace.as_deref()).await
-            }
             FeatureCommand::List { workspace } => {
                 commands::feature_list(&mut session, workspace.as_deref()).await
             }

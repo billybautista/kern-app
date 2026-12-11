@@ -1,6 +1,5 @@
 //! Repositories for migration 0005 (`feature_workflows`, `feature_attachments`,
-//! `feature_steps`, `feature_step_cycles`, `agent_sessions`, `feature_briefs`,
-//! `feature_brief_messages`).
+//! `feature_steps`, `feature_step_cycles`, `agent_sessions`, `feature_briefs`).
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -169,20 +168,6 @@ pub struct FeatureBriefRecord {
     pub approved_at: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FeatureBriefMessageRecord {
-    pub id: String,
-    pub feature_id: String,
-    pub version: u32,
-    pub role: String,
-    pub text: String,
-    pub created_at: String,
-    /// Human Task that accepted this adjustment, when the text came from one.
-    pub source_task_id: Option<String>,
-    /// Brief version produced from this adjustment. `None` means it is still pending.
-    pub consumed_by_version: Option<u32>,
-}
-
 #[derive(Debug, FromRow)]
 struct FeatureWorkflowRow {
     feature_id: String,
@@ -321,42 +306,6 @@ impl TryFrom<FeatureBriefRow> for FeatureBriefRecord {
             brief_json: r.brief_json,
             created_at: r.created_at,
             approved_at: r.approved_at,
-        })
-    }
-}
-
-#[derive(Debug, FromRow)]
-pub(crate) struct FeatureBriefMessageRow {
-    id: String,
-    feature_id: String,
-    version: i64,
-    role: String,
-    text: String,
-    created_at: String,
-    source_task_id: Option<String>,
-    consumed_by_version: Option<i64>,
-}
-
-impl TryFrom<FeatureBriefMessageRow> for FeatureBriefMessageRecord {
-    type Error = StoreError;
-
-    fn try_from(r: FeatureBriefMessageRow) -> Result<Self, Self::Error> {
-        let version = u32::try_from(r.version).unwrap_or(0);
-        let consumed_by_version = match r.consumed_by_version {
-            Some(value) => Some(u32::try_from(value).map_err(|_| {
-                StoreError::InvalidData(format!("invalid consumed brief version: {value}"))
-            })?),
-            None => None,
-        };
-        Ok(Self {
-            id: r.id,
-            feature_id: r.feature_id,
-            version,
-            role: r.role,
-            text: r.text,
-            created_at: r.created_at,
-            source_task_id: r.source_task_id,
-            consumed_by_version,
         })
     }
 }
@@ -947,58 +896,6 @@ impl Store {
 
         tx.commit().await?;
         FeatureBriefRecord::try_from(row)
-    }
-
-    pub async fn add_feature_brief_message(
-        &self,
-        feature_id: &str,
-        version: u32,
-        role: &str,
-        text: &str,
-    ) -> Result<FeatureBriefMessageRecord, StoreError> {
-        let id = new_ulid();
-        let now = now_rfc3339();
-        sqlx::query(
-            "INSERT INTO feature_brief_messages (id, feature_id, version, role, text, created_at)
-             VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&id)
-        .bind(feature_id)
-        .bind(i64::from(version))
-        .bind(role)
-        .bind(text)
-        .bind(&now)
-        .execute(self.pool())
-        .await?;
-        Ok(FeatureBriefMessageRecord {
-            id,
-            feature_id: feature_id.to_owned(),
-            version,
-            role: role.to_owned(),
-            text: text.to_owned(),
-            created_at: now,
-            source_task_id: None,
-            consumed_by_version: None,
-        })
-    }
-
-    pub async fn list_feature_brief_messages(
-        &self,
-        feature_id: &str,
-    ) -> Result<Vec<FeatureBriefMessageRecord>, StoreError> {
-        let rows = sqlx::query_as::<_, FeatureBriefMessageRow>(
-            "SELECT id, feature_id, version, role, text, created_at,
-                    source_task_id, consumed_by_version
-             FROM feature_brief_messages
-             WHERE feature_id = ?
-             ORDER BY created_at ASC, id ASC",
-        )
-        .bind(feature_id)
-        .fetch_all(self.pool())
-        .await?;
-        rows.into_iter()
-            .map(FeatureBriefMessageRecord::try_from)
-            .collect()
     }
 
     /// Persists the pre-step checkout snapshots for `(feature_id, step_id, cycle)`

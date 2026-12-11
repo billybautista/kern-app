@@ -151,10 +151,7 @@ async fn prepare(
             };
             match chat.and_then(|chat| Some((shared.providers.get(&chat.provider)?, chat.model))) {
                 Some((provider, model)) => (vec![(provider, model)], String::new()),
-                None => (
-                    vec![(shared.resolve_setter_provider()?, None)],
-                    String::new(),
-                ),
+                None => (vec![(shared.default_provider()?, None)], String::new()),
             }
         }
     };

@@ -1,17 +1,15 @@
 //! JSON-RPC handlers for `project.*` and `thread.*` methods.
 
-use engine::EngineError;
 use protocol::{
-    ChatArchiveParams, ChatCreateParams, ChatPermission, FeatureCreateParams, PlanWaiting,
-    ProjectCreateParams, ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams,
-    ProjectListResult, ProjectUpdateParams, RpcError, ThreadBacklogApproveParams,
-    ThreadBacklogMessageParams, ThreadBacklogMessageResult, ThreadBacklogSaveParams,
-    ThreadCreateParams, ThreadCreateTaskParams, ThreadCreateTaskResult, ThreadDeleteParams,
+    ChatArchiveParams, ChatCreateParams, ChatPermission, PlanWaiting, ProjectCreateParams,
+    ProjectDeleteResult, ProjectIdParams, ProjectInfo, ProjectListParams, ProjectListResult,
+    ProjectUpdateParams, RpcError, ThreadBacklogApproveParams, ThreadBacklogMessageParams,
+    ThreadBacklogMessageResult, ThreadBacklogSaveParams, ThreadCreateParams, ThreadDeleteParams,
     ThreadDeleteResult, ThreadDeliveryApproveParams, ThreadDeliveryRejectParams, ThreadIdParams,
     ThreadInfo, ThreadListParams, ThreadListResult, ThreadMoveParams,
 };
 use serde_json::Value;
-use store::{Project, ProjectUpdate, StoreError, TaskTarget, Thread};
+use store::{Project, ProjectUpdate, StoreError, Thread};
 
 use crate::feature_rpc::map_engine_error;
 use crate::rpc::{RpcContext, map_store_error, parse_params, to_value};
@@ -492,19 +490,6 @@ pub async fn handle_thread_plan_delivery(
     to_value(&backlog)
 }
 
-pub async fn handle_thread_plan_save_workflow(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: protocol::ThreadPlanSaveWorkflowParams = parse_params(params)?;
-    let backlog = ctx
-        .engine
-        .save_thread_plan_workflow(params)
-        .await
-        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
-    to_value(&backlog)
-}
-
 pub async fn handle_thread_waves(
     params: Option<Value>,
     ctx: &RpcContext,
@@ -578,19 +563,6 @@ pub async fn handle_thread_delivery_get(
     to_value(&result)
 }
 
-pub async fn handle_thread_delivery_verify(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: ThreadIdParams = parse_params(params)?;
-    let result = ctx
-        .engine
-        .verify_thread_delivery(&params.thread_id)
-        .await
-        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
-    to_value(&result)
-}
-
 pub async fn handle_thread_delivery_approve(
     params: Option<Value>,
     ctx: &RpcContext,
@@ -628,43 +600,4 @@ pub async fn handle_thread_move(
         .await
         .map_err(|err| store_error(err, ctx))?;
     to_value(&thread_info(thread, ctx).await?)
-}
-
-pub async fn handle_thread_create_task(
-    params: Option<Value>,
-    ctx: &RpcContext,
-) -> Result<Value, RpcError> {
-    let params: ThreadCreateTaskParams = parse_params(params)?;
-    let (target, workspace_id) = match (&params.thread_id, &params.project_id) {
-        (Some(id), None) => {
-            let thread = ctx.store.get_thread(id).await;
-            (TaskTarget::Thread(id), thread.map(|t| t.workspace_id))
-        }
-        (None, Some(id)) => {
-            let project = ctx.store.get_project(id).await;
-            (TaskTarget::Project(id), project.map(|p| p.workspace_id))
-        }
-        _ => {
-            return Err(RpcError::invalid_params(
-                "hay que pasar `threadId` o `projectId`, no los dos",
-            ));
-        }
-    };
-    let create = FeatureCreateParams {
-        workspace_id: workspace_id.map_err(|err| store_error(err, ctx))?,
-        title: params.title,
-        description: params.description,
-        attachments: params.attachments,
-    };
-    let (thread, feature_id) = async {
-        let feature = ctx.engine.create_feature_in(target, create).await?;
-        let thread = ctx.store.thread_of_feature(&feature.id).await?;
-        Ok::<_, EngineError>((thread, feature.id))
-    }
-    .await
-    .map_err(|err| map_engine_error(err, &ctx.secrets))?;
-    to_value(&ThreadCreateTaskResult {
-        thread: thread_info(thread, ctx).await?,
-        feature_id,
-    })
 }

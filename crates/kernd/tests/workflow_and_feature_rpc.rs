@@ -63,12 +63,6 @@ name: Custom Repo Flow
 description: Investigacion rapida sobre app.
 repos: [app]
 agents:
-  - id: setter
-    name: Setter
-    provider: fake
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: investigator
     name: Investigator
     provider: fake
@@ -76,13 +70,26 @@ agents:
     responsibility: Investigate code
     deliverable: answer
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: investigator
     agent: investigator
 ";
+
+/// A task with `brief` approved, as confirming a plan leaves it.
+async fn planned_task(store: &Store, workspace_id: &str, title: &str, brief: &Value) -> String {
+    store
+        .create_planned_feature_in(
+            store::TaskTarget::Workspace(workspace_id),
+            title,
+            "End-to-end RPC check",
+            "architect",
+            1_700_000_000_000,
+            &brief.to_string(),
+        )
+        .await
+        .unwrap()
+        .0
+        .id
+}
 
 #[tokio::test]
 async fn workflow_rpc_templates_validate_and_save_template() {
@@ -122,7 +129,7 @@ async fn workflow_rpc_templates_validate_and_save_template() {
     );
     let mut conn = handshaken(&ctx).await;
 
-    // 1. workflow.templates lists all 5 built-ins.
+    // 1. workflow.templates lists the built-in workflow.
     let templates = send_rpc(
         &mut conn,
         &ctx,
@@ -135,18 +142,7 @@ async fn workflow_rpc_templates_validate_and_save_template() {
         .iter()
         .map(|t| t["id"].as_str().unwrap())
         .collect();
-    for expected in [
-        "completo",
-        "solo-back",
-        "solo-front",
-        "hotfix",
-        "investigar",
-    ] {
-        assert!(
-            ids.contains(&expected),
-            "missing builtin template {expected}"
-        );
-    }
+    assert!(ids.contains(&"completo"), "missing the built-in workflow");
 
     // 2. workflow.validate passes valid YAML with workspace context.
     let ok_val = send_rpc(
@@ -331,12 +327,6 @@ async fn feature_rpc_lifecycle_brief_and_notifications() {
         ],
         "questions": []
     });
-    let setter_turn = serde_json::to_string(&AgentEvent::TurnCompleted {
-        session_id: "s-setter".to_owned(),
-        final_text: brief_json.to_string(),
-        structured_output: Some(brief_json),
-    })
-    .unwrap();
     let answer_turn = serde_json::to_string(&AgentEvent::TurnCompleted {
         session_id: "s-inv".to_owned(),
         final_text: "Everything looks solid.".to_owned(),
@@ -344,8 +334,7 @@ async fn feature_rpc_lifecycle_brief_and_notifications() {
     })
     .unwrap();
 
-    // `fake` is resolved automatically by Setter and by the custom workflow.
-    let fake = FakeProvider::from_jsonl_turns([setter_turn, answer_turn]).with_id("fake");
+    let fake = FakeProvider::from_jsonl_turns([answer_turn]).with_id("fake");
     let providers = ProviderRegistry::new(vec![Arc::new(fake)]);
     let ctx = RpcContext::new(
         ServerInfo {
@@ -361,40 +350,8 @@ async fn feature_rpc_lifecycle_brief_and_notifications() {
     let mut conn = handshaken(&ctx).await;
     let mut bus_rx = events.subscribe();
 
-    let created = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "feature.create",
-            "params": {
-                "workspaceId": ws.workspace.id,
-                "title": "Investigate RPC",
-                "description": "End-to-end RPC check"
-            }
-        }),
-    )
-    .await;
-    let feature_id = created["result"]["id"].as_str().unwrap().to_owned();
-
-    // Wait for Setter to create brief v1.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if store
-            .find_pending_task(&feature_id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-        {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "timed out waiting for brief"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    // A task comes from a confirmed plan, with its brief approved.
+    let feature_id = planned_task(&store, &ws.workspace.id, "Investigate RPC", &brief_json).await;
 
     let brief = send_rpc(
         &mut conn,
@@ -408,32 +365,7 @@ async fn feature_rpc_lifecycle_brief_and_notifications() {
     )
     .await;
     assert_eq!(brief["result"]["version"], json!(1));
-
-    let versions = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "feature.brief_versions",
-            "params": { "featureId": feature_id }
-        }),
-    )
-    .await;
-    assert_eq!(versions["result"]["versions"].as_array().unwrap().len(), 1);
-
-    let approved = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "feature.brief_approve",
-            "params": { "featureId": feature_id, "version": 1 }
-        }),
-    )
-    .await;
-    assert!(approved["result"]["approvedAt"].is_string());
+    assert!(brief["result"]["approvedAt"].is_string(), "{brief}");
 
     let applied = send_rpc(
         &mut conn,
@@ -519,158 +451,7 @@ async fn feature_rpc_lifecycle_brief_and_notifications() {
 }
 
 #[tokio::test]
-async fn answering_brief_questions_over_rpc_publishes_a_new_brief_version() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo_path = init_temp_repo(dir.path(), "app");
-    let store = Store::open(&dir.path().join("kern.db")).await.unwrap();
-    let events = EventBus::new();
-    let ws = store
-        .create_workspace(NewWorkspace {
-            name: "Brief questions RPC".to_owned(),
-            root_path: Some(dir.path().to_string_lossy().into_owned()),
-            repositories: vec![NewRepository {
-                name: "app".to_owned(),
-                path: repo_path.to_string_lossy().into_owned(),
-                stack: RepoStack::Rust,
-                package_manager: None,
-                commands: RepoCommands::default(),
-                port: None,
-                env_files: vec![],
-            }],
-        })
-        .await
-        .unwrap();
-
-    let brief = |summary: &str, questions: Value| {
-        json!({
-            "affectedRepos": [
-                { "repo": "app", "reason": "Main repo", "changes": ["Add /status"] }
-            ],
-            "summary": summary,
-            "useCases": [
-                { "title": "Status", "description": "Reads the status", "edgeCase": false },
-                { "title": "Down", "description": "Reports a failing dependency", "edgeCase": true }
-            ],
-            "acceptanceCriteria": [
-                { "id": "AC-1", "statement": "Status answers", "verification": "manual" }
-            ],
-            "questions": questions
-        })
-    };
-    let turn = |value: Value| {
-        serde_json::to_string(&AgentEvent::TurnCompleted {
-            session_id: "s-setter".to_owned(),
-            final_text: value.to_string(),
-            structured_output: Some(value),
-        })
-        .unwrap()
-    };
-    let first = turn(brief(
-        "Adds a status endpoint.",
-        json!([{
-            "id": "q1",
-            "question": "Should /status be public?",
-            "why": "Decides the middleware",
-            "options": ["public", "authenticated"]
-        }]),
-    ));
-    let second = turn(brief("Adds a public status endpoint.", json!([])));
-    let fake = FakeProvider::from_jsonl_turns([first, second]).with_id("fake");
-    let ctx = RpcContext::new(
-        ServerInfo {
-            data_dir: dir.path().to_path_buf(),
-            logs_dir: dir.path().join("logs"),
-        },
-        store.clone(),
-        events,
-        SecretRegistry::new(),
-        ProviderRegistry::new(vec![Arc::new(fake)]),
-        git::GitConfig::new(dir.path().join("worktrees")),
-    );
-    let mut conn = handshaken(&ctx).await;
-
-    let created = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "feature.create",
-            "params": {
-                "workspaceId": ws.workspace.id,
-                "title": "Status endpoint",
-                "description": "Answering the Setter must produce brief v2"
-            }
-        }),
-    )
-    .await;
-    let feature_id = created["result"]["id"].as_str().unwrap().to_owned();
-
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    let question = loop {
-        if let Some(task) = store
-            .find_pending_task(&feature_id, "brief_questions")
-            .await
-            .unwrap()
-        {
-            break task;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "timed out waiting for the brief questions task"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
-
-    let answered = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "task.respond",
-            "params": { "id": question.id, "text": "Public" }
-        }),
-    )
-    .await;
-    assert!(
-        answered["error"].is_null(),
-        "task.respond failed: {answered}"
-    );
-
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        let brief = send_rpc(
-            &mut conn,
-            &ctx,
-            &json!({
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "feature.brief",
-                "params": { "featureId": feature_id }
-            }),
-        )
-        .await;
-        if brief["result"]["version"] == json!(2) {
-            assert!(
-                brief["result"]["brief"]["summary"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .contains("public"),
-                "brief v2 should use the answer: {brief}"
-            );
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "answering the questions did not publish brief v2: {brief}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-#[tokio::test]
-async fn f12c_review_manual_and_report_rpc_methods_and_task_respond_guards() {
+async fn f12c_review_and_report_rpc_methods() {
     let dir = tempfile::tempdir().unwrap();
     let repo_path = init_temp_repo(dir.path(), "app");
     let bare = dir.path().join("app.git");
@@ -722,12 +503,6 @@ async fn f12c_review_manual_and_report_rpc_methods_and_task_respond_guards() {
         ],
         "questions": []
     });
-    let setter_turn = serde_json::to_string(&AgentEvent::TurnCompleted {
-        session_id: "s-setter".to_owned(),
-        final_text: brief_val.to_string(),
-        structured_output: Some(brief_val),
-    })
-    .unwrap();
     let dev_turn = serde_json::to_string(&AgentEvent::TurnCompleted {
         session_id: "s-dev".to_owned(),
         final_text: json!({"summary": "ok"}).to_string(),
@@ -740,14 +515,9 @@ async fn f12c_review_manual_and_report_rpc_methods_and_task_respond_guards() {
         structured_output: Some(json!({"findings": []})),
     })
     .unwrap();
-    let fake = FakeProvider::from_jsonl_turns([
-        setter_turn,
-        dev_turn.clone(),
-        rev_turn.clone(),
-        dev_turn,
-        rev_turn,
-    ])
-    .with_id("fake");
+    let fake =
+        FakeProvider::from_jsonl_turns([dev_turn.clone(), rev_turn.clone(), dev_turn, rev_turn])
+            .with_id("fake");
     fake.share_turns_across_sessions();
 
     let gh_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -775,61 +545,12 @@ async fn f12c_review_manual_and_report_rpc_methods_and_task_respond_guards() {
     );
     let mut conn = handshaken(&ctx).await;
 
-    let created = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "feature.create",
-            "params": {
-                "workspaceId": ws.workspace.id,
-                "title": "F12c RPC",
-                "description": "End to end RPC check"
-            }
-        }),
-    )
-    .await;
-    let feature_id = created["result"]["id"].as_str().unwrap().to_owned();
+    let feature_id = planned_task(&store, &ws.workspace.id, "F12c RPC", &brief_val).await;
 
-    // Wait for brief v1, approve, apply a review+manual workflow (without kern:checks which uses DefaultKernStepRunner).
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if store
-            .find_pending_task(&feature_id, "brief")
-            .await
-            .unwrap()
-            .is_some()
-        {
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-
-    let approved = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "feature.brief_approve",
-            "params": { "featureId": feature_id, "version": 1 }
-        }),
-    )
-    .await;
-    assert!(approved["error"].is_null(), "approve failed: {approved}");
-
-    let rpc_wf = r#"name: RPC Review Manual
-description: Tests findings, manual verification and report RPCs.
+    let rpc_wf = r#"name: RPC Review
+description: Tests findings and report RPCs.
 repos: [app]
 agents:
-  - id: setter
-    name: Setter
-    provider: fake
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: Developer
     provider: fake
@@ -843,16 +564,10 @@ agents:
     responsibility: Review
     deliverable: review
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
   - id: reviewer
     agent: reviewer
-  - id: manual_verification
-    kern: manual_verification
 "#;
     let applied = send_rpc(
         &mut conn,
@@ -880,123 +595,6 @@ steps:
     .await;
     assert!(started["error"].is_null(), "start failed: {started}");
 
-    // Wait for manual:1 task.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    let manual_task = loop {
-        if let Some(task) = store
-            .find_task_by_logical_key(&feature_id, "manual:1")
-            .await
-            .unwrap()
-        {
-            break task;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "timed out waiting for manual:1"
-        );
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    };
-
-    // feature.findings & feature.report work over RPC.
-    let findings = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 5,
-            "method": "feature.findings",
-            "params": { "featureId": feature_id }
-        }),
-    )
-    .await;
-    assert_eq!(findings["result"]["featureId"], json!(feature_id));
-    assert_eq!(findings["result"]["findings"], json!([]));
-
-    // Stale revision on feature.confirm_manual -> INVALID_STATE.
-    let stale = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 6,
-            "method": "feature.confirm_manual",
-            "params": { "featureId": feature_id, "revision": 99 }
-        }),
-    )
-    .await;
-    assert_eq!(
-        stale["error"]["code"],
-        json!(ErrorCode::InvalidState.code())
-    );
-
-    // Invalid option on task.respond for manual_verification -> INVALID_STATE guard!
-    let bad_opt = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 7,
-            "method": "task.respond",
-            "params": { "id": manual_task.id, "selectedOption": "bogus" }
-        }),
-    )
-    .await;
-    assert_eq!(
-        bad_opt["error"]["code"],
-        json!(ErrorCode::InvalidState.code())
-    );
-
-    // feature.request_change moves to revision 2 without incrementing cycles.
-    let changed = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 8,
-            "method": "feature.request_change",
-            "params": { "featureId": feature_id, "revision": 1, "description": "Ajustar texto" }
-        }),
-    )
-    .await;
-    assert!(
-        changed["error"].is_null(),
-        "request_change failed: {changed}"
-    );
-    assert_eq!(changed["result"]["deliveryRevision"], json!(2));
-
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    let manual_task_2 = loop {
-        if let Some(task) = store
-            .find_task_by_logical_key(&feature_id, "manual:2")
-            .await
-            .unwrap()
-        {
-            break task;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "timed out waiting for manual:2"
-        );
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    };
-
-    // Confirm via task.respond -> routes through confirm_manual and completes!
-    let confirmed = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 9,
-            "method": "task.respond",
-            "params": { "id": manual_task_2.id, "selectedOption": "confirm" }
-        }),
-    )
-    .await;
-    assert!(
-        confirmed["error"].is_null(),
-        "task.respond confirm failed: {confirmed}"
-    );
-
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let feat = send_rpc(
@@ -1004,7 +602,7 @@ steps:
             &ctx,
             &json!({
                 "jsonrpc": "2.0",
-                "id": 10,
+                "id": 5,
                 "method": "feature.get",
                 "params": { "featureId": feature_id }
             }),
@@ -1020,6 +618,38 @@ steps:
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
+    // feature.findings & feature.report work over RPC.
+    let findings = send_rpc(
+        &mut conn,
+        &ctx,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "feature.findings",
+            "params": { "featureId": feature_id }
+        }),
+    )
+    .await;
+    assert_eq!(findings["result"]["featureId"], json!(feature_id));
+    assert_eq!(findings["result"]["findings"], json!([]));
+
+    // Kern no longer verifies deliveries by hand: the old method is gone.
+    let removed = send_rpc(
+        &mut conn,
+        &ctx,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "feature.confirm_manual",
+            "params": { "featureId": feature_id, "revision": 1 }
+        }),
+    )
+    .await;
+    assert_eq!(
+        removed["error"]["code"],
+        json!(ErrorCode::MethodNotFound.code())
+    );
+
     let report = send_rpc(
         &mut conn,
         &ctx,
@@ -1034,9 +664,8 @@ steps:
     assert!(report["error"].is_null(), "report failed: {report}");
     assert_eq!(report["result"]["status"], json!("completed"));
     assert_eq!(report["result"]["cycles"], json!(0));
-    assert_eq!(report["result"]["deliveryRevision"], json!(2));
 
-    // feature.reopen reopens completed feature into revision 3; stale reject on rev 1 fails.
+    // Without a pull request there is no delivery to reopen.
     let reopened = send_rpc(
         &mut conn,
         &ctx,
@@ -1044,33 +673,18 @@ steps:
             "jsonrpc": "2.0",
             "id": 12,
             "method": "feature.reopen",
-            "params": { "featureId": feature_id, "revision": 2, "reason": "Reabrir para ajuste" }
-        }),
-    )
-    .await;
-    assert!(reopened["error"].is_null(), "reopen failed: {reopened}");
-    assert_eq!(reopened["result"]["status"], json!("running"));
-    assert_eq!(reopened["result"]["deliveryRevision"], json!(3));
-
-    let stale_reject = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 13,
-            "method": "feature.reject_criterion",
-            "params": { "featureId": feature_id, "revision": 1, "criterionId": "AC-1", "reason": "old" }
+            "params": { "featureId": feature_id, "revision": 1, "reason": "Reabrir para ajuste" }
         }),
     )
     .await;
     assert_eq!(
-        stale_reject["error"]["code"],
+        reopened["error"]["code"],
         json!(ErrorCode::InvalidState.code())
     );
 }
 
 #[tokio::test]
-async fn legacy_manual_task_survives_schema_upgrade_and_can_be_answered_over_rpc() {
+async fn legacy_manual_workflow_survives_schema_upgrade_and_blocks_with_a_clear_reason() {
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
     let dir = tempfile::tempdir().unwrap();
@@ -1141,15 +755,20 @@ steps:
   - id: brief_approval
     approval: brief
   - id: manual_smoke
-    kern: manual_verification
+    kern: commit
 "#;
+    // Kern no longer runs manual verification: write the old step into the snapshot.
     let workflow = engine::parse_workflow_yaml(yaml).unwrap().workflow;
+    let model_json = serde_json::to_string(&workflow)
+        .unwrap()
+        .replace(r#""kern":"commit""#, r#""kern":"manual_verification""#);
+    assert!(model_json.contains("manual_verification"));
     sqlx::query(
         "INSERT INTO feature_workflows (feature_id, name, source, yaml, model_json, applied_at)
                  VALUES ('feature', 'Legacy manual', 'custom', ?, ?, '2024-01-01T00:00:00Z')",
     )
     .bind(yaml)
-    .bind(serde_json::to_string(&workflow).unwrap())
+    .bind(model_json)
     .execute(&pool)
     .await
     .unwrap();
@@ -1171,30 +790,23 @@ steps:
         ctx.engine.resume_all_on_startup().await.unwrap(),
         vec!["feature"]
     );
-    let mut conn = handshaken(&ctx).await;
-    let response = send_rpc(
-        &mut conn,
-        &ctx,
-        &json!({
-            "jsonrpc": "2.0", "id": 1, "method": "task.respond",
-            "params": {"id": "legacy-task", "selectedOption": "approve"}
-        }),
-    )
-    .await;
-    assert_eq!(
-        response["result"]["task"]["id"], "legacy-task",
-        "{response}"
-    );
-    assert_eq!(
-        response["result"]["task"]["status"], "resolved",
-        "{response}"
-    );
     tokio::time::timeout(Duration::from_secs(5), async {
-        while store.get_feature("feature").await.unwrap().status != "completed" {
+        while store.get_feature("feature").await.unwrap().status != "blocked" {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
     .await
     .unwrap();
-    assert_eq!(store.count_human_tasks("feature").await.unwrap(), 1);
+    let block = store
+        .find_task_by_logical_key("feature", "technical:engine")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        block.instructions_md.contains("workflow anterior"),
+        "{}",
+        block.instructions_md
+    );
+    let legacy = store.get_human_task("legacy-task").await.unwrap();
+    assert_eq!(legacy.status, kern_core::HumanTaskStatus::Cancelled);
 }

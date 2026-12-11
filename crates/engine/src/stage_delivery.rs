@@ -1,5 +1,5 @@
-//! What a session integrated, delivered once: one report, one verification by the
-//! user and one approval, which covers exactly the commits it was given for.
+//! What a session integrated, delivered once: one report and one approval, which
+//! covers exactly the commits it was given for.
 
 use std::path::PathBuf;
 
@@ -155,7 +155,6 @@ pub(crate) async fn get(
     shared: &EngineShared,
     thread_id: &str,
 ) -> Result<StageDelivery, EngineError> {
-    let (verifying, verification_error) = shared.stage_verifications.state(thread_id);
     let items = confirmed_items(shared, thread_id).await?;
     let mut tasks = Vec::new();
     for item in &items {
@@ -224,17 +223,15 @@ pub(crate) async fn get(
             None => None,
         }
     };
-    let ready = clean
-        && !heads.is_empty()
-        && (verified.as_deref() == Some(&snapshot) || approval.is_some());
+    // Kern does not verify the stage: it is ready once every task is integrated
+    // and the session worktrees are clean.
+    let ready = clean && !heads.is_empty();
     let (prs, approved_at) = match approval {
         Some((prs, at)) => (serde_json::from_str(&prs)?, Some(at)),
         None => (Vec::new(), None),
     };
     Ok(StageDelivery {
         ready,
-        verifying: verifying.then_some(true),
-        verification_error,
         wave_seconds: wave_seconds(&items, &tasks)?,
         tasks,
         heads,
@@ -305,108 +302,6 @@ fn report(stage: &StageDelivery) -> String {
     text
 }
 
-/// Re-verifies a completed stage after an upgrade or a change to its commits.
-pub(crate) async fn start_verification(
-    shared: &EngineShared,
-    thread_id: &str,
-) -> Result<StageDelivery, EngineError> {
-    let mut stage = get(shared, thread_id).await?;
-    if stage.ready || stage.verifying == Some(true) {
-        return Ok(stage);
-    }
-    if stage.heads.is_empty() {
-        return Err(EngineError::FeatureNotReady(
-            "todavía hay tasks sin integrar".to_owned(),
-        ));
-    }
-    if shared.stage_verifications.begin(thread_id) {
-        let thread_id = thread_id.to_owned();
-        let shared = shared.clone();
-        let expected = stage.heads.clone();
-        tokio::spawn(async move {
-            let error = verify_again(&shared, &thread_id, &expected)
-                .await
-                .err()
-                .map(|err| shared.redactor.redact(&err.to_string()));
-            shared.stage_verifications.end(&thread_id, error);
-        });
-    }
-    stage.verifying = Some(true);
-    stage.verification_error = None;
-    Ok(stage)
-}
-
-async fn verify_again(
-    shared: &EngineShared,
-    thread_id: &str,
-    expected: &[StageHead],
-) -> Result<(), EngineError> {
-    let _backlog = shared.lifecycle_gate(thread_id).await;
-    let _integration = shared
-        .lifecycle_gate(&format!("integrate:{thread_id}"))
-        .await;
-    let stage = get(shared, thread_id).await?;
-    if stage.heads != expected {
-        return Err(EngineError::BriefVersionStale(
-            "el código cambió desde que lo revisaste".to_owned(),
-        ));
-    }
-    let items = confirmed_items(shared, thread_id).await?;
-    let repos = integrated(shared, thread_id, &items).await?;
-    if heads(&repos) != expected {
-        return Err(EngineError::BriefVersionStale(
-            "el código cambió desde que lo revisaste".to_owned(),
-        ));
-    }
-    let cli = GitCli::new(shared.git_config.clone());
-    for repo in &repos {
-        require_clean(&cli, &repo.worktree).await?;
-    }
-    let feature = stage
-        .tasks
-        .last()
-        .ok_or_else(|| EngineError::FeatureNotReady("todavía hay tasks sin integrar".to_owned()))?;
-    let (_commands, mut receiver) = tokio::sync::mpsc::channel(1);
-    let result = crate::backlog_run::verify(
-        shared,
-        &feature.feature_id,
-        "stage-verification",
-        0,
-        &items,
-        &repos,
-        &mut receiver,
-    )
-    .await;
-    shared.test_sessions.forget(&feature.feature_id).await;
-    match result? {
-        crate::feature_runner::InternalStepOutcome::Passed { .. } => {
-            let after = integrated(shared, thread_id, &items).await?;
-            for repo in &after {
-                require_clean(&cli, &repo.worktree).await?;
-            }
-            if heads(&after) != expected {
-                return Err(EngineError::BriefVersionStale(
-                    "el código cambió durante la verificación".to_owned(),
-                ));
-            }
-            shared
-                .store
-                .finish_integration(thread_id, Some(&snapshot(&items, expected)?))
-                .await?;
-            Ok(())
-        }
-        crate::feature_runner::InternalStepOutcome::Failed { findings } => {
-            Err(EngineError::FeatureNotReady(findings.join("\n")))
-        }
-        crate::feature_runner::InternalStepOutcome::Blocked { reason } => {
-            Err(EngineError::FeatureNotReady(reason))
-        }
-        _ => Err(EngineError::FeatureNotReady(
-            "la verificación se interrumpió".to_owned(),
-        )),
-    }
-}
-
 pub(crate) async fn approve(
     shared: &EngineShared,
     params: ThreadDeliveryApproveParams,
@@ -429,7 +324,7 @@ pub(crate) async fn approve(
     open_prs(shared, &params.thread_id, stage).await
 }
 
-/// Once every task of the stage is integrated and verified, its pull requests
+/// Once every task of the stage is integrated, its pull requests
 /// open by themselves: confirming the backlog already approved the delivery.
 pub(crate) async fn open_prs_when_ready(shared: &EngineShared, thread_id: &str) {
     let opened = async {
@@ -574,12 +469,23 @@ pub(crate) async fn reject(
     fix.depends_on = vec![source.key.clone()];
     // The fix follows the note, not the steps planned for the original task.
     fix.developer_plan = Vec::new();
-    let features_plan = thread_backlog::latest_confirmed(shared, &params.thread_id)
-        .await?
-        .and_then(|backlog| backlog.understanding);
+    let plan = thread_backlog::latest_confirmed(shared, &params.thread_id).await?;
+    let first_step = thread_backlog::first_step(
+        shared,
+        &params.thread_id,
+        plan.as_ref().and_then(|p| p.route),
+    )
+    .await;
+    let features_plan = plan.and_then(|backlog| backlog.understanding);
     fix.feature_id = Some(
-        thread_backlog::create_task(shared, &params.thread_id, &fix, features_plan.as_ref())
-            .await?,
+        thread_backlog::create_task(
+            shared,
+            &params.thread_id,
+            &fix,
+            features_plan.as_ref(),
+            &first_step,
+        )
+        .await?,
     );
     items.push(fix.clone());
     draft_items.push(fix);

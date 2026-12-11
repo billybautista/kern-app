@@ -1,6 +1,6 @@
 [package]
 name = "verify"
-description = "Worktree checks, service readiness, functional tests and Playwright evidence."
+description = "Supervised one-shot shell commands with isolation, timeout and redaction."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,6 @@ publish.workspace = true
 [dependencies]
 kern-core = { workspace = true }
 nix = { workspace = true }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

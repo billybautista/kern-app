@@ -1,5 +1,5 @@
-//! Size of a loose task. The Setter proposes it, the user may change it, and Kern
-//! decides here whether it can really take the short route.
+//! Size of a loose task. Its brief may propose it, the user may change it, and
+//! Kern decides here whether it can really take the short route.
 
 use protocol::{
     Brief, FeatureEventKind, FeatureEventParams, FeatureSizeInfo, ScopeRiskInfo, ScopeSizeInfo,

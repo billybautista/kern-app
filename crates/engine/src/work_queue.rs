@@ -23,7 +23,7 @@ use crate::feature_runner::{RunnerCommand, TaskWaitOutcome, wait_for_task_resolu
 const GIB: u64 = 1024 * 1024 * 1024;
 /// Waiting this long is worth one step less of remaining work.
 pub const WAIT_PER_STEP: Duration = Duration::from_secs(30);
-/// A feature that has no workflow yet (the Setter) counts as this much work.
+/// A feature that has no workflow yet counts as this much work.
 const UNKNOWN_REMAINING: u32 = 10;
 
 pub const PARALLELISM_VARS: [&str; 4] = [
@@ -376,11 +376,13 @@ impl Ticket {
             ));
         }
         self.settled = true;
-        Ok(WorkPermit(Arc::new(HeldSlot {
-            queue: self.queue.clone(),
-            kind: self.kind,
-            ports: std::mem::take(&mut self.ports),
-        })))
+        Ok(WorkPermit {
+            _slot: Arc::new(HeldSlot {
+                queue: self.queue.clone(),
+                kind: self.kind,
+                ports: std::mem::take(&mut self.ports),
+            }),
+        })
     }
 }
 
@@ -413,12 +415,8 @@ impl Drop for HeldSlot {
 
 /// A slot in use. It goes back to the queue when its last clone is dropped.
 #[derive(Debug, Clone)]
-pub struct WorkPermit(Arc<HeldSlot>);
-
-impl WorkPermit {
-    pub(crate) fn covers(&self, ports: &[u16]) -> bool {
-        ports.iter().all(|port| self.0.ports.contains(port))
-    }
+pub struct WorkPermit {
+    _slot: Arc<HeldSlot>,
 }
 
 pub(crate) enum SlotOutcome {
@@ -467,7 +465,7 @@ async fn remaining_work(shared: &EngineShared, feature_id: &str) -> u32 {
 pub(crate) async fn publish_queue_change(shared: &EngineShared, feature_id: &str) {
     if let Ok(feature) = shared.store.get_feature(feature_id).await {
         shared.events.publish(FeatureNotification::FeatureUpdated(
-            crate::setter::feature_to_summary(&feature),
+            crate::feature_summary::feature_to_summary(&feature),
         ));
     }
 }
@@ -491,24 +489,12 @@ async fn wait_in_line(
     cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
     stop_on_pause: bool,
 ) -> Result<SlotOutcome, EngineError> {
-    // The services the feature left running for its next test already hold a heavy
-    // slot. Asking for another one would make the feature wait for itself.
-    if kind == WorkKind::Heavy
-        && let Some(permit) = shared.test_sessions.of(feature_id).slot(ports).await
-    {
-        return Ok(SlotOutcome::Granted(permit));
-    }
     let remaining = remaining_work(shared, feature_id).await;
     let ticket = shared
         .work_queue
         .enqueue_with_ports(kind, feature_id, remaining, ports);
     if ticket.is_ready() {
         return Ok(SlotOutcome::Granted(ticket.wait().await?));
-    }
-    if kind == WorkKind::Agent {
-        // Services nobody is using must not hold a slot while their feature waits:
-        // the one it waits for may need that slot.
-        shared.test_sessions.of(feature_id).close().await;
     }
     publish_queue_change(shared, feature_id).await;
     let outcome = {
@@ -523,8 +509,7 @@ async fn wait_in_line(
                     Some(
                         RunnerCommand::Pause
                         | RunnerCommand::Resume
-                        | RunnerCommand::TaskResolved { .. }
-                        | RunnerCommand::BriefMessage { .. },
+                        | RunnerCommand::TaskResolved { .. },
                     ) => {}
                 },
             }

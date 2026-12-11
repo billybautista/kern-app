@@ -13,7 +13,7 @@ use store::{Feature, FeatureTaskStatus};
 
 use crate::engine_handle::EngineShared;
 use crate::error::EngineError;
-use crate::setter::feature_to_summary;
+use crate::feature_summary::feature_to_summary;
 use crate::work_queue::WorkKind;
 use crate::workflow_model::{Deliverable, StepKind, Workflow};
 
@@ -48,8 +48,7 @@ async fn card(
         .store
         .get_feature_workflow(&feature.id)
         .await?
-        .map(|record| serde_json::from_str(&record.model_json))
-        .transpose()?;
+        .and_then(|record| crate::workflow_model::stored_workflow(&record.model_json));
     let current_step = feature.current_step.as_deref();
     let started = feature.workflow_started_at.is_some();
     let sessions: Vec<String> = shared
@@ -372,7 +371,6 @@ mod tests {
     fn ac_2_each_step_of_completo_has_its_column() {
         let workflow = template("completo");
         for (step, sessions, expected) in [
-            ("setter", &[][..], BoardColumn::Backlog),
             ("architect", &[][..], BoardColumn::Backlog),
             ("plan_approval", &["architect"][..], BoardColumn::Backlog),
             ("developer", &["architect"][..], BoardColumn::Todo),
@@ -381,14 +379,9 @@ mod tests {
                 &["architect", "developer"][..],
                 BoardColumn::InProgress,
             ),
-            ("checks", &["developer"][..], BoardColumn::Review),
             ("reviewer", &["developer"][..], BoardColumn::Review),
             ("delivery_approval", &["developer"][..], BoardColumn::Review),
-            (
-                "manual_verification",
-                &["developer"][..],
-                BoardColumn::Review,
-            ),
+            ("pull_request", &["developer"][..], BoardColumn::Review),
         ] {
             assert_eq!(column(&workflow, step, sessions), expected, "{step}");
         }
@@ -420,7 +413,21 @@ mod tests {
 
     #[test]
     fn ac_4_a_workflow_without_code_never_reaches_review() {
-        let workflow = template("investigar");
+        const READ_ONLY: &str = r"name: Leer
+description: Solo lectura.
+repos: setter
+agents:
+  - id: researcher
+    name: Investigador
+    provider: claude
+    permissions: read
+    responsibility: Responder la pregunta leyendo el código.
+    deliverable: answer
+steps:
+  - id: researcher
+    agent: researcher
+";
+        let workflow = parse_workflow_yaml(READ_ONLY).unwrap().workflow;
         let sessions: Vec<&str> = workflow.steps.iter().map(|step| step.id.as_str()).collect();
         for step in &workflow.steps {
             assert_ne!(

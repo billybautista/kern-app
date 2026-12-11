@@ -431,7 +431,6 @@ fn parse_agents(
                             "brief" => deliverable = Some(Deliverable::Brief),
                             "plan" => deliverable = Some(Deliverable::Plan),
                             "code" => deliverable = Some(Deliverable::Code),
-                            "tests" => deliverable = Some(Deliverable::Tests),
                             "review" => deliverable = Some(Deliverable::Review),
                             "answer" => deliverable = Some(Deliverable::Answer),
                             other => errors.push(issue(
@@ -440,7 +439,7 @@ fn parse_agents(
                                 v_node.span.line,
                                 v_node.span.column,
                                 format!(
-                                    "entregable inválido '{other}': valores permitidos brief, plan, code, tests, review, answer"
+                                    "entregable inválido '{other}': valores permitidos brief, plan, code, review, answer"
                                 ),
                             )),
                         }
@@ -745,21 +744,15 @@ fn parse_steps(
                     kind_count += 1;
                     if let Some(s) = expect_string(v_node, &field, errors) {
                         match s.as_str() {
-                            "checks" => kern_kind = Some(KernStepKind::Checks),
-                            "functional_tests" => kern_kind = Some(KernStepKind::FunctionalTests),
-                            "browser_tests" => kern_kind = Some(KernStepKind::BrowserTests),
                             "commit" => kern_kind = Some(KernStepKind::Commit),
                             "pull_request" => kern_kind = Some(KernStepKind::PullRequest),
-                            "manual_verification" => {
-                                kern_kind = Some(KernStepKind::ManualVerification);
-                            }
                             other => errors.push(issue(
                                 "invalid_value",
                                 field,
                                 v_node.span.line,
                                 v_node.span.column,
                                 format!(
-                                    "paso kern inválido '{other}': valores permitidos checks, functional_tests, browser_tests, commit, pull_request, manual_verification"
+                                    "paso kern inválido '{other}': valores permitidos commit, pull_request"
                                 ),
                             )),
                         }

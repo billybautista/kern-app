@@ -9,7 +9,6 @@ import type {
 import {
   type CSSProperties,
   type ReactNode,
-  useCallback,
   useEffect,
   useMemo,
   useState,
@@ -23,12 +22,6 @@ import {
   Composer,
   type LockedChatConfig,
 } from "../chat/Composer";
-import {
-  createTask,
-  lookupUncertainTasks,
-  type TaskCreateInput,
-  type UncertainTaskMatch,
-} from "../chat/create-task";
 import { useChatSession } from "../chat/use-chat-session";
 import { FeatureFocusView } from "../features/FeatureFocusView";
 import { useI18n } from "../i18n";
@@ -153,46 +146,6 @@ export function ThreadView({
     [project?.repoIds, workspace.data?.repositories],
   );
   const threadId = thread?.id ?? null;
-  const submitTask = useCallback(
-    async (input: TaskCreateInput, signal?: AbortSignal) =>
-      createTask(
-        getKerndClient(),
-        {
-          workspaceId,
-          threadId: isNew ? null : threadId,
-          projectId: newThreadProjectId,
-        },
-        input,
-        { ...(signal !== undefined ? { signal } : {}) },
-      ),
-    [isNew, newThreadProjectId, threadId, workspaceId],
-  );
-  const resolveUncertainTask = useCallback(
-    (title: string, onResolved: (matches: UncertainTaskMatch[]) => void) => {
-      const client = getKerndClient();
-      let cancelled = false;
-      const run = async () => {
-        const matches = await lookupUncertainTasks(client, workspaceId, title);
-        if (!cancelled && matches !== null) {
-          onResolved(matches);
-        }
-      };
-      if (client.getStatus() === "connected") {
-        void run();
-      }
-      const off = client.onStatus((status) => {
-        if (status === "connected") {
-          void run();
-        }
-      });
-      return () => {
-        cancelled = true;
-        off();
-      };
-    },
-    [workspaceId],
-  );
-
   const draftStored = session.messages.some(
     (message) =>
       message.role === "assistant" && message.text === session.live.draftText,
@@ -370,7 +323,6 @@ export function ThreadView({
     <FeatureFocusView
       key={taskId}
       featureId={taskId}
-      projectRepoIds={project?.repoIds ?? null}
       renderLayout={renderTask}
       inSessionPanel={hasChat}
       onSplit={
@@ -387,20 +339,6 @@ export function ThreadView({
       }
     />
   ) : null;
-
-  const firstTask = (thread?.features.length ?? 0) === 0;
-  const threadHasChat = thread?.chatId != null;
-  const taskCreated = useCallback(
-    (featureId: string) => {
-      if (firstTask) {
-        setClosedTaskId(null);
-        onOpenFeature(featureId);
-      } else if (threadHasChat) {
-        onShowChat();
-      }
-    },
-    [firstTask, onOpenFeature, onShowChat, threadHasChat],
-  );
 
   const chatNotices = (
     <>
@@ -649,44 +587,36 @@ export function ThreadView({
                 chatRunning={running}
               />
             ) : null}
-            <Composer
-              providers={providers.data ?? NO_PROVIDERS}
-              repositories={repositories}
-              lockedConfig={locked}
-              running={running}
-              disabled={archived || !sessionKnown}
-              sending={session.sending}
-              taskReady={isNew || threadId !== null}
-              conversationTitle={
-                session.messages.length > 0 && thread?.features.length === 0
-                  ? (session.chat?.title ?? null)
-                  : null
-              }
-              projectPicker={
-                isNew && projects.length > 1 ? (
-                  <Select
-                    aria-label={t("home.project")}
-                    className={CONTEXT_SELECT}
-                    icon={<Folder size={14} strokeWidth={1.75} />}
-                    value={
-                      newThreadProjectId ??
-                      projects.find((project) => project.isGeneral)?.id
-                    }
-                    options={projects.map((project) => ({
-                      value: project.id,
-                      label: project.name,
-                    }))}
-                    onValueChange={onChooseProject}
-                  />
-                ) : null
-              }
-              onSubmit={session.submit}
-              onCreateTask={submitTask}
-              onResolveUncertainTask={resolveUncertainTask}
-              onOpenFeature={onOpenFeature}
-              onTaskCreated={taskCreated}
-              canChat={hasChat}
-            />
+            {/* A session without a conversation only shows its task. */}
+            {hasChat ? (
+              <Composer
+                providers={providers.data ?? NO_PROVIDERS}
+                repositories={repositories}
+                lockedConfig={locked}
+                running={running}
+                disabled={archived || !sessionKnown}
+                sending={session.sending}
+                projectPicker={
+                  isNew && projects.length > 1 ? (
+                    <Select
+                      aria-label={t("home.project")}
+                      className={CONTEXT_SELECT}
+                      icon={<Folder size={14} strokeWidth={1.75} />}
+                      value={
+                        newThreadProjectId ??
+                        projects.find((project) => project.isGeneral)?.id
+                      }
+                      options={projects.map((project) => ({
+                        value: project.id,
+                        label: project.name,
+                      }))}
+                      onValueChange={onChooseProject}
+                    />
+                  ) : null
+                }
+                onSubmit={session.submit}
+              />
+            ) : null}
           </div>
         </div>
         {isNew ? (
@@ -811,7 +741,6 @@ export function ThreadView({
               <FeatureFocusView
                 key={boardTaskId}
                 featureId={boardTaskId}
-                projectRepoIds={project?.repoIds ?? null}
                 inSessionPanel
                 renderLayout={(content) => (
                   <aside

@@ -183,7 +183,7 @@ pub(crate) async fn set_task_status(
         .await?;
     let feature = shared.store.get_feature(feature_id).await?;
     shared.events.publish(FeatureNotification::FeatureUpdated(
-        crate::setter::feature_to_summary(&feature),
+        crate::feature_summary::feature_to_summary(&feature),
     ));
     Ok(record)
 }
@@ -214,7 +214,7 @@ async fn feature_workflow(
         .store
         .get_feature_workflow(feature_id)
         .await?
-        .and_then(|record| serde_json::from_str(&record.model_json).ok()))
+        .and_then(|record| crate::workflow_model::stored_workflow(&record.model_json)))
 }
 
 pub(crate) fn size_of(raw: &str) -> TaskSize {
@@ -511,7 +511,7 @@ async fn set_fix_task_model(
 async fn publish_feature(shared: &EngineShared, feature_id: &str) -> Result<(), EngineError> {
     let updated = shared.store.get_feature(feature_id).await?;
     shared.events.publish(FeatureNotification::FeatureUpdated(
-        crate::setter::feature_to_summary(&updated),
+        crate::feature_summary::feature_to_summary(&updated),
     ));
     Ok(())
 }

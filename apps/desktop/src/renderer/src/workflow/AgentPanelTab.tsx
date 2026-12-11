@@ -51,8 +51,7 @@ function Section({
 
 /**
  * One agent of a plan, as the side panel shows it: who it is and what it runs
- * on, and what this request changes of it (its AI and model, its rules), with
- * "save in the project" to keep that for the next requests.
+ * on, and what this request changes of it (its AI and model, its rules).
  */
 function AgentDetails({
   agent,
@@ -66,7 +65,6 @@ function AgentDetails({
   const { t } = useI18n();
   const providers = useProviders().data ?? [];
   const [draft, setDraft] = useState<string[] | undefined>(undefined);
-  const [saved, setSaved] = useState(false);
   const step = agent.step;
   const ownRules = agent.changed && agent.rules.length > 0;
 
@@ -196,25 +194,9 @@ function AgentDetails({
       </p>
 
       {editable ? (
-        <div className="flex flex-col gap-[var(--kern-space-1)]">
-          <Button
-            variant="secondary"
-            data-testid="plan-save-workflow"
-            disabled={!agent.changed}
-            onClick={() =>
-              void actions.saveToProject().then(() => setSaved(true))
-            }
-          >
-            {t("plan.rules.saveProject")}
-          </Button>
-          {saved ? (
-            <span data-testid="plan-save-workflow-done" className={MUTED}>
-              {t("plan.rules.saved")}
-            </span>
-          ) : (
-            <span className={MUTED}>{t("plan.rules.onlyThis")}</span>
-          )}
-        </div>
+        <p className={`${MUTED} px-[var(--kern-space-1)]`}>
+          {t("plan.rules.onlyThis")}
+        </p>
       ) : null}
     </div>
   );

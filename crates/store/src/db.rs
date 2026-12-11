@@ -10,9 +10,9 @@ use crate::error::StoreError;
 
 /// Highest schema version supported by this binary.
 /// Must be bumped whenever a new migration file is added under `migrations/`.
-pub const SUPPORTED_SCHEMA_VERSION: i64 = 30;
-const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 30";
-const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 30);
+pub const SUPPORTED_SCHEMA_VERSION: i64 = 32;
+const SET_USER_VERSION_SQL: &str = "PRAGMA user_version = 32";
+const _: () = assert!(SUPPORTED_SCHEMA_VERSION == 32);
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -237,7 +237,6 @@ mod tests {
             "feature_findings",
             "feature_pr_reconciliations",
             "feature_repair_attempts",
-            "feature_brief_messages",
             "feature_briefs",
             "feature_deliveries",
             "feature_events",
@@ -246,14 +245,12 @@ mod tests {
             "feature_steps",
             "feature_workflows",
             "feature_worktrees",
-            "feature_role_assignments",
             "features",
             "human_tasks",
             "projects",
             "repositories",
             "threads",
             "time_intervals",
-            "workspace_role_settings",
             "workspace_agents",
             "project_agent_rules",
             "workspaces",
@@ -261,6 +258,16 @@ mod tests {
             assert!(
                 tables.iter().any(|t| t == expected),
                 "missing table {expected}, found {tables:?}"
+            );
+        }
+        assert!(
+            tables.iter().all(|t| t != "workspace_role_settings"),
+            "the team replaced workspace role settings: {tables:?}"
+        );
+        for gone in ["feature_brief_messages", "feature_role_assignments"] {
+            assert!(
+                tables.iter().all(|t| t != gone),
+                "the Setter is gone and so is {gone}: {tables:?}"
             );
         }
 

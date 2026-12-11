@@ -78,14 +78,12 @@ test("a feature with two repos switches repo and a line comment asks the right D
 
   await expect(page.getByRole("status")).toBeVisible();
   const sent = (await controlRequests()).filter(
-    (request) => request.method === "feature.request_change",
+    (request) => request.method === "feature.reopen",
   );
   expect(sent).toHaveLength(1);
-  expect(sent[0]?.params).toMatchObject({ repoId: "repo-api", revision: 1 });
-  expect(String(sent[0]?.params.description)).toContain("src/api.rs:2");
-  expect(String(sent[0]?.params.description)).toContain(
-    "Rename build to compile",
-  );
+  expect(sent[0]?.params).toMatchObject({ revision: 1 });
+  expect(String(sent[0]?.params.reason)).toContain("src/api.rs:2");
+  expect(String(sent[0]?.params.reason)).toContain("Rename build to compile");
 });
 
 test("a diff of 5,000 lines opens in under 300 ms @AC-2", async ({ page }) => {

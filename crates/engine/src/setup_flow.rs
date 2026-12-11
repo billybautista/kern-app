@@ -23,10 +23,10 @@ use crate::events::FeatureNotification;
 use crate::feature_runner::{
     RunnerCommand, TaskWaitOutcome, emit_feature_event, wait_for_task_resolution,
 };
-use crate::plan_schema::{LocalAction, LocalSetup, TechnicalPlan, validate_plan_output};
-use crate::setter::{
+use crate::feature_summary::{
     block_feature_with_keyed_technical_task, feature_to_summary, task_record_to_protocol,
 };
+use crate::plan_schema::{LocalAction, LocalSetup, TechnicalPlan, validate_plan_output};
 use crate::work_queue::{Halt, acquire_heavy};
 use crate::workflow_model::Deliverable;
 
@@ -83,21 +83,6 @@ pub(crate) async fn prepare_before_step(
             SetupGate::Continue => {}
             other => return Ok(other),
         }
-    }
-    // QA always needs the browser, also in workflows without an Architect.
-    if deliverable == Some(Deliverable::Tests) && !browser_marker(&shared.data_dir).is_file() {
-        let setup = LocalSetup {
-            action: "browser.install".to_owned(),
-            target: "chromium".to_owned(),
-            consumer_step: step_id.to_owned(),
-            repo: None,
-            command: None,
-            writes_outside: false,
-            sudo: false,
-            downloads_unnamed: false,
-        };
-        let key = format!("local:qa-browser:{step_id}");
-        return run_local_setup(shared, feature_id, step_id, &key, &setup, cmd_rx).await;
     }
     Ok(SetupGate::Continue)
 }

@@ -25,7 +25,7 @@ use crate::VERSION;
 use crate::chat::ChatService;
 use crate::energy::EnergySupervisor;
 use crate::events::EventBus;
-use crate::feature_rpc::{BusEngineEvents, map_engine_error};
+use crate::feature_rpc::BusEngineEvents;
 use crate::secrets::{SecretRegistry, redact_rpc_error, redact_task_item};
 use crate::terminal::TerminalService;
 use crate::workspace_detect::{DetectError, detect_single_repo, detect_workspace};
@@ -110,12 +110,6 @@ impl RpcContext {
         engine_cfg.agent_turns = energy.clone();
         engine_cfg.data_dir = info.data_dir.clone();
         engine_cfg.process_ledger = process_ledger;
-        engine_cfg.kern_runner = engine::ProductionKernStepRunner::new(
-            store.clone(),
-            info.data_dir.clone(),
-            secrets.redactor(),
-        );
-        engine_cfg.qa_runner = engine::PlaywrightQaRunner::new(store.clone(), secrets.redactor());
         let engine = engine::EngineHandle::new(engine_cfg);
         let chats = chats.with_engine(engine.clone());
         // A plan that came out as one task goes back to its chat to be done there.
@@ -788,159 +782,35 @@ impl Connection {
             }
             methods::TASK_RESPOND => {
                 let params: TaskRespondParams = parse_params(params)?;
-                let existing = ctx
+                let redactor = ctx.secrets.redactor();
+                let receipt = ctx
                     .store
-                    .get_human_task(&params.id)
+                    .respond_human_task(
+                        &params.id,
+                        kern_core::HumanTaskResponse {
+                            selected_option: params.selected_option,
+                            text: params.text,
+                            data: params.data,
+                        },
+                        Some(&redactor),
+                    )
                     .await
                     .map_err(|err| map_store_error(err, &ctx.secrets))?;
-                let legacy_manual_key = format!("manual:{}:", existing.step);
-                let legacy_manual = existing
-                    .logical_key
-                    .as_deref()
-                    .and_then(|key| key.strip_prefix(&legacy_manual_key))
-                    .is_some_and(|cycle| cycle.parse::<u32>().is_ok_and(|cycle| cycle > 0));
-                if existing.kind == kern_core::HumanTaskKind::ManualVerification && !legacy_manual {
-                    let revision = existing
-                        .logical_key
-                        .as_deref()
-                        .and_then(|key| key.strip_prefix("manual:"))
-                        .and_then(|raw| raw.parse::<u32>().ok())
-                        .ok_or_else(|| {
-                            RpcError::invalid_state("la tarea manual no tiene revisión")
-                        })?;
-                    let option = params.selected_option.as_deref().unwrap_or("");
-                    let text = params.text.clone().unwrap_or_default();
-                    let detail = match option {
-                        "confirm" => ctx
-                            .engine
-                            .confirm_manual(&existing.feature_id, revision)
-                            .await
-                            .map_err(|err| map_engine_error(err, &ctx.secrets))?,
-                        "waive" => ctx
-                            .engine
-                            .complete_as_is(&existing.feature_id, revision, &text)
-                            .await
-                            .map_err(|err| map_engine_error(err, &ctx.secrets))?,
-                        "reject" => {
-                            let data_criterion = params
-                                .data
-                                .as_ref()
-                                .and_then(|d| d.get("criterionId"))
-                                .and_then(Value::as_str);
-                            let data_reason = params
-                                .data
-                                .as_ref()
-                                .and_then(|d| d.get("reason"))
-                                .and_then(Value::as_str);
-                            let (criterion_id, reason) = match (data_criterion, data_reason) {
-                                (Some(cid), Some(r)) => (cid, r),
-                                (Some(cid), None) => (cid, text.as_str()),
-                                _ => text.split_once(':').unwrap_or((text.as_str(), "rechazado")),
-                            };
-                            ctx.engine
-                                .reject_criterion(
-                                    &existing.feature_id,
-                                    revision,
-                                    criterion_id.trim(),
-                                    reason.trim(),
-                                )
-                                .await
-                                .map_err(|err| map_engine_error(err, &ctx.secrets))?
-                        }
-                        "change" => {
-                            let repo_id = params
-                                .data
-                                .as_ref()
-                                .and_then(|d| d.get("repoId"))
-                                .and_then(Value::as_str);
-                            ctx.engine
-                                .request_change(&existing.feature_id, revision, &text, repo_id)
-                                .await
-                                .map_err(|err| map_engine_error(err, &ctx.secrets))?
-                        }
-                        _ => {
-                            return Err(RpcError::invalid_state(
-                                "la verificación manual exige confirm, reject, change o waive",
-                            ));
-                        }
-                    };
-                    let task = ctx
-                        .store
-                        .get_human_task(&params.id)
-                        .await
-                        .map_err(|err| map_store_error(err, &ctx.secrets))?;
-                    let remaining_pending_tasks = ctx
-                        .store
-                        .count_pending_human_tasks(&existing.feature_id)
-                        .await
-                        .map_err(|err| map_store_error(err, &ctx.secrets))?;
-                    let task_item = redact_task_item(task_item_from_store(task), &ctx.secrets);
-                    ctx.events.publish_activity_changed();
-                    to_value(&TaskRespondResult {
-                        task: task_item,
-                        feature_status: detail.status,
-                        remaining_pending_tasks,
-                    })?
-                } else if existing.step == "brief"
-                    && existing.status == kern_core::HumanTaskStatus::Pending
-                    && params.selected_option.as_deref() == Some("start")
-                    && existing.options.iter().any(|option| option.id == "start")
-                {
-                    // Starting answers the question, in the same transaction.
-                    let detail = ctx
-                        .engine
-                        .start_feature(&existing.feature_id)
-                        .await
-                        .map_err(|err| map_engine_error(err, &ctx.secrets))?;
-                    let task = ctx
-                        .store
-                        .get_human_task(&params.id)
-                        .await
-                        .map_err(|err| map_store_error(err, &ctx.secrets))?;
-                    let remaining_pending_tasks = ctx
-                        .store
-                        .count_pending_human_tasks(&existing.feature_id)
-                        .await
-                        .map_err(|err| map_store_error(err, &ctx.secrets))?;
-                    let task_item = redact_task_item(task_item_from_store(task), &ctx.secrets);
-                    ctx.events.publish_activity_changed();
-                    to_value(&TaskRespondResult {
-                        task: task_item,
-                        feature_status: detail.status,
-                        remaining_pending_tasks,
-                    })?
-                } else {
-                    let redactor = ctx.secrets.redactor();
-                    let receipt = ctx
-                        .store
-                        .respond_human_task(
-                            &params.id,
-                            kern_core::HumanTaskResponse {
-                                selected_option: params.selected_option,
-                                text: params.text,
-                                data: params.data,
-                            },
-                            Some(&redactor),
-                        )
-                        .await
-                        .map_err(|err| map_store_error(err, &ctx.secrets))?;
-                    let task_item =
-                        redact_task_item(task_item_from_store(receipt.task), &ctx.secrets);
-                    let feature_status = feature_status_from_core(receipt.feature_status);
-                    ctx.events.publish_task_resolved(
-                        task_item.clone(),
-                        feature_status,
-                        receipt.remaining_pending_tasks,
-                    );
-                    ctx.events.publish_activity_changed();
-                    ctx.engine
-                        .notify_task_resolved(&task_item.feature_id, &task_item.id);
-                    to_value(&TaskRespondResult {
-                        task: task_item,
-                        feature_status,
-                        remaining_pending_tasks: receipt.remaining_pending_tasks,
-                    })?
-                }
+                let task_item = redact_task_item(task_item_from_store(receipt.task), &ctx.secrets);
+                let feature_status = feature_status_from_core(receipt.feature_status);
+                ctx.events.publish_task_resolved(
+                    task_item.clone(),
+                    feature_status,
+                    receipt.remaining_pending_tasks,
+                );
+                ctx.events.publish_activity_changed();
+                ctx.engine
+                    .notify_task_resolved(&task_item.feature_id, &task_item.id);
+                to_value(&TaskRespondResult {
+                    task: task_item,
+                    feature_status,
+                    remaining_pending_tasks: receipt.remaining_pending_tasks,
+                })?
             }
             methods::PROVIDERS_LIST => {
                 parse_params::<<methods::ProvidersList as Method>::Params>(params)?;
@@ -1031,15 +901,9 @@ impl Connection {
             methods::THREAD_PLAN_DELIVERY => {
                 project_rpc::handle_thread_plan_delivery(params, ctx).await?
             }
-            methods::THREAD_PLAN_SAVE_WORKFLOW => {
-                project_rpc::handle_thread_plan_save_workflow(params, ctx).await?
-            }
             methods::THREAD_WAVES => project_rpc::handle_thread_waves(params, ctx).await?,
             methods::THREAD_DELIVERY_GET => {
                 project_rpc::handle_thread_delivery_get(params, ctx).await?
-            }
-            methods::THREAD_DELIVERY_VERIFY => {
-                project_rpc::handle_thread_delivery_verify(params, ctx).await?
             }
             methods::THREAD_DELIVERY_APPROVE => {
                 project_rpc::handle_thread_delivery_approve(params, ctx).await?
@@ -1057,9 +921,6 @@ impl Connection {
                 project_rpc::handle_thread_backlog_approve(params, ctx).await?
             }
             methods::THREAD_MOVE => project_rpc::handle_thread_move(params, ctx).await?,
-            methods::THREAD_CREATE_TASK => {
-                project_rpc::handle_thread_create_task(params, ctx).await?
-            }
             methods::CHAT_CREATE => chat_rpc::handle_create(params, ctx).await?,
             methods::CHAT_SEND => chat_rpc::handle_send(params, ctx).await?,
             methods::CHAT_STEER => chat_rpc::handle_steer(params, ctx).await?,
@@ -1074,25 +935,8 @@ impl Connection {
             methods::WORKFLOW_SAVE_TEMPLATE => {
                 workflow_rpc::handle_save_template(params, ctx).await?
             }
-            methods::FEATURE_CREATE => feature_rpc::handle_create(params, ctx).await?,
             methods::FEATURE_APPLY_WORKFLOW => {
                 feature_rpc::handle_apply_workflow(params, ctx).await?
-            }
-            methods::FEATURE_SUGGEST_WORKFLOW => {
-                feature_rpc::handle_suggest_workflow(params, ctx).await?
-            }
-            methods::FEATURE_UPDATE_WORKFLOW_DRAFT => {
-                feature_rpc::handle_update_workflow_draft(params, ctx).await?
-            }
-            methods::BROWSER_INSTALL => feature_rpc::handle_browser_install(params, ctx).await?,
-            methods::WORKSPACE_TEST_USERS_SET => {
-                feature_rpc::handle_test_users_set(params, ctx).await?
-            }
-            methods::WORKSPACE_TEST_USERS_LIST => {
-                feature_rpc::handle_test_users_list(params, ctx).await?
-            }
-            methods::WORKSPACE_TEST_USERS_REMOVE => {
-                feature_rpc::handle_test_users_remove(params, ctx).await?
             }
             methods::FEATURE_START => feature_rpc::handle_start(params, ctx).await?,
             methods::FEATURE_SET_SIZE => feature_rpc::handle_set_size(params, ctx).await?,
@@ -1102,29 +946,8 @@ impl Connection {
             methods::FEATURE_GET => feature_rpc::handle_get(params, ctx).await?,
             methods::FEATURE_LIST => feature_rpc::handle_list(params, ctx).await?,
             methods::FEATURE_BRIEF => feature_rpc::handle_brief(params, ctx).await?,
-            methods::FEATURE_BRIEF_VERSIONS => {
-                feature_rpc::handle_brief_versions(params, ctx).await?
-            }
-            methods::FEATURE_BRIEF_MESSAGE => {
-                feature_rpc::handle_brief_message(params, ctx).await?
-            }
-            methods::FEATURE_BRIEF_APPROVE => {
-                feature_rpc::handle_brief_approve(params, ctx).await?
-            }
             methods::FEATURE_FINDINGS => feature_rpc::handle_findings(params, ctx).await?,
             methods::FEATURE_REPORT => feature_rpc::handle_report(params, ctx).await?,
-            methods::FEATURE_CONFIRM_MANUAL => {
-                feature_rpc::handle_confirm_manual(params, ctx).await?
-            }
-            methods::FEATURE_REJECT_CRITERION => {
-                feature_rpc::handle_reject_criterion(params, ctx).await?
-            }
-            methods::FEATURE_REQUEST_CHANGE => {
-                feature_rpc::handle_request_change(params, ctx).await?
-            }
-            methods::FEATURE_COMPLETE_AS_IS => {
-                feature_rpc::handle_complete_as_is(params, ctx).await?
-            }
             methods::FEATURE_REOPEN => feature_rpc::handle_reopen(params, ctx).await?,
             methods::TERMINAL_OPEN => terminal_rpc::handle_open(params, ctx).await?,
             methods::TERMINAL_LIST => terminal_rpc::handle_list(params, ctx).await?,
@@ -1139,8 +962,6 @@ impl Connection {
                 parse_params::<protocol::methods::EmptyParams>(params)?;
                 to_value(&crate::activity::activity_snapshot(ctx).await?)?
             }
-            methods::SETTINGS_GET => settings_rpc::handle_get(params, ctx).await?,
-            methods::SETTINGS_UPDATE => settings_rpc::handle_update(params, ctx).await?,
             methods::FEATURE_SET_TASK_MODEL => {
                 feature_rpc::handle_set_task_model(params, ctx).await?
             }

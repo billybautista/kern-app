@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::chat::{AgentRequestKindInfo, ChatPermission, ChatStatus};
-use crate::features::{FeatureAttachmentInput, FeatureSummary};
+use crate::features::FeatureSummary;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -268,27 +268,4 @@ pub struct ThreadMoveParams {
 #[serde(rename_all = "camelCase")]
 pub struct ThreadIdParams {
     pub thread_id: String,
-}
-
-/// Exactly one of `threadId` and `projectId`. With a thread, the task goes after
-/// the others and takes the conversation so far. With a project, it gets a new thread.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadCreateTaskParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<String>,
-    pub title: String,
-    pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attachments: Option<Vec<FeatureAttachmentInput>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadCreateTaskResult {
-    pub thread: ThreadInfo,
-    /// The new task, among those of the thread.
-    pub feature_id: String,
 }

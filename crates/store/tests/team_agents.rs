@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use store::{ModelRefRecord, NewWorkspace, RoleSettingRecord, Store, StoreError, TeamAgentInput};
+use store::{ModelRefRecord, NewWorkspace, Store, StoreError, TeamAgentInput};
 use tempfile::TempDir;
 
 async fn workspace() -> (TempDir, Store, String, String) {
@@ -44,26 +44,15 @@ fn dev(name: &str, specialty: &str) -> TeamAgentInput {
 }
 
 #[tokio::test]
-async fn a_new_workspace_gets_one_agent_per_role_on_its_old_role_models() {
+async fn a_new_workspace_gets_one_claude_agent_per_role() {
     let (_dir, store, workspace, _) = workspace().await;
-    store
-        .replace_workspace_role_settings(
-            &workspace,
-            &[RoleSettingRecord {
-                role_id: "architect".to_owned(),
-                provider_id: "codex".to_owned(),
-                model_id: Some("gpt-5".to_owned()),
-                permissions: None,
-            }],
-        )
-        .await
-        .unwrap();
 
     let team = store.list_workspace_agents(&workspace).await.unwrap();
     let roles: Vec<_> = team.iter().map(|agent| agent.role.as_str()).collect();
     assert_eq!(roles, ["pm", "tech_lead", "dev"]);
-    assert_eq!(team[0].model_chain, [model("claude", None)]);
-    assert_eq!(team[1].model_chain, [model("codex", Some("gpt-5"))]);
+    for agent in &team {
+        assert_eq!(agent.model_chain, [model("claude", None)]);
+    }
 
     // Reading again does not seed twice.
     assert_eq!(

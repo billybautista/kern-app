@@ -1,4 +1,4 @@
-//! Structured review, finding repair, delivery checklist and the execution report.
+//! Structured review, finding repair, delivery revisions and the execution report.
 //!
 //! Escalation attempts and delivery revisions use an execution key that is not
 //! the visible cycle, so they do not increment `feature_step_cycles`.
@@ -11,9 +11,7 @@ use git::{
     DO_NOT_MERGE_END, DO_NOT_MERGE_START, GhCli, GitCli, PrRef, WorktreeManager, WorktreeSpec,
     diff_for_review, remove_delimited_block, render_do_not_merge_notice, upsert_delimited_block,
 };
-use kern_core::{
-    HumanTaskKind, HumanTaskOption, HumanTaskStatus, format_rfc3339_ms, parse_rfc3339_ms,
-};
+use kern_core::{HumanTaskKind, HumanTaskOption, format_rfc3339_ms, parse_rfc3339_ms};
 use protocol::{
     FeatureFindingsResult, FeatureReport, FeatureStatus, FindingInfo, FindingObservationInfo,
     FindingResponseInfo, RepairAttemptInfo, ReportCriterion, ReportPullRequest,
@@ -21,7 +19,7 @@ use protocol::{
 use serde_json::{Value, json};
 use store::review_state::{
     ChecklistItemRecord, DeliveryRevisionRecord, ExecutionCursorRecord, FindingObservationRecord,
-    FindingRecord, FindingResponseRecord, PrReconciliationRecord, RepairAttemptRecord,
+    FindingRecord, FindingResponseRecord, RepairAttemptRecord,
 };
 use store::{StepStatus, UpsertFeatureStep, WorktreeState};
 use tokio::sync::mpsc;
@@ -33,15 +31,15 @@ use crate::feature_runner::{
     InternalStepOutcome, RunScope, RunnerCommand, TaskWaitOutcome, execute_agent_step,
     wait_for_task_resolution,
 };
+use crate::feature_summary::{
+    block_feature_with_keyed_technical_task, core_status_to_protocol, feature_to_summary,
+    task_record_to_protocol,
+};
 use crate::review_model::{
     DisputeEvent, ObservationMark, OpenBlocking, PromptFinding, ReportParts, ReportStepSpan,
     ReportTask, ReportUsageRow, ReviewPromptParts, assemble_report, build_review_prompt, cap_diff,
     dispute_pairs, extract_json_object, finding_identity, open_review_streak, parse_review_output,
     read_finding_responses, review_output_schema, should_escalate,
-};
-use crate::setter::{
-    block_feature_with_keyed_technical_task, core_status_to_protocol, feature_to_summary,
-    task_record_to_protocol,
 };
 use crate::step_planner::{
     PlannerDecision, delivery_failures, delivery_revision_of, newest_records, next_delivery_key,
@@ -53,15 +51,6 @@ use crate::workflow_model::{AgentDef, FindingSeverity, Step, StepKind, Workflow,
 pub(crate) struct SmallFinding {
     pub file: String,
     pub observation: FindingObservationRecord,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ManualItem {
-    pub criterion_id: String,
-    pub repo_id: Option<String>,
-    pub steps_json: String,
-    pub expected_result: String,
-    pub reason: Option<String>,
 }
 
 const FIXES_NOTE: &str = "\n\n## Small fixes\nEach finding also needs `fix`: `small` or `large`. Use `small` only when you can correct it completely by editing nothing but the file of the finding, with a short and local change that needs no new design. Anything else is `large`. Do not edit anything in this turn: Kern asks for the small fixes afterwards.\n";
@@ -106,7 +95,7 @@ pub(crate) struct RepairTurn {
     pub finding_ids: Vec<String>,
 }
 
-/// Checks and tests whose last run failed. A finding stays open until a review
+/// Kern steps whose last run failed. A finding stays open until a review
 /// closes it, so a repair may be back here because of these and not the review.
 fn current_gate_failures(
     workflow: &Workflow,
@@ -1848,113 +1837,6 @@ async fn mark_visible_step(
     Ok(())
 }
 
-pub(crate) async fn collect_manual_items(
-    shared: &EngineShared,
-    feature_id: &str,
-) -> Result<Vec<ManualItem>, EngineError> {
-    let mut by_id: BTreeMap<String, ManualItem> = BTreeMap::new();
-    for pending in crate::evidence::pending_manual_checks(&shared.store, feature_id).await? {
-        let steps: Vec<String> = pending
-            .steps
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(str::to_owned)
-            .collect();
-        match by_id.entry(pending.criterion_id.clone()) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(ManualItem {
-                    criterion_id: pending.criterion_id,
-                    repo_id: pending.repo_id,
-                    steps_json: json!(steps).to_string(),
-                    expected_result: pending.expected,
-                    reason: Some(pending.reason),
-                });
-            }
-            // The checklist has one row per criterion: join the steps of every repository.
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                let item = entry.get_mut();
-                let mut all: Vec<String> =
-                    serde_json::from_str(&item.steps_json).unwrap_or_default();
-                all.extend(steps);
-                item.steps_json = json!(all).to_string();
-                if item.expected_result != pending.expected {
-                    item.expected_result =
-                        format!("{}\n{}", item.expected_result, pending.expected);
-                }
-                item.repo_id = None;
-            }
-        }
-    }
-    let steps = shared.store.list_feature_steps(feature_id).await?;
-    for step in steps {
-        let Some(raw) = step.output_json else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<Value>(&raw) else {
-            continue;
-        };
-        let mut discovered = Vec::new();
-        walk_manual(&value, &mut discovered);
-        for item in discovered {
-            by_id.insert(item.criterion_id.clone(), item);
-        }
-    }
-    Ok(by_id.into_values().collect())
-}
-
-fn walk_manual(value: &Value, items: &mut Vec<ManualItem>) {
-    if let Some(list) = value.get("manualPending").and_then(Value::as_array) {
-        for item in list {
-            push_manual_item(item, items);
-        }
-    }
-    match value {
-        Value::Object(map) => {
-            for (key, child) in map {
-                if key != "manualPending" {
-                    walk_manual(child, items);
-                }
-            }
-        }
-        Value::Array(list) => {
-            for child in list {
-                walk_manual(child, items);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn push_manual_item(item: &Value, items: &mut Vec<ManualItem>) {
-    let Some(id) = item.get("criterionId").and_then(Value::as_str) else {
-        return;
-    };
-    if id.trim().is_empty() {
-        return;
-    }
-    let steps = item
-        .get("steps")
-        .cloned()
-        .unwrap_or_else(|| Value::Array(Vec::new()));
-    items.push(ManualItem {
-        criterion_id: id.to_owned(),
-        repo_id: item
-            .get("repoId")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        steps_json: steps.to_string(),
-        expected_result: item
-            .get("expected")
-            .and_then(Value::as_str)
-            .unwrap_or("verificación manual")
-            .to_owned(),
-        reason: item
-            .get("reason")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-    });
-}
-
 pub(crate) async fn is_revision_settled_for_execution(
     shared: &EngineShared,
     feature_id: &str,
@@ -1970,17 +1852,14 @@ pub(crate) async fn is_revision_settled_for_execution(
     Ok(None)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn finish_pr_checklist(
+/// Records the pull requests of the delivery under its revision. Kern does not
+/// verify the delivery itself: the user's merge is the final check, so the
+/// revision is settled as soon as its pull requests exist.
+pub(crate) async fn record_delivery_revision(
     shared: &EngineShared,
     feature_id: &str,
-    workflow: &Workflow,
-    step: &Step,
-    _cycle: u32,
     execution_key: &str,
     prs: &[(String, PrRef)],
-    items: &[ManualItem],
-    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
 ) -> Result<InternalStepOutcome, EngineError> {
     if let Some(settled_rev) =
         is_revision_settled_for_execution(shared, feature_id, execution_key).await?
@@ -1989,7 +1868,7 @@ pub(crate) async fn finish_pr_checklist(
             output: Some(json!({ "prs": prs.len(), "revision": settled_rev })),
         });
     }
-    let revision = ensure_revision(shared, feature_id, items, None).await?;
+    let revision = ensure_revision(shared, feature_id).await?;
     let revision_prs = prs
         .iter()
         .map(|(repo_id, pr)| (repo_id.clone(), pr.number))
@@ -1998,162 +1877,31 @@ pub(crate) async fn finish_pr_checklist(
         .store
         .record_revision_prs(feature_id, revision, &revision_prs)
         .await?;
-    if items.is_empty() {
-        if let Some(current) = shared.store.current_delivery_revision(feature_id).await?
-            && current.revision == revision
-            && current.status == "active"
-        {
-            shared
-                .store
-                .insert_delivery_revision(&DeliveryRevisionRecord {
-                    status: "confirmed".to_owned(),
-                    ..current
-                })
-                .await?;
-        }
-        return Ok(InternalStepOutcome::Passed {
-            output: Some(json!({ "prs": prs.len(), "revision": revision })),
-        });
-    }
-    let gh = GhCli::new(shared.git_config.clone());
-    let notice = render_do_not_merge_notice(
-        &items
-            .iter()
-            .map(|item| item.criterion_id.clone())
-            .collect::<Vec<_>>(),
-    );
-    for (repo_id, pr) in prs {
+    if let Some(current) = shared.store.current_delivery_revision(feature_id).await?
+        && current.revision == revision
+        && current.status == "active"
+    {
         shared
             .store
-            .ensure_pr_reconciliation(&PrReconciliationRecord {
-                feature_id: feature_id.to_owned(),
-                revision,
-                repo_id: repo_id.clone(),
-                pr_number: pr.number,
-                action: "apply_notice".to_owned(),
-                status: "pending".to_owned(),
-                notice_json: Some(notice.clone()),
+            .insert_delivery_revision(&DeliveryRevisionRecord {
+                status: "confirmed".to_owned(),
+                ..current
             })
             .await?;
     }
-    apply_pending_notices(shared, feature_id, &gh).await?;
-    if !shared
-        .store
-        .list_pending_pr_reconciliations(feature_id)
-        .await?
-        .is_empty()
-    {
-        return Ok(InternalStepOutcome::Crashed);
-    }
-    if manual_step_after(workflow, step) {
-        return Ok(InternalStepOutcome::Passed {
-            output: Some(json!({ "revision": revision })),
-        });
-    }
-    wait_manual_task(shared, feature_id, step, revision, items, cmd_rx).await
-}
-
-pub(crate) async fn execute_manual_step(
-    shared: &EngineShared,
-    feature_id: &str,
-    workflow: &Workflow,
-    step: &Step,
-    cycle: u32,
-    execution_key: &str,
-    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
-) -> Result<InternalStepOutcome, EngineError> {
-    if execution_key.is_empty()
-        && let Some(legacy) = shared
-            .store
-            .find_task_by_logical_key(feature_id, &format!("manual:{}:{cycle}", step.id))
-            .await?
-    {
-        return Ok(
-            match wait_for_task_resolution(shared, &legacy.id, cmd_rx).await? {
-                TaskWaitOutcome::Resolved(task) => {
-                    let response = task.response.unwrap_or_default();
-                    if response.selected_option.as_deref() == Some("reject") {
-                        InternalStepOutcome::Failed {
-                            findings: vec![
-                                response
-                                    .text
-                                    .unwrap_or_else(|| "Verificación manual rechazada.".to_owned()),
-                            ],
-                        }
-                    } else {
-                        InternalStepOutcome::Passed { output: None }
-                    }
-                }
-                TaskWaitOutcome::Paused => InternalStepOutcome::Paused,
-                TaskWaitOutcome::Cancelled => InternalStepOutcome::Cancelled,
-            },
-        );
-    }
-    if let Some(settled_rev) =
-        is_revision_settled_for_execution(shared, feature_id, execution_key).await?
-    {
-        return Ok(InternalStepOutcome::Passed {
-            output: Some(json!({ "revision": settled_rev })),
-        });
-    }
-    let items = collect_manual_items(shared, feature_id).await?;
-    if items.is_empty() || pr_step_after(workflow, step) {
-        return Ok(InternalStepOutcome::Passed { output: None });
-    }
-    let revision = ensure_revision(shared, feature_id, &items, None).await?;
-    wait_manual_task(shared, feature_id, step, revision, &items, cmd_rx).await
-}
-
-fn pr_step_after(workflow: &Workflow, step: &Step) -> bool {
-    let Some(idx) = workflow.step_index(&step.id) else {
-        return false;
-    };
-    workflow.steps.iter().skip(idx + 1).any(|candidate| {
-        matches!(
-            candidate.kind,
-            StepKind::Kern {
-                kern: crate::workflow_model::KernStepKind::PullRequest
-            }
-        )
+    Ok(InternalStepOutcome::Passed {
+        output: Some(json!({ "prs": prs.len(), "revision": revision })),
     })
 }
 
-fn manual_step_after(workflow: &Workflow, step: &Step) -> bool {
-    let Some(idx) = workflow.step_index(&step.id) else {
-        return false;
-    };
-    workflow.steps.iter().skip(idx + 1).any(|candidate| {
-        matches!(
-            candidate.kind,
-            StepKind::Kern {
-                kern: crate::workflow_model::KernStepKind::ManualVerification
-            }
-        )
-    })
-}
-
-async fn ensure_revision(
-    shared: &EngineShared,
-    feature_id: &str,
-    items: &[ManualItem],
-    reason: Option<String>,
-) -> Result<u32, EngineError> {
-    if let Some(current) = shared.store.current_delivery_revision(feature_id).await?
+async fn ensure_revision(shared: &EngineShared, feature_id: &str) -> Result<u32, EngineError> {
+    let current = shared.store.current_delivery_revision(feature_id).await?;
+    if let Some(current) = &current
         && current.status == "active"
     {
-        let existing = shared
-            .store
-            .list_checklist(feature_id, current.revision)
-            .await?;
-        if existing.is_empty() && !items.is_empty() {
-            replace_items(shared, feature_id, current.revision, items).await?;
-        }
         return Ok(current.revision);
     }
-    let next = shared
-        .store
-        .current_delivery_revision(feature_id)
-        .await?
+    let next = current
         .map(|revision| revision.revision.saturating_add(1))
         .unwrap_or(1);
     shared
@@ -2162,7 +1910,7 @@ async fn ensure_revision(
             feature_id: feature_id.to_owned(),
             revision: next,
             status: "active".to_owned(),
-            reason,
+            reason: None,
             waiver_reason: None,
             created_at: now_rfc3339(),
         })
@@ -2173,133 +1921,7 @@ async fn ensure_revision(
             .supersede_revisions_before(feature_id, next)
             .await?;
     }
-    replace_items(shared, feature_id, next, items).await?;
     Ok(next)
-}
-
-async fn replace_items(
-    shared: &EngineShared,
-    feature_id: &str,
-    revision: u32,
-    items: &[ManualItem],
-) -> Result<(), EngineError> {
-    let rows = items
-        .iter()
-        .map(|item| ChecklistItemRecord {
-            id: String::new(),
-            feature_id: feature_id.to_owned(),
-            revision,
-            criterion_id: item.criterion_id.clone(),
-            repo_id: item.repo_id.clone(),
-            steps_json: item.steps_json.clone(),
-            expected_result: item.expected_result.clone(),
-            reason: item.reason.clone(),
-            status: "pending".to_owned(),
-            detail: None,
-        })
-        .collect::<Vec<_>>();
-    shared
-        .store
-        .replace_checklist(feature_id, revision, &rows)
-        .await?;
-    Ok(())
-}
-
-fn render_manual_item(item: &ManualItem) -> String {
-    let steps = match serde_json::from_str::<Value>(&item.steps_json) {
-        Ok(Value::Array(list)) => list,
-        Ok(Value::Null) | Err(_) => Vec::new(),
-        Ok(single) => vec![single],
-    };
-    let mut out = format!(
-        "- **{}**\n  - Motivo: {}\n",
-        item.criterion_id,
-        item.reason.as_deref().unwrap_or("verificación manual")
-    );
-    if steps.is_empty() {
-        out.push_str(
-            "  - Pasos: probá el criterio en el entorno real y compará con el resultado esperado.\n",
-        );
-    } else {
-        out.push_str("  - Pasos:\n");
-        for (idx, step) in steps.iter().enumerate() {
-            let text = step
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| step.to_string());
-            out.push_str(&format!("    {}. {text}\n", idx + 1));
-        }
-    }
-    out.push_str(&format!(
-        "  - Resultado esperado: {}\n",
-        item.expected_result
-    ));
-    out
-}
-
-async fn wait_manual_task(
-    shared: &EngineShared,
-    feature_id: &str,
-    step: &Step,
-    revision: u32,
-    items: &[ManualItem],
-    cmd_rx: &mut mpsc::Receiver<RunnerCommand>,
-) -> Result<InternalStepOutcome, EngineError> {
-    let checklist = shared.store.list_checklist(feature_id, revision).await?;
-    if !checklist.is_empty()
-        && checklist
-            .iter()
-            .all(|item| matches!(item.status.as_str(), "confirmed" | "waived"))
-    {
-        return Ok(InternalStepOutcome::Passed {
-            output: Some(json!({ "revision": revision })),
-        });
-    }
-    let key = format!("manual:{revision}");
-    let instructions = items
-        .iter()
-        .map(render_manual_item)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let task_id = ensure_question_task(
-        shared,
-        feature_id,
-        &step.id,
-        &key,
-        "Verificación manual",
-        &format!("Revisión {revision}.\n\n{instructions}"),
-        &[
-            ("confirm", "Confirmar checklist"),
-            ("reject", "Rechazar un criterio"),
-            ("change", "Pedir un cambio"),
-            ("waive", "Completar con dispensa"),
-        ],
-    )
-    .await?;
-    // The task kind for the checklist is manual verification. ensure_question_task
-    // stores a question when options are the dispute set. Recreate is avoided:
-    // the logical key is unique while pending, so an existing row is reused.
-    let task = shared.store.get_human_task(&task_id).await?;
-    if task.status == HumanTaskStatus::Pending && task.kind != HumanTaskKind::ManualVerification {
-        // Leave the pending task. The feature commands resolve it with the same key.
-    }
-    match wait_for_task_resolution(shared, &task_id, cmd_rx).await? {
-        TaskWaitOutcome::Resolved(task) => {
-            let option = task
-                .response
-                .as_ref()
-                .and_then(|response| response.selected_option.clone())
-                .unwrap_or_default();
-            if matches!(option.as_str(), "reject" | "change") {
-                return Ok(InternalStepOutcome::Rewind);
-            }
-            Ok(InternalStepOutcome::Passed {
-                output: Some(json!({ "revision": revision, "option": option })),
-            })
-        }
-        TaskWaitOutcome::Paused => Ok(InternalStepOutcome::Paused),
-        TaskWaitOutcome::Cancelled => Ok(InternalStepOutcome::Cancelled),
-    }
 }
 
 async fn ensure_question_task(
@@ -2318,11 +1940,7 @@ async fn ensure_question_task(
     {
         return Ok(existing.id);
     }
-    let kind = if logical_key.starts_with("manual:") {
-        HumanTaskKind::ManualVerification
-    } else {
-        HumanTaskKind::Question
-    };
+    let kind = HumanTaskKind::Question;
     let created = shared
         .store
         .create_human_task_with_key(
@@ -2494,7 +2112,9 @@ async fn delivery_revision_cursor(
         .get_feature_workflow(feature_id)
         .await?
         .ok_or_else(|| EngineError::InvalidState("la feature no tiene workflow".to_owned()))?;
-    let workflow: Workflow = serde_json::from_str(&wf.model_json)?;
+    let workflow = crate::workflow_model::stored_workflow(&wf.model_json).ok_or_else(|| {
+        EngineError::InvalidState(crate::workflow_model::LEGACY_WORKFLOW_REASON.to_owned())
+    })?;
     let Some((resume, step, agent_id)) =
         workflow.steps.iter().enumerate().find_map(|(index, step)| {
             let StepKind::Agent { agent_id } = &step.kind else {
@@ -2536,100 +2156,6 @@ async fn delivery_revision_cursor(
         },
         step.id.clone(),
     ))
-}
-
-pub(crate) async fn confirm_manual(
-    shared: &EngineShared,
-    feature_id: &str,
-    revision: u32,
-) -> Result<bool, EngineError> {
-    if shared.should_crash(&CrashPoint::BeforeManualConfirmationIntent) {
-        return Ok(false);
-    }
-    shared
-        .store
-        .begin_manual_confirmation(feature_id, revision)
-        .await
-        .map_err(delivery_decision_error)?;
-    if shared.should_crash(&CrashPoint::AfterManualConfirmationIntent) {
-        return Ok(false);
-    }
-    reconcile_delivery(shared, feature_id).await
-}
-
-pub(crate) async fn reject_criterion(
-    shared: &EngineShared,
-    feature_id: &str,
-    revision: u32,
-    criterion_id: &str,
-    reason: &str,
-) -> Result<(), EngineError> {
-    if criterion_id.trim().is_empty() {
-        return Err(EngineError::InvalidInput(
-            "criterionId no puede estar vacío".to_owned(),
-        ));
-    }
-    if reason.trim().is_empty() {
-        return Err(EngineError::InvalidInput(
-            "el motivo del rechazo no puede estar vacío".to_owned(),
-        ));
-    }
-    let (cursor, _) = delivery_revision_cursor(shared, feature_id, revision).await?;
-    let receipt = shared
-        .store
-        .revise_manual_delivery(
-            &cursor,
-            revision,
-            &format!("{criterion_id}: {reason}"),
-            Some((criterion_id, reason)),
-            &shared.redactor,
-        )
-        .await
-        .map_err(delivery_decision_error)?;
-    publish_delivery_decision(shared, receipt);
-    Ok(())
-}
-
-pub(crate) async fn request_change(
-    shared: &EngineShared,
-    feature_id: &str,
-    revision: u32,
-    description: &str,
-    _repo_id: Option<&str>,
-) -> Result<(), EngineError> {
-    if description.trim().is_empty() {
-        return Err(EngineError::InvalidInput(
-            "la descripción del cambio no puede estar vacía".to_owned(),
-        ));
-    }
-    let (cursor, _) = delivery_revision_cursor(shared, feature_id, revision).await?;
-    let receipt = shared
-        .store
-        .revise_manual_delivery(&cursor, revision, description, None, &shared.redactor)
-        .await
-        .map_err(delivery_decision_error)?;
-    publish_delivery_decision(shared, receipt);
-    Ok(())
-}
-
-pub(crate) async fn complete_as_is(
-    shared: &EngineShared,
-    feature_id: &str,
-    revision: u32,
-    reason: &str,
-) -> Result<(), EngineError> {
-    if reason.trim().is_empty() {
-        return Err(EngineError::InvalidInput(
-            "el motivo de la dispensa no puede estar vacío".to_owned(),
-        ));
-    }
-    let receipt = shared
-        .store
-        .waive_manual_delivery(feature_id, revision, reason, &shared.redactor)
-        .await
-        .map_err(delivery_decision_error)?;
-    publish_delivery_decision(shared, receipt);
-    Ok(())
 }
 
 pub(crate) async fn prepare_reopened_delivery(

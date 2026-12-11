@@ -164,14 +164,12 @@ export function RepoDiffSurface({
     setSendError(null);
     setNotice(null);
     try {
-      for (const request of requests) {
-        await getKerndClient().request("feature.request_change", {
-          featureId,
-          revision: deliveryRevision,
-          description: request.description,
-          repoId: request.repoId,
-        });
-      }
+      // The comments reopen the delivered task in a new revision.
+      await getKerndClient().request("feature.reopen", {
+        featureId,
+        revision: deliveryRevision,
+        reason: requests.map((request) => request.description).join("\n\n"),
+      });
       setNotice(
         t("diff.sent", {
           repo: requests

@@ -389,13 +389,6 @@ pub struct ThreadPlanAssignParams {
     pub assignee: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadPlanSaveWorkflowParams {
-    pub thread_id: String,
-    pub version: u32,
-}
-
 /// Computed from the latest backlog and the current state of its tasks.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -445,12 +438,8 @@ pub struct StagePr {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StageDelivery {
-    /// Every task is integrated and verified.
+    /// Every task is integrated.
     pub ready: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verifying: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verification_error: Option<String>,
     pub tasks: Vec<StageTask>,
     pub wave_seconds: Vec<u32>,
     pub heads: Vec<StageHead>,

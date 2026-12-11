@@ -117,26 +117,6 @@ export function StageDeliveryPanel({ threadId }: { threadId: string }) {
           ))}
         </ul>
       ) : null}
-      {!stage.ready && stage.heads.length > 0 ? (
-        <div>
-          <Button
-            size="sm"
-            disabled={busy || stage.verifying === true}
-            onClick={() =>
-              void act(() =>
-                client.request("thread.delivery_verify", { threadId }),
-              )
-            }
-          >
-            {t(stage.verifying ? "delivery.verifying" : "delivery.verify")}
-          </Button>
-          {stage.verificationError ? (
-            <p role="alert" className={MUTED}>
-              {stage.verificationError}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
       {stage.ready && !delivered ? (
         <>
           {/* Kern opens them by itself; the button only retries a failure. */}

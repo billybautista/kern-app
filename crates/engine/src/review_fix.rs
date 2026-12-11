@@ -29,9 +29,9 @@ use crate::feature_runner::{
     InternalStepOutcome, RunnerCommand, TaskWaitOutcome, build_agent_instructions,
     emit_feature_event, persisted_halt,
 };
+use crate::feature_summary::{feature_to_summary, task_record_to_protocol};
 use crate::review_flow::SmallFinding;
 use crate::review_model::{UsageAccumulator, extract_json_object};
-use crate::setter::{feature_to_summary, task_record_to_protocol};
 use crate::task_attempts::{FailureVerdict, judge_failure, start_unit};
 use crate::usage_limits::Halted;
 use crate::workflow_model::{AgentDef, Step};

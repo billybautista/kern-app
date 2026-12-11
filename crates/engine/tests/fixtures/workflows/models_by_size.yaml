@@ -70,24 +70,9 @@ steps:
     on_failure:
       go_to: developer
       max_cycles: 2
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 3
-  - id: functional_tests
-    kern: functional_tests
-    on_failure:
-      go_to: developer
-      max_cycles: 2
   - id: delivery_approval
     approval: delivery
   - id: commit
     kern: commit
   - id: pull_request
     kern: pull_request
-  - id: manual_verification
-    kern: manual_verification
-    on_failure:
-      go_to: developer
-      max_cycles: 2

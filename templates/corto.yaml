@@ -1,17 +1,8 @@
 name: Corto
-description: Recorrido de una task chica. Desarrollo, checks, review y aprobación de la entrega, sin levantar la app.
+description: Recorrido de una task chica. Desarrollo, review y aprobación de la entrega.
 repos: setter
 
 agents:
-  - id: setter
-    name: Setter
-    provider: claude
-    permissions: read
-    responsibility: Analizar los repositorios afectados y redactar un brief estructurado.
-    rules:
-      - Solo leer el código, nunca modificar archivos.
-    deliverable: brief
-
   - id: developer
     name: Developer
     provider: claude
@@ -32,17 +23,8 @@ agents:
     deliverable: review
 
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 3
   - id: reviewer
     agent: reviewer
     on_failure:

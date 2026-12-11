@@ -1,11 +1,9 @@
 use std::process::ExitCode;
 
 use protocol::{
-    EmptyParams, EndpointFile, FeatureBriefApprove, FeatureBriefApproveParams, FeatureCreate,
-    FeatureCreateParams, FeatureGet, FeatureIdParams, FeatureList, FeatureListParams,
-    FeatureReport, FeatureReportMethod, FeatureReportParams, HumanTaskItem, InboxList,
-    InboxListParams, SystemActivity, SystemInfo, TaskRespond, TaskRespondParams, WorkspaceList,
-    WorkspaceSummary,
+    EmptyParams, EndpointFile, FeatureList, FeatureListParams, FeatureReport, FeatureReportMethod,
+    FeatureReportParams, HumanTaskItem, InboxList, InboxListParams, SystemActivity, SystemInfo,
+    TaskRespond, TaskRespondParams, WorkspaceList, WorkspaceSummary,
 };
 use serde_json::{Value, json};
 
@@ -17,7 +15,6 @@ use crate::lookup::{FeatureRow, pick_feature, pick_workspace};
 use crate::output_text::{duration_text, status_label, table, task_kind_label};
 use crate::terminal_text::{clean, clean_line};
 
-const TITLE_CHARS: usize = 80;
 const APP_ANSWERS: &str =
     "Eso se responde en la app: kern no contesta permisos, preguntas ni bloqueos.";
 
@@ -110,62 +107,6 @@ pub async fn status(session: &mut Session) -> Result<ExitCode, CliError> {
         activity.pending_features.len()
     );
     println!("Tareas pendientes en la bandeja: {waiting}");
-    Ok(ExitCode::SUCCESS)
-}
-
-fn title_of(text: &str) -> String {
-    let first = text
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default();
-    let mut title: String = first.chars().take(TITLE_CHARS).collect();
-    if first.chars().count() > TITLE_CHARS {
-        title.push('…');
-    }
-    title
-}
-
-pub async fn feature_new(
-    session: &mut Session,
-    text: &str,
-    workspace: Option<&str>,
-) -> Result<ExitCode, CliError> {
-    if text.trim().is_empty() {
-        return Err(CliError::Failed(
-            "El texto de la feature está vacío.".to_owned(),
-        ));
-    }
-    let all = workspaces(session).await?;
-    let chosen = pick_workspace(&all, workspace)?.clone();
-    let detail = session
-        .client
-        .call::<FeatureCreate>(&FeatureCreateParams {
-            workspace_id: chosen.id.clone(),
-            title: title_of(text),
-            description: text.trim().to_owned(),
-            attachments: None,
-        })
-        .await?;
-    if session.json {
-        print_json(&json!({
-            "id": detail.id,
-            "readableId": detail.readable_id,
-            "workspaceId": detail.workspace_id,
-            "title": detail.title,
-            "status": detail.status,
-        }));
-        return Ok(ExitCode::SUCCESS);
-    }
-    println!(
-        "Creé {} en {}: {}",
-        clean_line(&detail.readable_id),
-        clean_line(&chosen.name),
-        clean_line(&detail.title)
-    );
-    println!(
-        "Seguila con `kern feature list` o `kern inbox`; las decisiones importantes las tomás vos."
-    );
     Ok(ExitCode::SUCCESS)
 }
 
@@ -326,27 +267,6 @@ pub async fn feature_approve(session: &mut Session, wanted: &str) -> Result<Exit
     };
 
     let (what, task_id) = match approvable {
-        Approvable::Brief(task) => {
-            let detail = session
-                .client
-                .call::<FeatureGet>(&FeatureIdParams {
-                    feature_id: feature.id.clone(),
-                })
-                .await?;
-            let version = detail.brief_version.ok_or_else(|| {
-                CliError::Failed(format!(
-                    "{readable} todavía no tiene un brief para aprobar."
-                ))
-            })?;
-            session
-                .client
-                .call::<FeatureBriefApprove>(&FeatureBriefApproveParams {
-                    feature_id: feature.id.clone(),
-                    version,
-                })
-                .await?;
-            (format!("el brief (v{version})"), task.id.clone())
-        }
         Approvable::Plan(task) => {
             respond_approve(session, &task.id).await?;
             (
@@ -502,18 +422,4 @@ pub async fn feature_report(session: &mut Session, wanted: &str) -> Result<ExitC
         )
     );
     Ok(ExitCode::SUCCESS)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn title_is_the_first_nonempty_line_cut_at_80_characters() {
-        assert_eq!(title_of("\n  Hacer login  \nmás detalle"), "Hacer login");
-        let long = "á".repeat(100);
-        let title = title_of(&long);
-        assert_eq!(title.chars().count(), TITLE_CHARS + 1);
-        assert!(title.ends_with('…'));
-    }
 }

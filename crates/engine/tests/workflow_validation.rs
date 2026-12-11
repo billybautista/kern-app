@@ -17,19 +17,8 @@ fn fixture_yaml(name: &str) -> String {
 #[test]
 fn workflow_all_builtin_templates_validate() {
     let templates = builtin_templates();
-    assert_eq!(templates.len(), 6);
     let ids: Vec<&str> = templates.iter().map(|t| t.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        vec![
-            "completo",
-            "rapido",
-            "solo-back",
-            "solo-front",
-            "hotfix",
-            "investigar"
-        ]
-    );
+    assert_eq!(ids, vec!["completo"]);
     for tpl in templates {
         let wf = parse_and_validate_workflow(&tpl.yaml, None)
             .unwrap_or_else(|errs| panic!("template '{}' failed validation: {errs:?}", tpl.id));
@@ -43,7 +32,7 @@ fn workflow_valid_custom_fixture_and_workspace_context_check() {
     let yaml = fixture_yaml("valid_custom.yaml");
     let wf = parse_and_validate_workflow(&yaml, None).unwrap();
     assert_eq!(wf.name, "Custom Valid");
-    assert_eq!(wf.steps.len(), 8);
+    assert_eq!(wf.steps.len(), 7);
 
     // Context with matching repos and provider passes.
     let ok_ctx = WorkflowValidationContext {
@@ -136,7 +125,7 @@ steps:
       go_to: later_step
       max_cycles: 99
   - id: later_step
-    kern: checks
+    agent: dev
     on_failure:
       go_to: nonexistent_step
       max_cycles: 2
@@ -207,9 +196,9 @@ steps:
         "errs2: {errs2:?}"
     );
 
-    // 3. Commit without `approval: delivery` and without `kern: checks` after write agent.
-    let no_delivery_or_checks = "\
-name: Skip Checks And Delivery
+    // 3. Commit without `approval: delivery`.
+    let no_delivery = "\
+name: Skip Delivery
 description: Bad delivery
 repos: setter
 agents:
@@ -232,15 +221,15 @@ steps:
   - kern: commit
   - kern: pull_request
 ";
-    let errs3 = parse_and_validate_workflow(no_delivery_or_checks, None).unwrap_err();
+    let errs3 = parse_and_validate_workflow(no_delivery, None).unwrap_err();
     let commit_violations: Vec<_> = errs3
         .iter()
         .filter(|e| e.code == "guarantee_violated" && e.field == "steps[3].kern")
         .collect();
     assert_eq!(
         commit_violations.len(),
-        2,
-        "expected both missing delivery approval and missing checks violations: {errs3:?}"
+        1,
+        "expected the missing delivery approval violation: {errs3:?}"
     );
 }
 
@@ -271,7 +260,7 @@ fn workflow_docs_example_extracts_and_validates_cleanly() {
     let wf = parse_and_validate_workflow(yaml, None)
         .unwrap_or_else(|errs| panic!("docs/workflows.md example failed validation: {errs:?}"));
     assert_eq!(wf.name, "Feature estándar");
-    assert_eq!(wf.steps.len(), 8);
+    assert_eq!(wf.steps.len(), 5);
 }
 
 fn review_yaml(repos_block: &str, escalate_to: &str, extra_agent: &str) -> String {
@@ -435,9 +424,9 @@ steps:
 fn review_repair_target_must_be_a_developer_covering_the_review_scope() {
     let yaml = review_yaml("repos: [api, web]", "rescue", "").replace(
         "  - id: reviewer\n    agent: reviewer",
-        "  - id: inspect\n    agent: reviewer\n  - id: checks\n    kern: checks\n  - id: reviewer\n    agent: reviewer",
+        "  - id: inspect\n    agent: reviewer\n  - id: approve\n    approval: custom\n    title: Mirar\n  - id: reviewer\n    agent: reviewer",
     ).replace("      escalate_to: rescue\n", "");
-    for target in ["inspect", "checks", "brief_approval"] {
+    for target in ["inspect", "approve", "brief_approval"] {
         let invalid = yaml.replace("go_to: developer", &format!("go_to: {target}"));
         let issues = parse_and_validate_workflow(&invalid, None).unwrap_err();
         let issue = issues
@@ -464,5 +453,46 @@ fn review_repair_target_must_be_a_developer_covering_the_review_scope() {
             .unwrap_err()
             .iter()
             .any(|issue| issue.code == "invalid_review_repair")
+    );
+}
+
+#[test]
+fn a_stored_workflow_loses_its_setter_steps_and_keeps_the_rest() {
+    let yaml = "\
+name: Old
+description: Saved before the Setter left.
+repos: setter
+agents:
+  - id: setter
+    name: Setter
+    provider: fake
+    permissions: read
+    responsibility: Brief.
+    deliverable: brief
+  - id: developer
+    name: Developer
+    provider: fake
+    permissions: write
+    responsibility: Write.
+    deliverable: code
+steps:
+  - id: setter
+    agent: setter
+  - id: brief_approval
+    approval: brief
+  - id: developer
+    agent: developer
+  - id: delivery_approval
+    approval: delivery
+";
+    let mut workflow = parse_and_validate_workflow(yaml, None).unwrap();
+    assert!(workflow.drop_setter_steps());
+    let steps: Vec<&str> = workflow.steps.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(steps, ["developer", "delivery_approval"]);
+    let agents: Vec<&str> = workflow.agents.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(agents, ["developer"]);
+    assert!(
+        !workflow.drop_setter_steps(),
+        "a second pass changes nothing"
     );
 }

@@ -15,12 +15,10 @@ use agents::{
     ProviderModel, ProviderRegistry, ProviderStatus, RedactedEventSender, SessionHandle, SessionId,
     SessionRequest, TurnInput, TurnStream,
 };
-use engine::{
-    EngineConfig, EngineHandle, KernStepContext, KernStepKind, KernStepRunner, StepResult,
-};
+use engine::{EngineConfig, EngineHandle};
 use git::GitConfig;
 use kern_core::{EnvPolicy, HumanTaskResponse};
-use protocol::{FeatureApplyWorkflowParams, FeatureCreateParams, FeatureStatus, TaskStatusInfo};
+use protocol::{FeatureApplyWorkflowParams, FeatureStatus, TaskStatusInfo};
 use serde_json::{Value, json};
 use store::{NewRepository, NewWorkspace, RepoCommands, RepoStack, Store};
 
@@ -222,42 +220,6 @@ impl AgentProvider for Scripted {
     }
 }
 
-// --- the checks: they pass, prove the criteria and are counted ---
-
-struct Checks {
-    store: Store,
-    runs: Arc<Mutex<Vec<&'static str>>>,
-}
-
-impl KernStepRunner for Checks {
-    fn run(&self, ctx: KernStepContext, kind: KernStepKind) -> BoxFuture<'_, StepResult> {
-        self.runs.lock().unwrap().push(kind.as_str());
-        Box::pin(async move {
-            for repo in &ctx.repos {
-                self.store
-                    .upsert_criterion_evidence(&store::CriterionEvidenceRecord {
-                        id: store::new_row_id(),
-                        feature_id: ctx.feature_id.clone(),
-                        criterion_id: "AC-1".to_owned(),
-                        repo_id: Some(repo.repo_id.clone()),
-                        step_id: ctx.step_id.clone(),
-                        cycle: ctx.cycle,
-                        status: "PASSED".to_owned(),
-                        steps_text: None,
-                        expected_text: None,
-                        reason: None,
-                        created_at: String::new(),
-                    })
-                    .await
-                    .unwrap();
-            }
-            StepResult::Passed {
-                output: Some(json!({"ok": true})),
-            }
-        })
-    }
-}
-
 // --- repository and answers ---
 
 fn git_ok(cwd: &Path, args: &[&str]) -> String {
@@ -372,7 +334,6 @@ struct Env {
     engine: EngineHandle,
     workspace_id: String,
     agent: Scripted,
-    checks: Arc<Mutex<Vec<&'static str>>>,
 }
 
 async fn environment(provider: &str, script: Script) -> Env {
@@ -412,40 +373,26 @@ async fn environment(provider: &str, script: Script) -> Env {
     );
     cfg.setter_provider = Some(provider.to_owned());
     cfg.data_dir = dir.path().join("kern-data");
-    let checks = Arc::new(Mutex::new(Vec::new()));
-    cfg.kern_runner = Arc::new(Checks {
-        store: store.clone(),
-        runs: Arc::clone(&checks),
-    });
     Env {
         engine: EngineHandle::new(cfg),
         workspace_id: workspace.workspace.id,
         dir,
         store,
         agent,
-        checks,
     }
 }
 
 async fn start(env: &Env, yaml: &str) -> String {
     let feature = env
         .engine
-        .create_feature(FeatureCreateParams {
-            workspace_id: env.workspace_id.clone(),
-            title: "Cambio".to_owned(),
-            description: "Feature de prueba.".to_owned(),
-            attachments: None,
-        })
+        .create_task_for_tests(&env.workspace_id, "Cambio", "Feature de prueba.", &brief())
         .await
         .unwrap();
-    pending(env, &feature.id, "brief").await;
-    env.engine.brief_approve(&feature.id, 1).await.unwrap();
     env.engine
         .apply_workflow(FeatureApplyWorkflowParams {
             feature_id: feature.id.clone(),
             yaml: Some(yaml.to_owned()),
             template_id: None,
-            draft_revision: None,
         })
         .await
         .unwrap();
@@ -520,12 +467,6 @@ name: Corrige
 description: Review que corrige.
 repos: setter
 agents:
-  - id: setter
-    name: setter
-    provider: agent
-    permissions: read
-    responsibility: Brief
-    deliverable: brief
   - id: developer
     name: developer
     provider: agent
@@ -539,17 +480,8 @@ agents:
     responsibility: Review
     deliverable: review
 steps:
-  - id: setter
-    agent: setter
-  - id: brief_approval
-    approval: brief
   - id: developer
     agent: developer
-  - id: checks
-    kern: checks
-    on_failure:
-      go_to: developer
-      max_cycles: 2
   - id: reviewer
     agent: reviewer
     fixes: small
@@ -567,7 +499,6 @@ const FIX_PROMPT: &str = "# Fix your small findings";
 /// A Developer that writes `src/a.rs` and a Reviewer with one small finding on it.
 fn one_small_finding(also_touches: Option<&'static str>) -> Script {
     Arc::new(move |call| match call.role.as_str() {
-        "setter" => brief(),
         "developer" if call.prompt.contains("# Repair blocking findings") => {
             write(&call.working_dir, "src/a.rs", "fn a() { 2 }\n");
             answer_finding(call)
@@ -588,13 +519,12 @@ fn one_small_finding(also_touches: Option<&'static str>) -> Script {
 }
 
 #[tokio::test]
-async fn ac_1_a_small_finding_is_fixed_in_the_review_and_the_checks_run_again() {
+async fn ac_1_a_small_finding_is_fixed_in_the_review() {
     let env = environment("agent", one_small_finding(None)).await;
     let id = start(&env, FIXING).await;
     pending(&env, &id, "delivery_approval").await;
 
     assert_eq!(env.agent.calls("developer").len(), 1);
-    assert_eq!(*env.checks.lock().unwrap(), ["checks", "checks"]);
     let reviews = env.agent.calls("reviewer");
     assert_eq!(reviews.len(), 2);
     assert!(!reviews[0].writable);
@@ -651,7 +581,6 @@ async fn ac_1_a_correction_outside_the_findings_is_discarded() {
 #[tokio::test]
 async fn ac_2_each_large_blocking_finding_becomes_a_task_with_only_that_finding() {
     let script: Script = Arc::new(|call| match call.role.as_str() {
-        "setter" => brief(),
         "developer" if call.prompt.contains("# Repair blocking findings") => {
             let name = if call.prompt.contains("primero") {
                 "src/first.rs"
@@ -705,7 +634,7 @@ async fn ac_2_each_large_blocking_finding_becomes_a_task_with_only_that_finding(
 }
 
 #[tokio::test]
-async fn ac_3_ac_4_the_quick_template_reaches_the_pull_requests_with_usage_per_task() {
+async fn ac_3_ac_4_a_workflow_with_models_by_size_reaches_the_pull_requests_with_usage_per_task() {
     let plan = json!({"repos": [{"repo": "app", "tasks": [
         {"id": "t1", "title": "Primera", "size": "small", "criteria": ["AC-1"]},
         {"id": "t2", "title": "Segunda", "size": "normal", "dependsOn": ["t1"],
@@ -713,7 +642,6 @@ async fn ac_3_ac_4_the_quick_template_reaches_the_pull_requests_with_usage_per_t
     ]}]})
     .to_string();
     let script: Script = Arc::new(move |call| match call.role.as_str() {
-        "setter" => brief(),
         "architect" => plan.clone(),
         "developer" => {
             let file = if call.prompt.contains("Segunda") {
@@ -728,17 +656,16 @@ async fn ac_3_ac_4_the_quick_template_reaches_the_pull_requests_with_usage_per_t
         "reviewer" => review(call, Vec::new()),
         other => panic!("unexpected role {other}"),
     });
-    // The template names the provider `claude`.
+    // The workflow names the provider `claude`.
     let env = environment("claude", script).await;
-    let template = engine::find_builtin_template("rapido").unwrap();
-    let id = start(&env, &template.yaml).await;
+    let yaml = include_str!("fixtures/workflows/models_by_size.yaml");
+    let id = start(&env, yaml).await;
     approve(&env, &id, "plan_approval").await;
     approve(&env, &id, "delivery_approval").await;
     until_status(&env, &id, FeatureStatus::Completed).await;
 
     let detail = env.engine.get_feature(&id).await.unwrap();
     assert!(detail.deliveries[0].pr_url.is_some());
-    assert_eq!(*env.checks.lock().unwrap(), ["checks", "functional_tests"]);
 
     let report = env.engine.feature_report(&id).await.unwrap();
     let per_task: Vec<_> = report

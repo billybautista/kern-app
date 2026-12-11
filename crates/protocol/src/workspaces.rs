@@ -227,38 +227,3 @@ pub struct RepoRemoveResult {
     pub repo_id: String,
     pub removed: bool,
 }
-
-/// One test-user variable sent on the authenticated connection.
-/// Responses never echo `value`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct TestUserVariable {
-    pub name: String,
-    pub value: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceTestUsersSetParams {
-    pub workspace_id: String,
-    pub variables: Vec<TestUserVariable>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceTestUsersListParams {
-    pub workspace_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceTestUsersRemoveParams {
-    pub workspace_id: String,
-    pub names: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceTestUserNamesResult {
-    pub names: Vec<String>,
-}

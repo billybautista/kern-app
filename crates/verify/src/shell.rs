@@ -78,8 +78,6 @@ pub async fn run_shell(
         host_env: request.host_env,
         redactor: request.redactor,
         log_path: &log_path,
-        capture_stdout: false,
-        tracker: None,
         sandbox_profile: None,
     })
     .await
@@ -90,8 +88,8 @@ pub async fn run_shell(
     let output = read_capped(&log_path).map_err(VerifyError::Io)?;
     let (exit_code, timed_out, cancelled) = match end {
         WaitEnd::Exited { code } => (code, false, false),
-        WaitEnd::TimedOut { .. } => (None, true, false),
-        WaitEnd::Cancelled { .. } => (None, false, true),
+        WaitEnd::TimedOut => (None, true, false),
+        WaitEnd::Cancelled => (None, false, true),
     };
     Ok(ShellOutput {
         exit_code,

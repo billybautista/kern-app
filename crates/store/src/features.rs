@@ -291,6 +291,41 @@ impl Store {
         initial_step: &str,
         now_ms: i64,
     ) -> Result<(Feature, TimeInterval), StoreError> {
+        self.create_feature_with_brief(target, title, description, initial_step, now_ms, None)
+            .await
+    }
+
+    /// Same as [`Self::create_running_feature_in`], with `brief_json` stored as its
+    /// first brief version, already approved: the user approved it with the plan.
+    pub async fn create_planned_feature_in(
+        &self,
+        target: TaskTarget<'_>,
+        title: &str,
+        description: &str,
+        initial_step: &str,
+        now_ms: i64,
+        brief_json: &str,
+    ) -> Result<(Feature, TimeInterval), StoreError> {
+        self.create_feature_with_brief(
+            target,
+            title,
+            description,
+            initial_step,
+            now_ms,
+            Some(brief_json),
+        )
+        .await
+    }
+
+    async fn create_feature_with_brief(
+        &self,
+        target: TaskTarget<'_>,
+        title: &str,
+        description: &str,
+        initial_step: &str,
+        now_ms: i64,
+        approved_brief: Option<&str>,
+    ) -> Result<(Feature, TimeInterval), StoreError> {
         if title.trim().is_empty() {
             return Err(StoreError::InvalidData(
                 "feature title must not be empty".to_owned(),
@@ -363,6 +398,20 @@ impl Store {
         .bind(&now)
         .execute(&mut *tx)
         .await?;
+
+        if let Some(brief_json) = approved_brief {
+            sqlx::query(
+                "INSERT INTO feature_briefs (id, feature_id, version, brief_json, created_at, approved_at)
+                 VALUES (?, ?, 1, ?, ?, ?)",
+            )
+            .bind(new_ulid())
+            .bind(&feature_id)
+            .bind(brief_json)
+            .bind(&now)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
 
         let interval_id = new_ulid();
         sqlx::query(

@@ -21,7 +21,6 @@ pub mod project_knowledge;
 pub mod projects;
 pub mod repositories;
 pub mod review_state;
-pub mod role_settings;
 pub mod task_sizes;
 pub mod team;
 pub mod threads;
@@ -39,15 +38,13 @@ pub use chats::{
 pub use db::{SUPPORTED_SCHEMA_VERSION, Store};
 pub use deliveries::{FeatureDeliveryRecord, UpsertFeatureDelivery};
 pub use engine_recovery::{
-    BeginRepoTurn, BriefAdjustmentReceipt, BriefApprovalReceipt, CycleCapResumeReceipt,
-    EnableWorkflowReceipt, FeatureStepRepoTurnRecord, PublishedBrief, RepoTurnStatus,
-    RepoTurnUpdate, StartSnapshot, StartWorkflow, StepFailureAction, StepFailureReceipt,
-    TechnicalBlockReceipt,
+    BeginRepoTurn, CycleCapResumeReceipt, EnableWorkflowReceipt, FeatureStepRepoTurnRecord,
+    RepoTurnStatus, RepoTurnUpdate, StartSnapshot, StartWorkflow, StepFailureAction,
+    StepFailureReceipt, TechnicalBlockReceipt,
 };
 pub use engine_state::{
-    AgentSessionRecord, AttachmentKind, FeatureAttachmentRecord, FeatureBriefMessageRecord,
-    FeatureBriefRecord, FeatureStepRecord, FeatureWorkflowRecord, NewFeatureAttachment, StepStatus,
-    UpsertFeatureStep,
+    AgentSessionRecord, AttachmentKind, FeatureAttachmentRecord, FeatureBriefRecord,
+    FeatureStepRecord, FeatureWorkflowRecord, NewFeatureAttachment, StepStatus, UpsertFeatureStep,
 };
 pub use error::StoreError;
 pub use f12b::{
@@ -68,7 +65,6 @@ pub use models::{
 };
 pub use project_knowledge::{MemoryStatus, ProjectMemory, ProjectNote};
 pub use projects::{GENERAL_PROJECT_NAME, Project, ProjectUpdate};
-pub use role_settings::{FeatureRoleAssignment, RoleSettingRecord};
 pub use task_sizes::{PlanReviewRecord, TaskSizeRecord};
 pub use team::{MAX_MODEL_CHAIN, ModelRefRecord, TeamAgentInput, TeamAgentRecord};
 pub use threads::{TaskTarget, Thread};

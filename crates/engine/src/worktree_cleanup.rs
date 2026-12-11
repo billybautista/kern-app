@@ -175,7 +175,7 @@ pub(crate) async fn list(
                 feature_id: feature.id.clone(),
                 readable_id: feature.readable_id.clone(),
                 title: feature.title.clone(),
-                status: crate::setter::feature_to_summary(&feature).status,
+                status: crate::feature_summary::feature_to_summary(&feature).status,
                 repo_id: record.repo_id,
                 repo_name,
                 path: record.path,

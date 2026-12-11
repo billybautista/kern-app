@@ -12,7 +12,6 @@ import {
   formatDuration,
   groupTasksByRepo,
   liveExecutionMs,
-  manualCriterionIds,
   parseDeliveryProposal,
   parsePlanView,
   stepProgress,
@@ -268,18 +267,8 @@ describe("taskPresentation", () => {
       "technical",
     );
     expect(taskPresentation(task({ kind: "manual_verification" }))).toBe(
-      "manual",
+      "generic",
     );
-    expect(
-      taskPresentation(
-        task({
-          options: ["confirm", "reject", "change", "waive"].map((id) => ({
-            id,
-            label: id,
-          })),
-        }),
-      ),
-    ).toBe("manual");
     expect(
       taskPresentation(
         task({
@@ -289,12 +278,6 @@ describe("taskPresentation", () => {
       ),
     ).toBe("plan");
     expect(taskPresentation(task({ kind: "approval" }))).toBe("generic");
-  });
-
-  it("lists criterion ids once", () => {
-    expect(
-      manualCriterionIds("- **AC-1**\n  - Motivo: x\n- **AC-2**\n- **AC-1**"),
-    ).toEqual(["AC-1", "AC-2"]);
   });
 });
 
