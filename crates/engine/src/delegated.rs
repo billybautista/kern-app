@@ -28,6 +28,8 @@ const IMPLEMENT: &str = "implement";
 const APPROVE_ONCE: &str = "approve_once";
 const APPROVE_FEATURE: &str = "approve_feature";
 /// Variables that can name the project's database, in order of preference.
+/// Starts the answer a developer gets when the Tech Lead settled the question.
+pub(crate) const TECH_LEAD_MARK: &str = "(Tech Lead) ";
 pub const DATABASE_HOST_VARS: [&str; 4] = ["DATABASE_URL", "DATABASE_HOST", "DB_HOST", "PGHOST"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,6 +328,56 @@ pub async fn ask_question(
     {
         Some(existing) => existing.id,
         None => {
+            // The Tech Lead answers what the plan and the repository settle; what is
+            // the user's to decide still reaches them. The exchange stays on the board.
+            if let Some(answer) =
+                crate::tech_lead_answers::ask(shared, feature_id, step_id, question).await
+            {
+                let text = format!("{TECH_LEAD_MARK}{answer}");
+                let created = shared
+                    .store
+                    .create_side_task_with_key(
+                        store::NewHumanTask {
+                            feature_id: feature_id.to_owned(),
+                            step: step_id.to_owned(),
+                            kind: HumanTaskKind::Question,
+                            title: question.question.clone(),
+                            instructions_md: question.why.clone(),
+                            options: Vec::new(),
+                            expected_response: "Responder la pregunta del Developer.".to_owned(),
+                        },
+                        &logical_key,
+                        Some(&shared.redactor),
+                    )
+                    .await?;
+                shared
+                    .events
+                    .publish(crate::events::FeatureNotification::TaskCreated(
+                        crate::feature_summary::task_record_to_protocol(created.task.clone()),
+                    ));
+                let resolved = shared
+                    .store
+                    .respond_human_task(
+                        &created.task.id,
+                        kern_core::HumanTaskResponse {
+                            selected_option: None,
+                            text: Some(text.clone()),
+                            data: None,
+                        },
+                        Some(&shared.redactor),
+                    )
+                    .await?;
+                shared
+                    .events
+                    .publish(crate::events::FeatureNotification::TaskResolved {
+                        task: crate::feature_summary::task_record_to_protocol(resolved.task),
+                        feature_status: crate::feature_summary::core_status_to_protocol(
+                            resolved.feature_status,
+                        ),
+                        remaining_pending_tasks: resolved.remaining_pending_tasks,
+                    });
+                return Ok(QuestionAnswer::Answered(text));
+            }
             let created = shared
                 .store
                 .create_human_task_with_key(

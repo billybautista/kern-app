@@ -58,6 +58,17 @@ pub(crate) async fn writer(
     feature_id: &str,
     workspace_id: &str,
 ) -> Option<(Arc<dyn AgentProvider>, Option<String>)> {
+    writer_of(shared, feature_id, workspace_id, false).await
+}
+
+/// The Coordinator's models, or the Tech Lead's with `tech_lead`, under the
+/// same rules as [`writer`].
+pub(crate) async fn writer_of(
+    shared: &EngineShared,
+    feature_id: &str,
+    workspace_id: &str,
+    tech_lead: bool,
+) -> Option<(Arc<dyn AgentProvider>, Option<String>)> {
     let project = shared
         .store
         .thread_of_feature(feature_id)
@@ -67,15 +78,18 @@ pub(crate) async fn writer(
     let team = crate::team_workflow::load(shared, workspace_id, project.as_deref())
         .await
         .ok()?;
-    let chain: Vec<(String, Option<String>)> = team
-        .pm()
-        .map(|pm| {
-            pm.model_chain
-                .iter()
-                .map(|model| (model.provider.clone(), model.model.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let chain: Vec<(String, Option<String>)> = if tech_lead {
+        team.tech_lead()
+    } else {
+        team.pm()
+    }
+    .map(|pm| {
+        pm.model_chain
+            .iter()
+            .map(|model| (model.provider.clone(), model.model.clone()))
+            .collect()
+    })
+    .unwrap_or_default();
     let snapshot = shared.providers.list().await;
     let now = shared.clock.now_ms();
     let ready: Vec<String> = snapshot

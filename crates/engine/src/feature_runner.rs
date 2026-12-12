@@ -2052,8 +2052,13 @@ command.request_id = run_request_id(&command.request_id);
                             {
                                 crate::delegated::QuestionAnswer::Answered(answer) => {
                                     answered_question = true;
+                                    let from = if answer.starts_with(crate::delegated::TECH_LEAD_MARK) {
+                                        "Respuesta"
+                                    } else {
+                                        "Respuesta del usuario"
+                                    };
                                     kern_notes.push(format!(
-                                        "Pregunta: {}\nRespuesta del usuario: {answer}",
+                                        "Pregunta: {}\n{from}: {answer}",
                                         question.question
                                     ));
                                 }
